@@ -1,13 +1,113 @@
 import { useState, type FormEvent } from 'react';
 import { api, ApiError, type Me } from '../api';
-import { describeError, formatTime, usePageHeading } from '../hooks';
+import { describeError, formatTime, useAction, usePageHeading } from '../hooks';
 import { useRouter } from '../router';
 import { useSession } from '../session';
+import { CopyBlock } from '../widgets';
 
 function planLabel(e: Me['entitlements'][number]): string {
   if (e.feature !== 'pro') return e.feature;
   const base = e.source === 'grant' ? 'Pro (preview)' : 'Pro';
   return e.ends_at ? `${base}, until ${formatTime(e.ends_at)}` : base;
+}
+
+const NAME_PATTERN = /^[A-Za-z0-9 ._-]{1,40}$/;
+
+/** Validates a display name: 1 to 40 characters of letters, digits, space, dot, underscore or hyphen. */
+export function validateDisplayName(name: string): string | null {
+  const n = name.trim();
+  if (n.length === 0) return 'Enter a name.';
+  if (n.length > 40) return 'Use 40 characters or fewer.';
+  if (!NAME_PATTERN.test(n)) return 'Use only letters, numbers, spaces, dots, underscores and hyphens.';
+  return null;
+}
+
+function DisplayName({ current }: { current: string | null }) {
+  const { refresh } = useSession();
+  const [name, setName] = useState(current ?? '');
+  const [invalid, setInvalid] = useState('');
+  const [saved, setSaved] = useState(false);
+  const { busy, error, run } = useAction();
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setSaved(false);
+    const problem = validateDisplayName(name);
+    setInvalid(problem ?? '');
+    if (problem) return;
+    const next = name.trim();
+    if (await run(() => api.setDisplayName(next), 'We could not save your name. Try again.')) {
+      setName(next);
+      setSaved(true);
+      await refresh();
+    }
+  }
+
+  const message = invalid || error;
+  return (
+    <form className="item" onSubmit={save} noValidate aria-labelledby="display-name-heading">
+      <h2 id="display-name-heading">Your name</h2>
+      <p>
+        Teammates see this name as your handle. Without one, your handle is the first part of your email address.
+      </p>
+      <div className="field">
+        <label htmlFor="display-name">Display name</label>
+        <input
+          id="display-name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          autoComplete="nickname"
+          aria-invalid={message ? true : undefined}
+          aria-describedby={message ? 'display-name-error' : undefined}
+        />
+      </div>
+      {message && (
+        <p id="display-name-error" role="alert" className="error">
+          {message}
+        </p>
+      )}
+      <p role="status" className={saved ? 'notice' : 'sr-only'}>
+        {saved ? 'Name saved.' : ''}
+      </p>
+      <button type="submit" className="btn" disabled={busy}>
+        {busy ? 'Saving…' : 'Save name'}
+      </button>
+    </form>
+  );
+}
+
+function LoginLink() {
+  const [link, setLink] = useState('');
+  const { busy, error, run } = useAction();
+  async function create() {
+    setLink('');
+    await run(async () => setLink((await api.loginLink()).link), 'We could not create a link. Try again.');
+  }
+  return (
+    <div className="item">
+      <h2>One-time sign-in link</h2>
+      <p>
+        Sign in on another browser without email. The link works once and expires in 15 minutes. It is shown only
+        here, only now.
+      </p>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {link && (
+        <div>
+          <p role="note" className="warning">
+            Anyone who holds this link can sign in to your account for the next 15 minutes. Do not share it.
+          </p>
+          <CopyBlock text={link} label="Copy sign-in link" />
+        </div>
+      )}
+      <button type="button" className="btn secondary" disabled={busy} onClick={() => void create()}>
+        {busy ? 'Creating…' : 'Copy a one-time sign-in link'}
+      </button>
+    </div>
+  );
 }
 
 /** Emails, plan and account deletion. */
@@ -59,6 +159,8 @@ export function AccountPage({ me }: { me: Me }) {
         Account
       </h1>
 
+      <DisplayName current={me.account.display_name} />
+
       <div className="item">
         <h2>Email addresses</h2>
         <ul className="plain">
@@ -95,6 +197,8 @@ export function AccountPage({ me }: { me: Me }) {
           Export my data
         </a>
       </div>
+
+      <LoginLink />
 
       <div className="item">
         <h2>Sessions</h2>

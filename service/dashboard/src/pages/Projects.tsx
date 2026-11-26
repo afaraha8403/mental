@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { api, ApiError, type Project } from '../api';
 import { describeError, formatTime, useLoad, usePageHeading } from '../hooks';
+import { Link } from '../router';
 import { useSession } from '../session';
 
 const MAX_NAME = 100;
@@ -218,7 +219,14 @@ function ProjectItem({ project, onChanged }: { project: Project; onChanged: () =
           </button>
         </div>
       )}
-      {!mine && <p>Managed by your team.</p>}
+      {!mine && (
+        <p>
+          Managed by your team.{' '}
+          <Link to={`/projects/${project.id}/members`}>
+            Members <span className="sr-only">of {project.name}</span>
+          </Link>
+        </p>
+      )}
       {mode === 'delete' && (
         <form className="confirm" onSubmit={remove} noValidate aria-label={`Confirm deleting ${project.name}`}>
           <p>

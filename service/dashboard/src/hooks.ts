@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from './api';
 import { useSession } from './session';
 
@@ -37,6 +37,34 @@ export function useLoad<T>(fn: () => Promise<T>, fallback: string): [Load<T>, ()
   return [state, () => setTick((n) => n + 1)];
 }
 
+/**
+ * Busy flag and error text for one button or form. `run` reports whether the call
+ * succeeded; a 401 expires the session instead of showing an error.
+ */
+export function useAction() {
+  const { expire } = useSession();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const run = useCallback(
+    async (action: () => Promise<unknown>, explain: string | ((e: unknown) => string)): Promise<boolean> => {
+      setBusy(true);
+      setError('');
+      try {
+        await action();
+        return true;
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401) expire();
+        else setError(typeof explain === 'string' ? describeError(e, explain) : explain(e));
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [expire],
+  );
+  return { busy, error, setError, run };
+}
+
 /** Sets the document title and moves focus to the page heading on mount. */
 export function usePageHeading(title: string) {
   const ref = useRef<HTMLHeadingElement>(null);
@@ -49,7 +77,9 @@ export function usePageHeading(title: string) {
 
 const RETURN_KEY = 'mental.returnTo';
 
-/** Remembers that the user came from `/device`, so sign-in can send them back. localStorage, because the mail link may open in a new tab. */
+const JOIN_PATH = /^\/join\/mtl_inv_[A-Za-z0-9]{1,64}$/;
+
+/** Remembers where the user came from (`/device` or an invite link), so sign-in can send them back. localStorage, because the mail link may open in a new tab. */
 export function setReturnTo(path: string | null) {
   try {
     if (path) localStorage.setItem(RETURN_KEY, path);
@@ -59,12 +89,12 @@ export function setReturnTo(path: string | null) {
   }
 }
 
-/** Reads and clears the remembered return path. Only `/device` is ever honoured. */
+/** Reads and clears the remembered return path. Only `/device` and `/join/mtl_inv_…` are ever honoured. */
 export function takeReturnTo(): string {
   try {
     const v = localStorage.getItem(RETURN_KEY);
     localStorage.removeItem(RETURN_KEY);
-    return v === '/device' ? v : '/';
+    return v !== null && (v === '/device' || JOIN_PATH.test(v)) ? v : '/';
   } catch {
     return '/';
   }

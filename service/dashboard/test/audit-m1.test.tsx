@@ -17,7 +17,7 @@ describe('S5 verify page', () => {
   it('shows which masked address the link signs in as, before the button', async () => {
     const api = mockApi({
       'GET /v1/dash/me': fail(401, 'unauthorized'),
-      ['GET ' + linkInfo]: ok({ email_masked: 'a***@example.com' }),
+      ['GET ' + linkInfo]: ok({ email_masked: 'a***@example.com', same_account: null }),
     });
     renderAt(`/auth/verify?token=${TOKEN}`);
     expect(await screen.findByText('a***@example.com')).toBeInTheDocument();
@@ -28,14 +28,14 @@ describe('S5 verify page', () => {
   });
 
   it('warns that continuing switches accounts when a different account is signed in', async () => {
-    mockApi({ ...signedIn, ['GET ' + linkInfo]: ok({ email_masked: 'z***@evil.example' }) });
+    mockApi({ ...signedIn, ['GET ' + linkInfo]: ok({ email_masked: 'z***@evil.example', same_account: false }) });
     renderAt(`/auth/verify?token=${TOKEN}`);
     expect(await screen.findByRole('note')).toHaveTextContent('already signed in to a different account');
     expect(screen.getByRole('note')).toHaveTextContent('z***@evil.example');
   });
 
   it('shows no switch warning when the link is for the signed-in account', async () => {
-    mockApi({ ...signedIn, ['GET ' + linkInfo]: ok({ email_masked: 'a***@example.com' }) });
+    mockApi({ ...signedIn, ['GET ' + linkInfo]: ok({ email_masked: 'a***@example.com', same_account: true }) });
     renderAt(`/auth/verify?token=${TOKEN}`);
     await screen.findByText('a***@example.com');
     await waitFor(() => expect(screen.queryByRole('note')).not.toBeInTheDocument());

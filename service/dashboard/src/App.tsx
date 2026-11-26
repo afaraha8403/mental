@@ -4,7 +4,10 @@ import { AccountPage } from './pages/Account';
 import { SignIn, Verify } from './pages/Auth';
 import { DevicePage } from './pages/Device';
 import { DevicesPage } from './pages/Devices';
+import { JoinPage } from './pages/Join';
+import { ProjectMembersPage } from './pages/ProjectMembers';
 import { ProjectsPage } from './pages/Projects';
+import { TeamPage, TeamsPage } from './pages/Teams';
 import { usePageHeading } from './hooks';
 import { Link, Router, useRouter } from './router';
 import { SessionProvider, useSession } from './session';
@@ -12,6 +15,7 @@ import { SessionProvider, useSession } from './session';
 const NAV = [
   { to: '/', label: 'Devices' },
   { to: '/projects', label: 'Projects' },
+  { to: '/teams', label: 'Teams' },
   { to: '/account', label: 'Account' },
 ];
 
@@ -77,23 +81,12 @@ function Message({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Join() {
-  return (
-    <Message title="Team invites">
-      <p>Team invites arrive in a later release.</p>
-      <Link to="/" className="btn secondary">
-        Go to the dashboard
-      </Link>
-    </Message>
-  );
-}
-
 function Routes() {
   const { path } = useRouter();
   const { state, refresh } = useSession();
 
   if (path === '/auth/verify') return <Verify />;
-  if (path === '/join' || path.startsWith('/join/')) return <Join />;
+  if (path === '/join' || path.startsWith('/join/')) return <JoinPage code={decodeURIComponent(path.slice('/join/'.length))} />;
   if (state.status === 'loading')
     return (
       <p role="status" className="center">
@@ -113,6 +106,11 @@ function Routes() {
     );
   if (state.status === 'out') return <SignIn returnToDevice={path === '/device'} />;
 
+  const team = /^\/teams\/([^/]+)$/.exec(path);
+  if (team) return <TeamPage id={decodeURIComponent(team[1]!)} key={team[1]} />;
+  const projectMembers = /^\/projects\/([^/]+)\/members$/.exec(path);
+  if (projectMembers) return <ProjectMembersPage id={decodeURIComponent(projectMembers[1]!)} key={projectMembers[1]} />;
+
   switch (path) {
     case '/':
       return <DevicesPage />;
@@ -120,6 +118,8 @@ function Routes() {
       return <DevicePage />;
     case '/projects':
       return <ProjectsPage />;
+    case '/teams':
+      return <TeamsPage />;
     case '/account':
       return <AccountPage me={state.me} />;
     default:

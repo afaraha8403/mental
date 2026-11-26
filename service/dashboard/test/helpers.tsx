@@ -89,3 +89,48 @@ export function renderAt(path: string) {
   window.history.pushState({}, '', path);
   return render(<App />);
 }
+
+// --- M3 fixtures (Appendix C envelopes) ---
+
+export const TEAM_ID = 'team_aaaaaaaaaaaaaaaaaaaa';
+export const TEAM_PROJECT_ID = 'prj_tttttttttttttttttttt';
+export const ADA = 'acc_aaaaaaaaaaaaaaaaaaaa'; // the signed-in user in ME
+export const BOB = 'acc_bbbbbbbbbbbbbbbbbbbb';
+export const CY = 'acc_cccccccccccccccccccc';
+
+type Role = 'owner' | 'admin' | 'member';
+
+/** `GET /v1/dash/teams/:id`. `viewer` is the signed-in user's team role; ada holds it. */
+export function teamDetail(viewer: Role, extra: { ownerBob?: boolean; invites?: object[] | null; projects?: object[] } = {}) {
+  const admin = viewer !== 'member';
+  const member = (account_id: string, handle: string, email: string, role: Role) => ({
+    account_id,
+    handle,
+    ...(admin ? { email } : {}),
+    role,
+    status: 'active',
+  });
+  return ok({
+    team: { id: TEAM_ID, name: 'Acme', slug: 'acme', role: viewer },
+    members: [
+      member(ADA, 'ada', 'ada@example.com', viewer),
+      member(BOB, 'bob', 'bob@example.com', extra.ownerBob ? 'owner' : 'admin'),
+      member(CY, 'cy', 'cy@example.com', 'member'),
+    ],
+    projects: extra.projects ?? [
+      { id: TEAM_PROJECT_ID, name: 'acme-app', origins: ['github.com/acme/app'], join_policy: 'admin', membership: null },
+    ],
+    ...(admin ? { invites: extra.invites ?? [] } : {}),
+  });
+}
+
+export const teamsList = ok({ teams: [{ id: TEAM_ID, name: 'Acme', slug: 'acme', role: 'owner' }] });
+
+/** Installs a clipboard double and returns its `writeText` spy. */
+export function stubClipboard(fail = false) {
+  const writeText = vi.fn(async (_: string) => {
+    if (fail) throw new Error('denied');
+  });
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  return writeText;
+}

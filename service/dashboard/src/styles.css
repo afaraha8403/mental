@@ -386,3 +386,83 @@ input[aria-invalid='true'] {
     animation: none !important;
   }
 }
+
+select {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 0.5rem 0.75rem;
+  min-height: 2.75rem;
+  max-width: 100%;
+}
+input[type='checkbox'] {
+  width: auto;
+  min-height: 0;
+}
+.tablewrap {
+  overflow-x: auto;
+  margin-bottom: 1rem;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+th,
+td {
+  text-align: left;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+thead th {
+  color: var(--text-2);
+  font-weight: 500;
+}
+tbody th {
+  font-weight: 500;
+}
+[role='tablist'] {
+  display: flex;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 1rem;
+}
+[role='tab'] {
+  font: inherit;
+  cursor: pointer;
+  min-height: 2.75rem;
+  padding: 0.5rem 1rem;
+  color: var(--text-2);
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+}
+[role='tab'][aria-selected='true'] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+.copyblock {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0 0 1rem;
+}
+.copyblock code {
+  flex: 1 1 16rem;
+  overflow-wrap: anywhere;
+  padding: 0.625rem 0.75rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.copied {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.item h3 {
+  margin: 0 0 0.5rem;
+}

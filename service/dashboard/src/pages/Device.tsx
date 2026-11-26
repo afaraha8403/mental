@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { api, ApiError, type DeviceRequest } from '../api';
+import { api, ApiError, type DeviceRequest, type JoinTarget } from '../api';
 import { describeError, formatTime, usePageHeading } from '../hooks';
 import { useSession } from '../session';
 
@@ -24,7 +24,7 @@ function countryName(code: string | null): string {
 
 type Phase =
   | { step: 'enter' }
-  | { step: 'review'; code: string; request: DeviceRequest; viewerCountry: string | null }
+  | { step: 'review'; code: string; request: DeviceRequest; viewerCountry: string | null; project: JoinTarget | null }
   | { step: 'done'; outcome: 'approved' | 'denied' };
 
 /** Pairing page: the user types the code shown by `mental login`, then approves or denies. */
@@ -50,8 +50,8 @@ export function DevicePage() {
     setBusy(true);
     setError('');
     try {
-      const { request, viewer_country } = await api.deviceRequest(code);
-      setPhase({ step: 'review', code, request, viewerCountry: viewer_country });
+      const { request, viewer_country, project } = await api.deviceRequest(code);
+      setPhase({ step: 'review', code, request, viewerCountry: viewer_country, project });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) expire();
       else if (err instanceof ApiError && err.status === 404)
@@ -105,7 +105,7 @@ export function DevicePage() {
   }
 
   if (phase.step === 'review') {
-    const { request, viewerCountry } = phase;
+    const { request, viewerCountry, project } = phase;
     const countryDiffers = viewerCountry !== null && request.country !== null && viewerCountry !== request.country;
     const pending = request.status === 'pending' && request.expires_at > Date.now();
     return (
@@ -116,6 +116,12 @@ export function DevicePage() {
         {accountEmail && (
           <p>
             Signed in as <strong>{accountEmail}</strong>. Approving gives this device access to this account.
+          </p>
+        )}
+        {project && (
+          <p role="note" className="notice">
+            This device is joining the project <strong>{project.name}</strong>. Approving gives it access to that
+            project.
           </p>
         )}
         <dl className="facts">

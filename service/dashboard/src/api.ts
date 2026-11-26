@@ -31,10 +31,19 @@ export interface DeviceRequest {
   status: string;
 }
 
+/** The project a device code is bound to when it came from `mental join`. */
+export interface JoinTarget {
+  id: string;
+  name: string;
+  origins: string[];
+}
+
 export interface DeviceRequestResponse {
   request: DeviceRequest;
   /** Country of this browser's own request, or null when unknown. */
   viewer_country: string | null;
+  /** Set when the code is tied to a join ticket. Appendix C does not place it; `deviceRequest` accepts it on `request` or at the top level. */
+  project: JoinTarget | null;
 }
 
 export interface Device {
@@ -52,6 +61,93 @@ export interface Project {
   owner_type: string;
   origins: string[];
   created_at: number;
+}
+
+export type TeamRole = 'owner' | 'admin' | 'member';
+export type ProjectRole = 'maintainer' | 'member';
+export type JoinPolicy = 'admin' | 'request';
+
+export interface TeamSummary {
+  id: string;
+  name: string;
+  slug: string;
+  role: TeamRole;
+}
+
+export interface TeamMember {
+  account_id: string;
+  handle: string;
+  /** Present for admins only. */
+  email?: string;
+  role: TeamRole;
+  status: string;
+}
+
+/** A team-owned project as listed on the team page. Appendix C leaves the fields open; `membership` is the viewer's own row. */
+export interface TeamProject {
+  id: string;
+  name: string;
+  origins: string[];
+  join_policy: JoinPolicy;
+  membership: { role: ProjectRole; status: string } | null;
+}
+
+export type InviteStatus = 'pending' | 'accepted' | 'expired' | 'revoked';
+
+export interface TeamInvite {
+  id: string;
+  email: string;
+  role: 'admin' | 'member';
+  status: InviteStatus;
+  projects: string[];
+  expires_at: number | null;
+}
+
+export interface TeamDetail {
+  team: { id: string; name: string; slug: string };
+  /** The viewer's own team role. */
+  role: TeamRole | null;
+  members: TeamMember[];
+  projects: TeamProject[];
+  /** Admins only; absent for plain members. */
+  invites: TeamInvite[] | null;
+}
+
+export interface AuditEntry {
+  id: string;
+  action: string;
+  actor: string | null;
+  target: string | null;
+  created_at: number;
+}
+
+export interface ProjectMember {
+  account_id: string;
+  handle: string;
+  role: ProjectRole;
+  status: 'active' | 'requested' | string;
+}
+
+/** Project → Members. Not in Appendix C: `GET /v1/dash/projects/:id/members`. */
+export interface ProjectMembers {
+  project: { id: string; name: string; team_id: string; join_policy: JoinPolicy };
+  members: ProjectMember[];
+}
+
+export interface InviteSummary {
+  team_name: string;
+  inviter_handle: string;
+  email_masked: string;
+  projects: string[];
+  status: InviteStatus;
+}
+
+export interface AcceptResult {
+  join_ticket: string;
+  team: { id?: string; name?: string };
+  projects: JoinTarget[];
+  /** Ticket expiry in ms. Appendix C says 30 minutes but does not return it; the page assumes now + 30 minutes. */
+  expires_at: number | null;
 }
 
 async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
@@ -87,18 +183,32 @@ async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown):
 }
 
 const post = (path: string, body?: unknown) => request<{ ok: true }>('POST', path, body);
+const enc = encodeURIComponent;
+/** A raw JSON envelope. Each mapper below narrows it into the typed shapes above. */
+type Raw = Record<string, any>;
 
-export const api = {
+const core = {
   me: () => request<{ ok: true } & Me>('GET', '/v1/dash/me'),
   login: (email: string) => post('/auth/login', { email }),
   verify: (token: string) =>
     request<{ ok: true; account: { id: string; email: string; created: boolean } }>('POST', '/auth/verify', { token }),
+  /** `same_account`: null = this browser has no session, false = a different account, true = the same account. */
   linkInfo: (token: string) =>
-    request<{ ok: true; email_masked: string }>('GET', `/auth/link-info?token=${encodeURIComponent(token)}`),
+    request<{ ok: true; email_masked: string; same_account: boolean | null }>(
+      'GET',
+      `/auth/link-info?token=${enc(token)}`,
+    ),
   logout: () => post('/auth/logout'),
   revokeAllSessions: () => post('/v1/dash/sessions/revoke-all'),
-  deviceRequest: (userCode: string) =>
-    request<{ ok: true } & DeviceRequestResponse>('GET', `/v1/dash/device?user_code=${encodeURIComponent(userCode)}`),
+  deviceRequest: async (userCode: string): Promise<DeviceRequestResponse> => {
+    const r = await request<Raw>('GET', `/v1/dash/device?user_code=${enc(userCode)}`);
+    const { project: nested, ...request_ } = r.request as Raw;
+    return {
+      request: request_ as DeviceRequest,
+      viewer_country: r.viewer_country ?? null,
+      project: (nested ?? r.project ?? null) as JoinTarget | null,
+    };
+  },
   approveDevice: (userCode: string) => post('/v1/dash/device/approve', { user_code: userCode }),
   denyDevice: (userCode: string) => post('/v1/dash/device/deny', { user_code: userCode }),
   devices: () => request<{ ok: true; devices: Device[] }>('GET', '/v1/dash/devices'),
@@ -118,3 +228,109 @@ export const api = {
   exportUrl: '/v1/dash/export',
   deleteAccount: () => post('/v1/dash/account/delete', { confirm: 'DELETE' }),
 };
+
+// --- M3: teams, invites, admission (plan Appendix C) ---
+
+/** Clipboard-safe sign-in link. Appendix C does not name the field; `link` matches the invite response, `url` is accepted too. */
+async function loginLink(): Promise<{ link: string; expires_at: number | null }> {
+  const r = await request<Raw>('POST', '/v1/dash/login-link', {});
+  return { link: String(r.link ?? r.url ?? ''), expires_at: r.expires_at ?? null };
+}
+
+async function teamDetail(id: string): Promise<TeamDetail> {
+  const r = await request<Raw>('GET', `/v1/dash/teams/${enc(id)}`);
+  const team = r.team as Raw;
+  const projectNames = new Map<string, string>(((r.projects ?? []) as Raw[]).map((p) => [p.id, p.name]));
+  return {
+    team: { id: team.id, name: team.name, slug: team.slug },
+    role: (team.role ?? r.role ?? null) as TeamRole | null,
+    members: (r.members ?? []) as TeamMember[],
+    projects: ((r.projects ?? []) as Raw[]).map((p) => ({
+      id: p.id,
+      name: p.name,
+      origins: p.origins ?? [],
+      join_policy: p.join_policy ?? 'admin',
+      // The server sends the viewer's own row as my_role / my_status.
+      membership: p.membership ?? (p.my_status ? { role: (p.my_role ?? 'member') as ProjectRole, status: p.my_status } : null),
+    })),
+    invites: r.invites ? (r.invites as Raw[]).map((i) => toInvite(i, projectNames)) : null,
+  };
+}
+
+function toInvite(i: Raw, projectNames: Map<string, string> = new Map()): TeamInvite {
+  return {
+    id: i.id,
+    email: i.email ?? i.email_masked ?? '',
+    role: i.role,
+    status: i.status,
+    // The server sends project_ids; show names when the team page knows them.
+    projects: (i.projects ?? ((i.project_ids ?? []) as string[]).map((id) => projectNames.get(id) ?? id)) as string[],
+    expires_at: i.expires_at ?? null,
+  };
+}
+
+/** `resend` may return a fresh link; Appendix C says only that it mails one. */
+async function inviteAction(id: string, action: 'revoke' | 'resend'): Promise<{ link: string | null }> {
+  const r = await request<Raw>('POST', `/v1/dash/invites/${enc(id)}/${action}`, {});
+  return { link: (r.invite?.link ?? r.link ?? null) as string | null };
+}
+
+const teamApi = {
+  setDisplayName: (display_name: string) => post('/v1/dash/account/name', { display_name }),
+  loginLink,
+  teams: () => request<{ ok: true; teams: TeamSummary[] }>('GET', '/v1/dash/teams'),
+  createTeam: (name: string) => post('/v1/dash/teams', { name }),
+  team: teamDetail,
+  setMemberRole: (team: string, account: string, role: TeamRole) =>
+    post(`/v1/dash/teams/${enc(team)}/members/${enc(account)}/role`, { role }),
+  removeMember: (team: string, account: string) =>
+    post(`/v1/dash/teams/${enc(team)}/members/${enc(account)}/remove`, {}),
+  leaveTeam: (team: string) => post(`/v1/dash/teams/${enc(team)}/leave`, {}),
+  audit: async (team: string): Promise<AuditEntry[]> => {
+    const r = await request<Raw>('GET', `/v1/dash/audit?team=${enc(team)}`);
+    return ((r.entries ?? r.audit ?? []) as Raw[]).map((e) => ({
+      id: e.id,
+      action: e.action,
+      actor: e.actor ?? e.actor_handle ?? null,
+      target: e.target ?? null,
+      created_at: e.created_at ?? e.at,
+    }));
+  },
+  createTeamProject: (team: string, name: string, origin?: string) =>
+    post(`/v1/dash/teams/${enc(team)}/projects`, origin ? { name, origin } : { name }),
+  createInvite: async (team: string, email: string, role: 'admin' | 'member', project_ids: string[]) => {
+    const r = await request<Raw>('POST', `/v1/dash/teams/${enc(team)}/invites`, { email, role, project_ids });
+    return { id: r.invite.id as string, link: r.invite.link as string };
+  },
+  revokeInvite: (id: string) => inviteAction(id, 'revoke'),
+  resendInvite: (id: string) => inviteAction(id, 'resend'),
+  projectMembers: async (id: string): Promise<ProjectMembers> => {
+    const r = await request<Raw>('GET', `/v1/dash/projects/${enc(id)}/members`);
+    return { project: r.project, members: r.members ?? [] };
+  },
+  admitProjectMember: (project: string, account_id: string, role: ProjectRole) =>
+    post(`/v1/dash/projects/${enc(project)}/members`, { account_id, role }),
+  removeProjectMember: (project: string, account: string) =>
+    post(`/v1/dash/projects/${enc(project)}/members/${enc(account)}/remove`, {}),
+  approveProjectMember: (project: string, account: string) =>
+    post(`/v1/dash/projects/${enc(project)}/members/${enc(account)}/approve`, {}),
+  setJoinPolicy: (project: string, join_policy: JoinPolicy) =>
+    post(`/v1/dash/projects/${enc(project)}/join_policy`, { join_policy }),
+  requestToJoin: (project: string) => post(`/v1/dash/projects/${enc(project)}/request`, {}),
+  inviteSummary: async (code: string): Promise<InviteSummary> => {
+    const r = await request<Raw>('GET', `/v1/invites/${enc(code)}`);
+    return r.invite as InviteSummary;
+  },
+  acceptInvite: async (code: string): Promise<AcceptResult> => {
+    const r = await request<Raw>('POST', `/v1/dash/invites/${enc(code)}/accept`, {});
+    return {
+      join_ticket: r.join_ticket,
+      team: r.team ?? {},
+      projects: ((r.projects ?? []) as Raw[]).map((p) => ({ id: p.id, name: p.name, origins: p.origins ?? [] })),
+      expires_at: r.expires_at ?? null,
+    };
+  },
+};
+
+/** Every dashboard API call. */
+export const api = { ...core, ...teamApi };

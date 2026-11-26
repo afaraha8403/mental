@@ -125,7 +125,7 @@ describe('navigation and sign out', () => {
     renderAt('/');
     await screen.findByRole('heading', { name: 'Devices' });
     const nav = screen.getByRole('navigation', { name: 'Main' });
-    expect(nav).toHaveTextContent('DevicesProjectsAccountSign out');
+    expect(nav).toHaveTextContent('DevicesProjectsTeamsAccountSign out');
     await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
     expect(api.count('POST', '/auth/logout')).toBe(1);
@@ -137,11 +137,5 @@ describe('navigation and sign out', () => {
     await userEvent.click(await screen.findByRole('link', { name: 'Projects' }));
     expect(await screen.findByRole('heading', { name: 'Projects' })).toBeInTheDocument();
     expect(window.location.pathname).toBe('/projects');
-  });
-
-  it('shows the placeholder at /join/* with or without a session', async () => {
-    mockApi({ 'GET /v1/dash/me': fail(401, 'unauthorized') });
-    renderAt('/join/abc123');
-    expect(await screen.findByText('Team invites arrive in a later release.')).toBeInTheDocument();
   });
 });

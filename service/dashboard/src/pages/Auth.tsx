@@ -94,18 +94,15 @@ export function SignIn({ returnToDevice }: { returnToDevice: boolean }) {
   );
 }
 
-/** Masks an address the way the server does: first character, `***`, then the domain. */
-function maskEmail(email: string): string {
-  return `${email.slice(0, 1)}***${email.slice(email.indexOf('@'))}`;
-}
-
 /** Landing page for the mailed link. Never submits by itself: mail scanners prefetch links. */
 export function Verify() {
   const { search, navigate } = useRouter();
-  const { state: session, refresh } = useSession();
+  const { refresh } = useSession();
   const token = new URLSearchParams(search).get('token') ?? '';
   const [state, setState] = useState<'idle' | 'busy' | 'expired' | 'retry'>(token ? 'idle' : 'expired');
   const [masked, setMasked] = useState<string | null>(null);
+  // null = no session in this browser, false = a different account, true = the same account.
+  const [sameAccount, setSameAccount] = useState<boolean | null>(null);
   const heading = usePageHeading(state === 'expired' ? 'Link expired' : 'Confirm sign in');
 
   // Show whose account the link signs in to before the click, so a link an
@@ -116,7 +113,11 @@ export function Verify() {
     let live = true;
     api
       .linkInfo(token)
-      .then((r) => live && setMasked(r.email_masked))
+      .then((r) => {
+        if (!live) return;
+        setMasked(r.email_masked);
+        setSameAccount(r.same_account);
+      })
       .catch((e) => {
         if (live && e instanceof ApiError && e.status === 401) setState('expired');
       });
@@ -125,10 +126,7 @@ export function Verify() {
     };
   }, [token]);
 
-  const switching =
-    masked !== null &&
-    session.status === 'in' &&
-    !session.me.account.emails.some((m) => maskEmail(m.email) === masked);
+  const switching = masked !== null && sameAccount === false;
 
   async function confirm() {
     setState('busy');
