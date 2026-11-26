@@ -1,0 +1,91 @@
+# Deploys service/ (the Mental Pro Worker at app.getmental.dev) to Cloudflare.
+# A push to main waits until the CI matrix is green, then deploys only if that
+# commit changes the service or this workflow. A manual run deploys without that
+# wait. The order is test, typecheck, D1 migrations, then Worker deploy.
+# Do not wrangler deploy or apply migrations from a laptop.
+# Auth is repo secrets, never committed:
+#   CLOUDFLARE_SERVICE_API_TOKEN — a token separate from the website token,
+#                                  scoped to this account, with:
+#                                    Workers Scripts: Edit
+#                                    D1: Edit
+#                                    Email Sending: Edit
+#                                    Workers Routes / custom domain: Edit on
+#                                    the getmental.dev zone
+#   CLOUDFLARE_ACCOUNT_ID
+name: Deploy service
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-service
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Decide whether this commit changes the service
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" != "workflow_run" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          sha="${{ github.event.workflow_run.head_sha }}"
+          files=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}" --jq '.files[].filename')
+          if printf '%s\n' "$files" | grep -Eq '^(service/|\.github/workflows/deploy-service\.yml)'; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Require the test matrix
+        if: github.event_name == 'workflow_run' && steps.gate.outputs.deploy == 'true'
+        run: test "${{ github.event.workflow_run.conclusion }}" = "success"
+
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.deploy == 'true'
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: actions/setup-node@v4
+        if: steps.gate.outputs.deploy == 'true'
+        with:
+          node-version: 24
+
+      - name: Install, test and typecheck
+        if: steps.gate.outputs.deploy == 'true'
+        working-directory: service
+        run: |
+          npm ci
+          npm test
+          npm run typecheck
+
+      - name: Apply D1 migrations
+        if: steps.gate.outputs.deploy == 'true'
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_SERVICE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: service
+          command: d1 migrations apply mental-pro --remote
+
+      - name: Deploy to Cloudflare
+        if: steps.gate.outputs.deploy == 'true'
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_SERVICE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: service
+          command: deploy
