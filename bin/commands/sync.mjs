@@ -2,6 +2,7 @@
  * `mental sync [--project <id>] [--background] [--confirm-deletes]` — push and pull journal hops,
  * decisions, attention, notes and status with Mental Pro.
  */
+import { markBindingPurged, markBindingTeamLinked } from "../lib/bindings.mjs";
 import { getRemoteUrl, normalizeOrigin } from "../lib/git.mjs";
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { createProClient, ProError, resolveStoredServer } from "../lib/pro-client.mjs";
@@ -47,10 +48,13 @@ export async function syncLinkedProject({ home, env, client, target, serverProje
   let info = target.personal ? null : await ensureProjectInfo(client, { home, env, projectId: serverProjectId });
   const projectDir = projectCacheDir(home, env, serverProjectId);
   const isTeam = info?.ownerType === "team" && projectDir !== null;
+  // Linking by origin or an older CLI may not have stamped the binding yet; stamping now only ever
+  // keeps more history private (Appendix C addendum 1).
+  const linkedAt = isTeam && !target.personal ? (target.teamLinkedAt ?? markBindingTeamLinked(home, target.localId)) : null;
   const r = await syncHops({
     home, env, localId: target.localId, root: target.where.root, gitRoot: target.where.gitRoot, serverProjectId, client,
     concepts: { personal: target.personal, confirmDeletes },
-    team: isTeam ? { projectDir } : null,
+    team: isTeam ? { projectDir, linkedAt } : null,
   });
   // A teammate who joined since the cache was written has no handle yet.
   if (isTeam && info && r.peers.authors.some((a) => !info.members.some((m) => m.accountId === a))) {
@@ -70,7 +74,11 @@ export function purgeLinkedProject({ home, env, target, serverProjectId }) {
   purgeProjectCache(home, env, serverProjectId);
   forgetLedger(home, target.localId, serverProjectId, env);
   clearSyncState(home, target.localId, env);
-  if (target.serverProjectId === serverProjectId) setTargetLink(home, target, null);
+  if (target.serverProjectId === serverProjectId) {
+    setTargetLink(home, target, null);
+    // A plain `mental sync` must not link this repo to a project again on its own (addendum 2).
+    if (!target.personal) markBindingPurged(home, target.localId, serverProjectId);
+  }
   return { purged: true, project: { id: target.localId, name: target.name, serverProjectId } };
 }
 
@@ -110,6 +118,13 @@ export async function cmdSync(args, io = {}) {
   if (!resolved.ok) return fail(resolved.error);
   const target = resolved.data;
   const where = target.where;
+  if (!flagProject && !target.serverProjectId && target.purgedFrom) {
+    return fail({
+      code: "purged",
+      message: `This repo was removed from the team project ${target.purgedFrom}, so mental sync will not link it to a project on its own.`,
+      hint: "Run `mental project link --create` for a personal project, or `mental join <ticket>` with a new invite.",
+    }, EXIT_USAGE);
+  }
 
   const release = background ? acquireBackgroundLock(home, target.localId, env) : () => {};
   if (!release) return 0;

@@ -119,13 +119,26 @@ function frontmatterPairs(text) {
  * regard to case or surrounding whitespace, and any duplicate key able to make it private.
  * A personal project is always private, and so is `status/current.md`, which lists the titles of
  * private records.
- * @param {string} key @param {string} text @param {{ personal?: boolean }} [opts]
+ *
+ * `teamLinkedAt` (ISO time, team projects only) keeps history private (Appendix C addendum 1): a
+ * record whose frontmatter `timestamp` is missing, unreadable or before that moment stays
+ * `private` unless its frontmatter says `visibility: team`.
+ * @param {string} key @param {string} text
+ * @param {{ personal?: boolean, teamLinkedAt?: string | null }} [opts]
  * @returns {"team" | "private"}
  */
-export function visibilityOf(key, text, { personal = false } = {}) {
+export function visibilityOf(key, text, { personal = false, teamLinkedAt = null } = {}) {
   if (personal || key === STATUS_KEY) return "private";
   const pairs = frontmatterPairs(text);
   if (!pairs) return "private";
+  if (teamLinkedAt) {
+    const cutoff = Date.parse(teamLinkedAt);
+    const explicit = pairs.some(([k, v]) => k === "visibility" && v === "team");
+    const stamp = pairs.find(([k]) => k === "timestamp")?.[1] ?? "";
+    // normalizeValue lowercases, which is harmless for an ISO timestamp.
+    const at = Date.parse(stamp.toUpperCase());
+    if (!explicit && (!Number.isFinite(cutoff) || !Number.isFinite(at) || at < cutoff)) return "private";
+  }
   for (const [k, v] of pairs) {
     if (k === "visibility" && v !== "team") return "private";
     if (k === "kind" && key.startsWith("attention/") && (v === "direction" || v === "concern")) return "private";

@@ -9,7 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { createInterface } from "node:readline";
 import { getRemoteUrl, normalizeOrigin } from "../lib/git.mjs";
-import { loadBindings, projectSliceDir } from "../lib/bindings.mjs";
+import { loadBindings, markBindingTeamLinked, projectSliceDir } from "../lib/bindings.mjs";
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { cleanServerText, createProClient, ProError, resolveProServer, resolveStoredServer } from "../lib/pro-client.mjs";
 import { forgetLedger, resolveProTarget, setTargetLink } from "../lib/pro-sync.mjs";
@@ -222,6 +222,8 @@ export async function cmdJoin(args, io = {}) {
     }
     if (target.serverProjectId) forgetLedger(home, target.localId, target.serverProjectId, env);
     setTargetLink(home, target, project.id);
+    // History before this moment stays private (Appendix C addendum 1).
+    markBindingTeamLinked(home, target.localId);
     target = { ...target, serverProjectId: project.id };
   }
 

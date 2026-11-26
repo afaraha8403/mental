@@ -13,7 +13,7 @@ const asProjects = (res) => (Array.isArray(res?.projects) ? res.projects : []);
  * @param {ReturnType<import("./pro-client.mjs").createProClient>} client
  * @param {{ name: string, origin: string | null, create: boolean }} want
  * `create` makes a repo project when none matches (what `mental sync` does); otherwise that is an error.
- * @returns {Promise<{ id: string, how: "existing" | "created" }>}
+ * @returns {Promise<{ id: string, how: "existing" | "created", ownerType?: string }>}
  * @throws {ProError} `no-origin`, `no-match` or `project-ambiguous`.
  */
 export async function linkRepoByOrigin(client, { name, origin, create }) {
@@ -21,7 +21,7 @@ export async function linkRepoByOrigin(client, { name, origin, create }) {
     throw new ProError("no-origin", "This project has no git origin, so Mental cannot match it to a Pro project.");
   }
   const matches = asProjects(await client.listProjects(origin));
-  if (matches.length === 1) return { id: matches[0].id, how: "existing" };
+  if (matches.length === 1) return { id: matches[0].id, how: "existing", ownerType: matches[0].owner_type ?? "account" };
   if (matches.length > 1) {
     const err = new ProError("project-ambiguous", `${matches.length} Pro projects match ${origin}.`);
     err.hint = `Pick one with --project <id>: ${matches.map((p) => `${p.id} (${p.name})`).join(", ")}`;
@@ -33,7 +33,7 @@ export async function linkRepoByOrigin(client, { name, origin, create }) {
     throw err;
   }
   const { project } = await client.createProject({ name, kind: "repo", origin });
-  return { id: project.id, how: "created" };
+  return { id: project.id, how: "created", ownerType: "account" };
 }
 
 /**

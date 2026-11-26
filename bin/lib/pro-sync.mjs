@@ -26,7 +26,7 @@ import {
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { withFileLock, writeAtomic } from "./atomic.mjs";
-import { getPersonalServerProject, loadBindings, setBindingServerProject, setPersonalServerProject } from "./bindings.mjs";
+import { getPersonalServerProject, loadBindings, markBindingPurged, markBindingTeamLinked, setBindingServerProject, setPersonalServerProject } from "./bindings.mjs";
 import { indexPath, loadDatabaseSync, reindexBundle } from "./index.mjs";
 import { hopIdentity, journalHops, parseFrontmatter, stringifyFrontmatter } from "./okf.mjs";
 import {
@@ -134,7 +134,8 @@ export function listLocalHops(root, invalid) {
   for (const name of readdirSync(dir).sort()) {
     const m = name.match(DATED_FILE_RE);
     if (!m) continue;
-    const { body } = parseFrontmatter(lf(readFileSync(join(dir, name), "utf8")));
+    const { data, body } = parseFrontmatter(lf(readFileSync(join(dir, name), "utf8")));
+    const explicitTeam = String(data.visibility ?? "").trim().toLowerCase() === "team";
     for (const hop of journalHops(body)) {
       const wire = hopWireBody(m[1], hop);
       const parsed = parseHopWire(wire);
@@ -143,10 +144,31 @@ export function listLocalHops(root, invalid) {
         invalid?.push({ date: m[1], time: String(hop.heading).match(/^\d{1,2}:\d{2}/)?.[0] ?? null, kinds: [bad] });
         continue;
       }
-      out.push({ date: m[1], heading: parsed.heading, wire, key: hopKey(wire), text: `${parsed.heading}\n${parsed.rest}` });
+      out.push({ date: m[1], heading: parsed.heading, wire, key: hopKey(wire), text: `${parsed.heading}\n${parsed.rest}`, explicitTeam });
     }
   }
   return out;
+}
+
+/**
+ * Whether a hop is older than the team link (Appendix C addendum 1), so it must stay private.
+ * Journal dates and heading times are local. A hop counts as new only when its minute is after the
+ * minute of linking; a hop with no readable time counts as new only on a later day. The journal
+ * file's frontmatter can opt a whole day in with `visibility: team`.
+ * @param {{ date: string, heading: string, explicitTeam?: boolean }} hop
+ * @param {string | null | undefined} linkedAt ISO time of linking, or none.
+ */
+export function hopIsHistory(hop, linkedAt) {
+  if (!linkedAt || hop.explicitTeam) return false;
+  const linked = new Date(linkedAt);
+  if (Number.isNaN(linked.getTime())) return true;
+  const [y, mo, d] = hop.date.split("-").map(Number);
+  const mins = headingMinutes(hop.heading);
+  const linkDay = new Date(linked.getFullYear(), linked.getMonth(), linked.getDate()).getTime();
+  if (mins === null) return new Date(y, mo - 1, d).getTime() <= linkDay;
+  const hopMinute = new Date(y, mo - 1, d, Math.floor(mins / 60), mins % 60).getTime();
+  const linkMinute = new Date(linked.getFullYear(), linked.getMonth(), linked.getDate(), linked.getHours(), linked.getMinutes()).getTime();
+  return hopMinute <= linkMinute;
 }
 
 const headingMinutes = (heading) => {
@@ -443,7 +465,7 @@ const printable = (key) => String(key).replace(/[\u0000-\u001f\u007f-\u009f]/g, 
  *   home: string, env: NodeJS.ProcessEnv, localId: string, root: string, gitRoot: string | null,
  *   serverProjectId: string, client: ReturnType<import("./pro-client.mjs").createProClient>, pageLimit?: number,
  *   concepts?: ConceptOptions | null,
- *   team?: { projectDir: string } | null,
+ *   team?: { projectDir: string, linkedAt?: string | null } | null,
  * }} opts
  * `pageLimit` is the first `changes` page size (default 500); tests lower it.
  * `team` marks a team project: hops go out as `team`, and records that other members wrote are
@@ -499,7 +521,8 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
         held.push({ date: hop.date, time: hop.heading.match(/^\d{1,2}:\d{2}/)?.[0] ?? null, kinds: scan.kinds });
         continue;
       }
-      outgoing.push({ key: hop.key, kind: "hop", visibility: team ? "team" : "private", base: null, hash: hop.key, body: hop.wire });
+      const hopVisibility = team && !hopIsHistory(hop, team.linkedAt) ? "team" : "private";
+      outgoing.push({ key: hop.key, kind: "hop", visibility: hopVisibility, base: null, hash: hop.key, body: hop.wire });
     }
     held.push(...unsendableHops);
 
@@ -517,7 +540,7 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
           heldRecords.push({ path: f.key, kinds: scan.kinds });
           continue;
         }
-        outgoing.push({ key: f.key, kind: f.kind, visibility: visibilityOf(f.key, f.text, { personal }), base: row ? row.baseHash : null, hash: f.hash, body: f.text });
+        outgoing.push({ key: f.key, kind: f.kind, visibility: visibilityOf(f.key, f.text, { personal, teamLinkedAt: team?.linkedAt ?? null }), base: row ? row.baseHash : null, hash: f.hash, body: f.text });
       }
       for (const u of local.unsendable) heldRecords.push({ path: u.key, kinds: [u.reason] });
       if (local.complete) {
@@ -955,6 +978,8 @@ export function acquireBackgroundLock(home, id, env) {
  *   origin: string | null,
  *   serverProjectId: string | null,
  *   personal: boolean,
+ *   teamLinkedAt?: string | null,
+ *   purgedFrom?: string | null,
  * }} ProTarget
  */
 
@@ -973,7 +998,7 @@ export function resolveProTarget({ cwd, home, env, dir = null, write = false }) 
   if (where.id) {
     const binding = loadBindings(home).bindings.find((b) => b.id === where.id);
     if (binding) {
-      return { ok: true, data: { where, localId: where.id, name: binding.name, origin: binding.origins?.[0] ?? null, serverProjectId: binding.serverProjectId ?? null, personal: false } };
+      return { ok: true, data: { where, localId: where.id, name: binding.name, origin: binding.origins?.[0] ?? null, serverProjectId: binding.serverProjectId ?? null, personal: false, teamLinkedAt: binding.teamLinkedAt ?? null, purgedFrom: binding.purgedFrom ?? null } };
     }
   } else if (where.mode === "personal") {
     return { ok: true, data: { where, localId: PERSONAL_LOCAL_ID, name: "personal", origin: null, serverProjectId: getPersonalServerProject(home), personal: true } };

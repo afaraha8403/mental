@@ -49,6 +49,8 @@ export function isPortableSliceId(id) {
  *   paths: string[],
  *   updatedAt: string,
  *   serverProjectId?: string,
+ *   teamLinkedAt?: string,
+ *   purgedFrom?: string,
  * }> }}
  */
 export function loadBindings(home) {
@@ -177,7 +179,49 @@ export function setBindingServerProject(home, id, serverProjectId) {
     if (!binding) return false;
     if ((binding.serverProjectId ?? null) === serverProjectId) return false;
     if (serverProjectId === null) delete binding.serverProjectId;
-    else binding.serverProjectId = serverProjectId;
+    else {
+      binding.serverProjectId = serverProjectId;
+      // A new link starts the "no re-upload after purge" rule over.
+      delete binding.purgedFrom;
+    }
+    // The history cut-off belongs to one team link; a different or removed link drops it.
+    delete binding.teamLinkedAt;
+    saveBindings(home, data);
+    return true;
+  });
+}
+
+/**
+ * Stamps a binding with the moment it was linked to a team project. Records older than this stay
+ * private (Appendix C addendum 1). An existing stamp is kept, so a later sync never moves it forward.
+ * @param {string} home @param {string} id Local binding id.
+ * @param {string} [at] ISO time; defaults to now.
+ * @returns {string | null} The stamp now stored, or null when the binding does not exist.
+ */
+export function markBindingTeamLinked(home, id, at = new Date().toISOString()) {
+  return withFileLock(bindingsLock(home), () => {
+    const data = loadBindings(home);
+    const binding = data.bindings.find((b) => b.id === id);
+    if (!binding) return null;
+    if (!binding.teamLinkedAt) {
+      binding.teamLinkedAt = at;
+      saveBindings(home, data);
+    }
+    return binding.teamLinkedAt;
+  });
+}
+
+/**
+ * Remembers that a purge removed the binding from a team project, so a plain `mental sync` does
+ * not create or find a project on its own (Appendix C addendum 2).
+ * @param {string} home @param {string} id @param {string} serverProjectId
+ */
+export function markBindingPurged(home, id, serverProjectId) {
+  return withFileLock(bindingsLock(home), () => {
+    const data = loadBindings(home);
+    const binding = data.bindings.find((b) => b.id === id);
+    if (!binding) return false;
+    binding.purgedFrom = serverProjectId;
     saveBindings(home, data);
     return true;
   });

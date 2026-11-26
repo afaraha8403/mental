@@ -287,9 +287,9 @@ export async function startFakeProServer(opts = {}) {
 
     if (method === "POST" && path === "/v1/join/redeem") {
       const t = state.tickets.get(String(body?.join_ticket));
-      if (!t) return fail(res, 404, "not_found");
+      // The real server answers 403 for an unknown ticket and for another account's, 410 once used or expired.
+      if (!t || t.accountId !== dev.accountId) return fail(res, 403, "forbidden", "This join ticket is unknown or for another account.");
       if (t.used || Date.now() > t.expiresAt) return fail(res, 410, "gone", "This join ticket is expired or already used.");
-      if (t.accountId !== dev.accountId) return fail(res, 403, "forbidden", "This join ticket is for another account.");
       t.used = true;
       return respond(res, 200, { ok: true, project: projectView(state.projects.get(t.projectId)) });
     }
@@ -307,7 +307,7 @@ export async function startFakeProServer(opts = {}) {
         members = [...infos].filter(([, m]) => m.status === "active").map(([account_id, m]) => ({ account_id, handle: m.handle, role: m.role }));
       } else {
         if (p.ownerId !== dev.accountId && !state.members.get(p.id)?.has(dev.accountId)) return fail(res, 403, "forbidden");
-        members = [{ account_id: p.ownerId, handle: p.ownerId.slice(4, 12), role: "owner" }];
+        members = []; // the real server lists members of team projects only
       }
       return respond(res, 200, { ok: true, project: { ...projectView(p), kind: p.kind, owner_type: p.ownerType }, members });
     }

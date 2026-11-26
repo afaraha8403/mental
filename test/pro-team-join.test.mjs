@@ -134,7 +134,7 @@ test("a used, expired, unknown or foreign ticket is refused with a hint, and bin
     const unknown = `mtl_join_${"x".repeat(32)}`;
     const u = await mentalAsync(home, root, ["join", unknown, "--yes", "--json"], env);
     assert.equal(u.status, 1);
-    assert.equal(envelope(u).error.code, "not_found");
+    assert.equal(envelope(u).error.code, "forbidden", "the real server answers 403 for an unknown ticket on redeem");
 
     const foreign = fake.createJoinTicket({ accountId: SAM, projectId: pid });
     const f = await mentalAsync(home, root, ["join", foreign, "--yes", "--json"], env);
@@ -202,7 +202,7 @@ test("origin match with --yes binds; the first sync pushes this repo's records",
     loginHome(home, fake, PAUL);
     const noteDir = join(bundle, "notes");
     mkdirSync(noteDir, { recursive: true });
-    writeFileSync(join(noteDir, "n.md"), "---\ntype: Note\ntitle: N\ndescription: N\ntags: [t]\ntimestamp: 2026-03-01T10:00:00.000Z\nstatus: active\n---\n# N\n\nBody.\n");
+    writeFileSync(join(noteDir, "n.md"), "---\ntype: Note\ntitle: N\ndescription: N\ntags: [t]\nvisibility: team\ntimestamp: 2026-03-01T10:00:00.000Z\nstatus: active\n---\n# N\n\nBody.\n");
     const ticket = fake.createJoinTicket({ accountId: PAUL, projectId: pid });
     const r = await mentalAsync(home, root, ["join", ticket, "--yes", "--json"], env);
     assert.equal(r.status, 0, r.stderr);

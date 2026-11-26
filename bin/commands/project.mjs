@@ -5,6 +5,7 @@ import { getRemoteUrl, normalizeOrigin } from "../lib/git.mjs";
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { createProClient, ProError, resolveStoredServer } from "../lib/pro-client.mjs";
 import { linkPersonal, linkRepoByOrigin, verifyProject } from "../lib/pro-link.mjs";
+import { markBindingTeamLinked } from "../lib/bindings.mjs";
 import { clearSyncState, forgetLedger, resolveProTarget, setTargetLink } from "../lib/pro-sync.mjs";
 import { loadProCredentials } from "../lib/pro.mjs";
 
@@ -83,20 +84,24 @@ export async function cmdProject(args, io = {}) {
     const name = typeof flagName === "string" ? flagName.trim() : target.name;
     let id;
     let how;
+    let ownerType = "account";
     if (flagProject) {
-      await verifyProject(client, flagProject, { personal: target.personal });
+      const found = await verifyProject(client, flagProject, { personal: target.personal });
       id = flagProject;
       how = "flag";
+      ownerType = found.owner_type ?? "account";
     } else if (target.personal) {
       ({ id, how } = create ? await createOnly(client, { name, kind: "personal" }) : await linkPersonal(client, { name, create: false }));
     } else {
       const origin = target.origin ?? normalizeOrigin(target.where.gitRoot ? getRemoteUrl(target.where.gitRoot, "origin", { env }) : null);
-      ({ id, how } = create ? await createOnly(client, { name, kind: "repo", origin }) : await linkRepoByOrigin(client, { name, origin, create: false }));
+      ({ id, how, ownerType = "account" } = create ? await createOnly(client, { name, kind: "repo", origin }) : await linkRepoByOrigin(client, { name, origin, create: false }));
     }
     if (id !== target.serverProjectId) {
       if (target.serverProjectId) forgetLedger(home, target.localId, target.serverProjectId, env);
       setTargetLink(home, target, id);
     }
+    // History before this moment stays private (Appendix C addendum 1).
+    if (ownerType === "team" && !target.personal) markBindingTeamLinked(home, target.localId);
     printResult(stdout, { ...args, warnings }, true, { project: { id: target.localId, name: target.name, serverProjectId: id }, linked: how }, undefined, (d) =>
       `linked ${d.project.name} to ${d.project.serverProjectId} (${d.linked}). Run \`mental sync\`.`,
     );

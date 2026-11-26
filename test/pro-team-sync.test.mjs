@@ -276,14 +276,11 @@ test("a removed member's next sync purges the overlay and the link, keeps their 
     assert.equal(status.data.project.serverProjectId, null);
     assert.equal(status.data.team, null);
 
-    // Nothing is linked now. The next foreground sync behaves as for any repo: it finds no project Paul
-    // can see for this origin and makes his own, which never holds a teammate's record.
-    t.fake.state.proAccounts.add(t.paul.account);
+    // Nothing is linked now, and a plain sync does not make a project on its own (Appendix C addendum 2).
     const again = await t.paul.sync();
-    assert.equal(again.ok, true, JSON.stringify(again));
-    assert.equal(again.data.linked, "created");
-    assert.notEqual(again.data.project.serverProjectId, t.pid);
-    assert.equal(t.fake.requests("GET", `/v1/spaces/${t.pid}/changes`).length > 0, true);
+    assert.equal(again.ok, false, JSON.stringify(again));
+    assert.equal(again.error.code, "purged");
+    assert.equal(t.fake.requests("POST", "/v1/projects").length, 0);
     assert.equal(t.fake.state.log.filter((q) => q.path.startsWith(`/v1/spaces/${t.pid}/`) && q.headers.authorization === undefined).length, 0);
 
     // Ali and Sam are unaffected.

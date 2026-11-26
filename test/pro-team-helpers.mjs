@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startFakeProServer } from "./fixtures/fake-pro-server.mjs";
 import { conceptDevice } from "./pro-concept-helpers.mjs";
@@ -64,7 +64,22 @@ export async function enroll(team, dev, handle = dev.name) {
   const ticket = team.fake.createJoinTicket({ accountId: dev.account, projectId: team.pid });
   const r = await dev.run(["join", ticket, "--yes", "--json"]);
   assert.equal(r.status, 0, `join ${dev.name}: ${r.stderr}${r.stdout}`);
+  backdateTeamLink(dev);
   return JSON.parse(r.stdout);
+}
+
+/**
+ * Moves `teamLinkedAt` two minutes back. Hops carry a heading time with minute precision, and a hop
+ * from the minute of linking counts as history, so tests that write a hop right after joining
+ * need the cut-off to be in the past. Tests of the cut-off itself do not call this.
+ */
+export function backdateTeamLink(dev) {
+  const file = join(dev.home, ".mental", "bindings.json");
+  const data = JSON.parse(readFileSync(file, "utf8"));
+  const b = data.bindings.find((x) => x.id === dev.id);
+  assert.ok(b?.teamLinkedAt, "join stamped the binding");
+  b.teamLinkedAt = new Date(Date.parse(b.teamLinkedAt) - 120_000).toISOString();
+  writeFileSync(file, JSON.stringify(data, null, 2));
 }
 
 /** The dashboard's approval of a device code, as a browser sends it. */
