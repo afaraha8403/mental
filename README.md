@@ -185,7 +185,7 @@ Host and method: [docs/benchmarks.md](docs/benchmarks.md).
 No. Agents write it on your behalf. **I type mental** — you type `mental` when you want the pulse. [Who writes](#who-writes).
 
 **Is this Mem0 / chat memory / a vector store?**
-No. Mental CLI is project continuity, not conversation memory. Markdown files are the source of truth. No embeddings as SoT. No cloud.
+No. Mental CLI is project continuity, not conversation memory. Markdown files are the source of truth. No embeddings as SoT. No cloud unless you turn on [Mental Pro](#mental-pro-preview).
 
 **Does it replace git, issues, or PLAN.md?**
 No. Git still records what changed. `--against PLAN.md` points at the plan. Mental holds the small amount those systems cannot see.
@@ -224,10 +224,34 @@ Only if you turn it on (`mental option track on`). Agents automatically record p
 | [Optional time tracking](docs/track.md) | Sit-down clock; what hours can and cannot do |
 | [Mental CLI reference](docs/cli.md) | Commands, flags, exit codes |
 | [Mental CLI for agents](docs/agents.md) | `--json`, skill, MCP, receipts |
+| [Mental Pro (preview)](docs/pro.md) | Sync, teams, invites, privacy rules |
 | [Mental CLI identity](docs/identity.md) | UUID, remap / split / local |
 | [Mental CLI benchmarks](docs/benchmarks.md) | p50 / p95 and how to reproduce |
 | [Skill](skill/mental/SKILL.md) | The procedure agents load |
 | [Spec](PLAN.md) | Full product spec |
+
+## Mental Pro (preview)
+
+Mental Pro is an optional, opt-in preview. Free Mental does not need it and never turns it on. Until you run `mental login`, no Mental command contacts a Mental server.
+
+Pro adds three things:
+
+- **Sync across your devices.** The same journal, decisions, attention items and notes on every machine you pair.
+- **Teams.** A team has projects. Team admins choose which members each project admits. Your history from before you joined stays private.
+- **Invites.** Invite people by email. They can accept with no account and no Mental installed.
+
+Getting started:
+
+```bash
+mental login                  # pair this machine; approve the code at app.getmental.dev
+mental sync                   # link this repo and sync it
+mental project link           # tie this repo to a Pro project (or --create)
+mental join mtl_join_…        # join a team project from an invite
+mental pro status             # login, link, last sync, held-back records (no network)
+mental logout                 # revoke this device and delete ~/.mental/pro.json
+```
+
+Manage devices, projects, teams and invites in the dashboard at <https://app.getmental.dev>. The full guide is [Mental Pro](docs/pro.md). The draft [Privacy](https://getmental.dev/privacy) and [Terms](https://getmental.dev/terms) pages describe the service; both are drafts, not legal advice.
 
 ## Privacy
 
@@ -243,8 +267,9 @@ Only if you turn it on (`mental option track on`). Agents automatically record p
 | Decision models | Redacted text, only with a key | The configured provider | `mental option decide off` |
 | Hooks | No | Nothing | `mental option hooks off` |
 | Time tracking | No | Local sqlite, never git | `mental option track off` |
+| Mental Pro (preview) | Only after `mental login` | Mental records of the projects you link (journal hops, decisions, attention, notes, status) to `app.getmental.dev`. Never sent: hours and time tracking, config and keys, `pro.json`, bindings, absolute home paths, records that contain a flagged secret | `mental logout` |
 
-There is no account, no telemetry, and no Mental server. API keys live in `~/.mental/config.json`. On macOS and Linux that file is mode `0600`. On Windows that mode is a no-op, so Mental also asks `icacls` for an owner-only ACL when it can. `mental doctor --json` includes a `network` list of these rows.
+Free Mental has no account, no telemetry, and no Mental server. Nothing leaves your machine unless you opt in to one of the rows above, and Mental Pro stays off until you run `mental login`. API keys live in `~/.mental/config.json`. On macOS and Linux that file is mode `0600`. On Windows that mode is a no-op, so Mental also asks `icacls` for an owner-only ACL when it can. `mental doctor --json` includes a `network` list of these rows.
 
 - Default store: `~/.mental/` (never commit)
 - Project `.mental/` is opt-in and must be gitignored (`mental doctor --fix-ignore`). Agents must not edit `.gitignore`

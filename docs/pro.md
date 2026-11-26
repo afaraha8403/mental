@@ -1,0 +1,153 @@
+# Mental Pro (preview)
+
+Mental Pro is an optional preview. It syncs your Mental records across your devices and shares them with teammates. Free Mental does not need it. Free Mental never turns it on.
+
+Until you run `mental login`, no Mental command contacts a Mental server. After you log in, Mental sends records of the projects you link to `app.getmental.dev`. `mental logout` stops it.
+
+The draft [Privacy](https://getmental.dev/privacy) and [Terms](https://getmental.dev/terms) pages describe the service. Both are drafts, not legal advice.
+
+## Pair a device
+
+```bash
+mental login
+```
+
+1. Mental prints a device code (`XXXX-XXXX`) and a URL, and opens your browser when it can. `--no-open` only prints them. `--name` sets the name shown in the dashboard.
+2. Sign in at <https://app.getmental.dev> with your email. Mental sends a one-time link.
+3. Open `/device`, check the device name and place, and approve the code.
+4. `mental login` finishes and saves `~/.mental/pro.json` (mode `0600`).
+
+No browser on this machine? Approve its code from a device that is already paired:
+
+```bash
+mental login --approve BCDF-GHJK
+```
+
+Headless machine with a device token? Pass the token on stdin, not as an argument. An argument shows in the process list.
+
+```bash
+printf %s "$TOKEN" | mental login --token -
+```
+
+Manage, rename and revoke devices in the dashboard. A revoked device gets a 401 on its next request. `mental logout` revokes this device (best effort) and deletes `pro.json`. It works offline.
+
+## Sync
+
+```bash
+mental sync                 # link this repo and sync it now
+mental pro status           # no network; shows the last result
+```
+
+`mental sync` links the repo by its git origin. If a project with that origin already exists, Mental uses it. If none exists, `mental sync` creates one. If several match, pass `--project <prj_id>`. To choose yourself, use `mental project link`, `mental project link --create --name "…"`, or `mental project link --project <prj_id>`. `mental project unlink` forgets the link on this machine and never deletes server data.
+
+After the first sync, Mental starts a quiet background sync after a write, `heartbeat`, `brief` or `status`, at most once a minute per project. It never waits for the network, so your agent is never slowed down. Set `MENTAL_PRO_BACKGROUND=0` to turn background sync off. `mental sync` still works by hand.
+
+**What syncs.** Journal hops, decisions, attention items, notes and the derived status of a linked project. A repo without git (the personal bundle) syncs to your one personal project (`mental project link --create`).
+
+**What never syncs.** `time.sqlite` and hours, `config.json` and keys, `pro.json`, `bindings.json`, `conflicts/`, and the search cache.
+
+### Conflicts
+
+Two devices can edit the same record. Mental keeps both versions. The server version stays at the path. Your version moves to `conflicts/<path>`. Mental also writes one private attention item, kind `verify`, titled `Sync conflict: <path>`. Merge by hand and delete the copy when you are done. `mental backup` includes `conflicts/`.
+
+A conflict on `status/` takes the server version with no copy. Status is derived again anyway.
+
+### Held deletes
+
+A sync that would delete more than 20 records, or at least 5 records and more than 25% of your concept records, is held. This protects you from a stray `rm` or a bulk move. Nothing is deleted until you check and run:
+
+```bash
+mental sync --confirm-deletes
+```
+
+The same rule holds pulled deletes. A background sync never confirms deletes. A file removed because another device deleted it moves to `conflicts/deleted/<path>` and is not unlinked.
+
+### Held-back records
+
+Mental scans every record before it leaves. It holds back a record, and shows it in `mental sync` and `mental pro status`, when it contains:
+
+- a secret, such as a token or key shape (including `mtl_` tokens and join links);
+- an absolute home path (`/home/…`, `/Users/…`, `C:\Users\…`);
+- control characters other than newline, carriage return and tab (reason `control`).
+
+Held-back records are never rewritten and never sent. Fix the text, then run `mental sync` again. `mental doctor --fix` rewrites files that still match a credential shape.
+
+### Quotas
+
+| Limit | Value |
+| --- | --- |
+| Size of one project | 256 MiB |
+| Rows in one project (live records plus delete markers) | 400,000 |
+| Projects you own | 50 |
+| Teams you own | 10 |
+
+A change that would pass a limit is rejected and listed in `mental pro status`. Shrinking or deleting a record is never refused.
+
+## Privacy rules
+
+Pro stores every record on the server so that your devices can sync. Visibility decides which records your teammates can see in a team project.
+
+**Always private** (synced to your own devices only):
+
+- everything in a personal project;
+- a record written with `--private`;
+- an attention item of kind `direction` or `concern`;
+- a record with a `from:` line;
+- a record written with `--no-redact`;
+- the derived `status`;
+- any record whose frontmatter Mental cannot read. Visibility fails closed.
+
+**Team-visible** in a team project: every other record, written after you linked the project to the team. Your history from before you joined stays private. It goes to the team only when its frontmatter says `visibility: team`.
+
+Teammates' records never enter your Mental files. Mental keeps them in a read-only cache outside your project.
+
+## Teams
+
+A team has an owner, admins and members. Create a team in the dashboard at <https://app.getmental.dev>.
+
+| Role | Can do |
+| --- | --- |
+| Owner | Everything. Grants and changes owners. A team keeps at least one owner |
+| Admin | Manages admins, members, invites and team projects |
+| Member | Sees the team and the projects they are admitted to |
+
+Each team project has maintainers and members. Owners and admins admit people to a project. A maintainer admits members to their project. A project's join policy is `admin` (people are added) or `request` (members ask, a maintainer approves).
+
+### Invites
+
+An owner or admin invites someone by email, picks a role and the projects. The invite is single use, expires in 7 days and works only for the invited address. Forwarding the email does not work. The dashboard also shows the link with a copy button, in case the email does not arrive.
+
+The person opens the link, signs in as the invited address, and accepts. The page then shows a join ticket (`mtl_join_…`, valid 30 minutes) and three ways to connect:
+
+1. **I have Mental.** In the project's repository, run `mental join mtl_join_…`.
+2. **I don't have Mental.** Check `node -v` (22.13 or newer). Run `npx -y @balacode/mental@latest join mtl_join_…`, or install with `npm i -g @balacode/mental`, then `mental install`, then `mental join mtl_join_…`.
+3. **Let my agent do it.** Copy the prompt from the page.
+
+`mental join` pairs this machine if needed, binds the repo when its git origin matches the project, and runs the first sync. If the repo does not match, `mental join` prints the clone URL and exits 3. Use `--yes` to bind without asking and `--binding <uuid>` when several local projects match. Pass `-` to read the ticket from stdin.
+
+### Removal
+
+When an owner or admin removes you, your next sync gets a refusal with a purge flag. Mental deletes the cached copy of that project's teammate records and unlinks the project. Your own records stay on your machine and do not upload again. Run `mental project link --create` to keep them in a personal project, or `mental join` with a new invite.
+
+**What cannot be deleted remotely.** Anything a teammate already pulled to their machine stays there. Mental cannot reach into another person's computer. Do not put in a team project what you could not live with a teammate keeping.
+
+## Settings
+
+| Variable | Effect |
+| --- | --- |
+| `MENTAL_PRO_SERVER` | Server for a fresh `mental login`. Use it only for a server you trust: a fresh login sends the token request there. Stored tokens go only to the server saved in `pro.json`. A different value later is ignored, with a warning |
+| `MENTAL_PRO_BACKGROUND=0` | No background sync. `mental sync` still runs by hand |
+
+## Your data
+
+- **Export.** In the dashboard, Account, "Export my data" downloads a JSON file of every project you own, plus your own records in the team projects you belong to. Export needs no active Pro entitlement.
+- **Delete a project.** In the dashboard, Projects, type the project name to confirm. The server data is wiped. Your local files stay.
+- **Delete your account.** In the dashboard, Account. It deletes your devices, sessions and projects on the server. If you are the only owner of a team that others still use, transfer ownership first.
+- **Local files.** Mental Pro never deletes your local OKF files. `mental logout` and `mental project unlink` leave them in place.
+
+## Check what is on
+
+```bash
+mental doctor --json        # the "pro" row of "network": active only after login
+mental pro status           # no network
+```

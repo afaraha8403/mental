@@ -34,7 +34,7 @@ export function SiteFooter() {
           <Link href="/terms">Terms</Link>
         </HStack>
         <Text type="supporting" color="secondary">
-          Mental CLI v{VERSION}. Local-first. No account. MIT.
+          Mental CLI v{VERSION}. Local-first. Free Mental needs no account. MIT.
         </Text>
       </VStack>
   );

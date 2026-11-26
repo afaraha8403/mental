@@ -14,6 +14,7 @@ Git records what changed. Mental records the resume. Your agents write it. You t
 - [The research](./research.md). Verification load, supervisory work, stealth switching (2024–2026).
 - [Optional time tracking](./track.md). Wall time and a customer export. Off until you turn it on.
 - [For agents](./agents.md). Skill, rule, `--json`, MCP, receipts, fail-open.
+- [Mental Pro (preview)](./pro.md). Optional sync across devices, teams and invites. Off until you run `mental login`.
 - [Identity](./identity.md). UUID bindings, remap, split, `mental local`.
 - [Benchmarks](./benchmarks.md). Measured numbers, and how to reproduce them.
 

@@ -73,7 +73,11 @@ If `mental heartbeat --json` includes `data.track.enabled`, follow the Mental Tr
 - Not a dependency. Work must continue when Mental is absent, stale, or
   unavailable (fail open).
 - Not live folder sync. Do not Syncthing, Dropbox, or git `~/.mental`.
-  Cross-PC Part 1 is `mental backup --out` / `mental restore --from`.
+  Cross-PC is `mental backup --out` / `mental restore --from`, or Mental Pro
+  (`mental login` + `mental sync`) if the user opted in.
+- Mental Pro commands (`login`, `logout`, `sync`, `project link`, `join`) send
+  data off the machine. Run them only when the user asked for Pro. Never run
+  `mental login` or `mental join` unprompted.
 
 ## Commands (always `--json`)
 

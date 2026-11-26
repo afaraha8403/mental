@@ -156,7 +156,7 @@ const LEDGER: {icon: HeroIcon; item: ReactNode; detail: ReactNode; state: string
     item: 'Journals, decisions, residue',
     detail: (
       <>
-        Markdown in <Code size="inherit">~/.mental/</Code>. No account. Uninstall keeps the files
+        Markdown in <Code size="inherit">~/.mental/</Code>. Free Mental needs no account. Uninstall keeps the files
         unless you type DELETE.
       </>
     ),
@@ -202,7 +202,7 @@ const GLANCE: readonly GlanceRow[] = [
     label: 'Store',
     value: (
       <>
-        Markdown in <Code size="inherit">~/.mental</Code>. No account.
+        Markdown in <Code size="inherit">~/.mental</Code>. Free Mental needs no account.
       </>
     ),
   },
@@ -235,7 +235,7 @@ const FAQS: readonly Faq[] = [
   },
   {
     q: 'Is this chat memory, a vector database, or a hosted brain?',
-    a: 'No. Markdown files are the source of truth. There is no cloud store and no account. It is not a transcript of the chat.',
+    a: 'No. Markdown files are the source of truth. Free Mental has no cloud store and no account. Mental Pro, an optional preview, syncs only after you run mental login. It is not a transcript of the chat.',
   },
   {
     q: 'Does it replace git, issues, or PLAN.md?',
@@ -263,7 +263,9 @@ const FAQS: readonly Faq[] = [
         Journals stay here. A version check can send the package name to npm.{' '}
         <Code size="inherit">MENTAL_SKIP_UPDATE_CHECK=1</Code> turns that off. A decision model
         sends redacted text only after you store a key in{' '}
-        <Code size="inherit">~/.mental/config.json</Code>.
+        <Code size="inherit">~/.mental/config.json</Code>. The optional Mental Pro preview sends
+        Mental records of linked projects to <Code size="inherit">app.getmental.dev</Code>, only
+        after <Code size="inherit">mental login</Code>.
       </>
     ),
   },
@@ -424,7 +426,7 @@ export function Landing() {
                       {' '}
                     </Text>
                     <Text className="hero-pill-text">
-                      v{VERSION} · local-first · no account
+                      v{VERSION} · local-first · no account for free Mental
                     </Text>
                   </HStack>
                   <Heading level={1} className="hero-title">

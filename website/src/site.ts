@@ -15,6 +15,7 @@ export const DOC_NAV = [
   {id: 'decide', href: '/docs/decide', label: 'Decision models', title: 'Decision models', group: 'Surfaces'},
   {id: 'cli', href: '/docs/cli', label: 'CLI', title: 'CLI reference', group: 'Reference'},
   {id: 'agents', href: '/docs/agents', label: 'For agents', title: 'For agents', group: 'Reference'},
+  {id: 'pro', href: '/docs/pro', label: 'Mental Pro', title: 'Mental Pro (preview)', group: 'Reference'},
   {id: 'identity', href: '/docs/identity', label: 'Identity', title: 'Identity', group: 'Reference'},
   {id: 'track', href: '/docs/track', label: 'Time tracking', title: 'Time tracking', group: 'Reference'},
   {id: 'why', href: '/docs/why', label: 'Why', title: 'Why', group: 'Background'},

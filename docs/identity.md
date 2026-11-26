@@ -37,7 +37,7 @@ Leftover Balakit `./.mental` (no `.mental-local` marker) is ingested into `~/.me
 
 ## Privacy
 
-Same contract as the README table [What leaves your machine](../README.md#what-leaves-your-machine). Core CLI, the skill, MCP (stdio), the dashboard (loopback), hooks, and time tracking send nothing. The update check sends the package name to npm unless `MENTAL_SKIP_UPDATE_CHECK=1`. Decision models send redacted text only after a key is set. There is no account, no telemetry, and no Mental server. Keys stay in `~/.mental/config.json` (mode 0600; on Windows that mode is a no-op and Mental sets an owner-only ACL when `icacls` is available). `mental doctor --json` repeats the table as `network`.
+Same contract as the README table [What leaves your machine](../README.md#what-leaves-your-machine). Core CLI, the skill, MCP (stdio), the dashboard (loopback), hooks, and time tracking send nothing. The update check sends the package name to npm unless `MENTAL_SKIP_UPDATE_CHECK=1`. Decision models send redacted text only after a key is set. Free Mental has no account, no telemetry, and no Mental server. The optional [Mental Pro preview](./pro.md) sends Mental records of linked projects to `app.getmental.dev`, only after `mental login`; `mental logout` turns it off. Keys stay in `~/.mental/config.json` (mode 0600; on Windows that mode is a no-op and Mental sets an owner-only ACL when `icacls` is available). `mental doctor --json` repeats the table as `network`.
 
 - Default store: `~/.mental/` (never commit)
 - Project `.mental/` is opt-in and must be gitignored (`mental doctor --fix-ignore`)

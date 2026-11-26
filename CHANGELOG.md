@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Mental Pro: `mental login --token -` reads the token from stdin and is the recommended form; a token passed as an argument now warns. A failed owner-only permission change on `pro.json` is now a warning.
 
 ### Changes
+- The privacy copy in the README, the docs and the website now separates free Mental (no account, no telemetry, no Mental server) from the optional Mental Pro preview, which sends Mental records of linked projects to `app.getmental.dev` only after `mental login`. A new Mental Pro guide covers pairing, sync, privacy rules, teams and invites.
 - Mental Pro: a push now sends deletes first, and keeps sending them after the server refuses new records for lack of space, so a full project can always be emptied.
 - Credential redaction now recognizes Mental Pro token shapes (`mtl_…`).
 - The docs hub opens with the same sentence as the homepage, and the title sits closer to that lead.
