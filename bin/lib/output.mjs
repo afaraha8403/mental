@@ -121,17 +121,20 @@ export function brandLine(text, env = process.env, args = {}) {
  * @param {object} [data]
  * @param {{ code: string, message: string, hint?: string, retryable?: boolean, path?: string }} [error]
  * @param {{ current: string, latest: string, hint: string } | null} [update]
+ * @param {string[]} [warnings]
  */
-export function envelope(ok, data, error, update) {
+export function envelope(ok, data, error, update, warnings) {
   const body = ok ? { ok: true, data } : { ok: false, error };
   if (!ok && data != null) body.data = data;
   if (update) body.update = update;
+  if (warnings?.length) body.warnings = warnings;
   return body;
 }
 
 /**
  * @param {NodeJS.WritableStream} out
- * @param {{ json?: boolean, env?: NodeJS.ProcessEnv, stderr?: NodeJS.WritableStream, plain?: boolean }} args
+ * @param {{ json?: boolean, env?: NodeJS.ProcessEnv, stderr?: NodeJS.WritableStream, plain?: boolean, warnings?: string[] }} args
+ * `args.warnings` go to stderr as `warning:` lines and, with `--json`, into the envelope's `warnings`.
  * @param {boolean} ok
  * @param {object} [data]
  * @param {{ code: string, message: string, hint?: string }} [error]
@@ -141,8 +144,10 @@ export function printResult(out, args, ok, data, error, format) {
   const json = Boolean(args?.json);
   const env = args?.env ?? process.env;
   const update = peekUpdateNotice({ env });
+  const warnings = Array.isArray(args?.warnings) ? args.warnings : [];
+  for (const w of warnings) (args?.stderr ?? process.stderr).write(`warning: ${w}\n`);
   if (json) {
-    out.write(`${JSON.stringify(envelope(ok, data, error, update))}\n`);
+    out.write(`${JSON.stringify(envelope(ok, data, error, update, warnings))}\n`);
     return;
   }
   const ttyUpdate = takeTtyNag(update, { env });

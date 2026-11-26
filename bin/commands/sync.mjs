@@ -4,7 +4,7 @@
 import { loadBindings, setBindingServerProject } from "../lib/bindings.mjs";
 import { getRemoteUrl, normalizeOrigin } from "../lib/git.mjs";
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
-import { createProClient, ProError, resolveProServer } from "../lib/pro-client.mjs";
+import { createProClient, ProError, resolveStoredServer } from "../lib/pro-client.mjs";
 import { acquireBackgroundLock, readSyncState, syncHops, writeSyncState } from "../lib/pro-sync.mjs";
 import { loadProCredentials } from "../lib/pro.mjs";
 import { resolveBundle } from "../lib/resolve.mjs";
@@ -39,6 +39,8 @@ function formatSync(d) {
   const lines = [`synced ${d.project.name} (${d.project.serverProjectId}): pushed ${d.pushed}, pulled ${d.pulled}`];
   if (d.linked !== "existing-link") lines.push(`linked: ${d.linked}`);
   if (d.rejected) lines.push(`rejected by server or invalid: ${d.rejected}`);
+  if (d.quotaExceeded?.count) lines.push(`quota exceeded: ${d.quotaExceeded.count} hop(s) not stored on the server (keys ${d.quotaExceeded.keys.join(", ")}); local files untouched`);
+  if (d.partial) lines.push(`pull stopped early (${d.partial}); run \`mental sync\` again to continue`);
   for (const h of d.held) lines.push(`held back ${h.date} ${h.time ?? ""} (${h.kinds.join(", ")}) — never sent`.replace("  ", " "));
   return lines.join("\n");
 }
@@ -54,8 +56,10 @@ export async function cmdSync(args, io = {}) {
   const home = args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
   const cwd = args.cwd ?? process.cwd();
   const background = args.flags?.background === true;
+  /** @type {string[]} */
+  const warnings = [];
   const fail = (error, code = 1) => {
-    printResult(stdout, args, false, undefined, error);
+    printResult(stdout, { ...args, warnings }, false, undefined, error);
     return background ? 0 : code;
   };
 
@@ -77,9 +81,19 @@ export async function cmdSync(args, io = {}) {
 
   const release = background ? acquireBackgroundLock(home, where.id, env) : () => {};
   if (!release) return 0;
-  const client = createProClient({ server: resolveProServer(env, creds), token: creds.token });
+  let server;
+  try {
+    const resolvedServer = resolveStoredServer(env, creds);
+    server = resolvedServer.server;
+    if (resolvedServer.warning && !background) warnings.push(resolvedServer.warning);
+  } catch (err) {
+    if (!(err instanceof ProError)) throw err;
+    release();
+    return fail({ code: err.code, message: err.message }, EXIT_USAGE);
+  }
+  const client = createProClient({ server, token: creds.token });
   /** @type {import("../lib/pro-sync.mjs").SyncState} */
-  const state = { at: new Date().toISOString(), mode: background ? "background" : "foreground", ok: false, error: null, serverProjectId: binding.serverProjectId ?? null, pushed: 0, pulled: 0, rejected: 0, held: [] };
+  const state = { at: new Date().toISOString(), mode: background ? "background" : "foreground", ok: false, error: null, serverProjectId: binding.serverProjectId ?? null, pushed: 0, pulled: 0, rejected: 0, held: [], quotaExceeded: { count: 0, keys: [] }, partial: null };
   try {
     let serverProjectId = flagProject ?? binding.serverProjectId ?? null;
     let linked = flagProject ? "flag" : "existing-link";
@@ -93,10 +107,10 @@ export async function cmdSync(args, io = {}) {
     if (serverProjectId !== binding.serverProjectId) setBindingServerProject(home, where.id, serverProjectId);
     state.serverProjectId = serverProjectId;
     const r = await syncHops({ home, env, localId: where.id, root: where.root, gitRoot: where.gitRoot, serverProjectId, client });
-    Object.assign(state, { ok: true, pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, held: r.held });
+    Object.assign(state, { ok: true, pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, held: r.held, quotaExceeded: r.quotaExceeded, partial: r.partial });
     writeSyncState(home, where.id, env, state);
-    const data = { project: { id: where.id, name: binding.name, serverProjectId }, linked, pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, held: r.held, lastSeq: r.lastSeq };
-    printResult(stdout, args, true, data, undefined, formatSync);
+    const data = { project: { id: where.id, name: binding.name, serverProjectId }, linked, pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, held: r.held, quotaExceeded: r.quotaExceeded, partial: r.partial, lastSeq: r.lastSeq };
+    printResult(stdout, { ...args, warnings }, true, data, undefined, formatSync);
     return 0;
   } catch (err) {
     if (!(err instanceof ProError)) throw err;

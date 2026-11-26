@@ -27,6 +27,12 @@ export async function startFakeProServer(opts = {}) {
     forceStatus: null,
     /** Same, but only for /v1/spaces routes. */
     forceSpaceStatus: null,
+    /** Max records per space; a push of a new key beyond it is rejected with `quota_exceeded`. */
+    quota: /** @type {number | null} */ (null),
+    /** `changes` answers 500 whenever `limit` is above this value. */
+    changes500AboveLimit: /** @type {number | null} */ (null),
+    /** A `changes` page ends early once its rows reach this many bytes (server budget is 4 MiB). */
+    changesByteBudget: 4 * 1024 * 1024,
     /** Accounts without Pro get 402 on space routes. */
     proAccounts: new Set(["acc_default00000000000"]),
     accounts: new Set(["acc_default00000000000"]),
@@ -109,6 +115,7 @@ export async function startFakeProServer(opts = {}) {
     const k = `${dev.accountId}|${key}`;
     const cur = sp.records.get(k);
     if (cur && cur.hash === c.hash && cur.deleted === deleted) return { key, status: "ok", seq: cur.seq };
+    if (!cur && state.quota !== null && sp.records.size >= state.quota) return { key, status: "rejected", code: "quota_exceeded" };
     const curBase = cur ? (cur.deleted ? "-" : cur.hash) : null;
     if ((c.base ?? null) !== curBase) {
       return { key, status: "conflict", server: { hash: cur.hash, body: cur.body, deleted: cur.deleted, seq: cur.seq } };
@@ -124,6 +131,7 @@ export async function startFakeProServer(opts = {}) {
   async function route(req, res, url, body) {
     const path = url.pathname;
     const method = req.method;
+    if (req.headers["x-mental-protocol"] !== "1") return fail(res, 426, "upgrade_required", "Unsupported protocol version.");
 
     if (method === "POST" && path === "/v1/device/code") {
       if (typeof body?.name !== "string" || typeof body?.platform !== "string") return fail(res, 400, "bad_request");
@@ -212,11 +220,18 @@ export async function startFakeProServer(opts = {}) {
       if (method === "GET" && m[2] === "changes") {
         const since = Number(url.searchParams.get("since") ?? 0);
         const limit = Math.min(Number(url.searchParams.get("limit") ?? 500) || 500, 1000);
+        if (state.changes500AboveLimit !== null && limit > state.changes500AboveLimit) return fail(res, 500, "internal");
         const visible = [...sp.records.values()]
           .filter((r) => r.seq > since && (r.visibility === "team" || r.author_id === dev.accountId))
           .sort((a, b) => a.seq - b.seq);
-        const page = visible.slice(0, limit);
-        return respond(res, 200, { ok: true, changes: page, last_seq: page.length ? page[page.length - 1].seq : sp.lastSeq, more: visible.length > limit });
+        const page = [];
+        let bytes = 0;
+        for (const r of visible.slice(0, limit)) {
+          page.push(r);
+          bytes += Buffer.byteLength(JSON.stringify(r));
+          if (bytes >= state.changesByteBudget) break;
+        }
+        return respond(res, 200, { ok: true, changes: page, last_seq: page.length ? page[page.length - 1].seq : sp.lastSeq, more: visible.length > page.length });
       }
     }
     return fail(res, 404, "not_found");

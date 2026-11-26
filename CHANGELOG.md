@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Mental Pro preview: `mental sync` links a repo by its git origin and syncs journal hops between your devices without duplicates. Hops that contain a secret or an absolute home path are held back and never sent. After a write, `heartbeat`, `brief` or `status`, a linked project syncs in a detached background process, at most once a minute; it never waits and never changes the command's output or exit code.
 - Mental Pro preview: `mental pro status` shows the login, the project link, the last sync result and any held-back hops, with no network call.
 
+### Fixes
+- Mental Pro: the stored device token is only ever sent to the server saved in `pro.json`. A different `MENTAL_PRO_SERVER` is ignored with a warning, and only a fresh `mental login` can use it. Every server URL must be https (or http on localhost).
+- Mental Pro: `mental sync` can no longer be hung or fed bad data by a hostile server. It stops when the pull does not advance, caps pages, bytes and response size, refuses hops with control characters or over 1 MiB, strips control characters from server messages, and retries a 500 once with a smaller page.
+- Mental Pro: `mental sync` and `mental pro status` report hops the server refused with `quota_exceeded` (count and keys), never retry them in a loop, and never touch local files.
+- Mental Pro: the upload check now also holds back home paths without a trailing slash (and WSL, `/var/home`, `/Volumes` ones), URL passwords, long hex and slash-bearing secrets, "password is …" prose, and values from nested `.env*` files. Git SHAs and UUIDs in plain prose still sync.
+- Mental Pro: `mental login --token -` reads the token from stdin and is the recommended form; a token passed as an argument now warns. A failed owner-only permission change on `pro.json` is now a warning.
+
 ### Changes
 - Credential redaction now recognizes Mental Pro token shapes (`mtl_…`).
 - The docs hub opens with the same sentence as the homepage, and the title sits closer to that lead.

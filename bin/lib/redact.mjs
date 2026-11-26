@@ -2,7 +2,7 @@
  * Local, key-free secret redaction. Nothing here calls the network.
  * Model-bound text and files on disk share these shapes.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** Shapes a model never needs to see, and that must not land in OKF. */
@@ -83,14 +83,75 @@ const UPLOAD_ONLY = [
   { kind: "invite-link", re: /\b(?:app\.)?getmental\.dev\/join\//i },
   {
     kind: "home-path",
-    re: /(?:^|[^A-Za-z0-9_.~-])(?:\/home\/[^\s/\\]+\/|\/Users\/[^\s/\\]+\/|\/root\/|[A-Za-z]:[\\/]+Users[\\/]+[^\s/\\]+[\\/])/i,
+    re: /(?:^|[^A-Za-z0-9_.~-])(?:\/home\/[^\s/\\'"`)]+|\/Users\/[^\s/\\'"`)]+|\/root(?![A-Za-z0-9_.-])|\/mnt\/[a-z]\/Users\/[^\s/\\]+|\/var\/home\/[^\s/\\]+|\/Volumes\/[^\s/\\]+|[A-Za-z]:[\\/]+Users[\\/]+[^\s/\\]+)/i,
+  },
+  // A key block whose END line was cut off still leaks its start.
+  { kind: "private-key", re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/ },
+  // Any URL password, including one that contains "/".
+  { kind: "url-auth", re: /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@:]+:[^\s@]+@[A-Za-z0-9[]/i },
+  {
+    kind: "key-uuid",
+    re: /\b(?:api[ _-]?)?(?:key|secret|token|password)\b\s*(?:is\s+|was\s+|[:=]\s*)?["'`]?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i,
   },
 ];
 
+const SECRET_WORD = String.raw`(?:pass(?:word|wd)s?|secrets?|tokens?|api[ _-]?keys?|apikey|access[ _-]?keys?|private[ _-]?keys?|credentials?)`;
+/** "password is X", "api key: X", "token=X", "secret = X". Group 1 is the quote, group 2 the value. */
+const SECRET_PROSE = new RegExp(String.raw`\b${SECRET_WORD}(?:\s+(?:is|was)\s+|\s*[:=]\s*)(["'\x60]?)([^\s"'\x60,;)]{6,})`, "gi");
+const PLACEHOLDER = /^(?:[<{$[(]|\.{2,}|x{3,}$|(?:none|null|undefined|true|false|redacted|required|empty|unset|changeme)$|process\.env|.*\*{3,})/i;
+const PATH_SHAPED = /^[\w.-]+(?:\/[\w.-]+)+\/?$/;
+
+/** True when a value after a secret word could be the secret itself and not ordinary prose. */
+function plausibleSecretValue(raw) {
+  const v = raw.replace(/\.+$/, "");
+  if (v.length < 6 || !/[A-Za-z]/.test(v) || PLACEHOLDER.test(v) || PATH_SHAPED.test(v)) return false;
+  return /\d/.test(v) || /[!@#$%^&*+/=~|\\]/.test(v) || v.length >= 20;
+}
+
+/** Words in front of a 40-hex run that make it a git object id, which journals carry. */
+const GIT_CONTEXT = /\b(?:head|commits?|sha\d*|rev|revision|merged?|cherry-pick|revert(?:ed)?|reset|checkout|parent|tree|tag|branch|refs?|git)\b[^\n]{0,25}$/i;
+
+/** Shannon entropy in bits per character. */
+function entropy(text) {
+  const counts = new Map();
+  for (const c of text) counts.set(c, (counts.get(c) ?? 0) + 1);
+  let h = 0;
+  for (const n of counts.values()) h -= (n / text.length) * Math.log2(n / text.length);
+  return h;
+}
+
+/** Upload-only secret shapes that need more than a regex. @param {string} input @returns {string[]} */
+function uploadSecretKinds(input) {
+  /** @type {string[]} */
+  const kinds = [];
+  for (const m of input.matchAll(SECRET_PROSE)) {
+    if (plausibleSecretValue(m[2])) {
+      kinds.push("secret-prose");
+      break;
+    }
+  }
+  for (const m of input.matchAll(/\b[0-9a-f]{40,}\b/gi)) {
+    const lineStart = input.lastIndexOf("\n", m.index) + 1;
+    if (m[0].length === 40 && GIT_CONTEXT.test(input.slice(lineStart, m.index))) continue;
+    kinds.push("hex-secret");
+    break;
+  }
+  // Slashes hide a base64 secret from the opaque-token check, which treats a run with "/" as a path.
+  for (const m of input.matchAll(/[A-Za-z0-9+/=]{32,}/g)) {
+    const t = m[0];
+    if (t.includes("/") && /\d/.test(t) && /[a-z]/.test(t) && /[A-Z]/.test(t) && entropy(t) >= 4.3) {
+      kinds.push("token");
+      break;
+    }
+  }
+  return kinds;
+}
+
 /**
  * Checks text before it leaves the machine. Never modifies the text.
- * Reports every kind `redactText` finds, plus invite links and absolute home
- * paths, which local writes keep as they are.
+ * Reports every kind `redactText` finds, plus invite links, absolute home
+ * paths, URL passwords, long hex or slash-bearing secrets, and "password is X"
+ * prose, which local writes keep as they are.
  * @param {string} text
  * @param {{ envValues?: string[] }} [opts]
  * @returns {{ hit: boolean, kinds: string[] }}
@@ -101,6 +162,7 @@ export function scanForUpload(text, { envValues = [] } = {}) {
   for (const p of UPLOAD_ONLY) {
     if (p.re.test(input) && !kinds.includes(p.kind)) kinds.push(p.kind);
   }
+  for (const kind of uploadSecretKinds(input)) if (!kinds.includes(kind)) kinds.push(kind);
   return { hit: kinds.length > 0, kinds };
 }
 
@@ -116,6 +178,36 @@ export function redactForModel(s) {
 
 const ENV_NAME = /^\.env(\.|$)/;
 const ENV_SKIP = /^\.env\.(example|sample|template|dist)$/i;
+const ENV_SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", ".next", "vendor", "target", ".venv"]);
+const ENV_MAX_DEPTH = 2;
+
+/** Path of every `.env*` file in the repo root and up to two folders down (monorepo apps). */
+function envFiles(dir, depth = 0) {
+  let entries = [];
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  /** @type {string[]} */
+  const files = [];
+  for (const e of entries) {
+    if (e.isFile() && ENV_NAME.test(e.name) && !ENV_SKIP.test(e.name)) files.push(join(dir, e.name));
+    else if (e.isDirectory() && depth < ENV_MAX_DEPTH && !ENV_SKIP_DIRS.has(e.name) && !e.name.startsWith(".")) files.push(...envFiles(join(dir, e.name), depth + 1));
+  }
+  return files;
+}
+
+/** The value of one `NAME=value` line: quotes removed, an unquoted ` # comment` dropped. */
+function envValue(rest) {
+  const v = rest.trim();
+  const q = v[0];
+  if (q === '"' || q === "'") {
+    const close = v.indexOf(q, 1);
+    return close > 0 ? v.slice(1, close) : v.slice(1);
+  }
+  return v.replace(/\s+#.*$/, "");
+}
 
 /**
  * Values from the repo's `.env*` files. The files themselves are never copied.
@@ -125,24 +217,9 @@ const ENV_SKIP = /^\.env\.(example|sample|template|dist)$/i;
  */
 export function loadEnvSecretValues(gitRoot) {
   if (!gitRoot) return [];
-  let names = [];
-  try {
-    names = readdirSync(gitRoot);
-  } catch {
-    return [];
-  }
   /** @type {string[]} */
   const values = [];
-  for (const name of names) {
-    if (!ENV_NAME.test(name) || ENV_SKIP.test(name)) continue;
-    const abs = join(gitRoot, name);
-    let st;
-    try {
-      st = statSync(abs);
-    } catch {
-      continue;
-    }
-    if (!st.isFile()) continue;
+  for (const abs of envFiles(gitRoot)) {
     let text = "";
     try {
       text = readFileSync(abs, "utf8");
@@ -154,8 +231,7 @@ export function loadEnvSecretValues(gitRoot) {
       if (!trimmed || trimmed.startsWith("#")) continue;
       const eq = trimmed.indexOf("=");
       if (eq < 1) continue;
-      let v = trimmed.slice(eq + 1).trim();
-      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+      const v = envValue(trimmed.slice(eq + 1));
       if (v.length >= 8) values.push(v);
     }
   }

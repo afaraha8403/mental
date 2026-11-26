@@ -30,6 +30,7 @@ import { withFileLock, writeAtomic } from "./atomic.mjs";
 import { loadBindings } from "./bindings.mjs";
 import { indexPath, loadDatabaseSync, reindexBundle } from "./index.mjs";
 import { hopIdentity, journalHops, parseFrontmatter, stringifyFrontmatter } from "./okf.mjs";
+import { ProError } from "./pro-client.mjs";
 import { loadProCredentials } from "./pro.mjs";
 import { loadEnvSecretValues, scanForUpload } from "./redact.mjs";
 import { resolveBundle } from "./resolve.mjs";
@@ -40,6 +41,17 @@ export const BACKGROUND_INTERVAL_MS = 60_000;
 /** A background lock older than this belongs to a crashed run. */
 const LOCK_STALE_MS = 120_000;
 const PUSH_BATCH = 500;
+const PULL_PAGE_LIMIT = 500;
+const PULL_LIMIT_FLOOR = 50;
+/** A hostile or broken server cannot keep one sync pulling forever. */
+const MAX_PULL_PAGES = 1000;
+const MAX_PULL_BYTES = 256 * 1024 * 1024;
+const MAX_HOP_BYTES = 1024 * 1024;
+const MAX_QUOTA_KEYS = 100;
+// C0 except \n and \t, DEL, and C1. A pulled heading or body with these could move the cursor or
+// rewrite the screen when printed, so it is refused instead of cleaned.
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const DATED_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.md$/;
 
@@ -70,7 +82,7 @@ export function hopKey(wire) {
  * @returns {{ date: string, heading: string, rest: string } | null}
  */
 export function parseHopWire(wire) {
-  if (typeof wire !== "string" || wire.includes("\r")) return null;
+  if (typeof wire !== "string" || wire.includes("\r") || CONTROL_CHARS.test(wire)) return null;
   const first = wire.indexOf("\n");
   const second = first < 0 ? -1 : wire.indexOf("\n", first + 1);
   const date = first < 0 ? "" : wire.slice(0, first);
@@ -237,6 +249,8 @@ export function openLedger(home, localId, serverProjectId, env) {
  *   pulled: number,
  *   rejected: number,
  *   held: HeldHop[],
+ *   quotaExceeded?: { count: number, keys: string[] },
+ *   partial?: "stalled" | "limit" | null,
  * }} SyncState
  */
 
@@ -271,12 +285,15 @@ export function writeSyncState(home, id, env, state) {
  * Pushes unsent local hops, then pulls and inserts new ones.
  * @param {{
  *   home: string, env: NodeJS.ProcessEnv, localId: string, root: string, gitRoot: string | null,
- *   serverProjectId: string, client: ReturnType<import("./pro-client.mjs").createProClient>,
+ *   serverProjectId: string, client: ReturnType<import("./pro-client.mjs").createProClient>, pageLimit?: number,
  * }} opts
- * @returns {Promise<{ pushed: number, pulled: number, rejected: number, held: HeldHop[], lastSeq: number }>}
+ * `pageLimit` is the first `changes` page size (default 500); tests lower it.
+ * @returns {Promise<{ pushed: number, pulled: number, rejected: number, held: HeldHop[], lastSeq: number, quotaExceeded: { count: number, keys: string[] }, partial: "stalled" | "limit" | null }>}
+ * `quotaExceeded.count` is every hop the server refused with `quota_exceeded`; `keys` lists the first 100.
+ * `partial` says why the pull stopped before the server had nothing more.
  * @throws {import("./pro-client.mjs").ProError}
  */
-export async function syncHops({ home, env, localId, root, gitRoot, serverProjectId, client }) {
+export async function syncHops({ home, env, localId, root, gitRoot, serverProjectId, client, pageLimit = PULL_PAGE_LIMIT }) {
   const ledger = openLedger(home, localId, serverProjectId, env);
   try {
     const envValues = loadEnvSecretValues(gitRoot);
@@ -297,9 +314,11 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
 
     let pushed = 0;
     let rejected = 0;
+    const quotaExceeded = { count: 0, keys: /** @type {string[]} */ ([]) };
     for (let i = 0; i < outgoing.length; i += PUSH_BATCH) {
       const batch = outgoing.slice(i, i + PUSH_BATCH);
       const res = await client.push(serverProjectId, batch);
+      const quotaBefore = quotaExceeded.count;
       for (const r of Array.isArray(res.results) ? res.results : []) {
         if (r.status === "ok" && Number.isInteger(r.seq)) {
           ledger.set(r.key, r.key, r.seq);
@@ -309,20 +328,46 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
           ledger.set(r.key, r.server.hash, r.server.seq);
         } else {
           rejected += 1;
+          if (r.status === "rejected" && r.code === "quota_exceeded" && typeof r.key === "string") {
+            quotaExceeded.count += 1;
+            if (quotaExceeded.keys.length < MAX_QUOTA_KEYS) quotaExceeded.keys.push(r.key);
+          }
         }
       }
+      // A full space refuses every later batch too. Sending them would only hammer the server.
+      if (quotaExceeded.count > quotaBefore) break;
     }
 
     let since = ledger.lastSeq();
     let pulled = 0;
+    let limit = Math.max(1, pageLimit);
+    let pages = 0;
+    let bytes = 0;
+    /** @type {"stalled" | "limit" | null} */
+    let partial = null;
     for (;;) {
-      const res = await client.changes(serverProjectId, since);
+      if (pages >= MAX_PULL_PAGES || bytes >= MAX_PULL_BYTES) {
+        partial = "limit";
+        break;
+      }
+      pages += 1;
+      let res;
+      try {
+        res = await client.changes(serverProjectId, since, limit);
+      } catch (err) {
+        // One retry with a smaller page: a server that 500s on a big page often copes with half.
+        if (!(err instanceof ProError) || err.status !== 500) throw err;
+        limit = Math.max(PULL_LIMIT_FLOOR, Math.floor(limit / 2));
+        res = await client.changes(serverProjectId, since, limit);
+      }
       const changes = Array.isArray(res.changes) ? res.changes : [];
+      const before = since;
       for (const c of changes) {
         if (!Number.isInteger(c.seq)) continue;
         since = Math.max(since, c.seq);
+        if (typeof c.body === "string") bytes += Buffer.byteLength(c.body);
         if (c.kind !== "hop" || c.deleted || typeof c.body !== "string") continue;
-        if (c.key !== c.hash || sha256(c.body) !== c.hash) {
+        if (c.key !== c.hash || sha256(c.body) !== c.hash || Buffer.byteLength(c.body) > MAX_HOP_BYTES) {
           rejected += 1;
           continue;
         }
@@ -338,10 +383,14 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
         if (Number.isInteger(res.last_seq)) since = Math.max(since, res.last_seq);
         break;
       }
+      if (since <= before) {
+        partial = "stalled";
+        break;
+      }
     }
     ledger.setLastSeq(since);
     if (pulled > 0) reindexBundle({ root, id: localId, home, env });
-    return { pushed, pulled, rejected, held, lastSeq: since };
+    return { pushed, pulled, rejected, held, lastSeq: since, quotaExceeded, partial };
   } finally {
     ledger.close();
   }

@@ -10,6 +10,13 @@ export const DEFAULT_PRO_SERVER = "https://app.getmental.dev";
 export const PRO_PROTOCOL = "1";
 /** Per-request timeout. */
 export const PRO_TIMEOUT_MS = 5000;
+/** A response body larger than this is cut off. */
+export const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+// C0, DEL and C1: nothing a server says may reach the terminal as an escape sequence.
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/g;
 
 const HTTP_CODES = {
   426: "upgrade_required",
@@ -50,13 +57,64 @@ export class ProError extends Error {
 }
 
 /**
- * Resolves the server base URL: `MENTAL_PRO_SERVER`, then the credentials, then the default.
+ * Removes control characters from text that came from the server.
+ * @param {unknown} text
+ * @param {number} [max]
+ */
+export function cleanServerText(text, max = 300) {
+  return String(text ?? "").replace(CONTROL_CHARS, "").slice(0, max);
+}
+
+/**
+ * The one check for any server URL: `https`, or `http` only for 127.0.0.1, localhost and [::1].
+ * @param {unknown} raw
+ * @returns {string} The URL without trailing slashes.
+ * @throws {ProError} `usage` when the URL is not allowed.
+ */
+export function validateServerUrl(raw) {
+  const text = String(raw ?? "").trim();
+  let url = null;
+  try {
+    url = new URL(text);
+  } catch {
+    // reported below
+  }
+  const allowed = url && (url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname)));
+  if (!allowed || url.username || url.password) {
+    throw new ProError("usage", `Mental Pro server must be an https URL (http is allowed only for localhost): ${cleanServerText(text, 100)}`);
+  }
+  return text.replace(/\/+$/, "");
+}
+
+/**
+ * Server for a fresh login, which sends no stored token: `MENTAL_PRO_SERVER`, then the
+ * credentials, then the default. Always validated.
  * @param {NodeJS.ProcessEnv} env
  * @param {{ server?: string } | null} [creds]
+ * @throws {ProError} `usage` for a server URL that is not allowed.
  */
 export function resolveProServer(env, creds = null) {
-  const raw = (env.MENTAL_PRO_SERVER || creds?.server || DEFAULT_PRO_SERVER).trim();
-  return raw.replace(/\/+$/, "");
+  return validateServerUrl(env.MENTAL_PRO_SERVER?.trim() || creds?.server || DEFAULT_PRO_SERVER);
+}
+
+/**
+ * Server for any command that sends the stored token. The token only ever goes to the server
+ * saved in `pro.json`; a different `MENTAL_PRO_SERVER` is ignored and reported as a warning.
+ * @param {NodeJS.ProcessEnv} env
+ * @param {{ server: string }} creds
+ * @returns {{ server: string, warning: string | null }}
+ * @throws {ProError} `usage` when the override or the saved server is not allowed.
+ */
+export function resolveStoredServer(env, creds) {
+  const server = validateServerUrl(creds.server);
+  const override = env.MENTAL_PRO_SERVER?.trim();
+  if (!override) return { server, warning: null };
+  const wanted = validateServerUrl(override);
+  if (wanted === server) return { server, warning: null };
+  return {
+    server,
+    warning: `Ignoring MENTAL_PRO_SERVER (${wanted}): the stored login only works with ${server}. Run \`mental login\` with MENTAL_PRO_SERVER set to sign in to ${wanted}.`,
+  };
 }
 
 /**
@@ -68,6 +126,32 @@ export function scaledSleep(ms, env) {
   const scale = Number.parseFloat(env.MENTAL_PRO_POLL_SCALE ?? "1");
   const wait = Math.max(0, ms * (Number.isFinite(scale) && scale > 0 ? scale : 1));
   return new Promise((resolve) => setTimeout(resolve, wait));
+}
+
+/**
+ * Reads a response body, stopping as soon as it passes `MAX_RESPONSE_BYTES`.
+ * @param {Response} res
+ * @returns {Promise<string>}
+ * @throws {ProError} `response_too_large`.
+ */
+async function readCapped(res) {
+  const tooLarge = () => new ProError("response_too_large", "The Mental Pro server sent more data than the CLI accepts.", { status: res.status });
+  if (Number(res.headers.get("content-length")) > MAX_RESPONSE_BYTES) {
+    await res.body?.cancel().catch(() => {});
+    throw tooLarge();
+  }
+  if (!res.body) return "";
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of res.body) {
+    total += chunk.length;
+    if (total > MAX_RESPONSE_BYTES) {
+      await res.body.cancel().catch(() => {});
+      throw tooLarge();
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 /**
@@ -100,8 +184,9 @@ export function createProClient({ server, token = null }) {
         signal: AbortSignal.timeout(PRO_TIMEOUT_MS),
         redirect: "error",
       });
-      text = await res.text();
+      text = await readCapped(res);
     } catch (err) {
+      if (err instanceof ProError) throw err;
       const why = err?.name === "TimeoutError" ? "timed out" : (err?.cause?.code ?? err?.message ?? "failed");
       throw new ProError("network", `Could not reach ${server} (${why}).`);
     }
@@ -113,10 +198,10 @@ export function createProClient({ server, token = null }) {
       json = null;
     }
     if (res.ok && json && json.ok === true) return json;
-    const serverCode = json?.error?.code;
-    const serverMessage = json?.error?.message;
-    const code = HTTP_CODES[res.status] ?? (typeof serverCode === "string" ? serverCode : res.ok ? "bad_response" : "server_error");
-    const message = typeof serverMessage === "string" && serverMessage ? serverMessage : `Mental Pro server answered ${res.status}.`;
+    const serverCode = typeof json?.error?.code === "string" ? cleanServerText(json.error.code, 64) : "";
+    const serverMessage = typeof json?.error?.message === "string" ? cleanServerText(json.error.message) : "";
+    const code = HTTP_CODES[res.status] ?? (serverCode || (res.ok ? "bad_response" : "server_error"));
+    const message = serverMessage || `Mental Pro server answered ${res.status}.`;
     throw new ProError(code, message, { status: res.status });
   }
 
@@ -137,8 +222,8 @@ export function createProClient({ server, token = null }) {
     createProject: (project) => request("POST", "/v1/projects", { body: project }),
     /** @param {string} projectId @param {object[]} changes */
     push: (projectId, changes) => request("POST", `/v1/spaces/${encodeURIComponent(projectId)}/push`, { body: { changes } }),
-    /** @param {string} projectId @param {number} since */
-    changes: (projectId, since) =>
-      request("GET", `/v1/spaces/${encodeURIComponent(projectId)}/changes?since=${since}&limit=500`),
+    /** @param {string} projectId @param {number} since @param {number} [limit] */
+    changes: (projectId, since, limit = 500) =>
+      request("GET", `/v1/spaces/${encodeURIComponent(projectId)}/changes?since=${since}&limit=${limit}`),
   };
 }
