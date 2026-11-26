@@ -64,7 +64,16 @@ jobs:
         with:
           node-version: 24
 
-      - name: Install, test and typecheck
+      - name: Install, test and typecheck the dashboard
+        if: steps.gate.outputs.deploy == 'true'
+        working-directory: service/dashboard
+        run: |
+          npm ci
+          npm test
+          npm run typecheck
+
+      # npm test builds the dashboard into service/public first (pretest).
+      - name: Install, test and typecheck the service
         if: steps.gate.outputs.deploy == 'true'
         working-directory: service
         run: |
