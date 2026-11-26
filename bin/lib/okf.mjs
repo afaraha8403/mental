@@ -1412,7 +1412,11 @@ function stripImportVia(body) {
   return String(body || "").replace(/^Via: import .+\n?/gm, "");
 }
 
-function hopIdentity(hop) {
+/**
+ * Identity of a journal hop: heading plus normalized body, ignoring `Via: import` lines.
+ * @param {{ heading: string, body: string }} hop
+ */
+export function hopIdentity(hop) {
   return `${hop.heading}\n${normHopBody(stripImportVia(hop.body))}`;
 }
 

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Features
+- Mental Pro preview: `mental login` pairs this machine with a Pro account through a device code, and `mental logout` revokes it. Free Mental stays fully offline until you log in.
+- Mental Pro preview: `mental sync` links a repo by its git origin and syncs journal hops between your devices without duplicates. Hops that contain a secret or an absolute home path are held back and never sent. After a write, `heartbeat`, `brief` or `status`, a linked project syncs in a detached background process, at most once a minute; it never waits and never changes the command's output or exit code.
+- Mental Pro preview: `mental pro status` shows the login, the project link, the last sync result and any held-back hops, with no network call.
+
 ### Changes
 - Credential redaction now recognizes Mental Pro token shapes (`mtl_…`).
 - The docs hub opens with the same sentence as the homepage, and the title sits closer to that lead.

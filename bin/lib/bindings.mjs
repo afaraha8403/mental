@@ -48,6 +48,7 @@ export function isPortableSliceId(id) {
  *   origins: string[],
  *   paths: string[],
  *   updatedAt: string,
+ *   serverProjectId?: string,
  * }> }}
  */
 export function loadBindings(home) {
@@ -159,6 +160,27 @@ function setBindingStoreInner(home, id, store) {
   binding.updatedAt = nowIso();
   saveBindings(home, data);
   return true;
+}
+
+/**
+ * Remember which Mental Pro server project a local binding syncs to (`serverProjectId`).
+ * The field is optional; bindings files without it keep loading unchanged.
+ * @param {string} home
+ * @param {string} id
+ * @param {string | null} serverProjectId
+ * @returns {boolean} Whether the file changed.
+ */
+export function setBindingServerProject(home, id, serverProjectId) {
+  return withFileLock(bindingsLock(home), () => {
+    const data = loadBindings(home);
+    const binding = data.bindings.find((b) => b.id === id);
+    if (!binding) return false;
+    if ((binding.serverProjectId ?? null) === serverProjectId) return false;
+    if (serverProjectId === null) delete binding.serverProjectId;
+    else binding.serverProjectId = serverProjectId;
+    saveBindings(home, data);
+    return true;
+  });
 }
 
 /**

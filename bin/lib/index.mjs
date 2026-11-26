@@ -118,7 +118,8 @@ export function indexPath(home, id, env = process.env) {
   return join(xdg, "mental", `${id}.sqlite`);
 }
 
-function loadDatabaseSync() {
+/** The `node:sqlite` constructor, or null on a Node build without it. */
+export function loadDatabaseSync() {
   try {
     const mod = require("node:sqlite");
     return mod.DatabaseSync ?? null;

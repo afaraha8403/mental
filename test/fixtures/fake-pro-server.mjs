@@ -1,0 +1,260 @@
+/**
+ * In-memory fake of the Mental Pro server (Appendix A of the Pro plan) for CLI tests.
+ * Listens on 127.0.0.1 only. Tests toggle failure modes through the returned handle.
+ */
+import { createHash, randomBytes } from "node:crypto";
+import { createServer } from "node:http";
+
+const B62 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+const USER_CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ";
+const rand = (n, alphabet = B62) => Array.from(randomBytes(n), (b) => alphabet[b % alphabet.length]).join("");
+const sha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex");
+
+/**
+ * @param {{
+ *   interval?: number,
+ *   expiresIn?: number,
+ *   approveAfterPolls?: number | null,
+ *   slowDownOnPolls?: number[],
+ *   denyAfterPolls?: number | null,
+ *   expireAfterPolls?: number | null,
+ * }} [opts] Device-flow behavior. `approveAfterPolls: N` approves on the Nth token poll.
+ */
+export async function startFakeProServer(opts = {}) {
+  const cfg = { interval: 1, expiresIn: 600, approveAfterPolls: 2, slowDownOnPolls: [], denyAfterPolls: null, expireAfterPolls: null, ...opts };
+  const state = {
+    /** @type {null | 401 | 402 | 426 | 429 | 500} Forces this status on every authenticated route. */
+    forceStatus: null,
+    /** Same, but only for /v1/spaces routes. */
+    forceSpaceStatus: null,
+    /** Accounts without Pro get 402 on space routes. */
+    proAccounts: new Set(["acc_default00000000000"]),
+    accounts: new Set(["acc_default00000000000"]),
+    devices: /** @type {Map<string, any>} */ (new Map()),
+    codes: /** @type {Map<string, any>} */ (new Map()),
+    projects: /** @type {Map<string, any>} */ (new Map()),
+    spaces: /** @type {Map<string, { lastSeq: number, records: Map<string, any> }>} */ (new Map()),
+    members: /** @type {Map<string, Set<string>>} */ (new Map()),
+    pollCount: 0,
+    /** Milliseconds timestamp of each token poll. */
+    pollTimes: /** @type {number[]} */ ([]),
+    log: /** @type {Array<{ method: string, path: string, query: string, headers: Record<string, string>, raw: string, body: any }>} */ ([]),
+  };
+
+  const respond = (res, status, body) => {
+    res.writeHead(status, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+  const fail = (res, status, code, message = code) => respond(res, status, { ok: false, error: { code, message } });
+  const space = (projectId) => {
+    let s = state.spaces.get(projectId);
+    if (!s) state.spaces.set(projectId, (s = { lastSeq: 0, records: new Map() }));
+    return s;
+  };
+
+  /** Registers a device for `accountId`. Returns what the real server returns once. */
+  function issueDevice(accountId, name = "test device") {
+    const token = `mtl_dev_${rand(32)}`;
+    const id = `dev_${rand(20)}`;
+    state.devices.set(sha256(token), { id, accountId, name, revokedAt: null });
+    return { token, device_id: id, account_id: accountId };
+  }
+
+  function authenticate(req, res) {
+    if (req.headers["x-mental-protocol"] !== "1") {
+      fail(res, 426, "upgrade_required", "Unsupported protocol version.");
+      return null;
+    }
+    if (state.forceStatus) {
+      const codes = { 401: "unauthorized", 402: "pro_required", 426: "upgrade_required", 429: "rate_limited", 500: "internal" };
+      fail(res, state.forceStatus, codes[state.forceStatus]);
+      return null;
+    }
+    const m = /^Bearer (mtl_dev_[A-Za-z0-9]{32})$/.exec(req.headers.authorization || "");
+    const dev = m ? state.devices.get(sha256(m[1])) : null;
+    if (!dev || dev.revokedAt) {
+      fail(res, 401, "unauthorized", "Invalid or revoked token.");
+      return null;
+    }
+    return dev;
+  }
+
+  function spaceAccess(dev, projectId, res) {
+    const codes = { 401: "unauthorized", 402: "pro_required", 426: "upgrade_required", 429: "rate_limited", 500: "internal" };
+    if (state.forceSpaceStatus) {
+      fail(res, state.forceSpaceStatus, codes[state.forceSpaceStatus]);
+      return null;
+    }
+    const p = state.projects.get(projectId);
+    const member = state.members.get(projectId)?.has(dev.accountId);
+    if (!p || (p.ownerId !== dev.accountId && !member)) {
+      fail(res, 403, "forbidden");
+      return null;
+    }
+    if (!state.proAccounts.has(p.ownerId)) {
+      fail(res, 402, "pro_required", "The project owner has no active pro entitlement.");
+      return null;
+    }
+    return p;
+  }
+
+  function applyChange(sp, dev, c) {
+    const key = c?.key;
+    const bad = { key, status: "rejected", code: "bad_request" };
+    if (typeof key !== "string" || key.length < 1 || key.length > 512) return bad;
+    if (!["hop", "decision", "attention", "note", "status", "presence"].includes(c.kind)) return bad;
+    if (!["team", "private"].includes(c.visibility)) return bad;
+    const deleted = c.deleted === true;
+    if (deleted ? c.hash !== "-" : typeof c.body !== "string" || Buffer.byteLength(c.body) > 1048576 || sha256(c.body) !== c.hash) return bad;
+    const k = `${dev.accountId}|${key}`;
+    const cur = sp.records.get(k);
+    if (cur && cur.hash === c.hash && cur.deleted === deleted) return { key, status: "ok", seq: cur.seq };
+    const curBase = cur ? (cur.deleted ? "-" : cur.hash) : null;
+    if ((c.base ?? null) !== curBase) {
+      return { key, status: "conflict", server: { hash: cur.hash, body: cur.body, deleted: cur.deleted, seq: cur.seq } };
+    }
+    sp.lastSeq += 1;
+    sp.records.set(k, {
+      author_id: dev.accountId, key, kind: c.kind, visibility: c.visibility, hash: c.hash,
+      body: deleted ? null : c.body, deleted, seq: sp.lastSeq, device_id: dev.id, updated_at: Date.now(),
+    });
+    return { key, status: "ok", seq: sp.lastSeq };
+  }
+
+  async function route(req, res, url, body) {
+    const path = url.pathname;
+    const method = req.method;
+
+    if (method === "POST" && path === "/v1/device/code") {
+      if (typeof body?.name !== "string" || typeof body?.platform !== "string") return fail(res, 400, "bad_request");
+      const device_code = `mtl_dvc_${rand(32)}`;
+      const user_code = `${rand(4, USER_CODE_ALPHABET)}-${rand(4, USER_CODE_ALPHABET)}`;
+      state.codes.set(device_code, {
+        userCode: user_code, status: "pending", name: body.name, polls: 0, accountId: null,
+        expiresAt: Date.now() + cfg.expiresIn * 1000,
+      });
+      return respond(res, 200, {
+        ok: true, device_code, user_code, verification_uri: `http://${req.headers.host}/device`,
+        expires_in: cfg.expiresIn, interval: cfg.interval,
+      });
+    }
+
+    if (method === "POST" && path === "/v1/device/token") {
+      const code = state.codes.get(String(body?.device_code));
+      if (!code || code.status === "used") return fail(res, 400, "expired_token");
+      state.pollCount += 1;
+      state.pollTimes.push(Date.now());
+      code.polls += 1;
+      if (Date.now() > code.expiresAt || (cfg.expireAfterPolls && code.polls >= cfg.expireAfterPolls)) return fail(res, 400, "expired_token");
+      if (cfg.slowDownOnPolls.includes(code.polls)) return fail(res, 400, "slow_down");
+      if (cfg.denyAfterPolls && code.polls >= cfg.denyAfterPolls) code.status = "denied";
+      if (cfg.approveAfterPolls && code.polls >= cfg.approveAfterPolls && code.status === "pending") {
+        code.status = "approved";
+        code.accountId = "acc_default00000000000";
+      }
+      if (code.status === "denied") return fail(res, 400, "access_denied");
+      if (code.status === "pending") return fail(res, 400, "authorization_pending");
+      code.status = "used";
+      return respond(res, 200, { ok: true, ...issueDevice(code.accountId, code.name) });
+    }
+
+    if (method === "POST" && path === "/v1/device/approve") {
+      const dev = authenticate(req, res);
+      if (!dev) return;
+      const wanted = String(body?.user_code || "").toUpperCase().replace(/[^A-Z]/g, "");
+      const code = [...state.codes.values()].find((c) => c.userCode.replace("-", "") === wanted);
+      if (!code) return fail(res, 404, "not_found");
+      if (code.status !== "pending") return fail(res, 409, "conflict");
+      code.status = "approved";
+      code.accountId = dev.accountId;
+      return respond(res, 200, { ok: true });
+    }
+
+    const dev = authenticate(req, res);
+    if (!dev) return;
+
+    if (method === "GET" && path === "/v1/me") {
+      return respond(res, 200, { ok: true, account: { id: dev.accountId }, device: { id: dev.id, name: dev.name }, pro: state.proAccounts.has(dev.accountId) });
+    }
+    if (method === "DELETE" && path === "/v1/device") {
+      dev.revokedAt = Date.now();
+      return respond(res, 200, { ok: true });
+    }
+    if (method === "GET" && path === "/v1/projects") {
+      const origin = url.searchParams.get("origin");
+      const projects = [...state.projects.values()]
+        .filter((p) => (p.ownerId === dev.accountId || state.members.get(p.id)?.has(dev.accountId)) && (!origin || p.origins.includes(origin)))
+        .map(({ id, name, kind, ownerType }) => ({ id, name, kind, owner_type: ownerType }));
+      return respond(res, 200, { ok: true, projects });
+    }
+    if (method === "POST" && path === "/v1/projects") {
+      if (typeof body?.name !== "string" || !["repo", "personal"].includes(body?.kind)) return fail(res, 400, "bad_request");
+      if (body.kind === "personal" && [...state.projects.values()].some((p) => p.ownerId === dev.accountId && p.kind === "personal")) {
+        return fail(res, 409, "conflict");
+      }
+      const id = `prj_${rand(20)}`;
+      const p = { id, name: body.name, kind: body.kind, ownerType: "account", ownerId: dev.accountId, origins: body.origin ? [body.origin] : [] };
+      state.projects.set(id, p);
+      return respond(res, 200, { ok: true, project: { id, name: p.name, kind: p.kind, owner_type: "account" } });
+    }
+
+    const m = /^\/v1\/spaces\/([^/]+)\/(push|changes)$/.exec(path);
+    if (m) {
+      const projectId = decodeURIComponent(m[1]);
+      if (!spaceAccess(dev, projectId, res)) return;
+      const sp = space(projectId);
+      if (method === "POST" && m[2] === "push") {
+        const changes = body?.changes;
+        if (!Array.isArray(changes) || changes.length > 500) return fail(res, 400, "bad_request");
+        const results = changes.map((c) => applyChange(sp, dev, c));
+        return respond(res, 200, { ok: true, results, last_seq: sp.lastSeq });
+      }
+      if (method === "GET" && m[2] === "changes") {
+        const since = Number(url.searchParams.get("since") ?? 0);
+        const limit = Math.min(Number(url.searchParams.get("limit") ?? 500) || 500, 1000);
+        const visible = [...sp.records.values()]
+          .filter((r) => r.seq > since && (r.visibility === "team" || r.author_id === dev.accountId))
+          .sort((a, b) => a.seq - b.seq);
+        const page = visible.slice(0, limit);
+        return respond(res, 200, { ok: true, changes: page, last_seq: page.length ? page[page.length - 1].seq : sp.lastSeq, more: visible.length > limit });
+      }
+    }
+    return fail(res, 404, "not_found");
+  }
+
+  const server = createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", async () => {
+      const raw = Buffer.concat(chunks).toString("utf8");
+      let body = null;
+      try {
+        body = raw ? JSON.parse(raw) : null;
+      } catch {
+        body = null;
+      }
+      const url = new URL(req.url, "http://127.0.0.1");
+      state.log.push({ method: req.method, path: url.pathname, query: url.search, headers: { ...req.headers }, raw, body });
+      try {
+        await route(req, res, url, body);
+      } catch (err) {
+        fail(res, 500, "internal", String(err));
+      }
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port;
+
+  return {
+    url: `http://127.0.0.1:${port}`,
+    state,
+    issueDevice,
+    /** Requests matching `method` and a path prefix. */
+    requests: (method, prefix = "") => state.log.filter((r) => r.method === method && r.path.startsWith(prefix)),
+    /** True when any request body or URL ever contained `needle`. */
+    sawText: (needle) => state.log.some((r) => r.raw.includes(needle) || r.path.includes(needle) || r.query.includes(needle)),
+    /** Number of stored hop records for a project. */
+    recordCount: (projectId) => space(projectId).records.size,
+    close: () => new Promise((resolve) => { server.closeAllConnections?.(); server.close(resolve); }),
+  };
+}

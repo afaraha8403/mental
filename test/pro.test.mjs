@@ -84,7 +84,7 @@ test("http is accepted only for loopback hosts", () => {
 });
 
 test("redactText redacts Mental Pro tokens and STRONG_SECRET matches them", () => {
-  for (const prefix of ["dev", "inv", "join", "ses"]) {
+  for (const prefix of ["dev", "dvc", "lnk", "ses", "inv", "join"]) {
     const t = `mtl_${prefix}_${"Zz9".repeat(10)}ab`;
     const r = redactText(`token ${t} end`);
     assert.ok(r.kinds.includes("mental-token"), prefix);

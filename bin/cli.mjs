@@ -49,6 +49,10 @@ import { cmdOption } from "./commands/option.mjs";
 import { cmdTrack } from "./commands/track.mjs";
 import { cmdSchema } from "./commands/schema.mjs";
 import { cmdCompletion } from "./commands/completion.mjs";
+import { cmdLogin, cmdLogout } from "./commands/login.mjs";
+import { cmdSync } from "./commands/sync.mjs";
+import { cmdPro } from "./commands/pro.mjs";
+import { maybeStartBackgroundSync } from "./lib/pro-sync.mjs";
 import { homeFromEnv } from "./lib/install-cli.mjs";
 
 export { parseArgv } from "./lib/args.mjs";
@@ -100,7 +104,16 @@ export const COMMANDS = {
   track: cmdTrack,
   schema: cmdSchema,
   completion: cmdCompletion,
+  login: cmdLogin,
+  logout: cmdLogout,
+  sync: cmdSync,
+  pro: cmdPro,
 };
+
+/** Commands after which a linked, logged-in project syncs in the background. */
+const BACKGROUND_SYNC_AFTER = new Set([
+  "journal", "decide", "note", "attention", "park", "handoff", "supersede", "obsolete", "heartbeat", "brief", "status",
+]);
 
 function dailyHint() {
   return `Daily: ${DAILY_COMMANDS.join(", ")}. See mental --help.`;
@@ -200,8 +213,11 @@ export async function run(argv, ctx = {}) {
     return 1;
   }
 
-  const result = handler(ctxArgs, io);
-  return await Promise.resolve(result);
+  const code = await Promise.resolve(handler(ctxArgs, io));
+  if (code === 0 && BACKGROUND_SYNC_AFTER.has(args.command)) {
+    maybeStartBackgroundSync({ cwd, home, env, dir: args.dir ?? null });
+  }
+  return code;
 }
 
 async function main() {

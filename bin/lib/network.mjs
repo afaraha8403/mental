@@ -3,6 +3,7 @@
  * outbound call site appears in `bin/` without a row here.
  */
 import { isFeatureOn, resolveDecide } from "./config.mjs";
+import { proEnabled } from "./pro.mjs";
 
 /** Call sites the allowlist test greps for. `inbound` is a local listener, not a send. */
 export const NETWORK_ALLOWLIST = [
@@ -17,6 +18,12 @@ export const NETWORK_ALLOWLIST = [
     file: "bin/lib/update.mjs",
     marker: "spawnNpmView",
     sends: "the package name to the npm registry (`npm view`)",
+  },
+  {
+    id: "pro",
+    file: "bin/lib/pro-client.mjs",
+    marker: "fetch(",
+    sends: "Mental records for linked projects to the Mental Pro server (app.getmental.dev), only after `mental login`",
   },
 ];
 
@@ -58,6 +65,13 @@ export function networkStatus(home, uuid, env = process.env) {
       active: Boolean(decide.enabled && decide.configured),
       off: "mental option decide off",
       sends: decide.configured ? `redacted text to ${decide.provider}` : "nothing until a key is set",
+    },
+    {
+      id: "pro",
+      network: true,
+      active: Boolean(home && proEnabled(home)),
+      off: "mental logout",
+      sends: "Mental records for linked projects to app.getmental.dev",
     },
     {
       id: "hooks",

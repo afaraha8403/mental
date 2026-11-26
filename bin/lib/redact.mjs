@@ -11,7 +11,7 @@ const PATTERNS = [
     kind: "private-key",
     re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
   },
-  { kind: "mental-token", re: /\bmtl_(?:dev|inv|join|ses)_[A-Za-z0-9]{32}/g },
+  { kind: "mental-token", re: /\bmtl_(?:dev|dvc|lnk|ses|inv|join)_[A-Za-z0-9]{32}/g },
   { kind: "github", re: /\bgh[pousr]_[A-Za-z0-9_]{16,}\b/g },
   { kind: "slack", re: /\bxox[baprs]-[A-Za-z0-9-]{10,}/g },
   { kind: "aws", re: /\bAKIA[0-9A-Z]{16}\b/g },
@@ -23,7 +23,7 @@ const PATTERNS = [
 
 /** Credential shapes. A hit is local; it does not echo the secret. */
 export const STRONG_SECRET =
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\b(sk-[A-Za-z0-9]|gh[pousr]_[A-Za-z0-9]|xox[baprs]-|AKIA[0-9A-Z]{8})|\bmtl_(?:dev|inv|join|ses)_[A-Za-z0-9]{32}/;
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\b(sk-[A-Za-z0-9]|gh[pousr]_[A-Za-z0-9]|xox[baprs]-|AKIA[0-9A-Z]{8})|\bmtl_(?:dev|dvc|lnk|ses|inv|join)_[A-Za-z0-9]{32}/;
 
 /** Loose pre-filter only. A hit means "worth asking", never "is a secret". */
 export const SECRETISH =
