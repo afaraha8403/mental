@@ -136,7 +136,7 @@ export function TeamInvites({ detail, reload }: { detail: TeamDetail; reload: ()
       {invites.length === 0 ? (
         <p>No invites yet.</p>
       ) : (
-        <div className="tablewrap">
+        <div className="tablewrap" role="region" aria-label="Invites" tabIndex={0}>
           <table>
             <caption className="sr-only">Invites</caption>
             <thead>

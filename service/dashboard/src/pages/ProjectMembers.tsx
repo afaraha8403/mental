@@ -206,7 +206,7 @@ export function ProjectMembersPage({ id }: { id: string }) {
         {active.length === 0 ? (
           <p>No one is in this project yet.</p>
         ) : (
-          <div className="tablewrap">
+          <div className="tablewrap" role="region" aria-label="Project members" tabIndex={0}>
             <table>
               <caption className="sr-only">Project members</caption>
               <thead>

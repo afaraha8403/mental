@@ -402,6 +402,8 @@ input[type='checkbox'] {
   min-height: 0;
 }
 .tablewrap {
+  /* Containing block for .sr-only labels inside cells, so they scroll with the table instead of widening the page. */
+  position: relative;
   overflow-x: auto;
   margin-bottom: 1rem;
 }

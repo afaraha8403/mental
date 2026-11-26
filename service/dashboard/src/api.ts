@@ -275,6 +275,24 @@ async function inviteAction(id: string, action: 'revoke' | 'resend'): Promise<{ 
   return { link: (r.invite?.link ?? r.link ?? null) as string | null };
 }
 
+/** Builds the Project → Members view for someone who may only see their own row. Rethrows `denied` when no team lists the project. */
+async function plainMemberView(id: string, denied: ApiError): Promise<ProjectMembers> {
+  const [me, teams] = await Promise.all([
+    request<Raw>('GET', '/v1/dash/me'),
+    request<{ teams: TeamSummary[] }>('GET', '/v1/dash/teams'),
+  ]);
+  for (const t of teams.teams) {
+    const r = await request<Raw>('GET', `/v1/dash/teams/${enc(t.id)}`);
+    const p = ((r.projects ?? []) as Raw[]).find((x) => x.id === id);
+    if (!p) continue;
+    return {
+      project: { id, name: p.name, team_id: t.id, join_policy: p.join_policy ?? 'admin' },
+      members: p.my_status ? [{ account_id: me.account.id, handle: '', role: p.my_role ?? 'member', status: p.my_status }] : [],
+    };
+  }
+  throw denied;
+}
+
 const teamApi = {
   setDisplayName: (display_name: string) => post('/v1/dash/account/name', { display_name }),
   loginLink,
@@ -305,7 +323,15 @@ const teamApi = {
   revokeInvite: (id: string) => inviteAction(id, 'revoke'),
   resendInvite: (id: string) => inviteAction(id, 'resend'),
   projectMembers: async (id: string): Promise<ProjectMembers> => {
-    const r = await request<Raw>('GET', `/v1/dash/projects/${enc(id)}/members`);
+    let r: Raw;
+    try {
+      r = await request<Raw>('GET', `/v1/dash/projects/${enc(id)}/members`);
+    } catch (e) {
+      // The members route is for maintainers, admins and owners (Appendix C). A plain team member
+      // learns their own standing from the team page's project rows instead.
+      if (!(e instanceof ApiError) || e.status !== 403) throw e;
+      return plainMemberView(id, e);
+    }
     return { project: r.project, members: r.members ?? [] };
   },
   admitProjectMember: (project: string, account_id: string, role: ProjectRole) =>

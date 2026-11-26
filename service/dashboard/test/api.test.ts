@@ -26,4 +26,30 @@ describe('api client', () => {
     await api.deviceRequest('BCDF-GHJK');
     expect(m.calls[0]!.init.credentials).toBe('same-origin');
   });
+
+  it('projectMembers: a plain team member (403 on the members route) gets their own row from the team page', async () => {
+    mockApi({
+      'GET /v1/dash/projects/prj_x/members': fail(403, 'forbidden', 'forbidden'),
+      'GET /v1/dash/me': ok({ account: { id: 'acc_me', emails: [], display_name: null }, entitlements: [] }),
+      'GET /v1/dash/teams': ok({ teams: [{ id: 'team_a', name: 'A', slug: 'a', role: 'member' }] }),
+      'GET /v1/dash/teams/team_a': ok({
+        team: { id: 'team_a', name: 'A', slug: 'a', role: 'member', pro: true },
+        members: [],
+        projects: [{ id: 'prj_x', name: 'App', join_policy: 'request', origins: [], my_role: null, my_status: null, can_manage: false }],
+      }),
+    });
+    expect(await api.projectMembers('prj_x')).toEqual({
+      project: { id: 'prj_x', name: 'App', team_id: 'team_a', join_policy: 'request' },
+      members: [],
+    });
+  });
+
+  it('projectMembers: a 403 for a project no team lists stays a 403', async () => {
+    mockApi({
+      'GET /v1/dash/projects/prj_x/members': fail(403, 'forbidden', 'forbidden'),
+      'GET /v1/dash/me': ok({ account: { id: 'acc_me' } }),
+      'GET /v1/dash/teams': ok({ teams: [] }),
+    });
+    await expect(api.projectMembers('prj_x')).rejects.toMatchObject({ status: 403 });
+  });
 });

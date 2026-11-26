@@ -171,7 +171,7 @@ function Members({ detail, reload }: { detail: TeamDetail; reload: () => void })
           {error}
         </p>
       )}
-      <div className="tablewrap">
+      <div className="tablewrap" role="region" aria-label="Team members" tabIndex={0}>
         <table>
           <caption className="sr-only">Team members</caption>
           <thead>
@@ -291,7 +291,7 @@ function AuditLog({ team }: { team: string }) {
     );
   if (load.data.length === 0) return <p>Nothing recorded yet.</p>;
   return (
-    <div className="tablewrap">
+    <div className="tablewrap" role="region" aria-label="Audit log" tabIndex={0}>
       <table>
         <caption className="sr-only">Audit log, newest first</caption>
         <thead>

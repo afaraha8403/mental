@@ -171,7 +171,7 @@ describe('project members: admin actions', () => {
 
 describe('project members: loading and links', () => {
   it('shows an error when the project cannot be loaded', async () => {
-    mockApi({ ...signedIn, ['GET ' + membersPath]: fail(403, 'forbidden') });
+    mockApi({ ...signedIn, ['GET ' + membersPath]: fail(403, 'forbidden'), 'GET /v1/dash/teams': ok({ teams: [] }) });
     renderAt(page);
     expect(await screen.findByRole('alert')).toHaveTextContent('We could not load this project.');
   });
