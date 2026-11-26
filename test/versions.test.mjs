@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tempDir } from "./helpers.mjs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -40,7 +40,7 @@ test("repo product versions lockstep to package.json", () => {
 });
 
 test("applyProductVersion rewrites json + skill metadata", () => {
-  const dir = mkdtempSync(join(tmpdir(), "mental-lockstep-"));
+  const dir = tempDir("mental-lockstep-");
   const skillDir = join(dir, "skill", "mental");
   mkdirSync(skillDir, { recursive: true });
   mkdirSync(join(dir, ".cursor-plugin"));
@@ -68,7 +68,7 @@ test("applyProductVersion rewrites json + skill metadata", () => {
 });
 
 test("readProductVersions fails when a shim drifts", () => {
-  const dir = mkdtempSync(join(tmpdir(), "mental-lockstep-"));
+  const dir = tempDir("mental-lockstep-");
   mkdirSync(join(dir, "skill", "mental"), { recursive: true });
   mkdirSync(join(dir, ".cursor-plugin"));
   mkdirSync(join(dir, ".claude-plugin"));
@@ -91,7 +91,7 @@ test("readProductVersions fails when a shim drifts", () => {
 });
 
 test("marketplace plugin entry version is drift", () => {
-  const dir = mkdtempSync(join(tmpdir(), "mental-lockstep-"));
+  const dir = tempDir("mental-lockstep-");
   mkdirSync(join(dir, "skill", "mental"), { recursive: true });
   mkdirSync(join(dir, ".cursor-plugin"));
   mkdirSync(join(dir, ".claude-plugin"));
@@ -120,7 +120,7 @@ test("bootstrap plugin skill omits metadata.version", () => {
 });
 
 test("applyProductVersion does not inject version into the plugin bootstrap skill", () => {
-  const dir = mkdtempSync(join(tmpdir(), "mental-lockstep-"));
+  const dir = tempDir("mental-lockstep-");
   const skillDir = join(dir, "skill", "mental");
   const bootstrapDir = join(dir, "skills", "mental-setup");
   mkdirSync(skillDir, { recursive: true });
@@ -153,7 +153,7 @@ test("applyProductVersion does not inject version into the plugin bootstrap skil
 });
 
 test("readProductVersions fails when only the old skills/mental path exists", () => {
-  const dir = mkdtempSync(join(tmpdir(), "mental-lockstep-"));
+  const dir = tempDir("mental-lockstep-");
   mkdirSync(join(dir, "skills", "mental"), { recursive: true });
   mkdirSync(join(dir, ".cursor-plugin"));
   mkdirSync(join(dir, ".claude-plugin"));

@@ -28,8 +28,43 @@ export const FILE_SYMLINK_SKIP = (() => {
   }
 })();
 
+const tempDirs = new Set();
+let exitHookInstalled = false;
+
+/**
+ * Removes every directory created by `tempDir`/`tempHome` in this test process.
+ * Set MENTAL_TEST_KEEP_TMP=1 to keep them for debugging.
+ */
+function removeTempDirs() {
+  if (process.env.MENTAL_TEST_KEEP_TMP === "1") return;
+  for (const dir of tempDirs) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+    } catch {
+      // Best effort: a detached child may still hold files; never fail the run on cleanup.
+    }
+  }
+  tempDirs.clear();
+}
+
+/**
+ * Creates a temp directory that is removed when the test process exits.
+ * Every test temp dir must come from here, or it leaks into the OS temp dir.
+ * @param {string} prefix
+ * @returns {string}
+ */
+export function tempDir(prefix = "mental-") {
+  const dir = canonicalPath(mkdtempSync(join(tmpdir(), prefix)));
+  tempDirs.add(dir);
+  if (!exitHookInstalled) {
+    exitHookInstalled = true;
+    process.on("exit", removeTempDirs);
+  }
+  return dir;
+}
+
 export function tempHome(prefix = "mental-") {
-  return canonicalPath(mkdtempSync(join(tmpdir(), prefix)));
+  return tempDir(prefix);
 }
 
 /**

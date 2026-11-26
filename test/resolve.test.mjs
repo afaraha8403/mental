@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { resolveBundle, findLocalMental } from "../bin/lib/resolve.mjs";
 import { canonicalPath, findGitRoot } from "../bin/lib/git.mjs";
 import { loadBindings } from "../bin/lib/bindings.mjs";
-import { gitEnv, initRepo, tempHome } from "./helpers.mjs";
+import { gitEnv, initRepo, tempDir, tempHome } from "./helpers.mjs";
 
 test("canonicalPath is stable and stays a real filesystem path", () => {
   const home = tempHome();
@@ -19,7 +19,7 @@ test("MENTAL_DIR wins over walk-up .mental and git binding", () => {
   const home = tempHome();
   const { root, cwd } = initRepo(home, { nested: "packages/foo" });
   mkdirSync(join(root, ".mental"), { recursive: true });
-  const override = mkdtempSync(join(tmpdir(), "mental-env-"));
+  const override = tempDir("mental-env-");
   const env = { ...gitEnv(home), MENTAL_DIR: override };
 
   const r = resolveBundle({ cwd, home, env, write: false });
@@ -31,8 +31,8 @@ test("MENTAL_DIR wins over walk-up .mental and git binding", () => {
 test("--dir wins over MENTAL_DIR", () => {
   const home = tempHome();
   const { cwd } = initRepo(home);
-  const a = mkdtempSync(join(tmpdir(), "mental-a-"));
-  const b = mkdtempSync(join(tmpdir(), "mental-b-"));
+  const a = tempDir("mental-a-");
+  const b = tempDir("mental-b-");
   const env = { ...gitEnv(home), MENTAL_DIR: a };
   const r = resolveBundle({ cwd, home, env, dir: b, write: false });
   assert.equal(r.ok, true);

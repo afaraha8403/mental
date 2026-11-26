@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { tempHome, initRepo, mental, gitEnv, CLI } from "./helpers.mjs";
+import { tempDir, tempHome, initRepo, mental, gitEnv, CLI } from "./helpers.mjs";
 import { deepChecks } from "../bin/lib/doctor-deep.mjs";
 import { setDecideConfig } from "../bin/lib/config.mjs";
 
@@ -17,7 +17,7 @@ function parse(r) {
 }
 
 function bundle(files) {
-  const root = mkdtempSync(join(tmpdir(), "mental-deep-"));
+  const root = tempDir("mental-deep-");
   for (const [rel, text] of Object.entries(files)) {
     const abs = join(root, rel);
     mkdirSync(join(abs, ".."), { recursive: true });
