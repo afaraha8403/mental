@@ -71,8 +71,9 @@ async function ownedDevice(ctx: Ctx, accountId: string): Promise<void> {
 }
 
 /**
- * POST /v1/dash/account/delete: wipes every owned space, then deletes the
- * account and everything that cascades from it.
+ * POST /v1/dash/account/delete: retires every owned space, then deletes the
+ * account and everything that cascades from it. A failure at any step unlocks
+ * the account so the person can retry.
  */
 export async function dashDeleteAccount(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireSession(ctx);
@@ -87,41 +88,49 @@ export async function dashDeleteAccount(ctx: Ctx): Promise<Response> {
     throw new ApiError(409, "conflict", "Delete or hand over your teams first");
   }
 
-  // Lock the account first. Auth for sessions and devices both refuse a
-  // deleted account, so nothing can push or create a project while the spaces
-  // are wiped below.
-  await ctx.env.DB.prepare("UPDATE accounts SET deleted_at = ? WHERE id = ?")
-    .bind(Date.now(), accountId)
-    .run();
   try {
-    const owned = await ctx.env.DB.prepare(
-      "SELECT id FROM projects WHERE owner_type = 'account' AND owner_id = ?",
-    )
-      .bind(accountId)
-      .all<{ id: string }>();
-    for (const { id } of owned.results) await spaceStub(ctx.env, id).deleteAll();
+    await deleteAccountData(ctx.env, accountId);
   } catch (error) {
-    // A failed wipe leaves D1 rows intact, so unlock and let the person retry.
     await ctx.env.DB.prepare("UPDATE accounts SET deleted_at = NULL WHERE id = ?")
       .bind(accountId)
       .run();
     throw error;
   }
+  return okWithCookie(clearedSessionCookie());
+}
 
-  const emails = await ctx.env.DB.prepare("SELECT email_norm FROM account_emails WHERE account_id = ?")
+/**
+ * Runs the lock, wipe and remove steps of an account delete. Also used by the
+ * hourly cleanup for deletions that never finished.
+ *
+ * 1. Lock: `deleted_at` is set. Auth for sessions and devices refuses a deleted
+ *    account, so nothing can push or create a project during the wipe.
+ * 2. Wipe: each owned SyncSpace is retired, so a push that was authorized
+ *    before the lock cannot recreate data.
+ * 3. Remove: one D1 batch deletes the rows.
+ *
+ * Does not unlock on failure; the caller decides.
+ */
+export async function deleteAccountData(env: Env, accountId: string): Promise<void> {
+  await env.DB.prepare("UPDATE accounts SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ?")
+    .bind(Date.now(), accountId)
+    .run();
+  const owned = await env.DB.prepare(
+    "SELECT id FROM projects WHERE owner_type = 'account' AND owner_id = ?",
+  )
+    .bind(accountId)
+    .all<{ id: string }>();
+  for (const { id } of owned.results) await spaceStub(env, id).retire();
+
+  const emails = await env.DB.prepare("SELECT email_norm FROM account_emails WHERE account_id = ?")
     .bind(accountId)
     .all<{ email_norm: string }>();
-  await ctx.env.DB.batch([
-    ctx.env.DB.prepare("DELETE FROM projects WHERE owner_type = 'account' AND owner_id = ?").bind(
-      accountId,
-    ),
-    ctx.env.DB.prepare(
-      "DELETE FROM entitlements WHERE owner_type = 'account' AND owner_id = ?",
-    ).bind(accountId),
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM projects WHERE owner_type = 'account' AND owner_id = ?").bind(accountId),
+    env.DB.prepare("DELETE FROM entitlements WHERE owner_type = 'account' AND owner_id = ?").bind(accountId),
     ...emails.results.map((e) =>
-      ctx.env.DB.prepare("DELETE FROM login_links WHERE email_norm = ?").bind(e.email_norm),
+      env.DB.prepare("DELETE FROM login_links WHERE email_norm = ?").bind(e.email_norm),
     ),
-    ctx.env.DB.prepare("DELETE FROM accounts WHERE id = ?").bind(accountId),
+    env.DB.prepare("DELETE FROM accounts WHERE id = ?").bind(accountId),
   ]);
-  return okWithCookie(clearedSessionCookie());
 }

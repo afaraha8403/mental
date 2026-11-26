@@ -1,5 +1,5 @@
 import { type Ctx, checkOrigin } from "./auth";
-import { finishStuckDeletes, purgeExpired } from "./cleanup";
+import { finishStuckAccountDeletes, finishStuckDeletes, purgeExpired } from "./cleanup";
 import * as dash from "./dash";
 import { dashExport } from "./export";
 import * as device from "./device";
@@ -152,6 +152,8 @@ async function handle(request: Request, env: Env): Promise<Response> {
   throw new ApiError(404, "not_found");
 }
 
+// Keep in sync with dashboard/public/_headers, which applies the same headers to
+// static assets that never reach this Worker (a test compares the two).
 const CSP = [
   "default-src 'self'",
   "script-src 'self'",
@@ -172,6 +174,7 @@ function withSecurityHeaders(res: Response): Response {
   out.headers.set("X-Content-Type-Options", "nosniff");
   out.headers.set("X-Frame-Options", "DENY");
   out.headers.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains");
+  out.headers.set("Referrer-Policy", "no-referrer");
   return out;
 }
 
@@ -191,5 +194,6 @@ export default {
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
     await purgeExpired(env);
     await finishStuckDeletes(env);
+    await finishStuckAccountDeletes(env);
   },
 } satisfies ExportedHandler<Env>;

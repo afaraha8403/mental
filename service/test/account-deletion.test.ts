@@ -1,6 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import type { SyncSpace } from "../src/sync-space";
 import { account, call, change, db, newProject, pairDevice, pull, push, sha256, signIn } from "./helpers";
 
 const count = async (sql: string, ...args: unknown[]) =>
@@ -14,6 +15,11 @@ async function userTables(projectId: string): Promise<string[]> {
       .toArray()
       .map((r) => r.name),
   );
+}
+
+async function recordCount(projectId: string): Promise<number> {
+  const stub = env.SYNC_SPACE.get(env.SYNC_SPACE.idFromName(projectId));
+  return runInDurableObject(stub, (_i, state) => state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM records").one().n);
 }
 
 describe("POST /v1/dash/account/delete", () => {
@@ -57,9 +63,10 @@ describe("POST /v1/dash/account/delete", () => {
     expect(await count("SELECT COUNT(*) AS n FROM entitlements WHERE owner_id = ?", id)).toBe(0);
     expect(await count("SELECT COUNT(*) AS n FROM login_links WHERE email_norm = ?", session.email)).toBe(0);
 
-    // Durable Object storage is empty: no tables, so no record bodies survive.
-    expect(await userTables(repo)).toEqual([]);
-    expect(await userTables(personal)).toEqual([]);
+    // Durable Object storage holds only the empty retired schema: no record bodies survive.
+    expect(await userTables(repo)).toEqual(["meta", "records"]);
+    expect(await recordCount(repo)).toBe(0);
+    expect(await recordCount(personal)).toBe(0);
 
     for (const token of [device.token, second.token]) {
       expect((await call("/v1/me", { bearer: token })).status).toBe(401);
@@ -96,19 +103,27 @@ describe("POST /v1/dash/account/delete", () => {
     expect((await pull(paired.token, fresh)).body.changes).toEqual([]);
   });
 
-  it("recreates a clean space if the same Durable Object is used after the wipe", async () => {
+  it("retires each space, so a push that was already authorized cannot recreate data", async () => {
     const { session, device } = await account();
     const project = await newProject(device.token);
     await push(device.token, project, [await change({ key: "a", body: "x" })]);
     await call("/v1/dash/account/delete", { json: { confirm: "DELETE" }, cookie: session.cookie });
     const stub = env.SYNC_SPACE.get(env.SYNC_SPACE.idFromName(project));
-    const out = await stub.changes({ accountId: "acc_x", deviceId: "dev_x" }, 0, 10);
-    expect(out).toEqual({ changes: [], last_seq: 0, more: false });
     const body = "after";
-    const pushed = await stub.push({ accountId: "acc_x", deviceId: "dev_x" }, [
-      { key: "k", kind: "hop", visibility: "team", base: null, hash: await sha256(body), body },
-    ]);
-    expect(pushed.results[0]).toEqual({ key: "k", status: "ok", seq: 1 });
+    const late = { key: "k", kind: "hop", visibility: "team", base: null, hash: await sha256(body), body };
+    const attempt = (fn: (i: SyncSpace) => Promise<unknown>) =>
+      runInDurableObject(stub, async (inst: SyncSpace) => {
+        try {
+          await fn(inst);
+          return "accepted";
+        } catch (error) {
+          return String(error);
+        }
+      });
+    const who = { accountId: session.accountId, deviceId: device.deviceId };
+    expect(await attempt((i) => i.push(who, [late]))).toContain("space_retired");
+    expect(await attempt(async (i) => i.changes(who, 0, 10))).toContain("space_retired");
+    expect(await recordCount(project)).toBe(0);
   });
 
   it("refuses with 409 while the account still owns a team, deleting nothing", async () => {

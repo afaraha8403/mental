@@ -1,3 +1,4 @@
+import { deleteAccountData } from "./dash";
 import { deleteProjectData } from "./projects";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -35,6 +36,22 @@ export async function finishStuckDeletes(env: Env, now = Date.now()): Promise<vo
       await deleteProjectData(env, id);
     } catch (error) {
       console.error("stuck project delete failed", id, error);
+    }
+  }
+}
+
+/** Completes account deletions that were locked but never finished (the Worker died mid-delete). */
+export async function finishStuckAccountDeletes(env: Env, now = Date.now()): Promise<void> {
+  const { results } = await env.DB.prepare(
+    "SELECT id FROM accounts WHERE deleted_at IS NOT NULL AND deleted_at < ? LIMIT 50",
+  )
+    .bind(now - STUCK_DELETE_MS)
+    .all<{ id: string }>();
+  for (const { id } of results) {
+    try {
+      await deleteAccountData(env, id);
+    } catch (error) {
+      console.error("stuck account delete failed", id, error);
     }
   }
 }

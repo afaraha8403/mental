@@ -27,16 +27,29 @@ const MIGRATIONS: readonly string[] = [
   // because spaces created before this step already hold records.
   `INSERT INTO meta (k, v) SELECT 'stored_bytes', CAST(COALESCE(SUM(LENGTH(CAST(body AS BLOB))), 0) AS TEXT) FROM records;
   INSERT INTO meta (k, v) SELECT 'live_keys', CAST(COUNT(*) AS TEXT) FROM records WHERE deleted = 0;`,
+  // Keys, a fixed per-row overhead and tombstones now count toward the space
+  // quota, and rows are capped. Re-seeds stored_bytes to the new definition
+  // (body + key bytes + ROW_OVERHEAD_BYTES per row, tombstones included).
+  `INSERT INTO meta (k, v) SELECT 'total_rows', CAST(COUNT(*) AS TEXT) FROM records;
+  UPDATE meta SET v = (
+    SELECT CAST(COALESCE(SUM(COALESCE(LENGTH(CAST(body AS BLOB)), 0) + LENGTH(CAST(key AS BLOB)) + 64), 0) AS TEXT) FROM records
+  ) WHERE k = 'stored_bytes';`,
 ];
 
 const KINDS = ["hop", "decision", "attention", "note", "status", "presence"] as const;
 const MAX_KEY_LENGTH = 512;
 const MAX_BODY_BYTES = 1024 * 1024;
 const HEX_HASH = /^[0-9a-f]{64}$/;
-/** Most live body bytes one space may hold. */
+/** Most bytes one space may hold: bodies, keys and per-row overhead, tombstones included. */
 export const MAX_SPACE_BYTES = 256 * 1024 * 1024;
 /** Most live (not deleted) keys one space may hold. */
 export const MAX_SPACE_KEYS = 200_000;
+/** Most rows (live and tombstones) one space may hold. */
+export const MAX_SPACE_ROWS = 400_000;
+/** Bytes counted per row on top of its key and body. Keep equal to the `64` in the re-seed migration. */
+export const ROW_OVERHEAD_BYTES = 64;
+/** Tombstones older than this are purged. A device offline longer may miss the deletion. */
+export const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 /** Body bytes after which `changes` stops adding rows to a page. */
 const PAGE_BYTE_BUDGET = 4 * 1024 * 1024;
 
@@ -82,6 +95,7 @@ interface ParsedChange {
   hash: string;
   body: string | null;
   bytes: number;
+  keyBytes: number;
   deleted: boolean;
 }
 
@@ -110,7 +124,13 @@ async function parseChange(raw: unknown): Promise<ParsedChange | null> {
     return null;
   }
   if (c.deleted !== undefined && typeof c.deleted !== "boolean") return null;
-  const common = { key: c.key, kind: c.kind as string, visibility: c.visibility, base };
+  const common = {
+    key: c.key,
+    kind: c.kind as string,
+    visibility: c.visibility,
+    base,
+    keyBytes: new TextEncoder().encode(c.key).length,
+  };
 
   if (c.deleted === true) {
     if (c.hash !== "-" || (c.body !== undefined && c.body !== null)) return null;
@@ -129,7 +149,10 @@ export class SyncSpace extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    ctx.blockConcurrencyWhile(async () => this.migrate());
+    ctx.blockConcurrencyWhile(async () => {
+      this.migrate();
+      await this.armTombstoneAlarm();
+    });
   }
 
   private migrate(): void {
@@ -177,6 +200,7 @@ export class SyncSpace extends DurableObject<Env> {
     this.assertLive();
     const sql = this.ctx.storage.sql;
     const now = Date.now();
+    let wroteTombstone = false;
     const results = this.ctx.storage.transactionSync(() =>
       parsed.map((change, index): PushResult => {
         if (!change) {
@@ -214,18 +238,23 @@ export class SyncSpace extends DurableObject<Env> {
             },
           };
         }
-        const oldBytes = cur && !cur.deleted ? (cur.bytes ?? 0) : 0;
-        const byteDelta = change.bytes - oldBytes;
+        // Every row, tombstones included, costs its key, a fixed overhead and its body.
+        const rowCost = (body: number) => change.keyBytes + ROW_OVERHEAD_BYTES + body;
+        const byteDelta = rowCost(change.bytes) - (cur ? rowCost(cur.bytes ?? 0) : 0);
         const keyDelta = (change.deleted ? 0 : 1) - (cur && !cur.deleted ? 1 : 0);
+        const rowDelta = cur ? 0 : 1;
         // Only growth is refused, so a full space can always shrink.
         if (
           (byteDelta > 0 && this.counter("stored_bytes") + byteDelta > MAX_SPACE_BYTES) ||
-          (keyDelta > 0 && this.counter("live_keys") + keyDelta > MAX_SPACE_KEYS)
+          (keyDelta > 0 && this.counter("live_keys") + keyDelta > MAX_SPACE_KEYS) ||
+          (rowDelta > 0 && this.counter("total_rows") + rowDelta > MAX_SPACE_ROWS)
         ) {
           return { key: change.key, status: "rejected", code: "quota_exceeded" };
         }
         this.addToCounter("stored_bytes", byteDelta);
         this.addToCounter("live_keys", keyDelta);
+        this.addToCounter("total_rows", rowDelta);
+        if (change.deleted) wroteTombstone = true;
         const seq = this.nextSeq();
         sql.exec(
           `INSERT INTO records (author_id, key, kind, visibility, hash, body, seq, deleted, device_id, updated_at)
@@ -247,7 +276,39 @@ export class SyncSpace extends DurableObject<Env> {
         return { key: change.key, status: "ok", seq };
       }),
     );
+    if (wroteTombstone) await this.armTombstoneAlarm();
     return { results, last_seq: this.lastSeq() };
+  }
+
+  /** Purges tombstones older than {@link TOMBSTONE_TTL_MS}, releases their quota and re-arms for the rest. */
+  async alarm(): Promise<void> {
+    this.ready();
+    const sql = this.ctx.storage.sql;
+    this.ctx.storage.transactionSync(() => {
+      const old = sql
+        .exec<{ n: number; bytes: number }>(
+          `SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(CAST(key AS BLOB)) + ?), 0) AS bytes
+           FROM records WHERE deleted = 1 AND updated_at < ?`,
+          ROW_OVERHEAD_BYTES,
+          Date.now() - TOMBSTONE_TTL_MS,
+        )
+        .one();
+      if (old.n === 0) return;
+      sql.exec("DELETE FROM records WHERE deleted = 1 AND updated_at < ?", Date.now() - TOMBSTONE_TTL_MS);
+      this.addToCounter("stored_bytes", -old.bytes);
+      this.addToCounter("total_rows", -old.n);
+    });
+    await this.armTombstoneAlarm(true);
+  }
+
+  /** Schedules the purge for when the oldest tombstone turns 30 days old. No-op when one is already set. */
+  private async armTombstoneAlarm(replace = false): Promise<void> {
+    if (!replace && (await this.ctx.storage.getAlarm()) !== null) return;
+    const row = this.ctx.storage.sql
+      .exec<{ oldest: number | null }>("SELECT MIN(updated_at) AS oldest FROM records WHERE deleted = 1")
+      .one();
+    if (row.oldest === null) return;
+    await this.ctx.storage.setAlarm(Math.max(row.oldest + TOMBSTONE_TTL_MS, Date.now() + 1000));
   }
 
   /**
@@ -327,6 +388,7 @@ export class SyncSpace extends DurableObject<Env> {
 
   /** Deletes every byte this space stores. The next call starts from an empty schema. */
   async deleteAll(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     this.needsMigrate = true;
   }
@@ -339,6 +401,7 @@ export class SyncSpace extends DurableObject<Env> {
    * content) never needs clearing.
    */
   async retire(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     this.migrate();
     this.ctx.storage.sql.exec("INSERT INTO meta (k, v) VALUES ('retired', '1')");
@@ -355,13 +418,13 @@ export class SyncSpace extends DurableObject<Env> {
     );
   }
 
-  private counter(name: "stored_bytes" | "live_keys"): number {
+  private counter(name: "stored_bytes" | "live_keys" | "total_rows"): number {
     return Number(
       this.ctx.storage.sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = ?", name).one().v,
     );
   }
 
-  private addToCounter(name: "stored_bytes" | "live_keys", delta: number): void {
+  private addToCounter(name: "stored_bytes" | "live_keys" | "total_rows", delta: number): void {
     if (delta === 0) return;
     this.ctx.storage.sql.exec(
       "UPDATE meta SET v = CAST(CAST(v AS INTEGER) + CAST(? AS INTEGER) AS TEXT) WHERE k = ?",

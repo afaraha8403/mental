@@ -26,6 +26,16 @@ export function normalizeEmail(input: unknown): string | null {
   return email.indexOf("@") <= MAX_LOCAL_PART ? email : null;
 }
 
+/**
+ * Key for the per-address mail limit: the address without a `+tag` in the
+ * local part. Only the limit uses it; the account identity stays the full address.
+ */
+function rateKey(email: string): string {
+  const at = email.indexOf("@");
+  const plus = email.indexOf("+");
+  return plus > 0 && plus < at ? email.slice(0, plus) + email.slice(at) : email;
+}
+
 /** POST /auth/login: mails a single-use sign-in link. Same answer whether or not the account exists. */
 export async function login(ctx: Ctx): Promise<Response> {
   const body = await readJson(ctx.request);
@@ -42,11 +52,11 @@ export async function login(ctx: Ctx): Promise<Response> {
   const now = Date.now();
   const token = newToken("mtl_lnk_");
   const created = await ctx.env.DB.prepare(
-    `INSERT INTO login_links (token_hash, email_norm, purpose, expires_at)
-     SELECT ?1, ?2, 'login', ?3
-     WHERE (SELECT COUNT(*) FROM login_links WHERE email_norm = ?2 AND purpose = 'login' AND expires_at > ?4) < ?5`,
+    `INSERT INTO login_links (token_hash, email_norm, purpose, expires_at, rate_key)
+     SELECT ?1, ?2, 'login', ?3, ?6
+     WHERE (SELECT COUNT(*) FROM login_links WHERE rate_key = ?6 AND purpose = 'login' AND expires_at > ?4) < ?5`,
   )
-    .bind(await sha256Hex(token), email, now + LINK_TTL_MS, now, MAX_LINKS_PER_WINDOW)
+    .bind(await sha256Hex(token), email, now + LINK_TTL_MS, now, MAX_LINKS_PER_WINDOW, rateKey(email))
     .run();
   if (created.meta.changes !== 1) return ok();
 

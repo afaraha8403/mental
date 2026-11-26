@@ -1,7 +1,7 @@
 import { type Ctx, requireDevice, requireSession, shield } from "./auth";
 import { hasActivePro } from "./entitlements";
 import { isToken, newId, newToken, newUserCode, normalizeUserCode, sha256Hex } from "./crypto";
-import { ApiError, clientIp, ipKey, ipPrefix, ok, readJson, requireString } from "./http";
+import { ApiError, clientIp, ipKey, ipKey48, ipPrefix, ok, readJson, requireString } from "./http";
 
 const CODE_TTL_MS = 10 * 60 * 1000;
 const POLL_INTERVAL_S = 5;
@@ -114,30 +114,34 @@ function userCodeFrom(input: unknown): string {
 
 /** Failed user-code lookups allowed per network (IPv4 address or IPv6 /64) in the window. */
 const MAX_FAILED_PER_NETWORK = 10;
+/** Failed lookups allowed per IPv6 /48 in the window, so one subscriber cannot spread guesses over many /64s. */
+const MAX_FAILED_PER_PREFIX48 = 50;
 /**
- * Failed user-code lookups allowed across all callers in the window. High on
- * purpose: a low global cap would let one attacker block every approval. At
- * this rate a guess hits a live code about once in 10^7 windows.
+ * Failures across all callers in the window above which a warning is logged.
+ * Never a block: a global cap would let one attacker lock every person out of
+ * approving a device.
  */
-export const MAX_FAILED_GLOBAL = 2000;
+const WARN_FAILED_GLOBAL = 2000;
 const FAILED_WINDOW_MS = 10 * 60 * 1000;
 
 /**
  * Looks up a live request for the approval page. Guessing a user code is the
  * only way to hijack a pairing, and accounts are free, so failures are limited
- * by network and globally rather than by account.
+ * by network (and IPv6 /48) rather than by account.
  *
  * @throws 404 when unknown or expired, 429 when the failure budget is spent.
  */
 async function pendingRequest(ctx: Ctx, userCode: string) {
   const now = Date.now();
   const scope = `net:${ipKey(ctx.request)}`;
+  const prefix = ipKey48(ctx.request);
+  const scope48 = prefix ? `net48:${prefix}` : null;
   const counts = await ctx.env.DB.prepare(
-    "SELECT (SELECT COUNT(*) FROM failed_lookups WHERE scope = ?1 AND at > ?2) AS network, (SELECT COUNT(*) FROM failed_lookups WHERE scope = 'global' AND at > ?2) AS global",
+    "SELECT (SELECT COUNT(*) FROM failed_lookups WHERE scope = ?1 AND at > ?3) AS network, (SELECT COUNT(*) FROM failed_lookups WHERE scope = ?2 AND at > ?3) AS prefix",
   )
-    .bind(scope, now - FAILED_WINDOW_MS)
-    .first<{ network: number; global: number }>();
-  if ((counts?.network ?? 0) >= MAX_FAILED_PER_NETWORK || (counts?.global ?? 0) >= MAX_FAILED_GLOBAL) {
+    .bind(scope, scope48, now - FAILED_WINDOW_MS)
+    .first<{ network: number; prefix: number }>();
+  if ((counts?.network ?? 0) >= MAX_FAILED_PER_NETWORK || (counts?.prefix ?? 0) >= MAX_FAILED_PER_PREFIX48) {
     throw new ApiError(429, "rate_limited", "Too many unknown codes. Try again later.");
   }
   const row = await ctx.env.DB.prepare(
@@ -153,13 +157,31 @@ async function pendingRequest(ctx: Ctx, userCode: string) {
       status: string;
     }>();
   if (!row) {
-    await ctx.env.DB.batch([
-      ctx.env.DB.prepare("INSERT INTO failed_lookups (scope, at) VALUES (?, ?)").bind(scope, now),
-      ctx.env.DB.prepare("INSERT INTO failed_lookups (scope, at) VALUES ('global', ?)").bind(now),
-    ]);
+    const inserts = [scope, ...(scope48 ? [scope48] : [])].map((s) =>
+      ctx.env.DB.prepare("INSERT INTO failed_lookups (scope, at) VALUES (?, ?)").bind(s, now),
+    );
+    await ctx.env.DB.batch(inserts);
+    await warnOnFailureSpike(ctx.env, now);
     throw new ApiError(404, "not_found", "Unknown or expired code");
   }
   return row;
+}
+
+/** Logs (never blocks) when failures across every network in the window pass the warning level. */
+async function warnOnFailureSpike(env: Env, now: number): Promise<void> {
+  try {
+    // One row per failure carries the `net:` scope, so this counts each failure once.
+    const total = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM failed_lookups WHERE scope >= 'net:' AND scope < 'net;' AND at > ?",
+    )
+      .bind(now - FAILED_WINDOW_MS)
+      .first<{ n: number }>();
+    if ((total?.n ?? 0) > WARN_FAILED_GLOBAL) {
+      console.warn(`device user-code guessing: ${total?.n} failed lookups in 10 minutes`);
+    }
+  } catch (error) {
+    console.error("failed-lookup spike check failed", error);
+  }
 }
 
 /** GET /v1/dash/device: describes a device request so the person can confirm it. */

@@ -128,6 +128,20 @@ export function ipKey(request: Request): string {
   return groups.slice(0, 4).map((g) => g.toString(16)).join(":") + "::/64";
 }
 
+/**
+ * Wider rate-limit key for IPv6 callers: the /48 prefix, which a subscriber
+ * usually owns as a whole. Null for IPv4 (and IPv4-mapped IPv6), whose
+ * per-address key is already the right size.
+ */
+export function ipKey48(request: Request): string | null {
+  const ip = clientIp(request);
+  if (!ip.includes(":")) return null;
+  const groups = ipv6Groups(ip);
+  if (!groups) return null;
+  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) return null;
+  return groups.slice(0, 3).map((g) => g.toString(16)).join(":") + "::/48";
+}
+
 /** Reduces an IP to a coarse prefix (IPv4 /24, IPv6 /64) for storage. */
 export function ipPrefix(ip: string): string {
   if (ip.includes(":")) {

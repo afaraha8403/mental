@@ -1,5 +1,4 @@
 import { runInDurableObject } from "cloudflare:test";
-import { MAX_FAILED_GLOBAL } from "../src/device";
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import worker from "../src/index";
@@ -101,14 +100,16 @@ describe("S1 storage bounds", () => {
     const project = await newProject(device.token);
     const a1 = await change({ key: "a", body: "x".repeat(1000) });
     await push(device.token, project, [a1]);
-    expect(await meta(project, "stored_bytes")).toBe("1000");
+    // body + key ("a") + 64 bytes of row overhead
+    expect(await meta(project, "stored_bytes")).toBe("1065");
     expect(await meta(project, "live_keys")).toBe("1");
     const a2 = await change({ key: "a", base: a1.hash as string, body: "y".repeat(400) });
     await push(device.token, project, [a2]);
-    expect(await meta(project, "stored_bytes")).toBe("400");
+    expect(await meta(project, "stored_bytes")).toBe("465");
     expect(await meta(project, "live_keys")).toBe("1");
     await push(device.token, project, [await change({ key: "a", base: a2.hash as string, deleted: true })]);
-    expect(await meta(project, "stored_bytes")).toBe("0");
+    // the tombstone keeps costing its key and overhead until it is purged
+    expect(await meta(project, "stored_bytes")).toBe("65");
     expect(await meta(project, "live_keys")).toBe("0");
   });
 
@@ -299,7 +300,7 @@ describe("S8 visibility and kind changes", () => {
 });
 
 describe("S9 account deletion ordering", () => {
-  /** Env whose SyncSpace stubs run `hook` before each real deleteAll. */
+  /** Env whose SyncSpace stubs run `hook` before each real retire. */
   function spying(hook: () => Promise<void>): Env {
     const real = env.SYNC_SPACE;
     return envWith({
@@ -308,9 +309,9 @@ describe("S9 account deletion ordering", () => {
         get: (id: DurableObjectId) => {
           const stub = real.get(id);
           return {
-            deleteAll: async () => {
+            retire: async () => {
               await hook();
-              return stub.deleteAll();
+              return stub.retire();
             },
           };
         },
@@ -519,27 +520,6 @@ describe("S14 housekeeping", () => {
       // A different network is unaffected, and a real code still resolves there.
       const code = await call("/v1/device/code", { json: { name: "x" } });
       expect((await lookup(a.cookie, freshIp(), code.body.user_code)).status).toBe(200);
-    });
-
-    it("limits failures globally across IPs and accounts", async () => {
-      await db().prepare("DELETE FROM failed_lookups").run();
-      // Seed the window just under the global cap instead of making 2,000 calls.
-      await db()
-        .prepare(
-          "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < ?1) INSERT INTO failed_lookups (scope, at) SELECT 'global', ?2 FROM n",
-        )
-        .bind(MAX_FAILED_GLOBAL - 3, Date.now())
-        .run();
-      const sessions = await Promise.all(Array.from({ length: 5 }, () => signIn()));
-      let tripped = 0;
-      for (let i = 1; i <= 10 && !tripped; i++) {
-        const res = await lookup(sessions[i % 5].cookie, freshIp());
-        if (res.status === 429) tripped = i;
-      }
-      expect(tripped).toBe(4);
-      const code = await call("/v1/device/code", { json: { name: "x" } });
-      expect((await lookup(sessions[0].cookie, freshIp(), code.body.user_code)).status).toBe(429);
-      await db().prepare("DELETE FROM failed_lookups").run();
     });
 
     it("applies to approve and to device-side approve too", async () => {

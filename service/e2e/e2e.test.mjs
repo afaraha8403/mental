@@ -568,6 +568,21 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
     assert.equal((await deviceApi(creds.token, "GET", `/v1/spaces/${project.id}/changes`)).status, 403, "the space is gone");
   });
 
+  test("14. static assets served without the Worker carry the security headers", async () => {
+    const html = await (await fetch(`${base()}/`)).text();
+    const asset = /\/assets\/[^"]+\.js/.exec(html)?.[0];
+    assert.ok(asset, "index.html references a hashed asset");
+    for (const path of ["/", "/projects", "/account", asset]) {
+      const res = await fetch(base() + path);
+      assert.equal(res.status, 200, path);
+      assert.match(res.headers.get("content-security-policy") ?? "", /default-src 'self'.*frame-ancestors 'none'/, `${path} CSP`);
+      assert.equal(res.headers.get("x-content-type-options"), "nosniff", `${path} nosniff`);
+      assert.equal(res.headers.get("x-frame-options"), "DENY", `${path} frame options`);
+      assert.match(res.headers.get("strict-transport-security") ?? "", /max-age=\d+/, `${path} HSTS`);
+      assert.equal(res.headers.get("referrer-policy"), "no-referrer", `${path} referrer policy`);
+    }
+  });
+
   test("9. account deletion: tokens die, projects vanish, the same email starts a fresh account", async () => {
     const one = await signIn(EMAIL1, undefined);
     assert.equal(one.verify.account.created, false, "second sign-in finds the same account");
