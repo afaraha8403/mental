@@ -11,6 +11,7 @@ const PATTERNS = [
     kind: "private-key",
     re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
   },
+  { kind: "mental-token", re: /\bmtl_(?:dev|inv|join|ses)_[A-Za-z0-9]{32}/g },
   { kind: "github", re: /\bgh[pousr]_[A-Za-z0-9_]{16,}\b/g },
   { kind: "slack", re: /\bxox[baprs]-[A-Za-z0-9-]{10,}/g },
   { kind: "aws", re: /\bAKIA[0-9A-Z]{16}\b/g },
@@ -22,7 +23,7 @@ const PATTERNS = [
 
 /** Credential shapes. A hit is local; it does not echo the secret. */
 export const STRONG_SECRET =
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\b(sk-[A-Za-z0-9]|gh[pousr]_[A-Za-z0-9]|xox[baprs]-|AKIA[0-9A-Z]{8})/;
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|\b(sk-[A-Za-z0-9]|gh[pousr]_[A-Za-z0-9]|xox[baprs]-|AKIA[0-9A-Z]{8})|\bmtl_(?:dev|inv|join|ses)_[A-Za-z0-9]{32}/;
 
 /** Loose pre-filter only. A hit means "worth asking", never "is a secret". */
 export const SECRETISH =
@@ -76,6 +77,31 @@ export function redactText(input, { envValues = [] } = {}) {
     mark("env");
   }
   return { text, kinds };
+}
+
+const UPLOAD_ONLY = [
+  { kind: "invite-link", re: /\b(?:app\.)?getmental\.dev\/join\//i },
+  {
+    kind: "home-path",
+    re: /(?:^|[^A-Za-z0-9_.~-])(?:\/home\/[^\s/\\]+\/|\/Users\/[^\s/\\]+\/|\/root\/|[A-Za-z]:[\\/]+Users[\\/]+[^\s/\\]+[\\/])/i,
+  },
+];
+
+/**
+ * Checks text before it leaves the machine. Never modifies the text.
+ * Reports every kind `redactText` finds, plus invite links and absolute home
+ * paths, which local writes keep as they are.
+ * @param {string} text
+ * @param {{ envValues?: string[] }} [opts]
+ * @returns {{ hit: boolean, kinds: string[] }}
+ */
+export function scanForUpload(text, { envValues = [] } = {}) {
+  const input = String(text ?? "");
+  const kinds = [...redactText(input, { envValues }).kinds];
+  for (const p of UPLOAD_ONLY) {
+    if (p.re.test(input) && !kinds.includes(p.kind)) kinds.push(p.kind);
+  }
+  return { hit: kinds.length > 0, kinds };
 }
 
 /**
