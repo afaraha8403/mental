@@ -96,26 +96,33 @@ export async function pollToken(ctx: Ctx): Promise<Response> {
 
   // Approved: the status flip is the single-use gate, so a parallel poll gets nothing.
   const claimed = await ctx.env.DB.prepare(
-    "UPDATE device_codes SET status = 'used' WHERE device_code_hash = ? AND status = 'approved' RETURNING account_id",
+    "UPDATE device_codes SET status = 'used' WHERE device_code_hash = ? AND status = 'approved' RETURNING account_id, join_ticket_id",
   )
     .bind(hash)
-    .first<{ account_id: string }>();
+    .first<{ account_id: string; join_ticket_id: string | null }>();
   if (!claimed) throw expired;
 
   const token = newToken("mtl_dev_");
   const deviceId = newId("dev_");
-  await ctx.env.DB.prepare(
+  const insertDevice = ctx.env.DB.prepare(
     "INSERT INTO devices (id, account_id, name, platform, token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-  )
-    .bind(
-      deviceId,
-      claimed.account_id,
-      row.requested_name ?? "Unnamed device",
-      row.requested_platform,
-      await sha256Hex(token),
-      now,
-    )
-    .run();
+  ).bind(
+    deviceId,
+    claimed.account_id,
+    row.requested_name ?? "Unnamed device",
+    row.requested_platform,
+    await sha256Hex(token),
+    now,
+  );
+  // A join ticket is spent the moment its device grant issues a token (Appendix C addendum 4).
+  await ctx.env.DB.batch(
+    claimed.join_ticket_id
+      ? [
+          insertDevice,
+          ctx.env.DB.prepare("UPDATE join_tickets SET used_at = COALESCE(used_at, ?) WHERE id = ?").bind(now, claimed.join_ticket_id),
+        ]
+      : [insertDevice],
+  );
   return ok({ token, device_id: deviceId, account_id: claimed.account_id });
 }
 

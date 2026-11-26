@@ -464,10 +464,8 @@ describe("join tickets: join/start and join/redeem", () => {
     expect(token.status).toBe(200);
     expect(token.body.account_id).toBe(joiner.accountId);
 
-    // Redeem with the fresh device: returns the project, once.
-    const redeem = await call("/v1/join/redeem", { json: { join_ticket: ticket }, bearer: token.body.token });
-    expect(redeem.status).toBe(200);
-    expect(redeem.body.project).toEqual({ id: projectId, name: "api", kind: "repo", owner_type: "team", origins: ["github.com/acme/api"] });
+    // Issuing the token spent the ticket (Appendix C addendum 4): neither redeem nor start works now.
+    expect(await count("SELECT COUNT(*) AS n FROM join_tickets WHERE account_id = ? AND used_at IS NOT NULL", joiner.accountId)).toBe(1);
     const again = await call("/v1/join/redeem", { json: { join_ticket: ticket }, bearer: token.body.token });
     expect(again.status).toBe(410);
     expect(again.body.error.code).toBe("gone");
