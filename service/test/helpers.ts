@@ -173,3 +173,38 @@ export async function pull(token: string, projectId: string, query = "") {
 }
 
 export const db = () => env.DB;
+
+/** Creates a team through the API; the session's account becomes owner. */
+export async function createTeam(session: Session, name = `team-${unique()}`): Promise<string> {
+  const res = await call("/v1/dash/teams", { json: { name }, cookie: session.cookie });
+  if (res.status !== 200) throw new Error(`team failed: ${res.status} ${JSON.stringify(res.body)}`);
+  return res.body.team.id as string;
+}
+
+/** Puts an account in a team without an invite (direct row), as an active member. */
+export async function addToTeam(teamId: string, accountId: string, role: "owner" | "admin" | "member" = "member") {
+  await env.DB.prepare(
+    "INSERT INTO team_members (team_id, account_id, role, status, joined_at) VALUES (?, ?, ?, 'active', ?) ON CONFLICT (team_id, account_id) DO UPDATE SET role = excluded.role, status = 'active'",
+  )
+    .bind(teamId, accountId, role, Date.now())
+    .run();
+}
+
+/** Creates a team project through the API; the session's account becomes its maintainer. */
+export async function createTeamProject(session: Session, teamId: string, name = `proj-${unique()}`, origin?: string): Promise<string> {
+  const res = await call(`/v1/dash/teams/${teamId}/projects`, { json: { name, origin }, cookie: session.cookie });
+  if (res.status !== 200) throw new Error(`team project failed: ${res.status} ${JSON.stringify(res.body)}`);
+  return res.body.project.id as string;
+}
+
+/** Admits an account to a team project (and to its team first when needed) with direct rows. */
+export async function admit(teamId: string, projectId: string, accountId: string, role: "maintainer" | "member" = "member") {
+  await env.DB.prepare("INSERT OR IGNORE INTO team_members (team_id, account_id, role, status, joined_at) VALUES (?, ?, 'member', 'active', ?)")
+    .bind(teamId, accountId, Date.now())
+    .run();
+  await env.DB.prepare(
+    "INSERT INTO project_members (project_id, account_id, role, status) VALUES (?, ?, ?, 'active') ON CONFLICT (project_id, account_id) DO UPDATE SET role = excluded.role, status = 'active'",
+  )
+    .bind(projectId, accountId, role)
+    .run();
+}

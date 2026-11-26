@@ -87,6 +87,16 @@ export async function requireSession(ctx: Ctx): Promise<SessionPrincipal> {
   return { accountId: row.account_id, sessionHash };
 }
 
+/** Like {@link requireSession}, but returns null instead of throwing when there is no valid session. */
+export async function optionalSession(ctx: Ctx): Promise<SessionPrincipal | null> {
+  try {
+    return await requireSession(ctx);
+  } catch (error) {
+    if (error instanceof ApiError) return null;
+    throw error;
+  }
+}
+
 /** Reads and validates the Bearer device token without touching D1. */
 export function readBearer(request: Request): string {
   const match = /^Bearer (\S+)$/.exec(request.headers.get("Authorization") ?? "");

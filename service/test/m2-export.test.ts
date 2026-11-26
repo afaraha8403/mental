@@ -20,6 +20,7 @@ async function sharedTeamProject(a: string, b: string): Promise<string> {
   const projectId = `prj_${unique()}`;
   await db().batch([
     db().prepare("INSERT INTO teams (id, name, slug, created_by, created_at) VALUES (?, 'T', ?, ?, 1)").bind(teamId, teamId, a),
+    db().prepare("INSERT INTO team_members (team_id, account_id, role, status, joined_at) VALUES (?, ?, 'owner', 'active', 1), (?, ?, 'member', 'active', 1)").bind(teamId, a, teamId, b),
     db().prepare("INSERT INTO projects (id, owner_type, owner_id, name, kind, created_at) VALUES (?, 'team', ?, 'shared', 'repo', 1)").bind(projectId, teamId),
     db().prepare("INSERT INTO project_members (project_id, account_id, role, status) VALUES (?, ?, 'maintainer', 'active'), (?, ?, 'member', 'active')").bind(projectId, a, projectId, b),
     db().prepare("INSERT INTO entitlements (owner_type, owner_id, feature, source, starts_at) VALUES ('team', ?, 'pro', 'grant', 1)").bind(teamId),

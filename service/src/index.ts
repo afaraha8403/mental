@@ -3,6 +3,8 @@ import { finishStuckAccountDeletes, finishStuckDeletes, purgeExpired } from "./c
 import * as dash from "./dash";
 import { dashExport } from "./export";
 import * as device from "./device";
+import * as invites from "./invites";
+import * as teams from "./teams";
 import { ApiError, failure, ok } from "./http";
 import { linkInfo, login, logout, verify } from "./login";
 import { isDevMode, readOutbox } from "./mail";
@@ -42,6 +44,31 @@ const ROUTES: Route[] = [
   { method: "GET", pattern: "/v1/dash/export", handler: dashExport },
   { method: "POST", pattern: "/v1/dash/account/delete", handler: dash.dashDeleteAccount },
   { method: "POST", pattern: "/v1/dash/sessions/revoke-all", handler: dash.dashRevokeAllSessions },
+  { method: "POST", pattern: "/v1/dash/account/name", handler: dash.dashSetName },
+  { method: "POST", pattern: "/v1/dash/login-link", handler: dash.dashLoginLink },
+
+  { method: "POST", pattern: "/v1/dash/teams", handler: teams.createTeam },
+  { method: "GET", pattern: "/v1/dash/teams", handler: teams.listTeams },
+  { method: "GET", pattern: "/v1/dash/teams/:id", handler: teams.getTeam },
+  { method: "POST", pattern: "/v1/dash/teams/:id/members/:acc/role", handler: teams.setMemberRole },
+  { method: "POST", pattern: "/v1/dash/teams/:id/members/:acc/remove", handler: teams.removeMember },
+  { method: "POST", pattern: "/v1/dash/teams/:id/leave", handler: teams.leaveTeam },
+  { method: "POST", pattern: "/v1/dash/teams/:id/projects", handler: teams.createTeamProject },
+  { method: "GET", pattern: "/v1/dash/projects/:id/members", handler: teams.listProjectMembers },
+  { method: "POST", pattern: "/v1/dash/projects/:id/members", handler: teams.addProjectMember },
+  { method: "POST", pattern: "/v1/dash/projects/:id/members/:acc/remove", handler: teams.removeProjectMember },
+  { method: "POST", pattern: "/v1/dash/projects/:id/members/:acc/approve", handler: teams.approveRequest },
+  { method: "POST", pattern: "/v1/dash/projects/:id/join_policy", handler: teams.setJoinPolicy },
+  { method: "POST", pattern: "/v1/dash/projects/:id/request", handler: teams.requestJoin },
+  { method: "GET", pattern: "/v1/dash/audit", handler: teams.teamAudit },
+  { method: "POST", pattern: "/v1/dash/teams/:id/invites", handler: invites.createInvite },
+  { method: "GET", pattern: "/v1/dash/teams/:id/invites", handler: invites.listInvites },
+  { method: "POST", pattern: "/v1/dash/invites/:id/revoke", handler: invites.revokeInvite },
+  { method: "POST", pattern: "/v1/dash/invites/:id/resend", handler: invites.resendInvite },
+  { method: "POST", pattern: "/v1/dash/invites/:code/accept", handler: invites.acceptInvite },
+  { method: "GET", pattern: "/v1/invites/:code", handler: invites.inviteSummary },
+  { method: "POST", pattern: "/v1/join/start", handler: invites.joinStart },
+  { method: "POST", pattern: "/v1/join/redeem", handler: invites.joinRedeem },
 
   { method: "POST", pattern: "/v1/device/code", handler: device.issueCode },
   { method: "POST", pattern: "/v1/device/token", handler: device.pollToken },
@@ -49,6 +76,7 @@ const ROUTES: Route[] = [
   { method: "DELETE", pattern: "/v1/device", handler: device.deleteSelf },
   { method: "GET", pattern: "/v1/me", handler: device.me },
   { method: "GET", pattern: "/v1/projects", handler: projects.listProjects },
+  { method: "GET", pattern: "/v1/projects/:id", handler: projects.getProject },
   { method: "POST", pattern: "/v1/projects", handler: projects.createProject },
   { method: "POST", pattern: "/v1/projects/:id/origins", handler: projects.addOrigin },
   { method: "DELETE", pattern: "/v1/projects/:id/origins", handler: projects.removeOrigin },
@@ -90,6 +118,7 @@ function isDeviceApi(path: string): boolean {
   return (
     path === "/v1/device" ||
     path.startsWith("/v1/device/") ||
+    path.startsWith("/v1/join/") ||
     path === "/v1/me" ||
     path === "/v1/projects" ||
     path.startsWith("/v1/projects/") ||

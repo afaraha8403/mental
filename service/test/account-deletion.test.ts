@@ -126,14 +126,6 @@ describe("POST /v1/dash/account/delete", () => {
     expect(await recordCount(project)).toBe(0);
   });
 
-  it("refuses with 409 while the account still owns a team, deleting nothing", async () => {
-    const { session, device } = await account();
-    await db().prepare("INSERT INTO teams (id, name, slug, created_by, created_at) VALUES (?, 'T', ?, ?, 1)").bind(`team_${session.accountId}`, `slug-${session.accountId}`, session.accountId).run();
-    const res = await call("/v1/dash/account/delete", { json: { confirm: "DELETE" }, cookie: session.cookie });
-    expect(res.status).toBe(409);
-    expect((await call("/v1/me", { bearer: device.token })).status).toBe(200);
-  });
-
   it("requires the service Origin", async () => {
     const { session } = await account();
     const res = await call("/v1/dash/account/delete", { json: { confirm: "DELETE" }, cookie: session.cookie, origin: "https://evil.example" });

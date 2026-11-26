@@ -1,9 +1,13 @@
-/** Error that a handler throws to produce a contract error envelope. */
+/**
+ * Error that a handler throws to produce a contract error envelope. `extra`
+ * adds fields to the `error` object, such as `purge: true`.
+ */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
     message: string = code,
+    readonly extra: Record<string, unknown> = {},
   ) {
     super(message);
   }
@@ -21,7 +25,7 @@ export function failure(error: ApiError, init: ResponseInit = {}): Response {
   const headers = new Headers(init.headers);
   headers.set("Cache-Control", "no-store");
   return Response.json(
-    { ok: false, error: { code: error.code, message: error.message } },
+    { ok: false, error: { code: error.code, message: error.message, ...error.extra } },
     { ...init, status: error.status, headers },
   );
 }

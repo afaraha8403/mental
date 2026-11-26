@@ -14,9 +14,22 @@ export async function issueCode(ctx: Ctx): Promise<Response> {
     body.platform === undefined || body.platform === null
       ? null
       : requireString(body.platform, "platform", 64);
-  const ip = clientIp(ctx.request);
   await shield(ctx.env, `code:${ipKey(ctx.request)}`);
+  return ok(await allocateCode(ctx, name, platform, null));
+}
 
+/**
+ * Inserts a pending device code and returns the response fields of
+ * `/v1/device/code`. `joinTicketId` ties the code to an invite ticket, so only
+ * that ticket's account can approve it.
+ */
+export async function allocateCode(
+  ctx: Ctx,
+  name: string,
+  platform: string | null,
+  joinTicketId: string | null,
+): Promise<Record<string, unknown>> {
+  const ip = clientIp(ctx.request);
   const deviceCode = newToken("mtl_dvc_");
   const hash = await sha256Hex(deviceCode);
   const now = Date.now();
@@ -25,17 +38,17 @@ export async function issueCode(ctx: Ctx): Promise<Response> {
     const userCode = newUserCode();
     try {
       await ctx.env.DB.prepare(
-        "INSERT INTO device_codes (device_code_hash, user_code, status, requested_name, requested_platform, ip_prefix, country, expires_at) VALUES (?, ?, 'pending', ?, ?, ?, ?, ?)",
+        "INSERT INTO device_codes (device_code_hash, user_code, status, requested_name, requested_platform, ip_prefix, country, expires_at, join_ticket_id) VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?)",
       )
-        .bind(hash, userCode, name, platform, ipPrefix(ip), country, now + CODE_TTL_MS)
+        .bind(hash, userCode, name, platform, ipPrefix(ip), country, now + CODE_TTL_MS, joinTicketId)
         .run();
-      return ok({
+      return {
         device_code: deviceCode,
         user_code: userCode,
         verification_uri: `${ctx.url.origin}/device`,
         expires_in: CODE_TTL_MS / 1000,
         interval: POLL_INTERVAL_S,
-      });
+      };
     } catch (error) {
       if (!String(error).includes("UNIQUE")) throw error; // retry only a user_code collision
     }
@@ -131,7 +144,7 @@ const FAILED_WINDOW_MS = 10 * 60 * 1000;
  *
  * @throws 404 when unknown or expired, 429 when the failure budget is spent.
  */
-async function pendingRequest(ctx: Ctx, userCode: string) {
+async function pendingRequest(ctx: Ctx, userCode: string, viewerAccountId: string) {
   const now = Date.now();
   const scope = `net:${ipKey(ctx.request)}`;
   const prefix = ipKey48(ctx.request);
@@ -145,7 +158,12 @@ async function pendingRequest(ctx: Ctx, userCode: string) {
     throw new ApiError(429, "rate_limited", "Too many unknown codes. Try again later.");
   }
   const row = await ctx.env.DB.prepare(
-    "SELECT requested_name AS name, requested_platform AS platform, ip_prefix, country, expires_at, status FROM device_codes WHERE user_code = ? AND expires_at > ?",
+    `SELECT d.requested_name AS name, d.requested_platform AS platform, d.ip_prefix, d.country, d.expires_at, d.status,
+            t.account_id AS ticket_account, p.id AS project_id, p.name AS project_name
+     FROM device_codes d
+     LEFT JOIN join_tickets t ON t.id = d.join_ticket_id
+     LEFT JOIN projects p ON p.id = t.project_id
+     WHERE d.user_code = ? AND d.expires_at > ?`,
   )
     .bind(userCode, now)
     .first<{
@@ -155,6 +173,9 @@ async function pendingRequest(ctx: Ctx, userCode: string) {
       country: string | null;
       expires_at: number;
       status: string;
+      ticket_account: string | null;
+      project_id: string | null;
+      project_name: string | null;
     }>();
   if (!row) {
     const inserts = [scope, ...(scope48 ? [scope48] : [])].map((s) =>
@@ -163,6 +184,11 @@ async function pendingRequest(ctx: Ctx, userCode: string) {
     await ctx.env.DB.batch(inserts);
     await warnOnFailureSpike(ctx.env, now);
     throw new ApiError(404, "not_found", "Unknown or expired code");
+  }
+  // A code started by `mental join` belongs to the ticket's account. Nobody
+  // else may see, approve or deny it.
+  if (row.ticket_account && row.ticket_account !== viewerAccountId) {
+    throw new ApiError(403, "forbidden", "This request belongs to another account");
   }
   return row;
 }
@@ -189,11 +215,18 @@ export async function dashDevice(ctx: Ctx): Promise<Response> {
   const session = await requireSession(ctx);
   await shield(ctx.env, `uc:${session.accountId}`);
   const code = userCodeFrom(ctx.url.searchParams.get("user_code"));
-  const row = await pendingRequest(ctx, code);
+  const row = await pendingRequest(ctx, code, session.accountId);
   // The country of this browser, so the page can flag a request that came from
   // somewhere else. Null when Cloudflare did not report one.
   const viewerCountry = typeof ctx.request.cf?.country === "string" ? ctx.request.cf.country : null;
-  return ok({ request: { ...row, created_at: row.expires_at - CODE_TTL_MS }, viewer_country: viewerCountry });
+  const { ticket_account, project_id, project_name, ...shown } = row;
+  void ticket_account;
+  const request = {
+    ...shown,
+    created_at: row.expires_at - CODE_TTL_MS,
+    ...(project_id ? { project: { id: project_id, name: project_name } } : {}),
+  };
+  return ok({ request, viewer_country: viewerCountry });
 }
 
 async function decide(
@@ -204,7 +237,7 @@ async function decide(
 ): Promise<Response> {
   await shield(ctx.env, `uc:${accountId}`);
   const code = userCodeFrom(input);
-  await pendingRequest(ctx, code);
+  await pendingRequest(ctx, code, accountId);
   const result = await ctx.env.DB.prepare(
     "UPDATE device_codes SET status = ?, account_id = ? WHERE user_code = ? AND status = 'pending' AND expires_at > ?",
   )

@@ -3,6 +3,7 @@ import {
   clearedSessionCookie,
   createSession,
   okWithCookie,
+  optionalSession,
   readSessionCookie,
   sessionCookie,
   shield,
@@ -98,7 +99,18 @@ export async function linkInfo(ctx: Ctx): Promise<Response> {
     .bind(await sha256Hex(token), Date.now())
     .first<{ email_norm: string }>();
   if (!row) throw new ApiError(401, "unauthorized");
-  return ok({ email_masked: maskEmail(row.email_norm) });
+  // Computed here so the page never compares masked strings. Null without a valid session.
+  const viewer = await optionalSession(ctx);
+  let sameAccount: boolean | null = null;
+  if (viewer) {
+    const mine = await ctx.env.DB.prepare(
+      "SELECT 1 AS yes FROM account_emails WHERE account_id = ? AND email_norm = ?",
+    )
+      .bind(viewer.accountId, row.email_norm)
+      .first();
+    sameAccount = mine !== null;
+  }
+  return ok({ email_masked: maskEmail(row.email_norm), same_account: sameAccount });
 }
 
 /** POST /auth/verify: spends the link, creates the account when new, and starts a rotated session. */

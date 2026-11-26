@@ -92,6 +92,7 @@ describe("space authorization", () => {
     const outsider = await account();
     await db().prepare("INSERT INTO teams (id, name, slug, created_by, created_at) VALUES ('team_t1','T','t-slug-" + owner.session.accountId + "',?,1)").bind(owner.session.accountId).run();
     await db().prepare("INSERT INTO projects (id, owner_type, owner_id, name, kind, created_at) VALUES ('prj_teamproj0000000001','team','team_t1','tp','repo',1)").run();
+    await db().prepare("INSERT INTO team_members (team_id, account_id, role, status, joined_at) VALUES ('team_t1',?,'member','active',1)").bind(member.session.accountId).run();
     await db().prepare("INSERT INTO project_members (project_id, account_id, role, status) VALUES ('prj_teamproj0000000001',?,'member','active')").bind(member.session.accountId).run();
     await db().prepare("INSERT INTO entitlements (owner_type, owner_id, feature, source, starts_at) VALUES ('team','team_t1','pro','grant',1)").run();
     expect((await pull(member.device.token, "prj_teamproj0000000001")).status).toBe(200);

@@ -18,6 +18,8 @@ export async function purgeExpired(env: Env, now = Date.now()): Promise<void> {
     env.DB.prepare("DELETE FROM login_links WHERE expires_at < ?").bind(cutoff),
     env.DB.prepare("DELETE FROM device_codes WHERE expires_at < ?").bind(cutoff),
     env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(cutoff),
+    env.DB.prepare("DELETE FROM join_tickets WHERE expires_at < ?").bind(cutoff),
+    env.DB.prepare("DELETE FROM invites WHERE expires_at < ?").bind(now - 30 * DAY_MS),
     env.DB.prepare("DELETE FROM failed_lookups WHERE at < ?").bind(now - FAILED_LOOKUP_KEEP_MS),
   ]);
 }

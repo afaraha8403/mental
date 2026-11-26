@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { account, call, change, db, newProject, pairDevice, pull, push, sha256 } from "./helpers";
+import { account, admit, call, change, createTeam, createTeamProject, db, newProject, pairDevice, pull, push, sha256 } from "./helpers";
 
 async function setup() {
   const acc = await account();
@@ -385,11 +385,12 @@ describe("two devices of one account (the M1 exit scenario)", () => {
 
 describe("visibility", () => {
   async function twoMembers() {
-    // Two accounts in one space: project membership rows stand in for M3 admission.
+    // Two accounts in one team project.
     const owner = await account();
     const mate = await account();
-    const project = await newProject(owner.device.token);
-    await db().prepare("INSERT INTO project_members (project_id, account_id, role, status) VALUES (?, ?, 'member', 'active')").bind(project, mate.session.accountId).run();
+    const teamId = await createTeam(owner.session);
+    const project = await createTeamProject(owner.session, teamId);
+    await admit(teamId, project, mate.session.accountId);
     return { owner, mate, project };
   }
 

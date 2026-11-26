@@ -23,19 +23,39 @@ export async function liveSpace<T>(call: Promise<T>): Promise<T> {
   }
 }
 
+/** What a device may do with one project. */
+export interface ProjectGrant extends Principal {
+  projectId: string;
+  ownerType: "account" | "team";
+}
+
 /**
  * Authorizes a device for one project with a single batched D1 read.
  *
+ * A team project needs the caller to be an active project member and an active
+ * member of the owning team. Someone who was removed from the project or the
+ * team gets 403 with `error.purge = true` (the CLI then deletes its copy of the
+ * project's peer data); everyone else gets a plain 403.
+ *
  * @throws 401 for an unknown or revoked device, 403 for a missing project or no
- * access (the two are indistinguishable on purpose), 402 when the owner has no
- * active Pro entitlement.
+ * access (a missing project and a stranger are indistinguishable on purpose),
+ * 402 when `requirePro` and the owner has no active Pro entitlement.
  */
-export async function authorizeSpace(ctx: Ctx): Promise<Principal> {
+export async function authorizeProject(
+  ctx: Ctx,
+  projectId: string,
+  requirePro: boolean,
+): Promise<ProjectGrant> {
   const tokenHash = await sha256Hex(readBearer(ctx.request));
   const row = await ctx.env.DB.prepare(
-    `SELECT d.id AS device_id, d.account_id, p.id AS project_id,
+    `SELECT d.id AS device_id, d.account_id, p.id AS project_id, p.owner_type,
        (p.owner_type = 'account' AND p.owner_id = d.account_id)
-         OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.account_id = d.account_id AND m.status = 'active') AS allowed,
+         OR (p.owner_type = 'team'
+           AND EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.account_id = d.account_id AND m.status = 'active')
+           AND EXISTS (SELECT 1 FROM team_members t WHERE t.team_id = p.owner_id AND t.account_id = d.account_id AND t.status = 'active')) AS allowed,
+       p.owner_type = 'team'
+         AND (EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.account_id = d.account_id AND m.status = 'removed')
+           OR EXISTS (SELECT 1 FROM team_members t WHERE t.team_id = p.owner_id AND t.account_id = d.account_id AND t.status = 'removed')) AS removed,
        EXISTS (SELECT 1 FROM entitlements e WHERE e.owner_type = p.owner_type AND e.owner_id = p.owner_id AND e.feature = 'pro'
          AND e.starts_at <= ?3 AND (e.ends_at IS NULL OR e.ends_at > ?3)) AS pro
      FROM devices d
@@ -43,18 +63,28 @@ export async function authorizeSpace(ctx: Ctx): Promise<Principal> {
      LEFT JOIN projects p ON p.id = ?2 AND p.deleted_at IS NULL
      WHERE d.token_hash = ?1 AND d.revoked_at IS NULL`,
   )
-    .bind(tokenHash, ctx.params.projectId, Date.now())
+    .bind(tokenHash, projectId, Date.now())
     .first<{
       device_id: string;
       account_id: string;
       project_id: string | null;
+      owner_type: "account" | "team" | null;
       allowed: number | null;
+      removed: number | null;
       pro: number | null;
     }>();
   if (!row) throw new ApiError(401, "unauthorized");
-  if (!row.project_id || !row.allowed) throw new ApiError(403, "forbidden");
-  if (!row.pro) throw new ApiError(402, "pro_required", "Pro is not active for this project");
-  return { accountId: row.account_id, deviceId: row.device_id };
+  if (!row.project_id || !row.owner_type || !row.allowed) {
+    throw new ApiError(403, "forbidden", "forbidden", row?.removed ? { purge: true } : {});
+  }
+  if (requirePro && !row.pro) throw new ApiError(402, "pro_required", "Pro is not active for this project");
+  return { accountId: row.account_id, deviceId: row.device_id, projectId: row.project_id, ownerType: row.owner_type };
+}
+
+/** Authorizes a device for a space request (project from the `:projectId` path segment). */
+export async function authorizeSpace(ctx: Ctx): Promise<Principal> {
+  const grant = await authorizeProject(ctx, ctx.params.projectId, true);
+  return { accountId: grant.accountId, deviceId: grant.deviceId };
 }
 
 /** POST /v1/spaces/:projectId/push. */

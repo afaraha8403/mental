@@ -1,7 +1,8 @@
 import { type Ctx, requireDevice, requireSession } from "./auth";
 import { newId } from "./crypto";
 import { ApiError, ok, readJson, requireString } from "./http";
-import { spaceStub } from "./spaces";
+import { authorizeProject, spaceStub } from "./spaces";
+import { teamHandles } from "./teams";
 
 /** Most projects one account may own. */
 export const MAX_PROJECTS_PER_ACCOUNT = 50;
@@ -263,5 +264,43 @@ export async function dashProjects(ctx: Ctx): Promise<Response> {
       ...p,
       origins: byProject.get(p.id) ?? [],
     })),
+  });
+}
+
+/**
+ * GET /v1/projects/:id: the project as a member sees it, with its active
+ * members and their team handles. Needs no Pro entitlement. A removed member
+ * gets 403 with `error.purge = true`, as on the space routes. Account-owned
+ * projects list no members.
+ */
+export async function getProject(ctx: Ctx): Promise<Response> {
+  const grant = await authorizeProject(ctx, ctx.params.id, false);
+  const [project, origins] = await ctx.env.DB.batch([
+    ctx.env.DB.prepare("SELECT id, name, kind, owner_type, owner_id, join_policy FROM projects WHERE id = ?").bind(grant.projectId),
+    ctx.env.DB.prepare("SELECT origin_norm FROM project_origins WHERE project_id = ? ORDER BY origin_norm").bind(grant.projectId),
+  ]);
+  const row = project.results[0] as { id: string; name: string; kind: string; owner_type: string; owner_id: string; join_policy: string };
+  let members: { account_id: string; handle: string | null; role: string }[] = [];
+  if (row.owner_type === "team") {
+    const handles = await teamHandles(ctx.env, row.owner_id);
+    const { results } = await ctx.env.DB.prepare(
+      `SELECT m.account_id, m.role FROM project_members m
+       JOIN team_members t ON t.team_id = ?2 AND t.account_id = m.account_id AND t.status = 'active'
+       WHERE m.project_id = ?1 AND m.status = 'active' ORDER BY m.account_id`,
+    )
+      .bind(grant.projectId, row.owner_id)
+      .all<{ account_id: string; role: string }>();
+    members = results.map((m) => ({ account_id: m.account_id, handle: handles.get(m.account_id) ?? null, role: m.role }));
+  }
+  return ok({
+    project: {
+      id: row.id,
+      name: row.name,
+      kind: row.kind,
+      owner_type: row.owner_type,
+      join_policy: row.join_policy,
+      origins: (origins.results as { origin_norm: string }[]).map((o) => o.origin_norm),
+    },
+    members,
   });
 }

@@ -235,7 +235,7 @@ describe("S5 link-info", () => {
     for (let i = 0; i < 2; i++) {
       const res = await call(`/auth/link-info?token=${token}`);
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ ok: true, email_masked: "a***@example.com" });
+      expect(res.body).toEqual({ ok: true, email_masked: "a***@example.com", same_account: null });
     }
     expect((await call("/auth/verify", { json: { token } })).status).toBe(200);
   });
