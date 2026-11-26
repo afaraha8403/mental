@@ -1,0 +1,54 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "mental-pro",
+  "main": "src/index.ts",
+  // Newest date the bundled workerd (vitest and wrangler dev) supports. Raise
+  // it with wrangler; a newer date fails local runs.
+  "compatibility_date": "2026-08-22",
+  // Required by @cloudflare/vitest-plugin.
+  "compatibility_flags": ["nodejs_compat"],
+  // Preview URLs and workers.dev would run against production D1 and DO
+  // data, so both stay off. The only entry point is app.getmental.dev.
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "routes": [{ "pattern": "app.getmental.dev", "custom_domain": true }],
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "mental-pro",
+      // Created 2026-11-26 with `wrangler d1 create mental-pro`.
+      "database_id": "bd7b43d6-f012-41bb-874e-3663f222328c",
+      "migrations_dir": "migrations",
+    },
+  ],
+
+  "durable_objects": {
+    "bindings": [{ "name": "SYNC_SPACE", "class_name": "SyncSpace" }],
+  },
+  // Additive only: a new tag per schema change, never edit v1.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SyncSpace"] }],
+
+  // Cloudflare Email Service (beta) send binding. Unrestricted on purpose:
+  // invite mail goes to arbitrary recipients.
+  "send_email": [{ "name": "EMAIL" }],
+
+  // Coarse abuse shield only. The count is approximate and per location, so
+  // strict per-email and per-code limits live in D1. namespace_id is an
+  // arbitrary string that must be unique within the account.
+  "ratelimits": [
+    {
+      "name": "AUTH_LIMIT",
+      "namespace_id": "1001",
+      "simple": { "limit": 30, "period": 60 },
+    },
+  ],
+
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    // Static assets are served before the Worker unless a pattern matches.
+    "run_worker_first": ["/v1/*", "/join/*", "/device", "/auth/*"],
+  },
+}
