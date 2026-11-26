@@ -21,6 +21,8 @@ function formatStatus(d) {
     if (s?.quotaExceeded?.count) lines.push(`quota rejections: ${s.quotaExceeded.count} record(s) not stored on the server (keys ${s.quotaExceeded.keys.join(", ")}); local files untouched`);
     if (d.conflicts) lines.push(`conflicts: ${d.conflicts} copy(ies) under conflicts/ — compare with the synced files, then delete the copies`);
     if (d.deletesHeld) lines.push(`held deletes: ${d.deletesHeld} — run \`mental sync --confirm-deletes\` to send them`);
+    if (d.pullDeletesHeld) lines.push(`pull_deletes_held: ${d.pullDeletesHeld} — deletes from other devices not applied; run \`mental sync --confirm-deletes\` to apply them`);
+    for (const x of d.rejectedRecords ?? []) lines.push(`rejected ${x.key} (${x.reason}) — not applied`);
     for (const h of d.held) lines.push(`held back ${h.date} ${h.time ?? ""} (${h.kinds.join(", ")}) — never sent`.replace("  ", " "));
     for (const h of d.heldRecords) lines.push(`held back ${h.path} (${h.kinds.join(", ")}) — never sent`);
   }
@@ -43,7 +45,7 @@ export function cmdPro(args, io = {}) {
   }
   const creds = home ? loadProCredentials(home) : null;
   if (!creds) {
-    printResult(stdout, args, true, { loggedIn: false, server: null, deviceId: null, project: null, lastSync: null, held: [], heldRecords: [], deletesHeld: 0, conflicts: 0, quotaRejections: 0 }, undefined, formatStatus);
+    printResult(stdout, args, true, { loggedIn: false, server: null, deviceId: null, project: null, lastSync: null, held: [], heldRecords: [], deletesHeld: 0, pullDeletesHeld: 0, rejectedRecords: [], conflicts: 0, quotaRejections: 0 }, undefined, formatStatus);
     return 0;
   }
   /** @type {string[]} */
@@ -70,6 +72,8 @@ export function cmdPro(args, io = {}) {
     held: lastSync?.held ?? [],
     heldRecords: lastSync?.heldRecords ?? [],
     deletesHeld: lastSync?.deletesHeld ?? 0,
+    pullDeletesHeld: lastSync?.pullDeletesHeld ?? 0,
+    rejectedRecords: lastSync?.rejectedRecords ?? [],
     conflicts: target ? countConflictCopies(target.where.root) : 0,
     quotaRejections: lastSync?.quotaExceeded?.count ?? 0,
     backgroundIntervalMs: BACKGROUND_INTERVAL_MS,

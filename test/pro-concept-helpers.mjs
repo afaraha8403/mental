@@ -73,9 +73,13 @@ export function conceptDevice(fake, opts = {}, accountId) {
   h.tree = () => {
     const t = readTree(h.bundle, SYNCED_DIRS);
     if (/^## Now\s*\nNot yet derived\./m.test(t["status/current.md"] ?? "")) delete t["status/current.md"];
+    // Sync notices carry `sync: local`: they describe a copy under conflicts/ and never travel.
+    for (const [rel, text] of Object.entries(t)) if (/^sync: local\r?$/m.test(text)) delete t[rel];
     return t;
   };
-  h.conflicts = () => Object.keys(readTree(h.bundle, ["conflicts"])).sort();
+  // Conflict copies only. Files moved aside by a delete from another device are listed by `deleted()`.
+  h.conflicts = () => Object.keys(readTree(h.bundle, ["conflicts"])).filter((k) => !k.startsWith("conflicts/deleted/")).sort();
+  h.deleted = () => Object.keys(readTree(h.bundle, ["conflicts/deleted"])).sort();
   h.cache = () => indexPath(h.home, h.id, { XDG_CACHE_HOME: join(h.home, ".cache") });
   h.dropCache = () => rmSync(h.cache(), { force: true });
   /** Attention items whose title is `Sync conflict: <path>`. */

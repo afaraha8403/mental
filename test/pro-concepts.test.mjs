@@ -138,14 +138,14 @@ for (const [name, editA, editB] of MATRIX) {
       assert.deepEqual(b.conflicts(), [`conflicts/${D}`]);
       assert.equal(serverRecords(fake, prj).find((r) => r.key === D).body, versionA);
 
-      // Exactly one notice per device (B raised it, A pulled it), kind verify, tag sync.
-      for (const d of [a, b]) {
-        const items = d.conflictItems(D);
-        assert.equal(items.length, 1, `${items.length} notices on one device`);
-        assert.equal(items[0].data.kind, "verify");
-        assert.deepEqual(items[0].data.tags, ["sync"]);
-        assert.equal(items[0].data.status, "open");
-      }
+      // Exactly one notice, on the device that kept a copy (B), kind verify, tag sync. A's copy of the
+      // notice would point at a conflicts/ file A does not have, so notices never travel.
+      assert.equal(a.conflictItems(D).length, 0, "A never receives a notice about B's copy");
+      const items = b.conflictItems(D);
+      assert.equal(items.length, 1, `${items.length} notices on one device`);
+      assert.equal(items[0].data.kind, "verify");
+      assert.deepEqual(items[0].data.tags, ["sync"]);
+      assert.equal(items[0].data.status, "open");
       assert.deepEqual(a.tree(), b.tree(), "both devices converge");
       // Nothing was ever deleted on the wire, and conflicts/ never travelled.
       assert.deepEqual(pushedChanges(fake).filter((c) => c.deleted), []);
@@ -319,8 +319,12 @@ test("mass-delete hold: 21 deletes are held, other changes go, --confirm-deletes
     assert.equal(sent.data.records.deletedRemote, 21);
     assert.equal(sent.data.deletesHeld, 0);
     assert.equal(serverRecords(fake, prj).filter((r) => r.deleted).length, 21);
+    // The same guard now holds the 21 deletes on the receiving side (changed with the pull-side hold).
     const b2 = await b.sync();
-    assert.equal(b2.data.records.deletedLocal, 21);
+    assert.equal(b2.data.records.deletedLocal, 0);
+    assert.equal(b2.data.pullDeletesHeld, 21);
+    const b3 = await b.sync(["--confirm-deletes"]);
+    assert.equal(b3.data.records.deletedLocal, 21);
     assert.deepEqual(b.tree(), a.tree());
   } finally {
     await fake.close();
@@ -488,8 +492,8 @@ test("cache loss on both homes yields conflict copies only where content truly d
     assert.deepEqual(a.tree(), b.tree());
     assert.equal(b.conflictItems(one).length + b.conflictItems(two).length, 2);
     assert.deepEqual(pushedChanges(fake).filter((c) => c.deleted), [], "no false tombstones");
-    // Records grew only by the two notices; hops did not duplicate.
-    assert.equal(serverRecords(fake, prj).length, recordsBefore + 2);
+    // Notices never travel, so the server gained nothing; hops did not duplicate.
+    assert.equal(serverRecords(fake, prj).length, recordsBefore);
     for (const d of [a, b]) {
       const hops = listLocalHops(d.bundle);
       assert.equal(new Set(hops.map((h) => h.key)).size, hops.length);
@@ -574,20 +578,21 @@ test("pro status shows conflicts, held deletes, held-back records and quota reje
     appendFileSync(b.abs("notes/n0.md"), "\nB.\n");
     await a.sync();
     b.put("notes/leaky.md", conceptText({ title: "Leaky", body: "the db password is hunter2hunter2" }));
-    for (let i = 1; i < 5; i += 1) b.rm(`notes/n${i}.md`);
+    // 5 of 6 notes: the hold needs at least 5 deletes once the fraction rule applies.
+    for (let i = 1; i < 6; i += 1) b.rm(`notes/n${i}.md`);
     const r = await b.sync();
-    assert.equal(r.data.deletesHeld, 4);
+    assert.equal(r.data.deletesHeld, 5);
     assert.deepEqual(r.data.heldRecords, [{ path: "notes/leaky.md", kinds: r.data.heldRecords[0].kinds }]);
     assert.equal(fake.sawText("hunter2hunter2"), false, "a held record never leaves");
     const st = envelope(await b.run(["pro", "status", "--json"]));
     assert.equal(st.data.conflicts, 1);
-    assert.equal(st.data.deletesHeld, 4);
+    assert.equal(st.data.deletesHeld, 5);
     assert.equal(st.data.heldRecords.length, 1);
     assert.equal(st.data.heldRecords[0].path, "notes/leaky.md");
     assert.equal(st.data.quotaRejections, 0);
     const text = (await b.run(["pro", "status", "--plain"])).stdout;
     assert.match(text, /conflicts: 1/);
-    assert.match(text, /held deletes: 4/);
+    assert.match(text, /held deletes: 5/);
     assert.match(text, /held back notes\/leaky\.md/);
 
     fake.state.quota = 0;

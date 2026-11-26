@@ -5,7 +5,7 @@
 import { getRemoteUrl, normalizeOrigin } from "../lib/git.mjs";
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { createProClient, ProError, resolveStoredServer } from "../lib/pro-client.mjs";
-import { linkPersonal, linkRepoByOrigin } from "../lib/pro-link.mjs";
+import { linkPersonal, linkRepoByOrigin, verifyProject } from "../lib/pro-link.mjs";
 import { acquireBackgroundLock, readSyncState, resolveProTarget, setTargetLink, syncHops, writeSyncState } from "../lib/pro-sync.mjs";
 import { loadProCredentials } from "../lib/pro.mjs";
 
@@ -21,7 +21,10 @@ function formatSync(d) {
   if (r?.restored) lines.push(`kept the server's edited copy instead of deleting: ${r.restored}`);
   if (r?.conflicts) lines.push(`conflicts: ${r.conflicts} — your version is under conflicts/, see the "Sync conflict" attention item(s)`);
   if (d.deletesHeld) lines.push(`${d.deletesHeld} delete(s) held back, not sent. Run \`mental sync --confirm-deletes\` if you meant to delete them.`);
+  if (d.pullDeletesHeld) lines.push(`pull_deletes_held: ${d.pullDeletesHeld} delete(s) from other devices not applied here. Run \`mental sync --confirm-deletes\` to apply them (the files move to conflicts/deleted/).`);
   if (d.rejected) lines.push(`rejected by server or invalid: ${d.rejected}`);
+  for (const x of (d.rejectedRecords ?? []).slice(0, 20)) lines.push(`rejected ${x.key} (${x.reason})`);
+  if ((d.rejectedRecords ?? []).length > 20) lines.push(`…and ${d.rejectedRecords.length - 20} more rejected records`);
   if (d.quotaExceeded?.count) lines.push(`quota exceeded: ${d.quotaExceeded.count} record(s) not stored on the server (keys ${d.quotaExceeded.keys.join(", ")}); local files untouched`);
   if (d.partial) lines.push(`pull stopped early (${d.partial}); run \`mental sync\` again to continue`);
   for (const h of d.held) lines.push(`held back ${h.date} ${h.time ?? ""} (${h.kinds.join(", ")}) — never sent`.replace("  ", " "));
@@ -76,8 +79,10 @@ export async function cmdSync(args, io = {}) {
   }
   const client = createProClient({ server, token: creds.token });
   /** @type {import("../lib/pro-sync.mjs").SyncState} */
-  const state = { at: new Date().toISOString(), mode: background ? "background" : "foreground", ok: false, error: null, serverProjectId: target.serverProjectId, pushed: 0, pulled: 0, rejected: 0, held: [], heldRecords: [], deletesHeld: 0, quotaExceeded: { count: 0, keys: [] }, partial: null };
+  const state = { at: new Date().toISOString(), mode: background ? "background" : "foreground", ok: false, error: null, serverProjectId: target.serverProjectId, pushed: 0, pulled: 0, rejected: 0, held: [], heldRecords: [], deletesHeld: 0, pullDeletesHeld: 0, rejectedRecords: [], quotaExceeded: { count: 0, keys: [] }, partial: null };
   try {
+    // Same check as `project link --project`: the project must be visible here and of the right kind.
+    if (flagProject) await verifyProject(client, flagProject, { personal: target.personal });
     let serverProjectId = flagProject ?? target.serverProjectId;
     let linked = flagProject ? "flag" : "existing-link";
     if (!serverProjectId) {
@@ -98,12 +103,12 @@ export async function cmdSync(args, io = {}) {
       home, env, localId: target.localId, root: where.root, gitRoot: where.gitRoot, serverProjectId, client,
       concepts: { personal: target.personal, confirmDeletes },
     });
-    Object.assign(state, { ok: true, pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, held: r.held, heldRecords: r.heldRecords, deletesHeld: r.deletesHeld, records: r.records, quotaExceeded: r.quotaExceeded, partial: r.partial });
+    Object.assign(state, { ok: true, pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, held: r.held, heldRecords: r.heldRecords, deletesHeld: r.deletesHeld, pullDeletesHeld: r.pullDeletesHeld, rejectedRecords: r.rejectedRecords, records: r.records, quotaExceeded: r.quotaExceeded, partial: r.partial });
     writeSyncState(home, target.localId, env, state);
     const data = {
       project: { id: target.localId, name: target.name, serverProjectId }, linked,
-      pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, held: r.held, heldRecords: r.heldRecords,
-      deletesHeld: r.deletesHeld, records: r.records, quotaExceeded: r.quotaExceeded, partial: r.partial, lastSeq: r.lastSeq,
+      pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, rejectedRecords: r.rejectedRecords, held: r.held, heldRecords: r.heldRecords,
+      deletesHeld: r.deletesHeld, pullDeletesHeld: r.pullDeletesHeld, records: r.records, quotaExceeded: r.quotaExceeded, partial: r.partial, lastSeq: r.lastSeq,
     };
     printResult(stdout, { ...args, warnings }, true, data, undefined, formatSync);
     return 0;
@@ -114,6 +119,8 @@ export async function cmdSync(args, io = {}) {
     state.held = prev?.held ?? [];
     state.heldRecords = prev?.heldRecords ?? [];
     state.deletesHeld = prev?.deletesHeld ?? 0;
+    state.pullDeletesHeld = prev?.pullDeletesHeld ?? 0;
+    state.rejectedRecords = prev?.rejectedRecords ?? [];
     writeSyncState(home, target.localId, env, state);
     return fail({ code: err.code, message: err.message, ...(err.hint ? { hint: err.hint } : {}) }, err.code === "project-ambiguous" ? EXIT_USAGE : 1);
   } finally {

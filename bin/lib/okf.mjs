@@ -906,6 +906,7 @@ export function writeAttention(root, opts) {
           against: against || undefined,
           via: via || undefined,
           visibility: opts.visibility === "private" ? "private" : undefined,
+          sync: opts.syncLocal ? "local" : undefined,
           redact: opts.noRedact ? false : undefined,
         },
         opts.anchor,

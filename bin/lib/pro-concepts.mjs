@@ -16,7 +16,6 @@ import {
   readFileSync,
   renameSync,
   rmdirSync,
-  unlinkSync,
 } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { writeAtomic } from "./atomic.mjs";
@@ -30,6 +29,8 @@ export const KIND_BY_DIR = { decisions: "decision", attention: "attention", note
 export const STATUS_KEY = "status/current.md";
 /** Where the local side of a conflict is kept. Never synced, never indexed. */
 export const CONFLICTS_DIR = "conflicts";
+/** Files removed because another device deleted them. Never synced, never indexed. */
+export const DELETED_DIR = `${CONFLICTS_DIR}/deleted`;
 export const SYNC_CONFLICT_PREFIX = "Sync conflict: ";
 // C0 except \t \n \r, DEL and C1. A pulled file with these could rewrite the terminal when printed.
 // eslint-disable-next-line no-control-regex
@@ -80,18 +81,98 @@ export function isSyncConflictItem(key, text) {
 }
 
 /**
- * `team` or `private` for one record (Appendix B). A personal project is always private.
+ * Frontmatter lines of a record, or null when it has none that parse. A UTF-8 BOM and leading blank
+ * lines are skipped first, because editors add them and a parser that trips on them would let a
+ * private record look public. Only used to classify; the stored bytes are never changed.
+ * @param {string} text
+ * @returns {string[] | null}
+ */
+function frontmatterLines(text) {
+  const m = String(text).replace(/^\uFEFF/, "").replace(/^(?:[ \t]*\r?\n)+/, "").match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
+  return m ? m[1].split(/\r?\n/) : null;
+}
+
+/** `Visibility: "Private" # note` → `private`. */
+const normalizeValue = (raw) =>
+  raw.replace(/\s+#.*$/, "").trim().replace(/^[\s[\]"']+|[\s[\]"']+$/g, "").trim().toLowerCase();
+
+/**
+ * Every `key: value` line of the frontmatter, in order, with the key lowercased and the value
+ * normalized. Duplicate keys are all kept. Null when there is no parseable frontmatter.
+ * @param {string} text
+ * @returns {Array<[string, string]> | null}
+ */
+function frontmatterPairs(text) {
+  const lines = frontmatterLines(text);
+  if (!lines) return null;
+  const out = [];
+  for (const line of lines) {
+    const kv = line.match(/^\s*([A-Za-z0-9_]+)\s*:(.*)$/);
+    if (kv) out.push([kv[1].toLowerCase(), normalizeValue(kv[2])]);
+  }
+  return out;
+}
+
+/**
+ * `team` or `private` for one record (Appendix B). Fails closed: a record is `team` only when its
+ * frontmatter parses and nothing in it asks for privacy, with keys and values compared without
+ * regard to case or surrounding whitespace, and any duplicate key able to make it private.
+ * A personal project is always private, and so is `status/current.md`, which lists the titles of
+ * private records.
  * @param {string} key @param {string} text @param {{ personal?: boolean }} [opts]
  * @returns {"team" | "private"}
  */
 export function visibilityOf(key, text, { personal = false } = {}) {
-  if (personal) return "private";
-  const { data } = parseFrontmatter(text);
-  if (String(data.visibility ?? "").trim().toLowerCase() === "private") return "private";
-  if (key.startsWith("attention/") && ["direction", "concern"].includes(String(data.kind ?? "").trim())) return "private";
-  if (String(data.from ?? "").trim() !== "") return "private";
-  if (String(data.redact ?? "").trim().toLowerCase() === "false") return "private";
+  if (personal || key === STATUS_KEY) return "private";
+  const pairs = frontmatterPairs(text);
+  if (!pairs) return "private";
+  for (const [k, v] of pairs) {
+    if (k === "visibility" && v !== "team") return "private";
+    if (k === "kind" && key.startsWith("attention/") && (v === "direction" || v === "concern")) return "private";
+    if (k === "from") return "private";
+    if (k === "redact" && ["false", "no", "off", "0"].includes(v)) return "private";
+  }
   return "team";
+}
+
+/**
+ * Whether a file is a sync notice that must stay on this device: its text points at a copy under
+ * `conflicts/` that other devices do not have. Marked by `sync: local`; notices written before the
+ * marker existed are recognised by their title.
+ * @param {string} key @param {string} text
+ */
+export function isLocalOnly(key, text) {
+  if (!key.startsWith("attention/")) return false;
+  const pairs = frontmatterPairs(text) ?? [];
+  if (pairs.some(([k, v]) => k === "sync" && v === "local")) return true;
+  return isSyncConflictItem(key, text);
+}
+
+/** @param {string} text */
+export const hasControlChars = (text) => BAD_CONTROL.test(text);
+
+/**
+ * Key with case and Unicode normalization removed. Two keys with the same fold name one file on a
+ * case-insensitive or normalizing filesystem.
+ * @param {string} key
+ */
+export const foldKey = (key) => key.normalize("NFC").toLowerCase().normalize("NFC");
+
+const WINDOWS_RESERVED = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+/**
+ * Why a key from the server cannot be written safely on every platform, or null. Applies to pulled
+ * records only: a local file with such a name is the user's own business.
+ * @param {string} key
+ * @returns {"portability" | null}
+ */
+export function portabilityProblem(key) {
+  for (const part of key.split("/")) {
+    if (Buffer.byteLength(part) > 255) return "portability";
+    if (part.endsWith(".") || part.endsWith(" ")) return "portability";
+    if (WINDOWS_RESERVED.test(part.split(".")[0])) return "portability";
+  }
+  return null;
 }
 
 /**
@@ -115,6 +196,25 @@ export function safeConceptPath(root, key) {
     if (st.isSymbolicLink()) return null;
   }
   return abs;
+}
+
+/**
+ * Whether a parent directory of `key` exists as something other than a directory, which would
+ * make writing the key fail. Only looks at what is on disk now.
+ * @param {string} root @param {string} key
+ */
+export function parentBlocked(root, key) {
+  let cur = resolve(root);
+  const parts = key.split("/");
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    cur = join(cur, parts[i]);
+    try {
+      if (!lstatSync(cur).isDirectory()) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 /**
@@ -160,6 +260,11 @@ export function listLocalConcepts(root) {
       return;
     }
     if (key === STATUS_KEY && isUnderivedStatus(got.text)) return;
+    if (isLocalOnly(key, got.text)) return;
+    if (BAD_CONTROL.test(got.text)) {
+      unsendable.push({ key, reason: "control" });
+      return;
+    }
     files.push({ key, kind: kindForKey(key), text: got.text, hash: sha256(got.text) });
   };
   const walk = (rel) => {
@@ -201,12 +306,13 @@ export function pulledConceptProblem(c) {
  * Moves the local version to `conflicts/<key>`. An existing copy is never overwritten: a numeric
  * suffix is added before `.md`, so a second conflict on one file keeps both copies.
  * @param {string} root @param {string} key @param {string} abs
+ * @param {string} [dir] Folder under the bundle that receives the copy.
  * @returns {string} The bundle-relative path of the copy.
  */
-export function moveToConflicts(root, key, abs) {
+export function moveToConflicts(root, key, abs, dir = CONFLICTS_DIR) {
   const stem = key.slice(0, -3);
-  let rel = `${CONFLICTS_DIR}/${key}`;
-  for (let n = 2; existsSync(join(root, ...rel.split("/"))); n += 1) rel = `${CONFLICTS_DIR}/${stem}-${n}.md`;
+  let rel = `${dir}/${key}`;
+  for (let n = 2; existsSync(join(root, ...rel.split("/"))); n += 1) rel = `${dir}/${stem}-${n}.md`;
   const dest = join(root, ...rel.split("/"));
   mkdirSync(dirname(dest), { recursive: true });
   renameSync(abs, dest);
@@ -225,13 +331,16 @@ export function writeConceptFile(root, key, text) {
 }
 
 /**
- * Deletes a synced file and any directories that it leaves empty (never the kind directories).
+ * Removes a synced file because another device deleted it. The file is moved to
+ * `conflicts/deleted/<key>` so a wrong delete can be undone, and any directories it leaves empty
+ * go (never the kind directories).
  * @param {string} root @param {string} key
+ * @returns {string | null} Where the copy went, or null when the path was not safe.
  */
-export function deleteConceptFile(root, key) {
+export function removeConceptFile(root, key) {
   const abs = safeConceptPath(root, key);
-  if (!abs) return;
-  unlinkSync(abs);
+  if (!abs) return null;
+  const copy = moveToConflicts(root, key, abs, DELETED_DIR);
   const parts = key.split("/");
   for (let n = parts.length - 1; n > 1; n -= 1) {
     try {
@@ -240,6 +349,7 @@ export function deleteConceptFile(root, key) {
       break;
     }
   }
+  return copy;
 }
 
 /**
@@ -261,7 +371,7 @@ export function raiseConflictItem(root, key, copyRel) {
     else {
       // The default slug is cut at 60 characters, so long paths could collide. Hash the key instead.
       const slug = `sync-conflict-${slugify(key).slice(0, 36)}-${sha256(key).slice(0, 8)}`;
-      writeAttention(root, { title, kind: "verify", tags: ["sync"], body, visibility: "private", slug });
+      writeAttention(root, { title, kind: "verify", tags: ["sync"], body, visibility: "private", slug, syncLocal: true });
     }
     return true;
   } catch {
@@ -289,5 +399,6 @@ export function countConflictCopies(root) {
     }
     return n;
   };
-  return walk(join(root, CONFLICTS_DIR));
+  // Files removed by a delete from another device are a safety net, not a conflict to resolve.
+  return walk(join(root, CONFLICTS_DIR)) - walk(join(root, DELETED_DIR));
 }
