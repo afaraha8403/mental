@@ -3,10 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
+    "build:dashboard": "npm --prefix dashboard run build",
+    "pretest": "npm run build:dashboard",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "cf-typegen": "wrangler types"
+    "cf-typegen": "wrangler types",
+    "dev": "npm run build:dashboard && wrangler dev"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.9.2",

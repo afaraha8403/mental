@@ -1,0 +1,92 @@
+import { type Ctx, readBearer } from "./auth";
+import { sha256Hex } from "./crypto";
+import { ApiError, ok, readText } from "./http";
+import type { Principal, SyncSpace } from "./sync-space";
+
+const MAX_PUSH_BYTES = 4 * 1024 * 1024;
+const MAX_PUSH_CHANGES = 500;
+const DEFAULT_LIMIT = 500;
+const MAX_LIMIT = 1000;
+
+/** Returns the SyncSpace stub for a project. Only call it after authorization. */
+export function spaceStub(env: Env, projectId: string): DurableObjectStub<SyncSpace> {
+  return env.SYNC_SPACE.get(env.SYNC_SPACE.idFromName(projectId));
+}
+
+/**
+ * Authorizes a device for one project with a single batched D1 read.
+ *
+ * @throws 401 for an unknown or revoked device, 403 for a missing project or no
+ * access (the two are indistinguishable on purpose), 402 when the owner has no
+ * active Pro entitlement.
+ */
+export async function authorizeSpace(ctx: Ctx): Promise<Principal> {
+  const tokenHash = await sha256Hex(readBearer(ctx.request));
+  const row = await ctx.env.DB.prepare(
+    `SELECT d.id AS device_id, d.account_id, p.id AS project_id,
+       (p.owner_type = 'account' AND p.owner_id = d.account_id)
+         OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.account_id = d.account_id AND m.status = 'active') AS allowed,
+       EXISTS (SELECT 1 FROM entitlements e WHERE e.owner_type = p.owner_type AND e.owner_id = p.owner_id AND e.feature = 'pro'
+         AND e.starts_at <= ?3 AND (e.ends_at IS NULL OR e.ends_at > ?3)) AS pro
+     FROM devices d
+     JOIN accounts a ON a.id = d.account_id AND a.deleted_at IS NULL
+     LEFT JOIN projects p ON p.id = ?2
+     WHERE d.token_hash = ?1 AND d.revoked_at IS NULL`,
+  )
+    .bind(tokenHash, ctx.params.projectId, Date.now())
+    .first<{
+      device_id: string;
+      account_id: string;
+      project_id: string | null;
+      allowed: number | null;
+      pro: number | null;
+    }>();
+  if (!row) throw new ApiError(401, "unauthorized");
+  if (!row.project_id || !row.allowed) throw new ApiError(403, "forbidden");
+  if (!row.pro) throw new ApiError(402, "pro_required", "Pro is not active for this project");
+  return { accountId: row.account_id, deviceId: row.device_id };
+}
+
+/** POST /v1/spaces/:projectId/push. */
+export async function push(ctx: Ctx): Promise<Response> {
+  const principal = await authorizeSpace(ctx);
+  const body = parseObject(await readText(ctx.request, MAX_PUSH_BYTES));
+  if (!Array.isArray(body.changes)) throw new ApiError(400, "bad_request", "changes must be an array");
+  if (body.changes.length > MAX_PUSH_CHANGES) {
+    throw new ApiError(400, "bad_request", `At most ${MAX_PUSH_CHANGES} changes per push`);
+  }
+  const result = await spaceStub(ctx.env, ctx.params.projectId).push(principal, body.changes);
+  return ok({ ...result });
+}
+
+/** GET /v1/spaces/:projectId/changes. */
+export async function changes(ctx: Ctx): Promise<Response> {
+  const principal = await authorizeSpace(ctx);
+  const since = integerParam(ctx.url, "since", 0, 0);
+  const limit = Math.min(integerParam(ctx.url, "limit", DEFAULT_LIMIT, 1), MAX_LIMIT);
+  const result = await spaceStub(ctx.env, ctx.params.projectId).changes(principal, since, limit);
+  return ok({ ...result });
+}
+
+function parseObject(text: string): Record<string, unknown> {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new ApiError(400, "bad_request", "Body must be JSON");
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new ApiError(400, "bad_request", "Body must be a JSON object");
+  }
+  return value as Record<string, unknown>;
+}
+
+function integerParam(url: URL, name: string, fallback: number, min: number): number {
+  const raw = url.searchParams.get(name);
+  if (raw === null) return fallback;
+  const value = Number(raw);
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value < min) {
+    throw new ApiError(400, "bad_request", `${name} must be an integer >= ${min}`);
+  }
+  return value;
+}

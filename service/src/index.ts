@@ -1,3 +1,11 @@
+import { type Ctx, checkOrigin } from "./auth";
+import * as dash from "./dash";
+import * as device from "./device";
+import { ApiError, failure, ok } from "./http";
+import { login, logout, verify } from "./login";
+import { isDevMode, readOutbox } from "./mail";
+import * as projects from "./projects";
+import * as spaces from "./spaces";
 import { SyncSpace } from "./sync-space";
 
 export { SyncSpace };
@@ -5,12 +13,62 @@ export { SyncSpace };
 /** Sync protocol versions this deployment accepts. */
 const SUPPORTED_PROTOCOLS: readonly number[] = [1];
 
-function json(body: unknown, status = 200): Response {
-  return Response.json(body, { status });
+type Handler = (ctx: Ctx) => Promise<Response>;
+interface Route {
+  method: string;
+  pattern: string;
+  handler: Handler;
 }
 
-function error(status: number, code: string, message?: string): Response {
-  return json({ ok: false, error: message ? { code, message } : { code } }, status);
+const ROUTES: Route[] = [
+  { method: "POST", pattern: "/auth/login", handler: login },
+  { method: "POST", pattern: "/auth/verify", handler: verify },
+  { method: "POST", pattern: "/auth/logout", handler: logout },
+
+  { method: "GET", pattern: "/v1/dash/me", handler: dash.dashMe },
+  { method: "GET", pattern: "/v1/dash/device", handler: device.dashDevice },
+  { method: "POST", pattern: "/v1/dash/device/approve", handler: device.dashApprove },
+  { method: "POST", pattern: "/v1/dash/device/deny", handler: device.dashDeny },
+  { method: "GET", pattern: "/v1/dash/devices", handler: dash.dashDevices },
+  { method: "POST", pattern: "/v1/dash/devices/:id/revoke", handler: dash.dashRevoke },
+  { method: "POST", pattern: "/v1/dash/devices/:id/rename", handler: dash.dashRename },
+  { method: "GET", pattern: "/v1/dash/projects", handler: projects.dashProjects },
+  { method: "POST", pattern: "/v1/dash/account/delete", handler: dash.dashDeleteAccount },
+
+  { method: "POST", pattern: "/v1/device/code", handler: device.issueCode },
+  { method: "POST", pattern: "/v1/device/token", handler: device.pollToken },
+  { method: "POST", pattern: "/v1/device/approve", handler: device.deviceApprove },
+  { method: "DELETE", pattern: "/v1/device", handler: device.deleteSelf },
+  { method: "GET", pattern: "/v1/me", handler: device.me },
+  { method: "GET", pattern: "/v1/projects", handler: projects.listProjects },
+  { method: "POST", pattern: "/v1/projects", handler: projects.createProject },
+  { method: "POST", pattern: "/v1/spaces/:projectId/push", handler: spaces.push },
+  { method: "GET", pattern: "/v1/spaces/:projectId/changes", handler: spaces.changes },
+
+  { method: "GET", pattern: "/v1/health", handler: async () => ok({ service: "mental-pro", protocol: 1 }) },
+  { method: "GET", pattern: "/v1/dev/outbox", handler: devOutbox },
+];
+
+/** Matches `/a/:name/b` style patterns. Returns the params, or null on no match. */
+function match(pattern: string, path: string): Record<string, string> | null {
+  const want = pattern.split("/");
+  const got = path.split("/");
+  if (want.length !== got.length) return null;
+  const params: Record<string, string> = {};
+  for (let i = 0; i < want.length; i++) {
+    if (want[i].startsWith(":")) {
+      if (!got[i]) return null;
+      params[want[i].slice(1)] = decodeURIComponent(got[i]);
+    } else if (want[i] !== got[i]) return null;
+  }
+  return params;
+}
+
+async function devOutbox(ctx: Ctx): Promise<Response> {
+  if (!isDevMode(ctx.env)) throw new ApiError(404, "not_found");
+  const to = ctx.url.searchParams.get("to");
+  if (!to) throw new ApiError(400, "bad_request", "to is required");
+  return ok({ messages: await readOutbox(ctx.env, to.trim().toLowerCase()) });
 }
 
 /** Returns true when the header is present and names an unsupported version. */
@@ -20,23 +78,60 @@ function isUnsupportedProtocol(header: string | null): boolean {
   return !Number.isInteger(version) || !SUPPORTED_PROTOCOLS.includes(version);
 }
 
+/** Serves the dashboard SPA entry for browser pages. The token in the URL must not leak via Referer. */
+async function spa(request: Request, env: Env): Promise<Response> {
+  const res = await env.ASSETS.fetch(new Request(new URL("/", request.url), request));
+  const headers = new Headers(res.headers);
+  headers.set("Referrer-Policy", "no-referrer");
+  headers.set("Cache-Control", "no-store");
+  return new Response(res.body, { status: res.status, headers });
+}
+
+function isBrowserPage(path: string): boolean {
+  return path === "/device" || path.startsWith("/auth/") || path.startsWith("/join/");
+}
+
+async function handle(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  const safe = request.method === "GET" || request.method === "HEAD";
+  const isApi = path === "/v1" || path.startsWith("/v1/");
+
+  if (!isApi) {
+    const matched = ROUTES.find((r) => r.method === request.method && match(r.pattern, path));
+    if (!matched) {
+      if (safe && isBrowserPage(path)) return spa(request, env);
+      if (safe) return env.ASSETS.fetch(request);
+      throw new ApiError(404, "not_found");
+    }
+  }
+  if (isApi && isUnsupportedProtocol(request.headers.get("X-Mental-Protocol"))) {
+    throw new ApiError(
+      426,
+      "upgrade_required",
+      `Supported protocol versions: ${SUPPORTED_PROTOCOLS.join(", ")}. Update Mental.`,
+    );
+  }
+  if (path.startsWith("/auth/") || path.startsWith("/v1/dash/")) checkOrigin(request, url);
+
+  const method = request.method === "HEAD" ? "GET" : request.method;
+  for (const route of ROUTES) {
+    if (route.method !== method) continue;
+    const params = match(route.pattern, path);
+    if (params) return route.handler({ request, env, url, params });
+  }
+  throw new ApiError(404, "not_found");
+}
+
 export default {
-  /** Routes `/v1/*` API calls and serves everything else from static assets. */
+  /** Routes `/auth/*` and `/v1/*` API calls; everything else is static assets or the SPA. */
   async fetch(request: Request, env: Env): Promise<Response> {
-    const { pathname } = new URL(request.url);
-    if (pathname !== "/v1" && !pathname.startsWith("/v1/")) {
-      return env.ASSETS.fetch(request);
+    try {
+      return await handle(request, env);
+    } catch (error) {
+      if (error instanceof ApiError) return failure(error);
+      console.error("unhandled error", error);
+      return failure(new ApiError(500, "internal_error", "Internal error"));
     }
-    if (isUnsupportedProtocol(request.headers.get("X-Mental-Protocol"))) {
-      return error(
-        426,
-        "upgrade_required",
-        `Supported protocol versions: ${SUPPORTED_PROTOCOLS.join(", ")}. Update Mental.`,
-      );
-    }
-    if (pathname === "/v1/health" && request.method === "GET") {
-      return json({ ok: true, service: "mental-pro", protocol: 1 });
-    }
-    return error(404, "not_found");
   },
 } satisfies ExportedHandler<Env>;

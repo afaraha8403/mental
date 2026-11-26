@@ -28,7 +28,10 @@ describe("worker routing", () => {
   it("returns a JSON 404 for unknown /v1 paths", async () => {
     const res = await get("/v1/nope");
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ ok: false, error: { code: "not_found" } });
+    expect(await res.json()).toEqual({
+      ok: false,
+      error: { code: "not_found", message: "not_found" },
+    });
   });
 
   it("falls through to static assets outside /v1", async () => {

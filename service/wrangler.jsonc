@@ -12,6 +12,12 @@
   "workers_dev": false,
   "preview_urls": false,
   "observability": { "enabled": true },
+
+  "vars": {
+    // Preview grant: every new account gets a free `pro` entitlement. Remove
+    // when billing exists.
+    "PRO_DEFAULT_GRANT": "1",
+  },
   "routes": [{ "pattern": "app.getmental.dev", "custom_domain": true }],
 
   "d1_databases": [
@@ -48,7 +54,10 @@
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
+    // Build output of dashboard/ (npm run build:dashboard); not in git.
     // Static assets are served before the Worker unless a pattern matches.
     "run_worker_first": ["/v1/*", "/join/*", "/device", "/auth/*"],
+    // Client-side routes such as /projects get index.html on refresh.
+    "not_found_handling": "single-page-application",
   },
 }
