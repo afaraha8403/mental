@@ -8,10 +8,13 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "cf-typegen": "wrangler types",
-    "dev": "npm run build:dashboard && wrangler dev"
+    "dev": "npm run build:dashboard && wrangler dev",
+    "e2e": "node --test --test-concurrency=1 --test-timeout=180000 e2e/e2e.test.mjs"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@cloudflare/vitest-plugin": "^1.9.2",
+    "playwright": "^1.65.1",
     "typescript": "^7.0.2",
     "vitest": "^4.1.12",
     "wrangler": "^4.168.0"
