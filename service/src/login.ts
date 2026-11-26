@@ -72,7 +72,8 @@ export async function login(ctx: Ctx): Promise<Response> {
   } catch (error) {
     // A delivery failure must not change the answer: it would reveal nothing
     // about the address, but the caller cannot act on it either.
-    console.error("login mail failed", error);
+    // Log only the error class: a provider error message can echo the recipient address.
+    console.error("login mail failed", error instanceof Error ? error.name : typeof error);
   }
   return ok();
 }

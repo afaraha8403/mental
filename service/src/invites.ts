@@ -109,7 +109,8 @@ async function mailInvite(env: Env, to: string, link: string): Promise<boolean> 
     await sendMail(env, { to, subject: "You've been invited to a team on Mental", text, html });
     return true;
   } catch (error) {
-    console.error("invite mail failed", error);
+    // Log only the error class: a provider error message can echo the recipient address.
+    console.error("invite mail failed", error instanceof Error ? error.name : typeof error);
     return false;
   }
 }

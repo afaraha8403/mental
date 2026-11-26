@@ -90,3 +90,28 @@ describe("routing", () => {
     expect(res.body).toEqual({ ok: false, error: { code: "internal_error", message: "Internal error" } });
   });
 });
+
+describe("mail failure logging", () => {
+  it("logs only the error class, never a provider message that echoes the recipient", async () => {
+    const { vi } = await import("vitest");
+    const to = `victim-${unique()}@example.com`;
+    const failing = envWith({
+      DEV_MODE: undefined,
+      EMAIL: {
+        send: async () => {
+          throw new Error(`delivery to ${to} refused`);
+        },
+      },
+    });
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const res = await call("/auth/login", { json: { email: to }, env: failing });
+      expect(res.status).toBe(200);
+      const logged = spy.mock.calls.map((args) => args.map(String).join(" ")).join("\n");
+      expect(logged).toContain("login mail failed");
+      expect(logged).not.toContain(to);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
