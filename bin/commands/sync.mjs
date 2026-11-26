@@ -63,7 +63,7 @@ export async function syncLinkedProject({ home, env, client, target, serverProje
   if (background && isTeam && !target.personal) {
     const ledger = openLedger(home, target.localId, serverProjectId, env);
     try {
-      await publishPresence({ home, env, localId: target.localId, root: target.where.root, gitRoot: target.where.gitRoot, serverProjectId, client, ledger });
+      await publishPresence({ home, env, localId: target.localId, root: target.where.root, gitRoot: target.where.gitRoot, teamLinkedAt: linkedAt, serverProjectId, client, ledger });
     } finally {
       ledger.close();
     }

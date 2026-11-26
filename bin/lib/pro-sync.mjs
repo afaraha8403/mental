@@ -14,6 +14,7 @@ import { spawn } from "node:child_process";
 import {
   closeSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -235,6 +236,57 @@ export function insertHop(root, wire, { now = new Date() } = {}) {
     writeAtomic(file, crlf ? text.replace(/\n/g, "\r\n") : text);
     return { added: true, path: relPath };
   });
+}
+
+/**
+ * Removes one hop, by record key, from the dated journal files of a PeerOverlay folder. A journal
+ * file left with no hop is deleted. An unknown key changes nothing.
+ * @param {string} root
+ * @param {string} key
+ * @returns {boolean} Whether a hop was removed.
+ */
+export function removeHop(root, key) {
+  const dir = join(root, "journal");
+  if (!/^[0-9a-f]{64}$/.test(key)) return false;
+  try {
+    if (!lstatSync(dir).isDirectory()) return false;
+  } catch {
+    return false;
+  }
+  for (const name of readdirSync(dir)) {
+    const m = name.match(DATED_FILE_RE);
+    if (!m) continue;
+    const file = join(dir, name);
+    try {
+      if (!lstatSync(file).isFile()) continue;
+    } catch {
+      continue;
+    }
+    const removed = withFileLock(`${file}.lock`, () => {
+      const raw = readFileSync(file, "utf8");
+      const crlf = raw.includes("\r\n");
+      const { data, body } = parseFrontmatter(lf(raw));
+      const parts = body.split(/^## /m);
+      let at = -1;
+      for (let i = 1; i < parts.length && at < 0; i += 1) {
+        const heading = (parts[i].split(/\r?\n/, 1)[0] || "").trim();
+        if (!heading) continue;
+        const hop = { heading, body: parts[i].slice(heading.length).replace(/^\r?\n/, "") };
+        if (hopKey(hopWireBody(m[1], hop)) === key) at = i;
+      }
+      if (at < 0) return false;
+      parts.splice(at, 1);
+      if (parts.length === 1) {
+        unlinkSync(file);
+        return true;
+      }
+      const text = stringifyFrontmatter(data, parts.join("## "));
+      writeAtomic(file, crlf ? text.replace(/\n/g, "\r\n") : text);
+      return true;
+    });
+    if (removed) return true;
+  }
+  return false;
 }
 
 /**
@@ -699,7 +751,13 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
         return;
       }
       if (c.kind === "hop") {
-        if (c.deleted || typeof c.body !== "string") return;
+        if (c.deleted === true) {
+          // A retraction can name a hop this device never held: that is a no-op, and never a mass delete.
+          if (c.hash !== "-") reject(c.key, "invalid");
+          else if (removeHop(dir, c.key)) peers.removed += 1;
+          return;
+        }
+        if (typeof c.body !== "string") return;
         if (c.key !== c.hash || sha256(c.body) !== c.hash || Buffer.byteLength(c.body) > MAX_HOP_BYTES) {
           reject(c.key, "invalid");
           return;

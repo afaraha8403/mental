@@ -24,8 +24,9 @@ export const EXIT_JOIN_NO_MATCH = 3;
 const TICKET_RE = /^mtl_join_[A-Za-z0-9]{32}$/;
 const PROJECT_ID_RE = /^prj_[A-Za-z0-9]{20}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-// Only plain host and path characters: the clone line is meant to be pasted into a shell.
-const CLONEABLE_RE = /^[a-z0-9][a-z0-9.-]*(:\d{1,5})?\/[A-Za-z0-9._/-]+$/i;
+// Same rule as the dashboard's `cloneCommand`: a strict host[:port]/path, because an admin chooses the
+// origin and the clone line is meant to be pasted into a shell.
+const CLONEABLE_RE = /^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(?::\d{1,5})?(?:\/[A-Za-z0-9._~-]+){1,4}$/i;
 const INVITE_HINT = "Open this link in your browser first; it gives you a join ticket.";
 
 /** Reads all of stdin, or "" when there is none. */
@@ -53,7 +54,7 @@ function ask(stdin, stderr, question) {
 const looksLikeInvite = (text) => /mtl_inv_/.test(text) || /^https?:\/\//i.test(text) || text.includes("/join/");
 
 /** @param {string} origin `host/path`, as stored on the project. */
-const cloneLine = (origin) => (CLONEABLE_RE.test(origin) ? `git clone https://${origin}.git` : null);
+const cloneLine = (origin) => (CLONEABLE_RE.test(origin) ? `git clone https://${origin.replace(/\.git$/, "")}.git` : null);
 
 /**
  * @param {object} args
@@ -154,7 +155,7 @@ export async function cmdJoin(args, io = {}) {
     const clones = projectOrigins.map(cloneLine).filter(Boolean);
     const suggestion = clones.length
       ? `Suggested (check it is the repository you expect): ${clones[0]}\nThen run \`mental sync\` inside the clone.`
-      : `Clone the project's repository, then run \`mental sync\` inside it. ${projectOrigins.length ? `Its origin: ${projectOrigins[0]}` : "It lists no origin."}`;
+      : `The project is ${project.id}. Ask a teammate where its repository lives, clone it, then run \`mental sync\` inside the clone.`;
     return fail({ code, message, hint: suggestion }, EXIT_JOIN_NO_MATCH, { project: detail, paired, bound: false, localOrigin, suggestedClone: clones[0] ?? null });
   };
 

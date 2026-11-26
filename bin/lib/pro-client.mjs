@@ -33,6 +33,7 @@ const HINTS = {
   pro_required: "Mental Pro is not active for this project's owner.",
   forbidden: "This device has no access to that project.",
   rate_limited: "Too many requests. Try again in a minute.",
+  project_unknown: "Check the link with `mental project link --project <id>`, or update the CLI. It will not sync until the server knows the project.",
   network: "The Mental Pro server is unreachable. Local files are untouched; retry later.",
 };
 

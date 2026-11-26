@@ -28,6 +28,8 @@ export async function startFakeProServer(opts = {}) {
   const state = {
     /** @type {null | 401 | 402 | 426 | 429 | 500} Forces this status on every authenticated route. */
     forceStatus: null,
+    /** `GET /v1/projects/:id` answers this status (for example 404) for every project. */
+    forceProjectStatus: /** @type {number | null} */ (null),
     /** Same, but only for /v1/spaces routes. */
     forceSpaceStatus: null,
     /** A misbehaving server: `changes` returns other members' private records too. */
@@ -67,7 +69,7 @@ export async function startFakeProServer(opts = {}) {
   const fail = (res, status, code, message = code) => respond(res, status, { ok: false, error: { code, message } });
   const space = (projectId) => {
     let s = state.spaces.get(projectId);
-    if (!s) state.spaces.set(projectId, (s = { lastSeq: 0, records: new Map() }));
+    if (!s) state.spaces.set(projectId, (s = { lastSeq: 0, records: new Map(), retractions: new Map() }));
     return s;
   };
 
@@ -143,13 +145,20 @@ export async function startFakeProServer(opts = {}) {
     if (deleted ? c.hash !== "-" : typeof c.body !== "string" || Buffer.byteLength(c.body) > 1048576 || sha256(c.body) !== c.hash) return bad;
     const k = `${dev.accountId}|${key}`;
     const cur = sp.records.get(k);
-    if (cur && cur.hash === c.hash && cur.deleted === deleted) return { key, status: "ok", seq: cur.seq };
+    if (cur && cur.hash === c.hash && cur.deleted === deleted && cur.visibility === c.visibility) return { key, status: "ok", seq: cur.seq };
     if (!cur && state.quota !== null && sp.records.size >= state.quota) return { key, status: "rejected", code: "quota_exceeded" };
     const curBase = cur ? (cur.deleted ? "-" : cur.hash) : null;
     if ((c.base ?? null) !== curBase) {
       return { key, status: "conflict", server: { hash: cur.hash, body: cur.body, deleted: cur.deleted, seq: cur.seq } };
     }
     sp.lastSeq += 1;
+    // Like the real space: a record that was team and is now private leaves a body-less retraction
+    // for everyone but its author; a flip back to team removes it.
+    if (c.visibility === "private" && cur?.visibility === "team") {
+      sp.retractions.set(k, { author_id: dev.accountId, key, kind: c.kind, visibility: "team", hash: "-", body: null, deleted: true, seq: sp.lastSeq, device_id: dev.id, updated_at: 0 });
+    } else if (c.visibility === "team") {
+      sp.retractions.delete(k);
+    }
     sp.records.set(k, {
       author_id: dev.accountId, key, kind: c.kind, visibility: c.visibility, hash: c.hash,
       body: deleted ? null : c.body, deleted, seq: sp.lastSeq, device_id: dev.id, updated_at: Date.now(),
@@ -296,6 +305,7 @@ export async function startFakeProServer(opts = {}) {
 
     const one = /^\/v1\/projects\/([^/]+)$/.exec(path);
     if (method === "GET" && one) {
+      if (state.forceProjectStatus) return fail(res, state.forceProjectStatus, state.forceProjectStatus === 404 ? "not_found" : "internal");
       const p = state.projects.get(decodeURIComponent(one[1]));
       if (!p) return fail(res, 403, "forbidden");
       let members;
@@ -327,9 +337,10 @@ export async function startFakeProServer(opts = {}) {
         const since = Number(url.searchParams.get("since") ?? 0);
         const limit = Math.min(Number(url.searchParams.get("limit") ?? 500) || 500, 1000);
         if (state.changes500AboveLimit !== null && limit > state.changes500AboveLimit) return fail(res, 500, "internal");
-        const visible = [...sp.records.values()]
-          .filter((r) => r.seq > since && (state.leakPrivate || r.visibility === "team" || r.author_id === dev.accountId))
-          .sort((a, b) => a.seq - b.seq);
+        const visible = [
+          ...[...sp.records.values()].filter((r) => r.seq > since && (state.leakPrivate || r.visibility === "team" || r.author_id === dev.accountId)),
+          ...[...sp.retractions.values()].filter((r) => r.seq > since && r.author_id !== dev.accountId),
+        ].sort((a, b) => a.seq - b.seq);
         const page = [];
         let bytes = 0;
         for (const r of visible.slice(0, limit)) {

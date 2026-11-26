@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { withFileLock, writeAtomic } from "./atomic.mjs";
 import { gitAvailable, runGit } from "./git.mjs";
 import { latestJournalHandoff } from "./okf.mjs";
+import { hopIsHistory } from "./pro-sync.mjs";
 import { ProError } from "./pro-client.mjs";
 import { sha256 } from "./pro-concepts.mjs";
 import { loadEnvSecretValues, redactText, scanForUpload } from "./redact.mjs";
@@ -244,10 +245,13 @@ function branchChangedPaths(gitRoot, branch, env) {
  * Builds this person's presence. Every free-text field is redacted on its own, so one hit loses one
  * field, never the whole snapshot. Nothing absolute, no hours, no config and no private record
  * text is ever included.
- * @param {{ home: string, env: NodeJS.ProcessEnv, localId: string, root: string | null, gitRoot: string | null, git?: { branch: string | null, porcelain: string } | null, now?: Date }} opts
+ * The journal's latest hop stands in for a missing focus (`resume`) and supplies `last` and `plan`
+ * only when that hop is itself team-visible: dated after `teamLinkedAt`, or opted in. Without a
+ * `teamLinkedAt` nothing from the journal is published.
+ * @param {{ home: string, env: NodeJS.ProcessEnv, localId: string, root: string | null, gitRoot: string | null, teamLinkedAt?: string | null, git?: { branch: string | null, porcelain: string } | null, now?: Date }} opts
  * @returns {{ body: object, contentHash: string, wire: string, hash: string } | null} Null without git.
  */
-export function buildPresence({ home, env, localId, root, gitRoot, git = null, now = now0() }) {
+export function buildPresence({ home, env, localId, root, gitRoot, teamLinkedAt = null, git = null, now = now0() }) {
   if (!gitRoot || !gitAvailable()) return null;
   const envValues = loadEnvSecretValues(gitRoot);
   const state = readTeamState(home, localId, env);
@@ -264,7 +268,11 @@ export function buildPresence({ home, env, localId, root, gitRoot, git = null, n
       porcelain = lines.slice(1).join("\n");
     }
   }
-  const handoff = root ? latestJournalHandoff(root) : { resume: null, outcome: null, when: null, against: null };
+  const latest = root ? latestJournalHandoff(root) : null;
+  const hopIsTeam = Boolean(
+    latest?.when?.date && latest.heading && teamLinkedAt && !hopIsHistory({ date: latest.when.date, heading: latest.heading, explicitTeam: latest.explicitTeam }, teamLinkedAt),
+  );
+  const handoff = latest && hopIsTeam ? { ...latest, resume: latest.resumeInLast ? latest.resume : null } : { resume: null, outcome: null, when: null, against: null };
 
   /** @type {string[]} */
   const paths = [];
@@ -355,15 +363,15 @@ function handoffTime(handoff, now) {
  * outcome in the team state. A server error other than a purge is recorded, never thrown, so a
  * failed presence cannot fail the sync that carried it.
  * @param {{
- *   home: string, env: NodeJS.ProcessEnv, localId: string, root: string | null, gitRoot: string | null,
+ *   home: string, env: NodeJS.ProcessEnv, localId: string, root: string | null, gitRoot: string | null, teamLinkedAt?: string | null,
  *   serverProjectId: string, client: ReturnType<import("./pro-client.mjs").createProClient>,
  *   ledger: ReturnType<typeof import("./pro-sync.mjs").openLedger>, force?: boolean, now?: Date,
  * }} opts
  * @returns {Promise<{ sent: boolean, reason?: string }>}
  * @throws {ProError} Only a purge (403 with `purge`).
  */
-export async function publishPresence({ home, env, localId, root, gitRoot, serverProjectId, client, ledger, force = false, now = now0() }) {
-  const built = buildPresence({ home, env, localId, root, gitRoot, now });
+export async function publishPresence({ home, env, localId, root, gitRoot, teamLinkedAt = null, serverProjectId, client, ledger, force = false, now = now0() }) {
+  const built = buildPresence({ home, env, localId, root, gitRoot, teamLinkedAt, now });
   if (!built) return { sent: false, reason: "no-git" };
   const self = readTeamState(home, localId, env).self;
   const lastAt = self.lastPushAt ? Date.parse(self.lastPushAt) : 0;

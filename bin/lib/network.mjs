@@ -71,7 +71,7 @@ export function networkStatus(home, uuid, env = process.env) {
       network: true,
       active: Boolean(home && proEnabled(home)),
       off: "mental logout",
-      sends: "Mental records for linked projects to app.getmental.dev",
+      sends: "Mental records for linked projects to app.getmental.dev; team projects also share presence (branch, touched paths, focus)",
     },
     {
       id: "hooks",

@@ -438,7 +438,7 @@ ${resume}
  * @param {string} root
  */
 export function latestJournalHandoff(root) {
-  const empty = { resume: null, outcome: null, file: null, when: null, against: null, via: null };
+  const empty = { resume: null, outcome: null, file: null, when: null, against: null, via: null, heading: null, resumeInLast: false, explicitTeam: false };
   const dir = join(root, "journal");
   if (!existsSync(dir)) return empty;
   const all = readdirSync(dir).filter((f) => f.endsWith(".md"));
@@ -447,10 +447,11 @@ export function latestJournalHandoff(root) {
   if (files.length === 0) return empty;
   const file = files[files.length - 1];
   const text = readUtf8(join(dir, file));
-  const { body } = parseFrontmatter(text);
+  const { data, body } = parseFrontmatter(text);
   const sections = body.split(/^## /m).filter(Boolean);
   const last = sections[sections.length - 1] || body;
-  const resumeM = last.match(/^Resume:\s*(.+)$/m) || body.match(/^Resume:\s*(.+)$/m);
+  const lastResume = last.match(/^Resume:\s*(.+)$/m);
+  const resumeM = lastResume || body.match(/^Resume:\s*(.+)$/m);
   const againstM = last.match(/^Against:\s*(.+)$/m) || last.match(/^Plan:\s*(.+)$/m);
   const viaM = last.match(/^Via:\s*(.+)$/m);
   const headingM = last.match(/^([^\n]+)/);
@@ -465,6 +466,9 @@ export function latestJournalHandoff(root) {
     when: date ? { date, time: timeM ? timeM[1] : null } : null,
     against: againstM ? againstM[1].trim() : null,
     via: viaM ? viaM[1].trim() : null,
+    heading: heading.trim() || null,
+    resumeInLast: Boolean(lastResume),
+    explicitTeam: String(data?.visibility ?? "").trim().toLowerCase() === "team",
   };
 }
 

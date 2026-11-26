@@ -148,12 +148,12 @@ const clean = (v, max = 100) => cleanServerText(v, max);
 /**
  * Returns what is known about a project, asking the server when the cache is missing or (for a
  * team project) older than `INFO_MAX_AGE_MS`. A project that belongs to an account never changes
- * kind, so its cache never expires. A server that does not know the route (404) counts as
- * "account project" and nothing is cached.
+ * kind, so its cache never expires. A 404 means the server cannot say what the project is, so this
+ * fails closed: treating it as an account project would drop the team cut-off on a team project.
  * @param {ReturnType<import("./pro-client.mjs").createProClient>} client
  * @param {{ home: string, env: NodeJS.ProcessEnv, projectId: string, force?: boolean }} opts
  * @returns {Promise<ProjectInfo | null>}
- * @throws {ProError} Any server error except 404, including a 403 with `purge`.
+ * @throws {ProError} `project_unknown` on a 404, or any other server error, including a 403 with `purge`.
  */
 export async function ensureProjectInfo(client, { home, env, projectId, force = false }) {
   const cached = readProjectInfo(home, env, projectId);
@@ -162,7 +162,9 @@ export async function ensureProjectInfo(client, { home, env, projectId, force = 
   try {
     res = await client.getProject(projectId);
   } catch (err) {
-    if (err instanceof ProError && err.code === "not_found") return cached;
+    if (err instanceof ProError && err.code === "not_found") {
+      throw new ProError("project_unknown", `The server does not know the project ${clean(projectId, 64)}, so Mental cannot tell whether it is a team project. Nothing was synced.`, { status: 404 });
+    }
     throw err;
   }
   const p = res?.project ?? {};

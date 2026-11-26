@@ -15,9 +15,13 @@ function writeResumeHop(dev, { title = "Wired the retry", resume }) {
   const dir = join(dev.bundle, "journal");
   mkdirSync(dir, { recursive: true });
   const date = localDate();
+  // Stamp the hop with the current minute: enroll() links the team two minutes
+  // earlier, so the hop is always after the link, whatever the time of day.
+  const now = new Date();
+  const hm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
   writeFileSync(
     join(dir, `${date}.md`),
-    `---\ntype: Journal\ntitle: Journal — ${date}\ndescription: Work log.\ntags: [journal]\ntimestamp: 2026-01-01T00:00:00.000Z\nstatus: active\n---\n# ${date}\n\n## 23:50 — ${title}\nResume: ${resume}\n`,
+    `---\ntype: Journal\ntitle: Journal — ${date}\ndescription: Work log.\ntags: [journal]\ntimestamp: 2026-01-01T00:00:00.000Z\nstatus: active\n---\n# ${date}\n\n## ${hm} — ${title}\nResume: ${resume}\n`,
   );
 }
 
