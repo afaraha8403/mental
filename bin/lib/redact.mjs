@@ -95,9 +95,13 @@ const UPLOAD_ONLY = [
   },
 ];
 
-const SECRET_WORD = String.raw`(?:pass(?:word|wd)s?|secrets?|tokens?|api[ _-]?keys?|apikey|access[ _-]?keys?|private[ _-]?keys?|credentials?)`;
+const SECRET_WORD = String.raw`(?:pass(?:word|wd|phrase)s?|pwd|secrets?|tokens?|api[ _-]?keys?|apikey|access[ _-]?keys?|private[ _-]?keys?|credentials?)`;
 /** "password is X", "api key: X", "token=X", "secret = X". Group 1 is the quote, group 2 the value. */
 const SECRET_PROSE = new RegExp(String.raw`\b${SECRET_WORD}(?:\s+(?:is|was)\s+|\s*[:=]\s*)(["'\x60]?)([^\s"'\x60,;)]{6,})`, "gi");
+/** "pw <value>" with only a space between; too loose for the other words, which are common prose. */
+const PW_BARE = /\b(?:pw|pwd)\s+(["'\x60]?)([^\s"'\x60,;)]{6,})/gi;
+/** A quoted phrase right after a password word: `password "correct horse battery"`. */
+const PASSPHRASE_QUOTED = /\b(?:pass(?:word|wd|phrase)s?|pw|pwd)\s*(?:(?:is|was)\s+|[:=]\s*)?(["'\x60])([^"'\x60\n]{8,}?)\1/gi;
 const PLACEHOLDER = /^(?:[<{$[(]|\.{2,}|x{3,}$|(?:none|null|undefined|true|false|redacted|required|empty|unset|changeme)$|process\.env|.*\*{3,})/i;
 const PATH_SHAPED = /^[\w.-]+(?:\/[\w.-]+)+\/?$/;
 
@@ -108,8 +112,29 @@ function plausibleSecretValue(raw) {
   return /\d/.test(v) || /[!@#$%^&*+/=~|\\]/.test(v) || v.length >= 20;
 }
 
-/** Words in front of a 40-hex run that make it a git object id, which journals carry. */
-const GIT_CONTEXT = /\b(?:head|commits?|sha\d*|rev|revision|merged?|cherry-pick|revert(?:ed)?|reset|checkout|parent|tree|tag|branch|refs?|git)\b[^\n]{0,25}$/i;
+/**
+ * Words that, directly in front of a hex run, make it a git object id or a
+ * digest, which journals carry. The word must be adjacent (only `:`, `=`, `#`
+ * or spaces between), so "git secret <hex>" is not exempt.
+ *
+ * Known trade-off: a bare 32-hex run (an MD5 sum or an id) is NOT held by the
+ * upload scan, because journals carry those often and a 32-hex run cannot be
+ * told apart from a secret. Only 40+ hex runs are checked.
+ */
+const GIT_CONTEXT = /\b(?:head|commit(?:ted|s)?|pushed|pulled|sha\d*|rev|revision|merged?|cherry-pick(?:ed)?|picked|rebased?|amended|revert(?:ed)?|reset|checkout|parent|tree|tag|refs?|show|log|diff|bisect|blame|range|digest|checksum)\b[\s:=#]*$/i;
+const SHA_RANGE_LEFT = /\b[0-9a-f]{7,64}\.{2,3}$/i;
+const SHA_RANGE_RIGHT = /^\.{2,3}[0-9a-f]{7,64}\b/i;
+/** Subresource-integrity style prefix in front of a base64 digest: `sha256-<base64>`. */
+const INTEGRITY_PREFIX = /\bsha(?:1|256|384|512)-$/i;
+
+/** True when a 40- or 64-hex run is a git object id or digest, not a secret. */
+function isGitOrDigest(input, index, run) {
+  if (run.length !== 40 && run.length !== 64) return false;
+  const lineStart = input.lastIndexOf("\n", index) + 1;
+  const before = input.slice(lineStart, index);
+  if (GIT_CONTEXT.test(before) || SHA_RANGE_LEFT.test(before)) return true;
+  return SHA_RANGE_RIGHT.test(input.slice(index + run.length, index + run.length + 70));
+}
 
 /** Shannon entropy in bits per character. */
 function entropy(text) {
@@ -130,15 +155,27 @@ function uploadSecretKinds(input) {
       break;
     }
   }
+  for (const m of input.matchAll(PW_BARE)) {
+    if (plausibleSecretValue(m[2]) && !/^(?:\/|\.{1,2}\/|~)/.test(m[2])) {
+      kinds.push("secret-prose");
+      break;
+    }
+  }
+  for (const m of input.matchAll(PASSPHRASE_QUOTED)) {
+    if (!PLACEHOLDER.test(m[2].trim())) {
+      kinds.push("secret-prose");
+      break;
+    }
+  }
   for (const m of input.matchAll(/\b[0-9a-f]{40,}\b/gi)) {
-    const lineStart = input.lastIndexOf("\n", m.index) + 1;
-    if (m[0].length === 40 && GIT_CONTEXT.test(input.slice(lineStart, m.index))) continue;
+    if (isGitOrDigest(input, m.index, m[0])) continue;
     kinds.push("hex-secret");
     break;
   }
   // Slashes hide a base64 secret from the opaque-token check, which treats a run with "/" as a path.
   for (const m of input.matchAll(/[A-Za-z0-9+/=]{32,}/g)) {
     const t = m[0];
+    if (INTEGRITY_PREFIX.test(input.slice(Math.max(0, m.index - 7), m.index))) continue;
     if (t.includes("/") && /\d/.test(t) && /[a-z]/.test(t) && /[A-Z]/.test(t) && entropy(t) >= 4.3) {
       kinds.push("token");
       break;

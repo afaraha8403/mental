@@ -387,3 +387,77 @@ test("C14: a failed owner-only ACL on pro.json is a warning (stderr + JSON warni
     await fake.close();
   }
 });
+
+// ---------------------------------------------------------------- re-audit: hostile seq
+
+const BAD_SEQS = [["1e300", 1e300], ["negative", -1], ["string", "12"], ["fraction", 1.5], ["null", null], ["unsafe integer", 2 ** 53]];
+const { openLedger } = await import("../bin/lib/pro-sync.mjs");
+const ledgerOf = (h) => openLedger(h.home, h.id, PRJ, { XDG_CACHE_HOME: join(h.home, ".cache") });
+
+for (const [name, bad] of BAD_SEQS) {
+  test(`re-audit: a pulled change with a ${name} seq is a malformed response; cursor and ledger stay clean`, async () => {
+    const h = makeHome();
+    const wire = "2026-01-01\n10:00 hostile\nx";
+    const client = { push: async () => ({ ok: true, results: [] }), changes: async () => ({ ok: true, changes: [hopRow(wire, 3), hopRow(wire + "y", bad)], last_seq: 3, more: false }) };
+    await assert.rejects(syncHops(syncArgs(h, client)), (e) => e instanceof ProError && e.code === "bad_response");
+    const l = ledgerOf(h);
+    try {
+      assert.equal(l.lastSeq(), 0);
+      assert.equal(l.all().size, 0);
+    } finally {
+      l.close();
+    }
+    assert.equal(existsSync(join(h.bundle, "journal", "2026-01-01.md")), false, "nothing from the bad page is applied");
+  });
+
+  test(`re-audit: a pull page with a ${name} last_seq is a malformed response; the cursor stays`, async () => {
+    const h = makeHome();
+    const client = { push: async () => ({ ok: true, results: [] }), changes: async () => ({ ok: true, changes: [], last_seq: bad, more: false }) };
+    await assert.rejects(syncHops(syncArgs(h, client)), (e) => e instanceof ProError && e.code === "bad_response");
+    const l = ledgerOf(h);
+    try {
+      assert.equal(l.lastSeq(), 0);
+    } finally {
+      l.close();
+    }
+  });
+
+  test(`re-audit: a push result with a ${name} seq is a malformed response; no ledger row is written`, async () => {
+    const h = makeHome();
+    writeHopFile(h.bundle, "2026-02-02", [{ time: "09:00", title: "Local hop" }]);
+    const client = {
+      push: async (_p, batch) => ({ ok: true, results: batch.map((c) => ({ key: c.key, status: "ok", seq: bad })) }),
+      changes: async () => ({ ok: true, changes: [], last_seq: 0, more: false }),
+    };
+    await assert.rejects(syncHops(syncArgs(h, client)), (e) => e instanceof ProError && e.code === "bad_response");
+    const l = ledgerOf(h);
+    try {
+      assert.equal(l.all().size, 0);
+      assert.equal(l.lastSeq(), 0);
+    } finally {
+      l.close();
+    }
+  });
+}
+
+test("re-audit: a real HTTP server answering seq 1e300 cannot poison the stored cursor", async () => {
+  const h = makeHome();
+  const wire = "2026-01-01\n10:00 loop\nx";
+  const srv = await rawServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    if (req.url.includes("/changes")) res.end('{"ok":true,"changes":[],"last_seq":1e300,"more":false}');
+    else res.end('{"ok":true,"results":[]}');
+  });
+  try {
+    const client = createProClient({ server: srv.url, token: TOKEN });
+    await assert.rejects(syncHops(syncArgs(h, client)), (e) => e instanceof ProError && e.code === "bad_response");
+    const l = ledgerOf(h);
+    try {
+      assert.equal(l.lastSeq(), 0);
+    } finally {
+      l.close();
+    }
+  } finally {
+    await srv.close();
+  }
+});

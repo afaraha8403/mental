@@ -262,3 +262,10 @@ test("short usage helper stays one screen", () => {
   assert.match(s, /Daily:/);
   assert.doesNotMatch(s, /uninstall/);
 });
+
+test("login --token help says a fresh login sends the token to MENTAL_PRO_SERVER", () => {
+  const home = tempHome();
+  const r = mental(home, home, ["help", "login"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout.replace(/\s+/g, " "), /fresh login sends the token to MENTAL_PRO_SERVER/);
+});

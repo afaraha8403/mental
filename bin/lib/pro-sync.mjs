@@ -244,6 +244,7 @@ export function openLedger(home, localId, serverProjectId, env) {
     },
     /** @param {string} key @param {string} baseHash @param {number} seq @param {"team" | "private"} [visibility] */
     set(key, baseHash, seq, visibility = "private") {
+      if (!isSeq(seq)) throw malformedSeq("ledger");
       setRow?.run(serverProjectId, key, baseHash, seq, visibility);
     },
     /** Every row of this project, by key. */
@@ -260,6 +261,7 @@ export function openLedger(home, localId, serverProjectId, env) {
     },
     /** @param {number} seq */
     setLastSeq(seq) {
+      if (!isSeq(seq)) throw malformedSeq("cursor");
       db?.prepare("INSERT OR REPLACE INTO sync_state (project, last_seq) VALUES (?, ?)").run(serverProjectId, seq);
     },
     close() {
@@ -270,6 +272,20 @@ export function openLedger(home, localId, serverProjectId, env) {
       }
     },
   };
+}
+
+/**
+ * True for a sequence number a server may legitimately send: a non-negative safe integer.
+ * `Number.isInteger` alone accepts 1e300, which would poison the stored cursor for good.
+ * @param {unknown} n
+ */
+export function isSeq(n) {
+  return Number.isSafeInteger(n) && /** @type {number} */ (n) >= 0;
+}
+
+/** @param {string} what @returns {ProError} */
+function malformedSeq(what) {
+  return new ProError("bad_response", `The server sent a malformed sequence number (${what}). Nothing was stored from it.`);
 }
 
 /**
@@ -526,14 +542,16 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
         for (const r of Array.isArray(res.results) ? res.results : []) {
           const change = typeof r?.key === "string" ? sent.get(r.key) : undefined;
           if (!change) continue;
-          if (r.status === "ok" && Number.isInteger(r.seq)) {
+          if (r.status === "ok" && !isSeq(r.seq)) throw malformedSeq("push result");
+          if (r.status === "conflict" && r.server?.hash && !isSeq(r.server.seq)) throw malformedSeq("push conflict");
+          if (r.status === "ok") {
             ledger.set(change.key, change.deleted ? "-" : change.hash, r.seq, change.visibility === "team" ? "team" : "private");
             if (change.deleted) records.deletedRemote += 1;
             else {
               pushed += 1;
               if (change.kind !== "hop") records.pushed += 1;
             }
-          } else if (r.status === "conflict" && r.server?.hash && Number.isInteger(r.server.seq)) {
+          } else if (r.status === "conflict" && r.server?.hash) {
             if (change.kind === "hop") {
               // A hop key is its own content hash, so a conflict means the server already holds it.
               ledger.set(change.key, r.server.hash, r.server.seq);
@@ -644,9 +662,11 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
         res = await client.changes(serverProjectId, since, limit);
       }
       const changes = Array.isArray(res.changes) ? res.changes : [];
+      // Checked before anything is applied, so one bad page changes neither the cursor nor the ledger.
+      if (!isSeq(res.last_seq)) throw malformedSeq("last_seq");
+      for (const c of changes) if (!isSeq(c?.seq)) throw malformedSeq("change seq");
       const before = since;
       for (const c of changes) {
-        if (!Number.isInteger(c.seq)) continue;
         since = Math.max(since, c.seq);
         if (typeof c.body === "string") bytes += Buffer.byteLength(c.body);
         if (conceptsOn && (c.kind === "decision" || c.kind === "attention" || c.kind === "note" || c.kind === "status")) {
@@ -670,7 +690,7 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
         ledger.set(c.key, c.hash, c.seq);
       }
       if (!res.more || changes.length === 0) {
-        if (Number.isInteger(res.last_seq)) since = Math.max(since, res.last_seq);
+        since = Math.max(since, res.last_seq);
         break;
       }
       if (since <= before) {

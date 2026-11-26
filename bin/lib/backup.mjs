@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } fro
 import { dirname, join } from "node:path";
 import { canonicalPath, findGitRoot, isInsideDir } from "./git.mjs";
 import { loadBindings, projectSliceDir, userMentalDir, isPortableSliceId } from "./bindings.mjs";
-import { listPackedOkfFiles } from "./okf.mjs";
+import { listConflictCopies, listPackedOkfFiles } from "./okf.mjs";
 import { assertExportOutPath } from "./time.mjs";
 
 export const BACKUP_VERSION = 1;
@@ -38,7 +38,8 @@ export function packHome({ home, out, cwd, env = process.env, now = new Date() }
 
   const data = loadBindings(home);
   const personalFiles = listPackedOkfFiles(store);
-  if (data.bindings.length === 0 && personalFiles.size === 0) {
+  const personalConflicts = listConflictCopies(store);
+  if (data.bindings.length === 0 && personalFiles.size === 0 && personalConflicts.size === 0) {
     return { ok: false, error: { code: "usage", message: "nothing to backup (empty Mental home)" } };
   }
 
@@ -72,6 +73,7 @@ export function packHome({ home, out, cwd, env = process.env, now = new Date() }
     const sliceDir = join(dest, "slices", b.id);
     mkdirSync(sliceDir, { recursive: true });
     copyMap(files, sliceDir);
+    copyMap(listConflictCopies(root), sliceDir);
     slices.push({
       id: b.id,
       name: b.name || b.id,
@@ -81,10 +83,11 @@ export function packHome({ home, out, cwd, env = process.env, now = new Date() }
   }
 
   let personal = false;
-  if (personalFiles.size > 0) {
+  if (personalFiles.size > 0 || personalConflicts.size > 0) {
     const personalDir = join(dest, "personal");
     mkdirSync(personalDir, { recursive: true });
     copyMap(personalFiles, personalDir);
+    copyMap(personalConflicts, personalDir);
     personal = true;
   }
 

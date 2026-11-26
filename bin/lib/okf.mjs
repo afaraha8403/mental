@@ -1248,6 +1248,55 @@ export function listPackedOkfFiles(root) {
   return out;
 }
 
+/** Folder that holds sync conflict copies. Never indexed, never synced, never shared. */
+const CONFLICTS_DIR_NAME = "conflicts";
+
+/**
+ * Conflict copies under a bundle root, as posix-relative `conflicts/...` paths.
+ * Kept apart from `listPackedOkfFiles` so merges, replaces and share packs never see them.
+ * A copy can hold the only surviving version of an edit, so backup packs it.
+ * @param {string} root
+ * @returns {Map<string, string>}
+ */
+export function listConflictCopies(root) {
+  /** @type {Map<string, string>} */
+  const out = new Map();
+  if (root && existsSync(root)) walkPacked(join(root, CONFLICTS_DIR_NAME), CONFLICTS_DIR_NAME, out);
+  return out;
+}
+
+/**
+ * Puts backed-up conflict copies back under `conflicts/`, never into a record folder.
+ * A copy that is already there with the same bytes is skipped. A different file at the same
+ * path is never overwritten: the pack copy lands beside it with a `-restored` suffix.
+ * @param {string} destRoot
+ * @param {Map<string, string>} packFiles rel → abs in the archive
+ * @param {{ dryRun?: boolean }} [opts]
+ * @returns {number} Files written, or that would be written.
+ */
+export function restoreConflictCopies(destRoot, packFiles, { dryRun = false } = {}) {
+  let wrote = 0;
+  for (const [rel, packAbs] of packFiles) {
+    if (!rel.startsWith(`${CONFLICTS_DIR_NAME}/`)) continue;
+    let target = join(destRoot, ...rel.split("/"));
+    const bytes = readFileSync(packAbs);
+    let n = 0;
+    while (existsSync(target)) {
+      if (readFileSync(target).equals(bytes)) {
+        target = "";
+        break;
+      }
+      n += 1;
+      const stem = rel.replace(/\.md$/, "");
+      target = join(destRoot, ...`${stem}-restored${n > 1 ? `-${n}` : ""}${rel.endsWith(".md") ? ".md" : ""}`.split("/"));
+    }
+    if (!target) continue;
+    if (!dryRun) copyPackedFile(packAbs, target);
+    wrote += 1;
+  }
+  return wrote;
+}
+
 /**
  * @param {string} abs
  * @param {string} rel

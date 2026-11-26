@@ -567,7 +567,7 @@ export const CATALOG = {
     flags: [
       b("no-open", { summary: "Print the code and URL; do not open a browser" }),
       v("name", { summary: "Device name shown on the dashboard (default: host name)" }),
-      v("token", { summary: "Use an existing device token instead of the browser. Pass `-` to read it from stdin (recommended: an argument shows in the process list)" }),
+      v("token", { summary: "Use an existing device token instead of the browser. Pass `-` to read it from stdin (recommended: an argument shows in the process list). A fresh login sends the token to MENTAL_PRO_SERVER when that variable is set, so set it only to a server you trust" }),
       v("approve", { summary: "Approve another device's login code from this logged-in machine" }),
     ],
     effects: "non_idempotent",

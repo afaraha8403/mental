@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mental pro status` also shows conflict copies, held deletes, held-back records and quota rejections.
 
 ### Fixes
+- Mental Pro: the upload check no longer holds ordinary journal lines such as `committed <sha>`, `pushed <sha>`, `<sha>..<sha>` ranges, `sha256: <hex>` and `sha256-<base64>` digests. It now holds `pw <value>`, `pwd: <value>` and a quoted passphrase after `password`, and a secret that only follows the word `git` is no longer treated as a SHA. A bare 32-hex run (an MD5 sum) is still not held.
+- Mental Pro: `mental sync` rejects a server response with a malformed sequence number (`1e300`, negative, fractional, text or null) as `bad_response`, so the stored cursor and ledger cannot be poisoned.
+- `mental backup` and `mental restore` now include `conflicts/` (a copy can be the only surviving edit). Restore adds those copies back under `conflicts/` without overwriting, and `handoff --share` still leaves them out.
+- `mental login --token` help now says a fresh login sends the token to `MENTAL_PRO_SERVER` when it is set.
 - Mental Pro: the stored device token is only ever sent to the server saved in `pro.json`. A different `MENTAL_PRO_SERVER` is ignored with a warning, and only a fresh `mental login` can use it. Every server URL must be https (or http on localhost).
 - Mental Pro: `mental sync` can no longer be hung or fed bad data by a hostile server. It stops when the pull does not advance, caps pages, bytes and response size, refuses hops with control characters or over 1 MiB, strips control characters from server messages, and retries a 500 once with a smaller page.
 - Mental Pro: `mental sync` and `mental pro status` report hops the server refused with `quota_exceeded` (count and keys), never retry them in a loop, and never touch local files.

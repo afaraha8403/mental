@@ -53,6 +53,56 @@ const NON_HITS = {
   "email and internal hostname": "mail ali@example.com about client-acme.internal",
 };
 
+const SHA40_B = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b";
+const B64 = "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=";
+
+/** Realistic hop text, with the git and digest shapes a journal carries. Each must sync. */
+const JOURNAL_NON_HITS = {
+  "committed <sha>": `## 14:02 — Shipped the sync fix\nCommitted ${SHA40} on pro/m0 after the suite passed.\nResume: run the audit`,
+  "pushed <sha>": `## 14:02 — Push\nTests green.\npushed ${SHA40} to origin\nResume: open the PR`,
+  "sha..sha range": `## 15:10 — Review\nRange ${SHA40}..${SHA40_B} touches three files.\nResume: read the diff`,
+  "sha...sha range": `## 15:10 — Review\nCompared ${SHA40}...${SHA40_B} on the branch.\nResume: none`,
+  "sha256: <64-hex>": `## 16:00 — Release\nTarball sha256: ${SHA64}\nResume: publish`,
+  "sha256-<base64> integrity": `## 16:00 — Lockfile\n"integrity": "sha256-${B64}"\nResume: none`,
+  "sha512-<base64> integrity": `## 16:00 — Lockfile\nintegrity sha512-${B64}${B64}\nResume: none`,
+  "merge <sha>": `## 17:20 — Merge\nmerge ${SHA40} into main.\nResume: tag`,
+  "revert <sha>": `## 17:30 — Rollback\nrevert ${SHA40} because the hook broke.\nResume: retry`,
+  "git show <sha>": `## 17:30 — Check\nRan git show ${SHA40} to read the change.\nResume: none`,
+  "short shas": "## 18:00 — Log\nabc1234 fix, 73ab4d2 feat, e3c36e4 sync\nResume: none",
+  "bare 32-hex (MD5 sum or id; documented trade-off)": "## 18:10 — Checksums\nmd5 5d41402abc4b2a76b9719d911017c592 matches\nResume: none",
+  "pwd command in prose": "## 18:20 — Shell\nran pwd then ls; pwd /var/log/app showed the dir\nResume: none",
+  "password prose without a value": "## 18:30 — Auth\nThe password reset flow works; pw reset email is sent.\nResume: none",
+};
+
+/** Secrets that must still be held, next to ordinary git text. */
+const JOURNAL_HITS = {
+  "secret that follows the word git": `## 19:00 — Notes\ngit secret ${SHA40}\nResume: none`,
+  "40-hex after 'git' with prose between": `## 19:00 — Notes\ngit then the deploy key ${SHA40}\nResume: none`,
+  "tree-adjacent but 41 hex": `## 19:00 — Notes\ntree ${SHA40}a\nResume: none`,
+  "tree-adjacent but 48 hex": `## 19:00 — Notes\ntree ${SHA40}12345678\nResume: none`,
+  "sha256 word then a secret word": `## 19:00 — Notes\nsha256 secret ${SHA64}\nResume: none`,
+  "range-shaped text with a long secret on the next line": `## 19:00 — Notes\nrange ok\nsigning key ${SHA40}\nResume: none`,
+  "pw <value>": "## 19:05 — DB\npw hunter2hunter2 for the staging db\nResume: none",
+  "pwd: <value>": "## 19:05 — DB\npwd: Tr0ub4dor&3\nResume: none",
+  "pwd=<value>": "## 19:05 — DB\nset pwd=s3cr3tvalue now\nResume: none",
+  'password "quoted passphrase"': '## 19:10 — DB\nThe password "correct horse battery" unlocks it.\nResume: none',
+  "passphrase 'quoted'": "## 19:10 — Key\npassphrase 'correct horse battery staple' for the key\nResume: none",
+  'password is "quoted passphrase"': '## 19:10 — DB\npassword is "correct horse battery staple"\nResume: none',
+  "sha256- prefix does not excuse a slash secret": "## 19:15 — Notes\nkey wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY used\nResume: none",
+};
+
+for (const [name, text] of Object.entries(JOURNAL_NON_HITS)) {
+  test(`scanForUpload journal text does not hold: ${name}`, () => {
+    assert.deepEqual(scanForUpload(text), { hit: false, kinds: [] }, JSON.stringify(text));
+  });
+}
+
+for (const [name, text] of Object.entries(JOURNAL_HITS)) {
+  test(`scanForUpload journal text holds: ${name}`, () => {
+    assert.equal(scanForUpload(text).hit, true, JSON.stringify(text));
+  });
+}
+
 for (const [name, text] of Object.entries(HITS)) {
   test(`scanForUpload hits: ${name}`, () => {
     const r = scanForUpload(text);
@@ -68,7 +118,7 @@ for (const [name, text] of Object.entries(NON_HITS)) {
 }
 
 test("redactText (local writes) is unchanged by the upload-only checks", () => {
-  for (const text of ["cd /home/alifarahat then", "the db password is hunter2hunter2", `signing key ${SHA64}`, "key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY used", "/mnt/c/Users/x/y"]) {
+  for (const text of ["pw hunter2hunter2", "password \"correct horse battery\"", `committed ${SHA40}`, "cd /home/alifarahat then", "the db password is hunter2hunter2", `signing key ${SHA64}`, "key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY used", "/mnt/c/Users/x/y"]) {
     assert.deepEqual(redactText(text), { text, kinds: [] }, text);
   }
 });

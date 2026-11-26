@@ -11,7 +11,7 @@ import {
   projectSliceDir,
   userMentalDir,
 } from "./bindings.mjs";
-import { listPackedOkfFiles, mergeOkfTree, replaceOkfTree } from "./okf.mjs";
+import { listConflictCopies, listPackedOkfFiles, mergeOkfTree, replaceOkfTree, restoreConflictCopies } from "./okf.mjs";
 import { reindexBundle } from "./index.mjs";
 
 /**
@@ -61,13 +61,16 @@ export function restoreHome({ home, from, cwd, replace = false, confirm = "", dr
   const touched = [];
 
   /** Merge or replace one tree; with dryRun nothing is written and the counts say what would happen. */
-  const apply = (destRoot, packFiles, wipe) => {
+  const apply = (destRoot, packFiles, wipe, packRoot) => {
+    // Conflict copies are added, never replaced or deleted, even on --replace: one may be the only
+    // surviving version of an edit.
+    const conflicts = restoreConflictCopies(destRoot, listConflictCopies(packRoot), { dryRun });
     if (wipe) {
       const r = replaceOkfTree(destRoot, packFiles, { dryRun });
-      return { wrote: r.wrote.length, removed: r.removed.length };
+      return { wrote: r.wrote.length, removed: r.removed.length, conflicts };
     }
     const r = mergeOkfTree(destRoot, packFiles, { dryRun });
-    return { wrote: r.wrote.length, kept: r.kept.length, journalMerged: r.journalMerged.length };
+    return { wrote: r.wrote.length, kept: r.kept.length, journalMerged: r.journalMerged.length, conflicts };
   };
 
   for (const identity of manifest.slices) {
@@ -81,7 +84,7 @@ export function restoreHome({ home, from, cwd, replace = false, confirm = "", dr
 
     if (!destHit && originClash.length > 0) {
       if (!dryRun) adoptPortableIdentity(home, identity);
-      const counts = apply(destRoot, packFiles, replace);
+      const counts = apply(destRoot, packFiles, replace, packRoot);
       rows.push({
         id: identity.id,
         action: "skipped-ambiguous",
@@ -95,21 +98,22 @@ export function restoreHome({ home, from, cwd, replace = false, confirm = "", dr
 
     if (!destHit) {
       if (!dryRun) adoptPortableIdentity(home, identity);
-      const counts = apply(destRoot, packFiles, false);
+      const counts = apply(destRoot, packFiles, false, packRoot);
       rows.push({ id: identity.id, action: "adopted", files: packFiles.size, ...counts });
       touched.push(identity.id);
       continue;
     }
 
-    const counts = apply(destRoot, packFiles, replace);
+    const counts = apply(destRoot, packFiles, replace, packRoot);
     rows.push({ id: identity.id, action: replace ? "replaced" : "merged", files: packFiles.size, ...counts });
     touched.push(identity.id);
   }
 
   let personal = null;
   if (manifest.personal) {
-    const packFiles = listPackedOkfFiles(join(abs, "personal"));
-    const counts = apply(userMentalDir(home), packFiles, replace);
+    const personalRoot = join(abs, "personal");
+    const packFiles = listPackedOkfFiles(personalRoot);
+    const counts = apply(userMentalDir(home), packFiles, replace, personalRoot);
     personal = { action: replace ? "replaced" : "merged", files: packFiles.size, ...counts };
   }
 

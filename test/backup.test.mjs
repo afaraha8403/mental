@@ -549,3 +549,54 @@ test("restore --dry-run --replace previews a wipe without the confirm token", ()
   assert.equal(preview.slices[0].action, "replaced");
   assert.equal(preview.slices[0].removed, 0);
 });
+
+test("backup packs conflicts/ and restore returns it byte-identically, outside the record folders", () => {
+  const homeA = tempHome("mental-conf-a-");
+  const a = initRepo(homeA, { name: "proj-c", origin: "https://github.com/org/conflicted.git" });
+  const id = parseOk(mental(homeA, a.root, ["journal", "--json", "--title", "Seed", "--resume", "next"])).id;
+  const root = join(homeA, ".mental", "projects", id);
+  const copy = join(root, "conflicts", "notes", "only-copy.md");
+  mkdirSync(join(root, "conflicts", "notes"), { recursive: true });
+  // CRLF and a non-ASCII byte: the copy must come back exactly, not re-serialised.
+  const bytes = Buffer.from("---\r\ntype: Note\r\ntitle: Only copy\r\n---\r\nThe only surviving edit — kept.\r\n", "utf8");
+  writeFileSync(copy, bytes);
+  const personalCopy = join(homeA, ".mental", "conflicts", "notes", "mine.md");
+  mkdirSync(join(homeA, ".mental", "conflicts", "notes"), { recursive: true });
+  writeFileSync(personalCopy, "personal conflict\n");
+
+  const pack = join(tempHome("mental-conf-pack-"), "archive");
+  parseOk(mental(homeA, a.root, ["backup", "--json", "--out", pack]), "backup");
+  assert.ok(existsSync(join(pack, "slices", id, "conflicts", "notes", "only-copy.md")));
+  assert.ok(existsSync(join(pack, "personal", "conflicts", "notes", "mine.md")));
+
+  const homeB = tempHome("mental-conf-b-");
+  const restored = parseOk(mental(homeB, homeB, ["restore", "--json", "--from", pack]), "restore");
+  assert.equal(restored.slices[0].conflicts, 1);
+  const back = join(homeB, ".mental", "projects", id, "conflicts", "notes", "only-copy.md");
+  assert.ok(readFileSync(back).equals(bytes), "conflict copy differs after the round trip");
+  assert.equal(readFileSync(join(homeB, ".mental", "conflicts", "notes", "mine.md"), "utf8"), "personal conflict\n");
+  assert.equal(existsSync(join(homeB, ".mental", "projects", id, "notes", "only-copy.md")), false, "never merged into a record folder");
+
+  // A second restore adds nothing; a different file at the same path is kept beside the pack copy.
+  const again = parseOk(mental(homeB, homeB, ["restore", "--json", "--from", pack]), "again");
+  assert.equal(again.slices[0].conflicts, 0);
+  writeFileSync(back, "edited later\n");
+  parseOk(mental(homeB, homeB, ["restore", "--json", "--from", pack, "--replace", "--confirm", "REPLACE"]), "replace");
+  assert.equal(readFileSync(back, "utf8"), "edited later\n", "an existing conflict copy is never overwritten or deleted");
+  assert.ok(readFileSync(join(homeB, ".mental", "projects", id, "conflicts", "notes", "only-copy-restored.md")).equals(bytes));
+});
+
+test("handoff --share leaves conflicts/ out of the teammate pack", () => {
+  const home = tempHome("mental-conf-share-");
+  const a = initRepo(home, { name: "proj-s", origin: "git@github.com:acme/shared.git" });
+  const id = parseOk(mental(home, a.root, ["journal", "--json", "--title", "Seed", "--resume", "next"])).id;
+  const dir = join(home, ".mental", "projects", id, "conflicts", "notes");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "private-draft.md"), "---\ntype: Note\ntitle: Draft\n---\nUNIQUE-CONFLICT-MARKER\n");
+  const share = join(home, "share-out");
+  parseOk(mental(home, a.root, ["handoff", "--json", "--title", "Share", "--resume", "next", "--share", share]), "share");
+  const names = walkNames(share);
+  assert.ok(names.includes("HANDOFF.md") || names.length > 0);
+  assert.ok(!names.includes("private-draft.md"));
+  assert.equal(existsSync(join(share, "slices", id, "conflicts")), false);
+});
