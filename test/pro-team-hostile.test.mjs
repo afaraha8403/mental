@@ -161,7 +161,7 @@ test("a peer cannot delete outside the overlay, nor with a forged tombstone", as
   }
 });
 
-test("peer presence and status records are not stored", async () => {
+test("a peer's status is not stored, and a presence that is not valid presence is rejected, not stored (M4 reads presence)", async () => {
   const t = await twoPeople();
   try {
     const r = await attack(t, [
@@ -169,7 +169,7 @@ test("peer presence and status records are not stored", async () => {
       { kind: "status", key: "status/current.md", body: "---\ntype: Status\n---\nsecret titles\n" },
     ]);
     assert.deepEqual(r.created.filter((f) => f.startsWith(r.peerRoot)), []);
-    assert.equal(r.out.rejected, 0);
+    assert.equal(r.out.rejected, 1, "the presence body has no v:1, so it is refused; the status is skipped silently");
     assert.equal(t.ali.read("status/current.md") === null || !/secret titles/.test(t.ali.read("status/current.md")), true);
   } finally {
     await t.close();

@@ -18,6 +18,7 @@ import {
   renderStatus,
 } from "../lib/okf.mjs";
 import { printResult } from "../lib/output.mjs";
+import { hookLine, teamSummary } from "../lib/team-related.mjs";
 
 function formatGit(git, gitRoot) {
   if (!gitRoot) return "Not a git repository.";
@@ -126,6 +127,13 @@ export function cmdStatus(args, io = {}) {
 
   const home = args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
   const indexed = refreshIndex(where, home, args.env ?? process.env);
+  // One structured line for the session hook; never any teammate free text.
+  let teamLine = null;
+  try {
+    teamLine = hookLine(teamSummary({ where, home, env: args.env ?? process.env, git, related: false }));
+  } catch {
+    teamLine = null;
+  }
   const payload = {
     ...where,
     indexed,
@@ -137,6 +145,7 @@ export function cmdStatus(args, io = {}) {
     openDecisions,
     notes,
     statusFile: "status/current.md",
+    ...(teamLine ? { teamLine } : {}),
   };
   printResult(stdout, args, true, payload, undefined, formatHuman);
   return 0;

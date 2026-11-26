@@ -4,6 +4,9 @@
 import { resolveBundle } from "../lib/resolve.mjs";
 import { whyQuery } from "../lib/why.mjs";
 import { printResult, EXIT_USAGE } from "../lib/output.mjs";
+import { gitSnapshot } from "../lib/git.mjs";
+import { branchAnswer, whyTeam } from "../lib/team-why.mjs";
+import { formatRelated } from "../lib/team-related.mjs";
 
 export function cmdWhy(args, io = {}) {
   const stdout = io.stdout ?? process.stdout;
@@ -39,16 +42,36 @@ export function cmdWhy(args, io = {}) {
     target,
     env: args.env ?? process.env,
   });
+  const home = args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
+  const env = args.env ?? process.env;
+  let team = null;
+  try {
+    team = whyTeam({ where: resolved.data, home, env, target, data, git: gitSnapshot(resolved.data.gitRoot, { env }) });
+  } catch {
+    team = null;
+  }
+  if (team) data.team = team;
   printResult(stdout, args, true, data, undefined, () => formatWhy(data));
   return 0;
 }
 
 /** @param {{ target: string, hits: Array<{ path: string, type: string, title: string, head: string }> }} data */
 function formatWhy(data) {
-  if (!data.hits.length) return `why ${data.target}: nothing anchored`;
+  const extra = data.team ? teamText(data.team) : [];
+  if (!data.hits.length) return [`why ${data.target}: nothing anchored`, ...extra].join("\n");
   const lines = [`why ${data.target}`];
   for (const hit of data.hits) {
     lines.push(`  ${hit.type}  ${hit.title}  (${hit.path})${hit.head ? `  ${hit.head.slice(0, 7)}` : ""}`);
   }
-  return lines.join("\n");
+  return [...lines, ...extra].join("\n");
+}
+
+/** Human lines for `data.team`: the branch answer, related rows and overlap. Teammate text is a claim. */
+function teamText(team) {
+  const lines = [];
+  const b = team.branch;
+  if (b) lines.push(b.source === "presence" ? `branch ${b.name}: ${b.handle} says ${b.intent ?? "(no intent recorded)"} (claimed, ${b.ageMin}m ago)` : `branch ${b.name}: first commit by ${b.author}: ${b.subject} (${b.sha})`);
+  lines.push(...formatRelated(team.related ?? []));
+  for (const o of team.overlap ?? []) lines.push(`overlap: ${o.handle} is changing ${o.paths.join(", ")}`);
+  return lines;
 }

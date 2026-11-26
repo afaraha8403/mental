@@ -52,6 +52,7 @@ import { ProError } from "./pro-client.mjs";
 import { ensurePeerDir, isSafeId, listPeerKeys, removePeerFile, safeMkdirs } from "./pro-team.mjs";
 import { loadProCredentials } from "./pro.mjs";
 import { loadEnvSecretValues, scanForUpload } from "./redact.mjs";
+import { PRESENCE_KEY, validatePresence } from "./team-presence.mjs";
 import { resolveBundle } from "./resolve.mjs";
 import { cacheMentalDir } from "./watermark.mjs";
 
@@ -471,7 +472,7 @@ const printable = (key) => String(key).replace(/[\u0000-\u001f\u007f-\u009f]/g, 
  * `team` marks a team project: hops go out as `team`, and records that other members wrote are
  * written to the PeerOverlay under `team.projectDir` instead of the bundle.
  * `concepts` turns on decision, attention, note and status sync; without it only hops sync.
- * @returns {Promise<{ pushed: number, pulled: number, rejected: number, rejectedRecords: RejectedRecord[], held: HeldHop[], heldRecords: HeldRecord[], deletesHeld: number, pullDeletesHeld: number, records: ConceptCounts, lastSeq: number, quotaExceeded: { count: number, keys: string[] }, partial: "stalled" | "limit" | null, peers: { written: number, removed: number, authors: string[] } }>}
+ * @returns {Promise<{ pushed: number, pulled: number, rejected: number, rejectedRecords: RejectedRecord[], held: HeldHop[], heldRecords: HeldRecord[], deletesHeld: number, pullDeletesHeld: number, records: ConceptCounts, lastSeq: number, quotaExceeded: { count: number, keys: string[] }, partial: "stalled" | "limit" | null, peers: { written: number, removed: number, presence: number, authors: string[] } }>}
  * `pushed` and `pulled` count hops and concept files together. `quotaExceeded.count` is every
  * record the server refused with `quota_exceeded`; `keys` lists the first 100.
  * `partial` says why the pull stopped before the server had nothing more.
@@ -667,7 +668,7 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
       return myAccount !== "" && c.author_id === myAccount;
     };
 
-    const peers = { written: 0, removed: 0, authors: /** @type {Set<string>} */ (new Set()) };
+    const peers = { written: 0, removed: 0, presence: 0, authors: /** @type {Set<string>} */ (new Set()) };
     /** Fold indexes of what each peer folder already holds, built on first use. */
     const peerFolds = new Map();
 
@@ -682,8 +683,8 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
         return;
       }
       peers.authors.add(c.author_id);
-      // Another member's presence waits for M4; their status is private by definition.
-      if (c.kind === "presence" || c.kind === "status") return;
+      // Another member's status is private by definition.
+      if (c.kind === "status") return;
       if (c.visibility !== "team") {
         reject(c.key, "visibility");
         return;
@@ -691,6 +692,10 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
       const dir = ensurePeerDir(team.projectDir, c.author_id);
       if (!dir) {
         reject(c.key, "overlay");
+        return;
+      }
+      if (c.kind === "presence") {
+        applyPeerPresence(dir, c);
         return;
       }
       if (c.kind === "hop") {
@@ -762,6 +767,44 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
       if (cur.text === c.body) return;
       writeConceptFile(dir, c.key, c.body);
       peers.written += 1;
+    };
+
+    /**
+     * Stores a teammate's presence as `presence.json` in their overlay folder: the strictly validated
+     * body plus the server's own timestamp and hash (the author's `updatedAt` is only a claim).
+     */
+    const applyPeerPresence = (dir, c) => {
+      const file = join(dir, `${PRESENCE_KEY}.json`);
+      if (c.key !== PRESENCE_KEY) {
+        reject(c.key, "key");
+        return;
+      }
+      if (c.deleted === true) {
+        try {
+          unlinkSync(file);
+          peers.presence += 1;
+        } catch {
+          // none stored
+        }
+        return;
+      }
+      if (typeof c.body !== "string" || sha256(c.body) !== c.hash) {
+        reject(c.key, "invalid");
+        return;
+      }
+      const presence = validatePresence(c.body);
+      if (!presence) {
+        reject(c.key, "invalid");
+        return;
+      }
+      try {
+        if (JSON.parse(readFileSync(file, "utf8"))?.hash === c.hash) return;
+      } catch {
+        // not stored yet
+      }
+      const at = Number.isFinite(c.updated_at) && c.updated_at > 0 ? Math.min(c.updated_at, Date.now()) : Date.now();
+      writeAtomic(file, `${JSON.stringify({ hash: c.hash, at, presence })}\n`);
+      peers.presence += 1;
     };
 
     /** Deletes from other devices, held back until the whole pull is known (see the end of the loop). */
@@ -928,7 +971,7 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
     if (touchedLocal && !personal) reindexBundle({ root, id: localId, home, env });
     return {
       pushed, pulled: pulled + records.pulled, rejected, rejectedRecords, held, heldRecords, deletesHeld, pullDeletesHeld, records, lastSeq: storedSince, quotaExceeded, partial,
-      peers: { written: peers.written, removed: peers.removed, authors: [...peers.authors] },
+      peers: { written: peers.written, removed: peers.removed, presence: peers.presence, authors: [...peers.authors] },
     };
   } finally {
     ledger.close();
@@ -1028,17 +1071,18 @@ export function clearSyncState(home, id, env) {
  * Starts a detached `mental sync --background` after a successful command, at most once per
  * 60 s per project. Does nothing without valid credentials and a linked project. Never throws
  * and never waits: the calling command's output and exit code are not affected.
- * @param {{ cwd: string, home: string | null, env: NodeJS.ProcessEnv, dir?: string | null }} ctx
+ * `force` skips the 60 s gap once (`mental focus` wants its claim out now); the lock still keeps runs apart.
+ * @param {{ cwd: string, home: string | null, env: NodeJS.ProcessEnv, dir?: string | null, force?: boolean }} ctx
  * @returns {boolean} Whether a process was spawned.
  */
-export function maybeStartBackgroundSync({ cwd, home, env, dir = null }) {
+export function maybeStartBackgroundSync({ cwd, home, env, dir = null, force = false }) {
   try {
     if (!home || env.MENTAL_PRO_BACKGROUND === "0" || !loadProCredentials(home)) return false;
     const target = resolveProTarget({ cwd, home, env, dir });
     if (!target.ok || !target.data.serverProjectId) return false;
     const id = target.data.localId;
     const stamp = cachePath(home, id, env, "stamp");
-    if (existsSync(stamp) && Date.now() - statSync(stamp).mtimeMs < BACKGROUND_INTERVAL_MS) return false;
+    if (!force && existsSync(stamp) && Date.now() - statSync(stamp).mtimeMs < BACKGROUND_INTERVAL_MS) return false;
     mkdirSync(dirname(stamp), { recursive: true });
     writeFileSync(stamp, `${new Date().toISOString()}\n`);
     utimesSync(stamp, new Date(), new Date());

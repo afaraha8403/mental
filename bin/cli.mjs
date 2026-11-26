@@ -54,6 +54,9 @@ import { cmdSync } from "./commands/sync.mjs";
 import { cmdJoin } from "./commands/join.mjs";
 import { cmdProject } from "./commands/project.mjs";
 import { cmdPro } from "./commands/pro.mjs";
+import { cmdFocus } from "./commands/focus.mjs";
+import { cmdTeam } from "./commands/team.mjs";
+import { withTeam } from "./lib/team-surface.mjs";
 import { maybeStartBackgroundSync } from "./lib/pro-sync.mjs";
 import { homeFromEnv } from "./lib/install-cli.mjs";
 
@@ -73,7 +76,7 @@ export const COMMANDS = {
   install: cmdInstall,
   doctor: cmdDoctor,
   local: cmdLocal,
-  search: cmdSearch,
+  search: withTeam("search", "search", cmdSearch),
   reindex: cmdReindex,
   list: cmdList,
   show: cmdShow,
@@ -112,6 +115,8 @@ export const COMMANDS = {
   join: cmdJoin,
   project: cmdProject,
   pro: cmdPro,
+  focus: cmdFocus,
+  team: cmdTeam,
 };
 
 /** Commands after which a linked, logged-in project syncs in the background. */

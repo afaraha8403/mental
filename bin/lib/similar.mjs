@@ -7,6 +7,7 @@ import { findSimilar } from "./jev-assist.mjs";
 import { guardTexts, writeGuards } from "./guards.mjs";
 import { resolveBundle } from "./resolve.mjs";
 import { catalogRoot } from "./heartbeat.mjs";
+import { withTeam } from "./team-surface.mjs";
 import { cmdJournal } from "../commands/journal.mjs";
 import { cmdDecide } from "../commands/decide.mjs";
 import { cmdNote } from "../commands/note.mjs";
@@ -103,9 +104,9 @@ export function withSimilar(kind, handler) {
   };
 }
 
-export const cmdJournalS = withSimilar("journal", cmdJournal);
-export const cmdDecideS = withSimilar("decide", cmdDecide);
-export const cmdNoteS = withSimilar("note", cmdNote);
-export const cmdAttentionS = withSimilar("attention", cmdAttention);
-export const cmdParkS = withSimilar("park", cmdPark);
-export const cmdHandoffS = withSimilar("handoff", cmdHandoff);
+export const cmdJournalS = withTeam("write", "journal", withSimilar("journal", cmdJournal));
+export const cmdDecideS = withTeam("write", "decide", withSimilar("decide", cmdDecide));
+export const cmdNoteS = withTeam("write", "note", withSimilar("note", cmdNote));
+export const cmdAttentionS = withTeam("write", "attention", withSimilar("attention", cmdAttention));
+export const cmdParkS = withTeam("write", "park", withSimilar("park", cmdPark));
+export const cmdHandoffS = withTeam("write", "handoff", withSimilar("handoff", cmdHandoff));

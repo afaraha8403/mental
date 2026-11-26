@@ -324,6 +324,8 @@ export function sessionStartContext(statusText, max = HOOK_CONTEXT_MAX, host = n
       const recent = Array.isArray(git.recent) && git.recent[0] ? ` · last commit ${cut(line(git.recent[0]))}` : "";
       out.push(`Branch: ${git.branch}${git.dirty ? " (uncommitted changes)" : ""}${recent}`);
     }
+    // Built by `mental status` from a strict character set; it never holds a teammate's sentence.
+    if (typeof d.teamLine === "string" && /^Team: [A-Za-z0-9 ._/,:@()·+-]{1,300}$/.test(d.teamLine)) out.push(d.teamLine);
     out.push(next);
     return out.join("\n");
   };

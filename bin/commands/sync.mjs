@@ -7,7 +7,8 @@ import { getRemoteUrl, normalizeOrigin } from "../lib/git.mjs";
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { createProClient, ProError, resolveStoredServer } from "../lib/pro-client.mjs";
 import { linkPersonal, linkRepoByOrigin, verifyProject } from "../lib/pro-link.mjs";
-import { acquireBackgroundLock, clearSyncState, forgetLedger, readSyncState, resolveProTarget, setTargetLink, syncHops, writeSyncState } from "../lib/pro-sync.mjs";
+import { acquireBackgroundLock, clearSyncState, forgetLedger, openLedger, readSyncState, resolveProTarget, setTargetLink, syncHops, writeSyncState } from "../lib/pro-sync.mjs";
+import { publishPresence } from "../lib/team-presence.mjs";
 import { ensureProjectInfo, projectCacheDir, purgeProjectCache } from "../lib/pro-team.mjs";
 import { loadProCredentials } from "../lib/pro.mjs";
 
@@ -40,10 +41,12 @@ export function formatSync(d) {
 
 /**
  * One sync of a linked project: learns whether it is a team project, then pushes and pulls.
- * @param {{ home: string, env: NodeJS.ProcessEnv, client: ReturnType<typeof createProClient>, target: import("../lib/pro-sync.mjs").ProTarget, serverProjectId: string, confirmDeletes?: boolean }} opts
+ * Presence (M4) is published by background runs only, which the CLI starts itself after commands and
+ * `mental focus`; a manual foreground `mental sync` leaves it alone.
+ * @param {{ home: string, env: NodeJS.ProcessEnv, client: ReturnType<typeof createProClient>, target: import("../lib/pro-sync.mjs").ProTarget, serverProjectId: string, confirmDeletes?: boolean, background?: boolean }} opts
  * @throws {ProError} Including a 403 with `purge`, which the caller hands to `purgeLinkedProject`.
  */
-export async function syncLinkedProject({ home, env, client, target, serverProjectId, confirmDeletes = false }) {
+export async function syncLinkedProject({ home, env, client, target, serverProjectId, confirmDeletes = false, background = false }) {
   // A personal bundle is never a team project, so it makes no extra request.
   let info = target.personal ? null : await ensureProjectInfo(client, { home, env, projectId: serverProjectId });
   const projectDir = projectCacheDir(home, env, serverProjectId);
@@ -56,6 +59,15 @@ export async function syncLinkedProject({ home, env, client, target, serverProje
     concepts: { personal: target.personal, confirmDeletes },
     team: isTeam ? { projectDir, linkedAt } : null,
   });
+  // Presence is current state, so the pre-link history rule does not apply. Team projects only.
+  if (background && isTeam && !target.personal) {
+    const ledger = openLedger(home, target.localId, serverProjectId, env);
+    try {
+      await publishPresence({ home, env, localId: target.localId, root: target.where.root, gitRoot: target.where.gitRoot, serverProjectId, client, ledger });
+    } finally {
+      ledger.close();
+    }
+  }
   // A teammate who joined since the cache was written has no handle yet.
   if (isTeam && info && r.peers.authors.some((a) => !info.members.some((m) => m.accountId === a))) {
     info = await ensureProjectInfo(client, { home, env, projectId: serverProjectId, force: true });
@@ -160,7 +172,7 @@ export async function cmdSync(args, io = {}) {
     }
     if (serverProjectId !== target.serverProjectId) setTargetLink(home, target, serverProjectId);
     state.serverProjectId = serverProjectId;
-    const { r } = await syncLinkedProject({ home, env, client, target, serverProjectId, confirmDeletes });
+    const { r } = await syncLinkedProject({ home, env, client, target, serverProjectId, confirmDeletes, background });
     Object.assign(state, { ok: true, pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, held: r.held, heldRecords: r.heldRecords, deletesHeld: r.deletesHeld, pullDeletesHeld: r.pullDeletesHeld, rejectedRecords: r.rejectedRecords, records: r.records, quotaExceeded: r.quotaExceeded, partial: r.partial });
     writeSyncState(home, target.localId, env, state);
     const data = {

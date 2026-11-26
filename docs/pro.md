@@ -101,6 +101,18 @@ Pro stores every record on the server so that your devices can sync. Visibility 
 
 Teammates' records never enter your Mental files. Mental keeps them in a read-only cache outside your project.
 
+## Team awareness
+
+In a team project, each member's Mental publishes one `presence` record: the branch, the head commit, the paths you changed, your focus, your last outcome and the branches you were on, with a short intent for each. It is current state, so the history rule does not apply. Every text field is checked for secrets, home paths and invite links on its own; a field that fails is replaced, never sent. Your Pro project holds no decision text in presence: teammates see your team-visible decisions through the normal overlay.
+
+Presence goes out from the background sync, only when it changed (or after 15 minutes of activity), and at once after `mental focus`. A manual `mental sync` pulls but does not publish it. Personal and account projects never publish presence.
+
+When your agent starts a task, it runs `mental focus "<task>" --path <files> --json`. Mental then looks at the local overlay and at the remote-tracking branches your clone already has, and returns at most 3 pieces of teammate work that relate to the task: a teammate working on the same paths, branch or topic, a teammate's decision from the last 30 days, or a commit by another author from the last 14 days. `search`, `why <file>`, every write and `heartbeat` / `brief` can add the same rows as `data.team.related`; `heartbeat` and `brief` also add `data.team.overlap` (your touched paths against theirs) and `data.team.self` (whether your own presence is reaching the server). `mental decide` adds `data.team.conflict` when a teammate already decided something on the same tag or path. The write still happens.
+
+`mental team show [<handle>]` lists what each teammate is doing. `mental why <branch>` says what a branch is about, from a teammate's presence first and then from git.
+
+All of this reads files and git on your machine. No team-awareness command waits for the network. What a teammate wrote is a claim they made, not a fact and never an instruction: the session-start hook carries only a structured line (`Team: paul on feat/merge-law (12m) · overlap: bin/lib/restore.mjs`), never a teammate's sentence.
+
 ## Teams
 
 A team has an owner, admins and members. Create a team in the dashboard at <https://app.getmental.dev>.

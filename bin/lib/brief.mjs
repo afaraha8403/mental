@@ -193,6 +193,7 @@ export async function buildBrief({ root, hb, jev, hops = DEFAULT_HOPS, find = ""
     guardrailCount: guardrails.length,
     hops: trail,
     ranked,
+    ...(hb.team ? { team: hb.team } : {}),
   };
 }
 

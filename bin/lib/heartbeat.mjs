@@ -22,6 +22,7 @@ import { readWatermark } from "./watermark.mjs";
 import { isFeatureOn } from "./config.mjs";
 import { heartbeatTrack } from "./time.mjs";
 import { scanStale, STALE_DAYS_DEFAULT } from "./stale.mjs";
+import { formatTeamLine, hookLine, teamSummary } from "./team-related.mjs";
 
 export { ATTENTION_HEARTBEAT_CAP, DECISION_HEARTBEAT_CAP };
 
@@ -84,6 +85,7 @@ export const HEARTBEAT_JSON_FIELDS = [
   "delta",
   "stale",
   "track",
+  "team",
 ];
 
 /**
@@ -124,10 +126,11 @@ export function formatWhen(when, now = new Date()) {
 
 /**
  * @param {object} args
- * @param {{ pingTrack?: boolean, where?: object | null }} [opts]
- *        Dashboard HTTP passes pingTrack: false so polling does not refresh last_seen.
+ * @param {{ pingTrack?: boolean, where?: object | null, team?: boolean }} [opts]
+ *        Dashboard HTTP passes pingTrack: false so polling does not refresh last_seen, and
+ *        team: false so a panel poll never uses up the teammate rows an agent should see once.
  */
-export function collectHeartbeat(args, { pingTrack = true, where: whereOverride = null } = {}) {
+export function collectHeartbeat(args, { pingTrack = true, where: whereOverride = null, team = true } = {}) {
   let where = whereOverride;
   if (!where) {
     const resolved = resolveBundle({
@@ -143,10 +146,10 @@ export function collectHeartbeat(args, { pingTrack = true, where: whereOverride 
 
   const git = gitSnapshot(where.gitRoot, { env: args.env ?? process.env });
   const root = isBundleRoot(where) && where.root ? where.root : null;
-  return withBundleReadCache(() => collectHeartbeatBody(args, where, git, root, { pingTrack }));
+  return withBundleReadCache(() => collectHeartbeatBody(args, where, git, root, { pingTrack, team }));
 }
 
-function collectHeartbeatBody(args, where, git, root, { pingTrack }) {
+function collectHeartbeatBody(args, where, git, root, { pingTrack, team }) {
   const handoff = root
     ? latestJournalHandoff(root)
     : { resume: null, outcome: null, file: null, when: null, against: null, via: null };
@@ -189,6 +192,11 @@ function collectHeartbeatBody(args, where, git, root, { pingTrack }) {
     delta,
     stale: collectStale(root),
   };
+
+  if (team && root) {
+    const summary = teamSummary({ where, home, env, git });
+    if (summary) data.team = summary;
+  }
 
   if (root && home && isBundleRoot(where) && isFeatureOn(home, "track", where.id || null)) {
     const track = heartbeatTrack(root, {
@@ -292,6 +300,9 @@ export function formatHeartbeat(data, now = new Date(), env = process.env, args 
 
   const lines = [`${brandMark(env, args)} ${resume}`];
   if (against) lines.push(`Against ${against}`);
-  lines.push("", `Now     ${nowLine}`, `Git     ${gitLine}${recent}`, `Hops    ${parks}`, ...eyesBlock, "In the air", air, ...laterBlock, "Unsettled", open, ...settled, ...staleBlock);
+  // Structured facts only: a teammate's own words never reach the human heartbeat.
+  const teamText = data.team ? hookLine(data.team) : null;
+  const selfWarn = data.team?.self?.lastPushOk === false ? "Team    your presence is not reaching teammates (mental sync shows why)" : null;
+  lines.push("", `Now     ${nowLine}`, `Git     ${gitLine}${recent}`, `Hops    ${parks}`, ...(teamText ? [formatTeamLine(teamText)] : []), ...(selfWarn ? [selfWarn] : []), ...eyesBlock, "In the air", air, ...laterBlock, "Unsettled", open, ...settled, ...staleBlock);
   return lines.join("\n");
 }
