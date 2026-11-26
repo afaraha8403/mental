@@ -2,6 +2,9 @@ import { type Ctx, requireDevice, requireSession } from "./auth";
 import { newId } from "./crypto";
 import { ApiError, ok, readJson, requireString } from "./http";
 
+/** Most projects one account may own. */
+export const MAX_PROJECTS_PER_ACCOUNT = 50;
+
 interface ProjectRow {
   id: string;
   name: string;
@@ -45,22 +48,29 @@ export async function createProject(ctx: Ctx): Promise<Response> {
       : requireString(body.origin, "origin", 512);
 
   const id = newId("prj_");
+  // The cap check and the insert are one statement so parallel creates cannot
+  // both pass the count. The origin row only follows a project that was created.
   const statements = [
     ctx.env.DB.prepare(
-      "INSERT INTO projects (id, owner_type, owner_id, name, kind, created_at) VALUES (?, 'account', ?, ?, ?, ?)",
-    ).bind(id, accountId, name, body.kind, Date.now()),
+      `INSERT INTO projects (id, owner_type, owner_id, name, kind, created_at)
+       SELECT ?1, 'account', ?2, ?3, ?4, ?5
+       WHERE (SELECT COUNT(*) FROM projects WHERE owner_type = 'account' AND owner_id = ?2) < ?6`,
+    ).bind(id, accountId, name, body.kind, Date.now(), MAX_PROJECTS_PER_ACCOUNT),
   ];
   if (origin) {
     statements.push(
-      ctx.env.DB.prepare("INSERT INTO project_origins (project_id, origin_norm) VALUES (?, ?)").bind(
-        id,
-        origin,
-      ),
+      ctx.env.DB.prepare(
+        "INSERT INTO project_origins (project_id, origin_norm) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM projects WHERE id = ?1)",
+      ).bind(id, origin),
     );
   }
   try {
-    await ctx.env.DB.batch(statements);
+    const [created] = await ctx.env.DB.batch(statements);
+    if (created.meta.changes !== 1) {
+      throw new ApiError(409, "project_limit", `An account can own at most ${MAX_PROJECTS_PER_ACCOUNT} projects`);
+    }
   } catch (error) {
+    if (error instanceof ApiError) throw error;
     // Migration 0002's unique index allows one personal project per account.
     if (String(error).includes("UNIQUE")) {
       throw new ApiError(409, "conflict", "This account already has a personal project");

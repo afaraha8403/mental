@@ -94,13 +94,41 @@ export function SignIn({ returnToDevice }: { returnToDevice: boolean }) {
   );
 }
 
+/** Masks an address the way the server does: first character, `***`, then the domain. */
+function maskEmail(email: string): string {
+  return `${email.slice(0, 1)}***${email.slice(email.indexOf('@'))}`;
+}
+
 /** Landing page for the mailed link. Never submits by itself: mail scanners prefetch links. */
 export function Verify() {
   const { search, navigate } = useRouter();
-  const { refresh } = useSession();
+  const { state: session, refresh } = useSession();
   const token = new URLSearchParams(search).get('token') ?? '';
   const [state, setState] = useState<'idle' | 'busy' | 'expired' | 'retry'>(token ? 'idle' : 'expired');
+  const [masked, setMasked] = useState<string | null>(null);
   const heading = usePageHeading(state === 'expired' ? 'Link expired' : 'Confirm sign in');
+
+  // Show whose account the link signs in to before the click, so a link an
+  // attacker sent cannot silently swap the account this browser uses. The
+  // lookup does not use the link up.
+  useEffect(() => {
+    if (!token) return;
+    let live = true;
+    api
+      .linkInfo(token)
+      .then((r) => live && setMasked(r.email_masked))
+      .catch((e) => {
+        if (live && e instanceof ApiError && e.status === 401) setState('expired');
+      });
+    return () => {
+      live = false;
+    };
+  }, [token]);
+
+  const switching =
+    masked !== null &&
+    session.status === 'in' &&
+    !session.me.account.emails.some((m) => maskEmail(m.email) === masked);
 
   async function confirm() {
     setState('busy');
@@ -133,6 +161,17 @@ export function Verify() {
       <h1 ref={heading} tabIndex={-1}>
         Confirm sign in
       </h1>
+      {masked && (
+        <p>
+          This link signs you in as <strong>{masked}</strong>.
+        </p>
+      )}
+      {switching && (
+        <p role="note" className="warning">
+          This browser is already signed in to a different account. Continuing switches this browser to {masked}. Only
+          continue if you asked for this link yourself.
+        </p>
+      )}
       <p>Press the button to finish signing in to Mental Pro on this browser.</p>
       {state === 'retry' && (
         <p role="alert" className="error">

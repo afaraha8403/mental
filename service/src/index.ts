@@ -1,8 +1,9 @@
 import { type Ctx, checkOrigin } from "./auth";
+import { purgeExpired } from "./cleanup";
 import * as dash from "./dash";
 import * as device from "./device";
 import { ApiError, failure, ok } from "./http";
-import { login, logout, verify } from "./login";
+import { linkInfo, login, logout, verify } from "./login";
 import { isDevMode, readOutbox } from "./mail";
 import * as projects from "./projects";
 import * as spaces from "./spaces";
@@ -22,6 +23,7 @@ interface Route {
 
 const ROUTES: Route[] = [
   { method: "POST", pattern: "/auth/login", handler: login },
+  { method: "GET", pattern: "/auth/link-info", handler: linkInfo },
   { method: "POST", pattern: "/auth/verify", handler: verify },
   { method: "POST", pattern: "/auth/logout", handler: logout },
 
@@ -34,6 +36,7 @@ const ROUTES: Route[] = [
   { method: "POST", pattern: "/v1/dash/devices/:id/rename", handler: dash.dashRename },
   { method: "GET", pattern: "/v1/dash/projects", handler: projects.dashProjects },
   { method: "POST", pattern: "/v1/dash/account/delete", handler: dash.dashDeleteAccount },
+  { method: "POST", pattern: "/v1/dash/sessions/revoke-all", handler: dash.dashRevokeAllSessions },
 
   { method: "POST", pattern: "/v1/device/code", handler: device.issueCode },
   { method: "POST", pattern: "/v1/device/token", handler: device.pollToken },
@@ -58,7 +61,11 @@ function match(pattern: string, path: string): Record<string, string> | null {
   for (let i = 0; i < want.length; i++) {
     if (want[i].startsWith(":")) {
       if (!got[i]) return null;
-      params[want[i].slice(1)] = decodeURIComponent(got[i]);
+      try {
+        params[want[i].slice(1)] = decodeURIComponent(got[i]);
+      } catch {
+        return null; // malformed percent escape: no route can match
+      }
     } else if (want[i] !== got[i]) return null;
   }
   return params;
@@ -71,9 +78,24 @@ async function devOutbox(ctx: Ctx): Promise<Response> {
   return ok({ messages: await readOutbox(ctx.env, to.trim().toLowerCase()) });
 }
 
-/** Returns true when the header is present and names an unsupported version. */
-function isUnsupportedProtocol(header: string | null): boolean {
-  if (header === null) return false;
+/** True for the routes the CLI calls, which must announce their protocol version. */
+function isDeviceApi(path: string): boolean {
+  return (
+    path === "/v1/device" ||
+    path.startsWith("/v1/device/") ||
+    path === "/v1/me" ||
+    path === "/v1/projects" ||
+    path.startsWith("/v1/projects/") ||
+    path.startsWith("/v1/spaces/")
+  );
+}
+
+/**
+ * Returns true when the header names an unsupported version, or is missing on
+ * a device API route (an old client that predates the header).
+ */
+function isUnsupportedProtocol(header: string | null, required: boolean): boolean {
+  if (header === null) return required;
   const version = Number(header);
   return !Number.isInteger(version) || !SUPPORTED_PROTOCOLS.includes(version);
 }
@@ -105,7 +127,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
       throw new ApiError(404, "not_found");
     }
   }
-  if (isApi && isUnsupportedProtocol(request.headers.get("X-Mental-Protocol"))) {
+  if (isApi && isUnsupportedProtocol(request.headers.get("X-Mental-Protocol"), isDeviceApi(path))) {
     throw new ApiError(
       426,
       "upgrade_required",
@@ -123,15 +145,43 @@ async function handle(request: Request, env: Env): Promise<Response> {
   throw new ApiError(404, "not_found");
 }
 
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+/** Adds the security headers every response carries, whatever produced it. */
+function withSecurityHeaders(res: Response): Response {
+  const out = new Response(res.body, res);
+  out.headers.set("Content-Security-Policy", CSP);
+  out.headers.set("X-Content-Type-Options", "nosniff");
+  out.headers.set("X-Frame-Options", "DENY");
+  out.headers.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains");
+  return out;
+}
+
 export default {
   /** Routes `/auth/*` and `/v1/*` API calls; everything else is static assets or the SPA. */
   async fetch(request: Request, env: Env): Promise<Response> {
     try {
-      return await handle(request, env);
+      return withSecurityHeaders(await handle(request, env));
     } catch (error) {
-      if (error instanceof ApiError) return failure(error);
+      if (error instanceof ApiError) return withSecurityHeaders(failure(error));
       console.error("unhandled error", error);
-      return failure(new ApiError(500, "internal_error", "Internal error"));
+      return withSecurityHeaders(failure(new ApiError(500, "internal_error", "Internal error")));
     }
+  },
+
+  /** Hourly cron: deletes expired login links, device codes, sessions and lookup counters. */
+  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+    await purgeExpired(env);
   },
 } satisfies ExportedHandler<Env>;

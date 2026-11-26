@@ -1,7 +1,7 @@
 import { type Ctx, requireDevice, requireSession, shield } from "./auth";
 import { hasActivePro } from "./entitlements";
 import { isToken, newId, newToken, newUserCode, normalizeUserCode, sha256Hex } from "./crypto";
-import { ApiError, clientIp, ipPrefix, ok, readJson, requireString } from "./http";
+import { ApiError, clientIp, ipKey, ipPrefix, ok, readJson, requireString } from "./http";
 
 const CODE_TTL_MS = 10 * 60 * 1000;
 const POLL_INTERVAL_S = 5;
@@ -15,7 +15,7 @@ export async function issueCode(ctx: Ctx): Promise<Response> {
       ? null
       : requireString(body.platform, "platform", 64);
   const ip = clientIp(ctx.request);
-  await shield(ctx.env, `code:${ip}`);
+  await shield(ctx.env, `code:${ipKey(ctx.request)}`);
 
   const deviceCode = newToken("mtl_dvc_");
   const hash = await sha256Hex(deviceCode);
@@ -112,12 +112,38 @@ function userCodeFrom(input: unknown): string {
   return code;
 }
 
-/** Looks up a live request for the approval page. @throws 404 when unknown or expired. */
+/** Failed user-code lookups allowed per network (IPv4 address or IPv6 /64) in the window. */
+const MAX_FAILED_PER_NETWORK = 10;
+/**
+ * Failed user-code lookups allowed across all callers in the window. High on
+ * purpose: a low global cap would let one attacker block every approval. At
+ * this rate a guess hits a live code about once in 10^7 windows.
+ */
+export const MAX_FAILED_GLOBAL = 2000;
+const FAILED_WINDOW_MS = 10 * 60 * 1000;
+
+/**
+ * Looks up a live request for the approval page. Guessing a user code is the
+ * only way to hijack a pairing, and accounts are free, so failures are limited
+ * by network and globally rather than by account.
+ *
+ * @throws 404 when unknown or expired, 429 when the failure budget is spent.
+ */
 async function pendingRequest(ctx: Ctx, userCode: string) {
+  const now = Date.now();
+  const scope = `net:${ipKey(ctx.request)}`;
+  const counts = await ctx.env.DB.prepare(
+    "SELECT (SELECT COUNT(*) FROM failed_lookups WHERE scope = ?1 AND at > ?2) AS network, (SELECT COUNT(*) FROM failed_lookups WHERE scope = 'global' AND at > ?2) AS global",
+  )
+    .bind(scope, now - FAILED_WINDOW_MS)
+    .first<{ network: number; global: number }>();
+  if ((counts?.network ?? 0) >= MAX_FAILED_PER_NETWORK || (counts?.global ?? 0) >= MAX_FAILED_GLOBAL) {
+    throw new ApiError(429, "rate_limited", "Too many unknown codes. Try again later.");
+  }
   const row = await ctx.env.DB.prepare(
     "SELECT requested_name AS name, requested_platform AS platform, ip_prefix, country, expires_at, status FROM device_codes WHERE user_code = ? AND expires_at > ?",
   )
-    .bind(userCode, Date.now())
+    .bind(userCode, now)
     .first<{
       name: string;
       platform: string | null;
@@ -126,7 +152,13 @@ async function pendingRequest(ctx: Ctx, userCode: string) {
       expires_at: number;
       status: string;
     }>();
-  if (!row) throw new ApiError(404, "not_found", "Unknown or expired code");
+  if (!row) {
+    await ctx.env.DB.batch([
+      ctx.env.DB.prepare("INSERT INTO failed_lookups (scope, at) VALUES (?, ?)").bind(scope, now),
+      ctx.env.DB.prepare("INSERT INTO failed_lookups (scope, at) VALUES ('global', ?)").bind(now),
+    ]);
+    throw new ApiError(404, "not_found", "Unknown or expired code");
+  }
   return row;
 }
 
@@ -136,7 +168,10 @@ export async function dashDevice(ctx: Ctx): Promise<Response> {
   await shield(ctx.env, `uc:${session.accountId}`);
   const code = userCodeFrom(ctx.url.searchParams.get("user_code"));
   const row = await pendingRequest(ctx, code);
-  return ok({ request: { ...row, created_at: row.expires_at - CODE_TTL_MS } });
+  // The country of this browser, so the page can flag a request that came from
+  // somewhere else. Null when Cloudflare did not report one.
+  const viewerCountry = typeof ctx.request.cf?.country === "string" ? ctx.request.cf.country : null;
+  return ok({ request: { ...row, created_at: row.expires_at - CODE_TTL_MS }, viewer_country: viewerCountry });
 }
 
 async function decide(

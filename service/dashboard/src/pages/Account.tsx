@@ -16,6 +16,8 @@ export function AccountPage({ me }: { me: Me }) {
   const { expire } = useSession();
   const { navigate } = useRouter();
   const [confirm, setConfirm] = useState('');
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const now = Date.now();
@@ -34,6 +36,20 @@ export function AccountPage({ me }: { me: Me }) {
       if (err instanceof ApiError && err.status === 401) expire();
       else setError(describeError(err, 'We could not delete your account. Nothing was deleted. Try again.'));
       setBusy(false);
+    }
+  }
+
+  async function signOutEverywhere() {
+    setSigningOut(true);
+    setSignOutError('');
+    try {
+      await api.revokeAllSessions();
+      expire();
+      navigate('/', { replace: true });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) expire();
+      else setSignOutError(describeError(err, 'We could not sign you out everywhere. Try again.'));
+      setSigningOut(false);
     }
   }
 
@@ -67,6 +83,19 @@ export function AccountPage({ me }: { me: Me }) {
             ))}
           </ul>
         )}
+      </div>
+
+      <div className="item">
+        <h2>Sessions</h2>
+        <p>Sign out of every browser where you are signed in, including this one. Paired devices stay connected.</p>
+        {signOutError && (
+          <p role="alert" className="error">
+            {signOutError}
+          </p>
+        )}
+        <button type="button" className="btn secondary" disabled={signingOut} onClick={() => void signOutEverywhere()}>
+          {signingOut ? 'Signing out…' : 'Sign out everywhere'}
+        </button>
       </div>
 
       <div className="item danger-zone">

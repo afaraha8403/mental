@@ -26,17 +26,34 @@ export function failure(error: ApiError, init: ResponseInit = {}): Response {
   );
 }
 
-/** Reads a request body as text, refusing anything over `maxBytes`. */
+/** Reads a request body as text, refusing anything over `maxBytes` without buffering the excess. */
 export async function readText(request: Request, maxBytes: number): Promise<string> {
+  const tooBig = () => new ApiError(400, "bad_request", `Body exceeds ${maxBytes} bytes`);
   const declared = Number(request.headers.get("Content-Length"));
-  if (Number.isFinite(declared) && declared > maxBytes) {
-    throw new ApiError(400, "bad_request", `Body exceeds ${maxBytes} bytes`);
+  if (Number.isFinite(declared) && declared > maxBytes) throw tooBig();
+  if (!request.body) return "";
+  // A missing or lying Content-Length must not let a client make the Worker
+  // buffer an unbounded body, so count bytes as they arrive and stop early.
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value.byteLength;
+    if (received > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw tooBig();
+    }
+    chunks.push(value);
   }
-  const text = await request.text();
-  if (new TextEncoder().encode(text).length > maxBytes) {
-    throw new ApiError(400, "bad_request", `Body exceeds ${maxBytes} bytes`);
+  const bytes = new Uint8Array(received);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
   }
-  return text;
+  return new TextDecoder().decode(bytes);
 }
 
 /** Reads a JSON object body of at most `maxBytes`. Throws 400 for anything else. */
@@ -71,9 +88,52 @@ export function clientIp(request: Request): string {
   return request.headers.get("CF-Connecting-IP") ?? "unknown";
 }
 
-/** Reduces an IP to a coarse prefix (IPv4 /24, IPv6 first four groups) for storage. */
+/** Expands an IPv6 address to its eight 16-bit groups, or null when it is not valid IPv6. */
+function ipv6Groups(ip: string): number[] | null {
+  let text = ip.toLowerCase().split("%")[0];
+  const tail = /(\d+\.\d+\.\d+\.\d+)$/.exec(text);
+  if (tail) {
+    const octets = tail[1].split(".").map(Number);
+    if (octets.some((o) => o > 255)) return null;
+    text =
+      text.slice(0, -tail[1].length) +
+      ((octets[0] << 8) | octets[1]).toString(16) +
+      ":" +
+      ((octets[2] << 8) | octets[3]).toString(16);
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(":") : [];
+  const rest = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  const fill = 8 - head.length - rest.length;
+  if (halves.length === 2 ? fill < 1 : fill !== 0) return null;
+  const parts = [...head, ...Array<string>(halves.length === 2 ? fill : 0).fill("0"), ...rest];
+  const groups = parts.map((g) => (/^[0-9a-f]{1,4}$/.test(g) ? parseInt(g, 16) : NaN));
+  return groups.length === 8 && groups.every((g) => !Number.isNaN(g)) ? groups : null;
+}
+
+/**
+ * Rate-limit key for the caller: the full IPv4 address, or the /64 prefix for
+ * IPv6, because one subscriber usually controls a whole /64 and could
+ * otherwise mint unlimited keys. IPv4-mapped IPv6 counts as that IPv4 address.
+ */
+export function ipKey(request: Request): string {
+  const ip = clientIp(request);
+  if (!ip.includes(":")) return ip;
+  const groups = ipv6Groups(ip);
+  if (!groups) return ip;
+  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
+    return `${groups[6] >> 8}.${groups[6] & 255}.${groups[7] >> 8}.${groups[7] & 255}`;
+  }
+  return groups.slice(0, 4).map((g) => g.toString(16)).join(":") + "::/64";
+}
+
+/** Reduces an IP to a coarse prefix (IPv4 /24, IPv6 /64) for storage. */
 export function ipPrefix(ip: string): string {
-  if (ip.includes(":")) return ip.split(":").slice(0, 4).join(":") + "::/64";
+  if (ip.includes(":")) {
+    const groups = ipv6Groups(ip);
+    return groups ? groups.slice(0, 4).map((g) => g.toString(16)).join(":") + "::/64" : "unknown";
+  }
   const parts = ip.split(".");
   return parts.length === 4 ? `${parts.slice(0, 3).join(".")}.0/24` : "unknown";
 }

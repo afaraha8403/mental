@@ -23,12 +23,22 @@ const MIGRATIONS: readonly string[] = [
   );
   CREATE INDEX records_seq ON records (seq);
   INSERT INTO meta (k, v) VALUES ('last_seq', '0');`,
+  // Running totals so the push quota check is O(1). Seeded from existing rows
+  // because spaces created before this step already hold records.
+  `INSERT INTO meta (k, v) SELECT 'stored_bytes', CAST(COALESCE(SUM(LENGTH(CAST(body AS BLOB))), 0) AS TEXT) FROM records;
+  INSERT INTO meta (k, v) SELECT 'live_keys', CAST(COUNT(*) AS TEXT) FROM records WHERE deleted = 0;`,
 ];
 
 const KINDS = ["hop", "decision", "attention", "note", "status", "presence"] as const;
 const MAX_KEY_LENGTH = 512;
 const MAX_BODY_BYTES = 1024 * 1024;
 const HEX_HASH = /^[0-9a-f]{64}$/;
+/** Most live body bytes one space may hold. */
+export const MAX_SPACE_BYTES = 256 * 1024 * 1024;
+/** Most live (not deleted) keys one space may hold. */
+export const MAX_SPACE_KEYS = 200_000;
+/** Body bytes after which `changes` stops adding rows to a page. */
+const PAGE_BYTE_BUDGET = 4 * 1024 * 1024;
 
 /** The verified caller, passed by the Worker after D1 authorization. */
 export interface Principal {
@@ -40,6 +50,7 @@ export interface Principal {
 export type PushResult =
   | { key: string; status: "ok"; seq: number }
   | { key: string | null; status: "rejected"; code: "bad_request" }
+  | { key: string; status: "rejected"; code: "quota_exceeded" }
   | {
       key: string;
       status: "conflict";
@@ -67,10 +78,19 @@ interface ParsedChange {
   base: string | null;
   hash: string;
   body: string | null;
+  bytes: number;
   deleted: boolean;
 }
 
-type StoredRow = { hash: string; body: string | null; deleted: number; seq: number };
+type StoredRow = {
+  kind: string;
+  visibility: string;
+  hash: string;
+  body: string | null;
+  bytes: number;
+  deleted: number;
+  seq: number;
+};
 
 /**
  * Validates one pushed change and checks the body hash. Returns null when any
@@ -91,13 +111,13 @@ async function parseChange(raw: unknown): Promise<ParsedChange | null> {
 
   if (c.deleted === true) {
     if (c.hash !== "-" || (c.body !== undefined && c.body !== null)) return null;
-    return { ...common, hash: "-", body: null, deleted: true };
+    return { ...common, hash: "-", body: null, bytes: 0, deleted: true };
   }
   if (typeof c.body !== "string" || typeof c.hash !== "string") return null;
   const bytes = new TextEncoder().encode(c.body);
   if (bytes.length > MAX_BODY_BYTES) return null;
   if (!HEX_HASH.test(c.hash) || c.hash !== (await sha256Hex(bytes))) return null;
-  return { ...common, hash: c.hash, body: c.body, deleted: false };
+  return { ...common, hash: c.hash, body: c.body, bytes: bytes.length, deleted: false };
 }
 
 /** One Durable Object per project: the append log and record store for a space. */
@@ -161,12 +181,20 @@ export class SyncSpace extends DurableObject<Env> {
         }
         const cur = sql
           .exec<StoredRow>(
-            "SELECT hash, body, deleted, seq FROM records WHERE author_id = ? AND key = ?",
+            "SELECT kind, visibility, hash, body, LENGTH(CAST(body AS BLOB)) AS bytes, deleted, seq FROM records WHERE author_id = ? AND key = ?",
             principal.accountId,
             change.key,
           )
           .toArray()[0];
-        if (cur && cur.hash === change.hash && Boolean(cur.deleted) === change.deleted) {
+        // Kind and visibility are part of the record: a re-push that only flips
+        // one of them is a real change, not a retry.
+        if (
+          cur &&
+          cur.hash === change.hash &&
+          Boolean(cur.deleted) === change.deleted &&
+          cur.kind === change.kind &&
+          cur.visibility === change.visibility
+        ) {
           return { key: change.key, status: "ok", seq: cur.seq };
         }
         // A tombstone stores hash "-", so `base` is simply the stored hash (null when absent).
@@ -182,6 +210,18 @@ export class SyncSpace extends DurableObject<Env> {
             },
           };
         }
+        const oldBytes = cur && !cur.deleted ? (cur.bytes ?? 0) : 0;
+        const byteDelta = change.bytes - oldBytes;
+        const keyDelta = (change.deleted ? 0 : 1) - (cur && !cur.deleted ? 1 : 0);
+        // Only growth is refused, so a full space can always shrink.
+        if (
+          (byteDelta > 0 && this.counter("stored_bytes") + byteDelta > MAX_SPACE_BYTES) ||
+          (keyDelta > 0 && this.counter("live_keys") + keyDelta > MAX_SPACE_KEYS)
+        ) {
+          return { key: change.key, status: "rejected", code: "quota_exceeded" };
+        }
+        this.addToCounter("stored_bytes", byteDelta);
+        this.addToCounter("live_keys", keyDelta);
         const seq = this.nextSeq();
         sql.exec(
           `INSERT INTO records (author_id, key, kind, visibility, hash, body, seq, deleted, device_id, updated_at)
@@ -217,26 +257,42 @@ export class SyncSpace extends DurableObject<Env> {
     limit: number,
   ): { changes: ChangeRecord[]; last_seq: number; more: boolean } {
     this.ready();
-    const rows = this.ctx.storage.sql
-      .exec<Omit<ChangeRecord, "deleted"> & { deleted: number }>(
-        `SELECT author_id, key, kind, visibility, hash, body, seq, deleted, device_id, updated_at
-         FROM records WHERE seq > ? AND (visibility = 'team' OR author_id = ?)
-         ORDER BY seq ASC LIMIT ?`,
+    const sql = this.ctx.storage.sql;
+    const where = "seq > ? AND (visibility = 'team' OR author_id = ?)";
+    // Size the page from lengths alone: loading `limit` bodies of 1 MiB each
+    // would exceed both the Durable Object memory and the 32 MiB RPC return cap.
+    const sizes = sql
+      .exec<{ seq: number; bytes: number }>(
+        `SELECT seq, LENGTH(CAST(body AS BLOB)) AS bytes FROM records WHERE ${where} ORDER BY seq ASC LIMIT ?`,
         since,
         principal.accountId,
         limit + 1,
       )
       .toArray();
-    const more = rows.length > limit;
-    const page = (more ? rows.slice(0, limit) : rows).map((r) => ({
-      ...r,
-      deleted: Boolean(r.deleted),
-    }));
-    return {
-      changes: page,
-      last_seq: more ? page[page.length - 1].seq : this.lastSeq(),
-      more,
-    };
+    let count = 0;
+    let budget = 0;
+    for (const row of sizes.slice(0, limit)) {
+      const bytes = row.bytes ?? 0;
+      if (count > 0 && budget + bytes > PAGE_BYTE_BUDGET) break;
+      budget += bytes;
+      count++;
+    }
+    const more = sizes.length > count;
+    const lastSeq = count > 0 ? sizes[count - 1].seq : since;
+    const page =
+      count === 0
+        ? []
+        : sql
+            .exec<Omit<ChangeRecord, "deleted"> & { deleted: number }>(
+              `SELECT author_id, key, kind, visibility, hash, body, seq, deleted, device_id, updated_at
+               FROM records WHERE ${where} AND seq <= ? ORDER BY seq ASC`,
+              since,
+              principal.accountId,
+              lastSeq,
+            )
+            .toArray()
+            .map((r) => ({ ...r, deleted: Boolean(r.deleted) }));
+    return { changes: page, last_seq: more ? lastSeq : this.lastSeq(), more };
   }
 
   /** Deletes every byte this space stores. The next call starts from an empty schema. */
@@ -248,6 +304,21 @@ export class SyncSpace extends DurableObject<Env> {
   private lastSeq(): number {
     return Number(
       this.ctx.storage.sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = 'last_seq'").one().v,
+    );
+  }
+
+  private counter(name: "stored_bytes" | "live_keys"): number {
+    return Number(
+      this.ctx.storage.sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = ?", name).one().v,
+    );
+  }
+
+  private addToCounter(name: "stored_bytes" | "live_keys", delta: number): void {
+    if (delta === 0) return;
+    this.ctx.storage.sql.exec(
+      "UPDATE meta SET v = CAST(CAST(v AS INTEGER) + CAST(? AS INTEGER) AS TEXT) WHERE k = ?",
+      delta,
+      name,
     );
   }
 

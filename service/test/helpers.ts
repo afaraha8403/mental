@@ -23,7 +23,8 @@ export interface Opts {
   origin?: string | false;
   ip?: string;
   headers?: Record<string, string>;
-  protocol?: string;
+  /** Defaults to "1", as the CLI always sends it; `null` omits the header. */
+  protocol?: string | null;
   /** Run the Worker with this env instead of the test env. */
   env?: Env;
 }
@@ -40,7 +41,7 @@ export async function call<T = Record<string, any>>(path: string, o: Opts = {}):
   const headers: Record<string, string> = { "CF-Connecting-IP": o.ip ?? freshIp(), ...o.headers };
   if (o.cookie) headers.Cookie = o.cookie;
   if (o.bearer) headers.Authorization = `Bearer ${o.bearer}`;
-  if (o.protocol) headers["X-Mental-Protocol"] = o.protocol;
+  if (o.protocol !== null) headers["X-Mental-Protocol"] = o.protocol ?? "1";
   if (method !== "GET" && o.origin !== false) headers.Origin = o.origin ?? ORIGIN;
   const body = o.rawBody ?? (o.json !== undefined ? JSON.stringify(o.json) : undefined);
   const request = new Request(`${ORIGIN}${path}`, { method, headers, body });

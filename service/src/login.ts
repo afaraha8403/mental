@@ -8,18 +8,22 @@ import {
   shield,
 } from "./auth";
 import { isToken, newId, newToken, sha256Hex } from "./crypto";
-import { ApiError, clientIp, ok, readJson } from "./http";
+import { ApiError, ipKey, ok, readJson } from "./http";
 import { sendMail } from "./mail";
 
 const LINK_TTL_MS = 15 * 60 * 1000;
 const MAX_LINKS_PER_WINDOW = 5;
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Rejects whitespace, control characters and the characters that let one string
+// name several recipients or smuggle markup (, ; < > " ' \) into a header or mail.
+const EMAIL_PATTERN = /^[^\s@,;<>"'\\\u0000-\u001f\u007f]+@[^\s@,;<>"'\\\u0000-\u001f\u007f]+\.[^\s@,;<>"'\\\u0000-\u001f\u007f]+$/;
+const MAX_LOCAL_PART = 64;
 
 /** Lowercases and trims an address. Returns null when it is not a plausible email. */
 export function normalizeEmail(input: unknown): string | null {
   if (typeof input !== "string") return null;
   const email = input.trim().toLowerCase();
-  return email.length <= 254 && EMAIL_PATTERN.test(email) ? email : null;
+  if (email.length > 254 || !EMAIL_PATTERN.test(email)) return null;
+  return email.indexOf("@") <= MAX_LOCAL_PART ? email : null;
 }
 
 /** POST /auth/login: mails a single-use sign-in link. Same answer whether or not the account exists. */
@@ -27,26 +31,24 @@ export async function login(ctx: Ctx): Promise<Response> {
   const body = await readJson(ctx.request);
   const email = normalizeEmail(body.email);
   if (!email) throw new ApiError(400, "bad_request", "A valid email address is required");
-  await shield(ctx.env, `login:${clientIp(ctx.request)}`);
+  await shield(ctx.env, `login:${ipKey(ctx.request)}`);
 
   // Links expire exactly 15 minutes after creation, so unexpired rows are the
-  // ones created inside the rate-limit window.
+  // ones created inside the rate-limit window. Counting and inserting in one
+  // statement keeps parallel requests from slipping past the cap. Past the cap
+  // the answer stays 200 and nothing is sent: a 429 would let anyone lock the
+  // owner out of their own sign-in, and mailing on every call would let anyone
+  // flood the owner's inbox.
   const now = Date.now();
-  const recent = await ctx.env.DB.prepare(
-    "SELECT COUNT(*) AS n FROM login_links WHERE email_norm = ? AND purpose = 'login' AND expires_at > ?",
-  )
-    .bind(email, now)
-    .first<{ n: number }>();
-  if ((recent?.n ?? 0) >= MAX_LINKS_PER_WINDOW) {
-    throw new ApiError(429, "rate_limited", "Too many sign-in links requested. Try again later.");
-  }
-
   const token = newToken("mtl_lnk_");
-  await ctx.env.DB.prepare(
-    "INSERT INTO login_links (token_hash, email_norm, purpose, expires_at) VALUES (?, ?, 'login', ?)",
+  const created = await ctx.env.DB.prepare(
+    `INSERT INTO login_links (token_hash, email_norm, purpose, expires_at)
+     SELECT ?1, ?2, 'login', ?3
+     WHERE (SELECT COUNT(*) FROM login_links WHERE email_norm = ?2 AND purpose = 'login' AND expires_at > ?4) < ?5`,
   )
-    .bind(await sha256Hex(token), email, now + LINK_TTL_MS)
+    .bind(await sha256Hex(token), email, now + LINK_TTL_MS, now, MAX_LINKS_PER_WINDOW)
     .run();
+  if (created.meta.changes !== 1) return ok();
 
   const link = `${ctx.url.origin}/auth/verify?token=${token}`;
   try {
@@ -62,6 +64,31 @@ export async function login(ctx: Ctx): Promise<Response> {
     console.error("login mail failed", error);
   }
   return ok();
+}
+
+/** Masks an address for display: first character, `***`, then the domain. */
+function maskEmail(email: string): string {
+  const at = email.indexOf("@");
+  return `${email.slice(0, 1)}***${email.slice(at)}`;
+}
+
+/**
+ * GET /auth/link-info?token=: tells the verify page which address a link
+ * signs in as, so a person who was sent an attacker's link can see that it is
+ * not their account. Does not use the link up. Answers 401 for anything that
+ * `verify` would refuse.
+ */
+export async function linkInfo(ctx: Ctx): Promise<Response> {
+  await shield(ctx.env, `linkinfo:${ipKey(ctx.request)}`);
+  const token = ctx.url.searchParams.get("token");
+  if (!isToken(token, "mtl_lnk_")) throw new ApiError(401, "unauthorized");
+  const row = await ctx.env.DB.prepare(
+    "SELECT email_norm FROM login_links WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?",
+  )
+    .bind(await sha256Hex(token), Date.now())
+    .first<{ email_norm: string }>();
+  if (!row) throw new ApiError(401, "unauthorized");
+  return ok({ email_masked: maskEmail(row.email_norm) });
 }
 
 /** POST /auth/verify: spends the link, creates the account when new, and starts a rotated session. */

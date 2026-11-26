@@ -24,12 +24,16 @@ function countryName(code: string | null): string {
 
 type Phase =
   | { step: 'enter' }
-  | { step: 'review'; code: string; request: DeviceRequest }
+  | { step: 'review'; code: string; request: DeviceRequest; viewerCountry: string | null }
   | { step: 'done'; outcome: 'approved' | 'denied' };
 
 /** Pairing page: the user types the code shown by `mental login`, then approves or denies. */
 export function DevicePage() {
-  const { expire } = useSession();
+  const { state, expire } = useSession();
+  const accountEmail =
+    state.status === 'in'
+      ? (state.me.account.emails.find((m) => m.is_primary) ?? state.me.account.emails[0])?.email
+      : undefined;
   const heading = usePageHeading('Approve a device');
   const [input, setInput] = useState('');
   const [phase, setPhase] = useState<Phase>({ step: 'enter' });
@@ -46,8 +50,8 @@ export function DevicePage() {
     setBusy(true);
     setError('');
     try {
-      const { request } = await api.deviceRequest(code);
-      setPhase({ step: 'review', code, request });
+      const { request, viewer_country } = await api.deviceRequest(code);
+      setPhase({ step: 'review', code, request, viewerCountry: viewer_country });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) expire();
       else if (err instanceof ApiError && err.status === 404)
@@ -101,24 +105,40 @@ export function DevicePage() {
   }
 
   if (phase.step === 'review') {
-    const { request } = phase;
+    const { request, viewerCountry } = phase;
+    const countryDiffers = viewerCountry !== null && request.country !== null && viewerCountry !== request.country;
     const pending = request.status === 'pending' && request.expires_at > Date.now();
     return (
       <section className="card">
         <h1 ref={heading} tabIndex={-1}>
           Approve a device
         </h1>
+        {accountEmail && (
+          <p>
+            Signed in as <strong>{accountEmail}</strong>. Approving gives this device access to this account.
+          </p>
+        )}
         <dl className="facts">
           <dt>Code</dt>
           <dd className="mono">{phase.code}</dd>
           <dt>Device name</dt>
-          <dd>{request.name}</dd>
+          <dd>
+            <span>{request.name}</span> <span className="muted">(chosen by the requesting machine, not verified)</span>
+          </dd>
           <dt>Platform</dt>
           <dd>{request.platform}</dd>
           <dt>Network</dt>
           <dd className="mono">{request.ip_prefix}</dd>
           <dt>Country</dt>
-          <dd>{countryName(request.country)}</dd>
+          <dd>
+            {countryName(request.country)}
+            {countryDiffers && (
+              <>
+                {' '}
+                <strong className="error">This differs from your browser's country ({countryName(viewerCountry)}).</strong>
+              </>
+            )}
+          </dd>
           <dt>Expires</dt>
           <dd>
             <time dateTime={new Date(request.expires_at).toISOString()}>{formatTime(request.expires_at)}</time>
@@ -128,6 +148,10 @@ export function DevicePage() {
           <>
             <p className="warning" role="note">
               Only approve if you just ran <code>mental login</code> on this device yourself.
+            </p>
+            <p className="warning">
+              This request came from another machine, not from this browser. If someone you do not know sent you
+              this page or code, press Deny.
             </p>
             {error && (
               <p role="alert" className="error">

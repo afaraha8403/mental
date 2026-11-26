@@ -21,6 +21,13 @@ export async function dashMe(ctx: Ctx): Promise<Response> {
   });
 }
 
+/** POST /v1/dash/sessions/revoke-all: signs the account out of every browser, this one included. */
+export async function dashRevokeAllSessions(ctx: Ctx): Promise<Response> {
+  const { accountId } = await requireSession(ctx);
+  await ctx.env.DB.prepare("DELETE FROM sessions WHERE account_id = ?").bind(accountId).run();
+  return okWithCookie(clearedSessionCookie());
+}
+
 /** GET /v1/dash/devices: every device of the account, revoked ones included. */
 export async function dashDevices(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireSession(ctx);
@@ -80,13 +87,26 @@ export async function dashDeleteAccount(ctx: Ctx): Promise<Response> {
     throw new ApiError(409, "conflict", "Delete or hand over your teams first");
   }
 
-  const owned = await ctx.env.DB.prepare(
-    "SELECT id FROM projects WHERE owner_type = 'account' AND owner_id = ?",
-  )
-    .bind(accountId)
-    .all<{ id: string }>();
-  // Spaces first: if a wipe fails nothing in D1 changed yet, so the request can be retried.
-  for (const { id } of owned.results) await spaceStub(ctx.env, id).deleteAll();
+  // Lock the account first. Auth for sessions and devices both refuse a
+  // deleted account, so nothing can push or create a project while the spaces
+  // are wiped below.
+  await ctx.env.DB.prepare("UPDATE accounts SET deleted_at = ? WHERE id = ?")
+    .bind(Date.now(), accountId)
+    .run();
+  try {
+    const owned = await ctx.env.DB.prepare(
+      "SELECT id FROM projects WHERE owner_type = 'account' AND owner_id = ?",
+    )
+      .bind(accountId)
+      .all<{ id: string }>();
+    for (const { id } of owned.results) await spaceStub(ctx.env, id).deleteAll();
+  } catch (error) {
+    // A failed wipe leaves D1 rows intact, so unlock and let the person retry.
+    await ctx.env.DB.prepare("UPDATE accounts SET deleted_at = NULL WHERE id = ?")
+      .bind(accountId)
+      .run();
+    throw error;
+  }
 
   const emails = await ctx.env.DB.prepare("SELECT email_norm FROM account_emails WHERE account_id = ?")
     .bind(accountId)

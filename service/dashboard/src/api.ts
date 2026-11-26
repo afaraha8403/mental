@@ -31,6 +31,12 @@ export interface DeviceRequest {
   status: string;
 }
 
+export interface DeviceRequestResponse {
+  request: DeviceRequest;
+  /** Country of this browser's own request, or null when unknown. */
+  viewer_country: string | null;
+}
+
 export interface Device {
   id: string;
   name: string;
@@ -87,9 +93,12 @@ export const api = {
   login: (email: string) => post('/auth/login', { email }),
   verify: (token: string) =>
     request<{ ok: true; account: { id: string; email: string; created: boolean } }>('POST', '/auth/verify', { token }),
+  linkInfo: (token: string) =>
+    request<{ ok: true; email_masked: string }>('GET', `/auth/link-info?token=${encodeURIComponent(token)}`),
   logout: () => post('/auth/logout'),
+  revokeAllSessions: () => post('/v1/dash/sessions/revoke-all'),
   deviceRequest: (userCode: string) =>
-    request<{ ok: true; request: DeviceRequest }>('GET', `/v1/dash/device?user_code=${encodeURIComponent(userCode)}`),
+    request<{ ok: true } & DeviceRequestResponse>('GET', `/v1/dash/device?user_code=${encodeURIComponent(userCode)}`),
   approveDevice: (userCode: string) => post('/v1/dash/device/approve', { user_code: userCode }),
   denyDevice: (userCode: string) => post('/v1/dash/device/deny', { user_code: userCode }),
   devices: () => request<{ ok: true; devices: Device[] }>('GET', '/v1/dash/devices'),

@@ -41,14 +41,16 @@ describe("POST /auth/login", () => {
     expect(res.status).toBe(400);
   });
 
-  it("allows 5 links per address in 15 minutes and refuses the 6th with 429", async () => {
+  it("mails 5 links per address in 15 minutes; the 6th answers 200 and sends nothing", async () => {
     const to = email();
     for (let i = 0; i < 5; i++) {
       expect((await call("/auth/login", { json: { email: to } })).status).toBe(200);
     }
     const sixth = await call("/auth/login", { json: { email: to } });
-    expect(sixth.status).toBe(429);
-    expect(sixth.body.error.code).toBe("rate_limited");
+    expect(sixth.status).toBe(200);
+    expect(sixth.body).toEqual({ ok: true });
+    const row = await db().prepare("SELECT COUNT(*) AS n FROM login_links WHERE email_norm = ?").bind(to).first<{ n: number }>();
+    expect(row?.n).toBe(5);
     // Another address is unaffected.
     expect((await call("/auth/login", { json: { email: email() } })).status).toBe(200);
   });
@@ -56,7 +58,9 @@ describe("POST /auth/login", () => {
   it("counts links by address even when requests come from many IPs", async () => {
     const to = email();
     for (let i = 0; i < 5; i++) await call("/auth/login", { json: { email: to }, ip: freshIp() });
-    expect((await call("/auth/login", { json: { email: to }, ip: freshIp() })).status).toBe(429);
+    expect((await call("/auth/login", { json: { email: to }, ip: freshIp() })).status).toBe(200);
+    const row = await db().prepare("SELECT COUNT(*) AS n FROM login_links WHERE email_norm = ?").bind(to).first<{ n: number }>();
+    expect(row?.n).toBe(5);
   });
 
   it("frees the window once the earlier links have expired", async () => {

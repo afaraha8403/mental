@@ -13,6 +13,9 @@
   "preview_urls": false,
   "observability": { "enabled": true },
 
+  // Hourly purge of expired login links, device codes and sessions.
+  "triggers": { "crons": ["17 * * * *"] },
+
   "vars": {
     // Preview grant: every new account gets a free `pro` entitlement. Remove
     // when billing exists.

@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
-import { existsSync, rmSync, statSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import AxeBuilder from "@axe-core/playwright";
@@ -430,13 +430,22 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
       res.end(await up.text());
     });
     await new Promise((r) => proxy.listen(0, "127.0.0.1", r));
+    const credFile = proCredentialsPath(s.C.home);
+    const saved = readFileSync(credFile, "utf8");
     try {
       const url = `http://127.0.0.1:${proxy.address().port}`;
-      const { r, env } = await cliJson(s.C, ["sync", "--json"], { MENTAL_PRO_SERVER: url });
+      // A stored token never follows MENTAL_PRO_SERVER: the override is ignored with a warning.
+      const ignored = await cliJson(s.C, ["sync", "--json"], { MENTAL_PRO_SERVER: url });
+      assert.equal(ignored.r.status, 0, ignored.r.stderr);
+      assert.ok((ignored.env.warnings || []).some((w) => /MENTAL_PRO_SERVER/.test(w)), "override warning");
+      // A stored server that answers 426 maps to the update hint.
+      writeFileSync(credFile, JSON.stringify({ ...JSON.parse(saved), server: url }), { mode: 0o600 });
+      const { r, env } = await cliJson(s.C, ["sync", "--json"]);
       assert.notEqual(r.status, 0);
       assert.equal(env.error.code, "upgrade_required");
       assert.match(env.error.hint, /npm i -g @balacode\/mental/);
     } finally {
+      writeFileSync(credFile, saved, { mode: 0o600 });
       proxy.close();
     }
     // Without the proxy the same CLI works.
