@@ -49,6 +49,7 @@ import {
   writeConceptFile,
 } from "./pro-concepts.mjs";
 import { ProError } from "./pro-client.mjs";
+import { ensurePeerDir, isSafeId, listPeerKeys, removePeerFile, safeMkdirs } from "./pro-team.mjs";
 import { loadProCredentials } from "./pro.mjs";
 import { loadEnvSecretValues, scanForUpload } from "./redact.mjs";
 import { resolveBundle } from "./resolve.mjs";
@@ -442,16 +443,19 @@ const printable = (key) => String(key).replace(/[\u0000-\u001f\u007f-\u009f]/g, 
  *   home: string, env: NodeJS.ProcessEnv, localId: string, root: string, gitRoot: string | null,
  *   serverProjectId: string, client: ReturnType<import("./pro-client.mjs").createProClient>, pageLimit?: number,
  *   concepts?: ConceptOptions | null,
+ *   team?: { projectDir: string } | null,
  * }} opts
  * `pageLimit` is the first `changes` page size (default 500); tests lower it.
+ * `team` marks a team project: hops go out as `team`, and records that other members wrote are
+ * written to the PeerOverlay under `team.projectDir` instead of the bundle.
  * `concepts` turns on decision, attention, note and status sync; without it only hops sync.
- * @returns {Promise<{ pushed: number, pulled: number, rejected: number, rejectedRecords: RejectedRecord[], held: HeldHop[], heldRecords: HeldRecord[], deletesHeld: number, pullDeletesHeld: number, records: ConceptCounts, lastSeq: number, quotaExceeded: { count: number, keys: string[] }, partial: "stalled" | "limit" | null }>}
+ * @returns {Promise<{ pushed: number, pulled: number, rejected: number, rejectedRecords: RejectedRecord[], held: HeldHop[], heldRecords: HeldRecord[], deletesHeld: number, pullDeletesHeld: number, records: ConceptCounts, lastSeq: number, quotaExceeded: { count: number, keys: string[] }, partial: "stalled" | "limit" | null, peers: { written: number, removed: number, authors: string[] } }>}
  * `pushed` and `pulled` count hops and concept files together. `quotaExceeded.count` is every
  * record the server refused with `quota_exceeded`; `keys` lists the first 100.
  * `partial` says why the pull stopped before the server had nothing more.
  * @throws {import("./pro-client.mjs").ProError}
  */
-export async function syncHops({ home, env, localId, root, gitRoot, serverProjectId, client, pageLimit = PULL_PAGE_LIMIT, concepts = null }) {
+export async function syncHops({ home, env, localId, root, gitRoot, serverProjectId, client, pageLimit = PULL_PAGE_LIMIT, concepts = null, team = null }) {
   const ledger = openLedger(home, localId, serverProjectId, env);
   try {
     const envValues = loadEnvSecretValues(gitRoot);
@@ -495,7 +499,7 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
         held.push({ date: hop.date, time: hop.heading.match(/^\d{1,2}:\d{2}/)?.[0] ?? null, kinds: scan.kinds });
         continue;
       }
-      outgoing.push({ key: hop.key, kind: "hop", visibility: "private", base: null, hash: hop.key, body: hop.wire });
+      outgoing.push({ key: hop.key, kind: "hop", visibility: team ? "team" : "private", base: null, hash: hop.key, body: hop.wire });
     }
     held.push(...unsendableHops);
 
@@ -524,7 +528,8 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
         }
         const live = [...rows].filter(([key, r]) => r.baseHash !== "-" && isConceptKey(key)).length;
         if (tombstones.length > 0 && !concepts?.confirmDeletes && deletesNeedConfirmation(tombstones.length, live)) deletesHeld = tombstones.length;
-        else outgoing.push(...tombstones);
+        // First in line, so a full space can never starve a delete behind creates it refuses.
+        else outgoing.unshift(...tombstones);
       }
     }
 
@@ -590,13 +595,14 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
     };
 
     let pending = outgoing;
-    let stopPush = false;
-    for (let round = 0; round < 2 && pending.length > 0 && !stopPush; round += 1) {
+    for (let round = 0; round < 2 && pending.length > 0; round += 1) {
       /** @type {typeof outgoing} */
       const retries = [];
-      for (const batch of pushBatches(pending)) {
+      for (const whole of pushBatches(pending)) {
+        // Once the space is full, only deletes still go out: they free room and are never refused.
+        const batch = quotaExceeded.count > 0 ? whole.filter((c) => c.deleted) : whole;
+        if (batch.length === 0) continue;
         const res = await client.push(serverProjectId, batch);
-        const quotaBefore = quotaExceeded.count;
         const sent = new Map(batch.map((c) => [c.key, c]));
         for (const r of Array.isArray(res.results) ? res.results : []) {
           const change = typeof r?.key === "string" ? sent.get(r.key) : undefined;
@@ -626,11 +632,6 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
             } else reject(change.key, typeof r.code === "string" ? r.code : "rejected");
           }
         }
-        // A full space refuses every later batch too. Sending them would only hammer the server.
-        if (quotaExceeded.count > quotaBefore) {
-          stopPush = true;
-          break;
-        }
       }
       pending = retries;
     }
@@ -641,6 +642,103 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
       if (typeof c.author_id !== "string") return false;
       myAccount ??= String((await client.me())?.account?.id ?? "");
       return myAccount !== "" && c.author_id === myAccount;
+    };
+
+    const peers = { written: 0, removed: 0, authors: /** @type {Set<string>} */ (new Set()) };
+    /** Fold indexes of what each peer folder already holds, built on first use. */
+    const peerFolds = new Map();
+
+    /**
+     * Writes one record of another team member into the PeerOverlay. Never touches the bundle or the
+     * ledger: the overlay is a read-only cache that is never pushed.
+     */
+    const applyPeer = (c) => {
+      if (!team) return;
+      if (!isSafeId(c.author_id)) {
+        reject(c.key, "author");
+        return;
+      }
+      peers.authors.add(c.author_id);
+      // Another member's presence waits for M4; their status is private by definition.
+      if (c.kind === "presence" || c.kind === "status") return;
+      if (c.visibility !== "team") {
+        reject(c.key, "visibility");
+        return;
+      }
+      const dir = ensurePeerDir(team.projectDir, c.author_id);
+      if (!dir) {
+        reject(c.key, "overlay");
+        return;
+      }
+      if (c.kind === "hop") {
+        if (c.deleted || typeof c.body !== "string") return;
+        if (c.key !== c.hash || sha256(c.body) !== c.hash || Buffer.byteLength(c.body) > MAX_HOP_BYTES) {
+          reject(c.key, "invalid");
+          return;
+        }
+        try {
+          safeMkdirs(dir, ["journal"]);
+        } catch {
+          reject(c.key, "overlay");
+          return;
+        }
+        const r = insertHop(dir, c.body);
+        if (r.invalid) reject(c.key, "invalid");
+        else if (r.added) peers.written += 1;
+        return;
+      }
+      if (c.kind !== "decision" && c.kind !== "attention" && c.kind !== "note") return;
+      if (c.deleted === true) {
+        if (c.hash !== "-" || kindForKey(c.key) !== c.kind) {
+          reject(c.key, "invalid");
+          return;
+        }
+        if (removePeerFile(dir, c.key)) peers.removed += 1;
+        return;
+      }
+      const problem = pulledConceptProblem(c);
+      if (problem) {
+        reject(c.key, problem);
+        return;
+      }
+      const abs = safeConceptPath(dir, c.key);
+      if (!abs) {
+        reject(c.key, "key");
+        return;
+      }
+      if (portabilityProblem(c.key) || Buffer.byteLength(abs) > MAX_PATH_BYTES) {
+        reject(c.key, "portability");
+        return;
+      }
+      let folds = peerFolds.get(c.author_id);
+      if (!folds) {
+        folds = new Map();
+        for (const k of listPeerKeys(dir)) folds.set(foldKey(k), k);
+        peerFolds.set(c.author_id, folds);
+      }
+      const held = folds.get(foldKey(c.key));
+      if (held !== undefined && held !== c.key) {
+        reject(c.key, "collision");
+        return;
+      }
+      if (parentBlocked(dir, c.key)) {
+        reject(c.key, "blocked");
+        return;
+      }
+      // A record that asks for privacy in its own text never lands here, whatever the server labelled it.
+      if (visibilityOf(c.key, c.body) !== "team") {
+        reject(c.key, "private");
+        return;
+      }
+      const cur = readConceptFile(abs);
+      if (cur.invalid === "type") {
+        reject(c.key, "type");
+        return;
+      }
+      folds.set(foldKey(c.key), c.key);
+      if (cur.text === c.body) return;
+      writeConceptFile(dir, c.key, c.body);
+      peers.written += 1;
     };
 
     /** Deletes from other devices, held back until the whole pull is known (see the end of the loop). */
@@ -749,6 +847,10 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
         // One record that cannot be applied is named and skipped. Letting it throw would leave the
         // cursor behind it, and the same record would stop every later sync.
         try {
+          if (team && !(await isMine(c))) {
+            applyPeer(c);
+            continue;
+          }
           if (conceptsOn && (c.kind === "decision" || c.kind === "attention" || c.kind === "note" || c.kind === "status")) {
             await applyPulledConcept(c);
             continue;
@@ -801,7 +903,10 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
     }
     ledger.setLastSeq(storedSince);
     if (touchedLocal && !personal) reindexBundle({ root, id: localId, home, env });
-    return { pushed, pulled: pulled + records.pulled, rejected, rejectedRecords, held, heldRecords, deletesHeld, pullDeletesHeld, records, lastSeq: storedSince, quotaExceeded, partial };
+    return {
+      pushed, pulled: pulled + records.pulled, rejected, rejectedRecords, held, heldRecords, deletesHeld, pullDeletesHeld, records, lastSeq: storedSince, quotaExceeded, partial,
+      peers: { written: peers.written, removed: peers.removed, authors: [...peers.authors] },
+    };
   } finally {
     ledger.close();
   }

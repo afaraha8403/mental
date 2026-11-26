@@ -6,13 +6,17 @@ import { getRemoteUrl, normalizeOrigin } from "../lib/git.mjs";
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { createProClient, ProError, resolveStoredServer } from "../lib/pro-client.mjs";
 import { linkPersonal, linkRepoByOrigin, verifyProject } from "../lib/pro-link.mjs";
-import { acquireBackgroundLock, readSyncState, resolveProTarget, setTargetLink, syncHops, writeSyncState } from "../lib/pro-sync.mjs";
+import { acquireBackgroundLock, clearSyncState, forgetLedger, readSyncState, resolveProTarget, setTargetLink, syncHops, writeSyncState } from "../lib/pro-sync.mjs";
+import { ensureProjectInfo, projectCacheDir, purgeProjectCache } from "../lib/pro-team.mjs";
 import { loadProCredentials } from "../lib/pro.mjs";
 
 const SERVER_PROJECT_RE = /^prj_[A-Za-z0-9]{20}$/;
 
-/** @param {any} d */
-function formatSync(d) {
+/**
+ * Human text of one sync result.
+ * @param {any} d
+ */
+export function formatSync(d) {
   const lines = [`synced ${d.project.name} (${d.project.serverProjectId}): pushed ${d.pushed}, pulled ${d.pulled}`];
   if (d.linked !== "existing-link") lines.push(`linked: ${d.linked}`);
   const r = d.records;
@@ -22,6 +26,7 @@ function formatSync(d) {
   if (r?.conflicts) lines.push(`conflicts: ${r.conflicts} — your version is under conflicts/, see the "Sync conflict" attention item(s)`);
   if (d.deletesHeld) lines.push(`${d.deletesHeld} delete(s) held back, not sent. Run \`mental sync --confirm-deletes\` if you meant to delete them.`);
   if (d.pullDeletesHeld) lines.push(`pull_deletes_held: ${d.pullDeletesHeld} delete(s) from other devices not applied here. Run \`mental sync --confirm-deletes\` to apply them (the files move to conflicts/deleted/).`);
+  if (d.peers && (d.peers.written || d.peers.removed)) lines.push(`teammates: ${d.peers.written} record(s) stored, ${d.peers.removed} removed (read-only cache outside your project files)`);
   if (d.rejected) lines.push(`rejected by server or invalid: ${d.rejected}`);
   for (const x of (d.rejectedRecords ?? []).slice(0, 20)) lines.push(`rejected ${x.key} (${x.reason})`);
   if ((d.rejectedRecords ?? []).length > 20) lines.push(`…and ${d.rejectedRecords.length - 20} more rejected records`);
@@ -31,6 +36,47 @@ function formatSync(d) {
   for (const h of d.heldRecords ?? []) lines.push(`held back ${h.path} (${h.kinds.join(", ")}) — never sent`);
   return lines.join("\n");
 }
+
+/**
+ * One sync of a linked project: learns whether it is a team project, then pushes and pulls.
+ * @param {{ home: string, env: NodeJS.ProcessEnv, client: ReturnType<typeof createProClient>, target: import("../lib/pro-sync.mjs").ProTarget, serverProjectId: string, confirmDeletes?: boolean }} opts
+ * @throws {ProError} Including a 403 with `purge`, which the caller hands to `purgeLinkedProject`.
+ */
+export async function syncLinkedProject({ home, env, client, target, serverProjectId, confirmDeletes = false }) {
+  // A personal bundle is never a team project, so it makes no extra request.
+  let info = target.personal ? null : await ensureProjectInfo(client, { home, env, projectId: serverProjectId });
+  const projectDir = projectCacheDir(home, env, serverProjectId);
+  const isTeam = info?.ownerType === "team" && projectDir !== null;
+  const r = await syncHops({
+    home, env, localId: target.localId, root: target.where.root, gitRoot: target.where.gitRoot, serverProjectId, client,
+    concepts: { personal: target.personal, confirmDeletes },
+    team: isTeam ? { projectDir } : null,
+  });
+  // A teammate who joined since the cache was written has no handle yet.
+  if (isTeam && info && r.peers.authors.some((a) => !info.members.some((m) => m.accountId === a))) {
+    info = await ensureProjectInfo(client, { home, env, projectId: serverProjectId, force: true });
+  }
+  return { r, info, team: isTeam };
+}
+
+/**
+ * The server said this account was removed from a project. Deletes what the team left on this
+ * machine (the PeerOverlay and the info cache) and forgets the link. The user's own records, in
+ * the bundle, are never touched.
+ * @param {{ home: string, env: NodeJS.ProcessEnv, target: import("../lib/pro-sync.mjs").ProTarget, serverProjectId: string }} opts
+ * @returns {{ purged: true, project: { id: string, name: string, serverProjectId: string } }}
+ */
+export function purgeLinkedProject({ home, env, target, serverProjectId }) {
+  purgeProjectCache(home, env, serverProjectId);
+  forgetLedger(home, target.localId, serverProjectId, env);
+  clearSyncState(home, target.localId, env);
+  if (target.serverProjectId === serverProjectId) setTargetLink(home, target, null);
+  return { purged: true, project: { id: target.localId, name: target.name, serverProjectId } };
+}
+
+/** @param {{ project: { name: string, serverProjectId: string } }} d */
+export const formatPurge = (d) =>
+  `You were removed from the team project ${d.project.serverProjectId} (${d.project.name}). Deleted its teammate data from this machine and unlinked it. Your own records are untouched.`;
 
 /**
  * @param {object} args
@@ -99,21 +145,24 @@ export async function cmdSync(args, io = {}) {
     }
     if (serverProjectId !== target.serverProjectId) setTargetLink(home, target, serverProjectId);
     state.serverProjectId = serverProjectId;
-    const r = await syncHops({
-      home, env, localId: target.localId, root: where.root, gitRoot: where.gitRoot, serverProjectId, client,
-      concepts: { personal: target.personal, confirmDeletes },
-    });
+    const { r } = await syncLinkedProject({ home, env, client, target, serverProjectId, confirmDeletes });
     Object.assign(state, { ok: true, pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, held: r.held, heldRecords: r.heldRecords, deletesHeld: r.deletesHeld, pullDeletesHeld: r.pullDeletesHeld, rejectedRecords: r.rejectedRecords, records: r.records, quotaExceeded: r.quotaExceeded, partial: r.partial });
     writeSyncState(home, target.localId, env, state);
     const data = {
       project: { id: target.localId, name: target.name, serverProjectId }, linked,
       pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, rejectedRecords: r.rejectedRecords, held: r.held, heldRecords: r.heldRecords,
       deletesHeld: r.deletesHeld, pullDeletesHeld: r.pullDeletesHeld, records: r.records, quotaExceeded: r.quotaExceeded, partial: r.partial, lastSeq: r.lastSeq,
+      peers: r.peers,
     };
     printResult(stdout, { ...args, warnings }, true, data, undefined, formatSync);
     return 0;
   } catch (err) {
     if (!(err instanceof ProError)) throw err;
+    if (err.purge && state.serverProjectId) {
+      const data = purgeLinkedProject({ home, env, target, serverProjectId: state.serverProjectId });
+      printResult(stdout, { ...args, warnings }, true, data, undefined, formatPurge);
+      return 0;
+    }
     const prev = readSyncState(home, target.localId, env);
     state.error = { code: err.code, message: err.message };
     state.held = prev?.held ?? [];

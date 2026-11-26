@@ -5,6 +5,7 @@ import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { ProError, resolveStoredServer } from "../lib/pro-client.mjs";
 import { countConflictCopies } from "../lib/pro-concepts.mjs";
 import { BACKGROUND_INTERVAL_MS, readSyncState, resolveProTarget } from "../lib/pro-sync.mjs";
+import { overlayCounts, readProjectInfo } from "../lib/pro-team.mjs";
 import { loadProCredentials } from "../lib/pro.mjs";
 
 /** @param {any} d */
@@ -14,6 +15,11 @@ function formatStatus(d) {
   if (!d.project) lines.push("project: none bound here");
   else {
     lines.push(`project: ${d.project.name} → ${d.project.serverProjectId ?? "not linked (run `mental sync`)"}`);
+    if (d.team) {
+      lines.push(`team project: ${d.team.name} — ${d.team.memberCount} member(s)`);
+      if (d.team.overlay.length === 0) lines.push("teammate records here: none yet");
+      for (const o of d.team.overlay) lines.push(`teammate ${o.handle}: ${o.records} record(s) in the read-only overlay`);
+    }
     const s = d.lastSync;
     if (!s) lines.push("last sync: never");
     else if (s.ok) lines.push(`last sync: ${s.at} (${s.mode}) pushed ${s.pushed}, pulled ${s.pulled}`);
@@ -45,7 +51,7 @@ export function cmdPro(args, io = {}) {
   }
   const creds = home ? loadProCredentials(home) : null;
   if (!creds) {
-    printResult(stdout, args, true, { loggedIn: false, server: null, deviceId: null, project: null, lastSync: null, held: [], heldRecords: [], deletesHeld: 0, pullDeletesHeld: 0, rejectedRecords: [], conflicts: 0, quotaRejections: 0 }, undefined, formatStatus);
+    printResult(stdout, args, true, { loggedIn: false, server: null, deviceId: null, project: null, lastSync: null, team: null, held: [], heldRecords: [], deletesHeld: 0, pullDeletesHeld: 0, rejectedRecords: [], conflicts: 0, quotaRejections: 0 }, undefined, formatStatus);
     return 0;
   }
   /** @type {string[]} */
@@ -63,12 +69,26 @@ export function cmdPro(args, io = {}) {
   const resolved = resolveProTarget({ cwd: args.cwd ?? process.cwd(), home, env, dir: args.dir ?? null });
   const target = resolved.ok ? resolved.data : null;
   const lastSync = target ? readSyncState(home, target.localId, env) : null;
+  const info = target?.serverProjectId ? readProjectInfo(home, env, target.serverProjectId) : null;
+  const team =
+    info?.ownerType === "team" && target?.serverProjectId
+      ? {
+          name: info.name,
+          memberCount: info.members.length,
+          overlay: overlayCounts(home, env, target.serverProjectId).map((o) => ({
+            handle: info.members.find((m) => m.accountId === o.accountId)?.handle ?? o.accountId,
+            accountId: o.accountId,
+            records: o.records,
+          })),
+        }
+      : null;
   const data = {
     loggedIn: true,
     server,
     deviceId: creds.deviceId,
     project: target ? { id: target.localId, name: target.name, serverProjectId: target.serverProjectId } : null,
     lastSync,
+    team,
     held: lastSync?.held ?? [],
     heldRecords: lastSync?.heldRecords ?? [],
     deletesHeld: lastSync?.deletesHeld ?? 0,

@@ -47,12 +47,14 @@ export class ProError extends Error {
    * @param {string} message
    * @param {{ status?: number }} [extra]
    */
-  constructor(code, message, { status } = {}) {
+  constructor(code, message, { status, purge } = {}) {
     super(message);
     this.name = "ProError";
     this.code = code;
     this.status = status ?? null;
     this.hint = HINTS[code] ?? null;
+    /** True when the server says this account was removed from the project: delete what it left here. */
+    this.purge = purge === true;
   }
 }
 
@@ -202,7 +204,7 @@ export function createProClient({ server, token = null }) {
     const serverMessage = typeof json?.error?.message === "string" ? cleanServerText(json.error.message) : "";
     const code = HTTP_CODES[res.status] ?? (serverCode || (res.ok ? "bad_response" : "server_error"));
     const message = serverMessage || `Mental Pro server answered ${res.status}.`;
-    throw new ProError(code, message, { status: res.status });
+    throw new ProError(code, message, { status: res.status, purge: res.status === 403 && json?.error?.purge === true });
   }
 
   return {
@@ -220,6 +222,12 @@ export function createProClient({ server, token = null }) {
     listProjects: (origin) => request("GET", `/v1/projects${origin ? `?origin=${encodeURIComponent(origin)}` : ""}`),
     /** @param {{ name: string, kind: string, origin?: string }} project */
     createProject: (project) => request("POST", "/v1/projects", { body: project }),
+    /** @param {string} ticket @param {string} name @param {string} platform */
+    joinStart: (ticket, name, platform) => request("POST", "/v1/join/start", { body: { join_ticket: ticket, name, platform }, auth: false }),
+    /** @param {string} ticket */
+    joinRedeem: (ticket) => request("POST", "/v1/join/redeem", { body: { join_ticket: ticket } }),
+    /** @param {string} projectId */
+    getProject: (projectId) => request("GET", `/v1/projects/${encodeURIComponent(projectId)}`),
     /** @param {string} projectId @param {object[]} changes */
     push: (projectId, changes) => request("POST", `/v1/spaces/${encodeURIComponent(projectId)}/push`, { body: { changes } }),
     /** @param {string} projectId @param {number} since @param {number} [limit] */

@@ -594,6 +594,21 @@ export const CATALOG = {
     ],
     effects: "non_idempotent",
   },
+  join: {
+    name: "join",
+    group: "Setup",
+    summary: "Mental Pro preview: join a team project from an invite. Takes the join ticket (mtl_join_…) that the invite page shows after you accept in your browser, pairs this machine if needed, binds this repo when its git origin matches the project, and runs the first sync. Exit 3 when the repo does not match.",
+    usage: `${CMD} join <mtl_join_ticket|-> [--yes] [--binding <uuid>] [--no-open] [--name <device>]`,
+    examples: [`${CMD} join mtl_join_… --yes`, `printf %s "$TICKET" | ${CMD} join - --yes --json`],
+    flags: [
+      b("yes", { summary: "Bind this repo without asking (needed when there is no terminal)" }),
+      v("binding", { summary: "Local project id to bind when several local projects share the project's origin" }),
+      b("no-open", { summary: "Print the code and URL; do not open a browser (only when this machine is not paired yet)" }),
+      v("name", { summary: "Device name shown on the dashboard (default: host name)" }),
+    ],
+    effects: "non_idempotent",
+    rest: { name: "ticket", summary: "join ticket, or - to read it from stdin", required: true },
+  },
   project: {
     name: "project",
     group: "Setup",

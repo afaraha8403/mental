@@ -23,7 +23,7 @@ function readStdinToken() {
 }
 
 /** Opens the verification page. Only `https` (or loopback `http`) URLs with plain path characters. */
-function openVerification(url) {
+export function openVerification(url) {
   if (!/^(https:\/\/[\w.-]+|http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d{1,5})(\/[\w\-./]*)?$/.test(url)) return;
   try {
     const [cmd, argv] =
@@ -41,12 +41,13 @@ function openVerification(url) {
 /**
  * Runs the RFC 8628 device grant.
  * @param {ReturnType<typeof createProClient>} client
- * @param {{ name: string, env: NodeJS.ProcessEnv, stderr: NodeJS.WritableStream, open: boolean }} opts
+ * @param {{ name: string, env: NodeJS.ProcessEnv, stderr: NodeJS.WritableStream, open: boolean, start?: () => Promise<any> }} opts
+ * `start` replaces the request that asks for a code (`mental join` sends its ticket there).
  * @returns {Promise<{ token: string, device_id: string, userCode: string, verificationUri: string }>}
  * @throws {ProError} `access_denied`, `expired_token`, `network`, or a server code.
  */
-async function deviceGrant(client, { name, env, stderr, open }) {
-  const code = await client.deviceCode(name, process.platform);
+export async function deviceGrant(client, { name, env, stderr, open, start }) {
+  const code = await (start ? start() : client.deviceCode(name, process.platform));
   const userCode = String(code.user_code);
   const verificationUri = String(code.verification_uri);
   stderr.write(`Open ${verificationUri} and enter the code ${userCode}\n`);

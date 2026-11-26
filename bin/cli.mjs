@@ -51,6 +51,7 @@ import { cmdSchema } from "./commands/schema.mjs";
 import { cmdCompletion } from "./commands/completion.mjs";
 import { cmdLogin, cmdLogout } from "./commands/login.mjs";
 import { cmdSync } from "./commands/sync.mjs";
+import { cmdJoin } from "./commands/join.mjs";
 import { cmdProject } from "./commands/project.mjs";
 import { cmdPro } from "./commands/pro.mjs";
 import { maybeStartBackgroundSync } from "./lib/pro-sync.mjs";
@@ -108,6 +109,7 @@ export const COMMANDS = {
   login: cmdLogin,
   logout: cmdLogout,
   sync: cmdSync,
+  join: cmdJoin,
   project: cmdProject,
   pro: cmdPro,
 };

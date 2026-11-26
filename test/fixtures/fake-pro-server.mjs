@@ -18,15 +18,20 @@ const sha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex")
  *   slowDownOnPolls?: number[],
  *   denyAfterPolls?: number | null,
  *   expireAfterPolls?: number | null,
+ *   ticketApproveAfterPolls?: number | null,
  * }} [opts] Device-flow behavior. `approveAfterPolls: N` approves on the Nth token poll.
+ * `ticketApproveAfterPolls: N` approves a join-ticket code as the ticket's own account on the Nth
+ * poll (the invited person clicking Approve); `null` leaves it to a test calling the dashboard route.
  */
 export async function startFakeProServer(opts = {}) {
-  const cfg = { interval: 1, expiresIn: 600, approveAfterPolls: 2, slowDownOnPolls: [], denyAfterPolls: null, expireAfterPolls: null, ...opts };
+  const cfg = { interval: 1, expiresIn: 600, approveAfterPolls: 2, slowDownOnPolls: [], denyAfterPolls: null, expireAfterPolls: null, ticketApproveAfterPolls: null, ...opts };
   const state = {
     /** @type {null | 401 | 402 | 426 | 429 | 500} Forces this status on every authenticated route. */
     forceStatus: null,
     /** Same, but only for /v1/spaces routes. */
     forceSpaceStatus: null,
+    /** A misbehaving server: `changes` returns other members' private records too. */
+    leakPrivate: false,
     /** Max records per space; a push of a new key beyond it is rejected with `quota_exceeded`. */
     quota: /** @type {number | null} */ (null),
     /** `changes` answers 500 whenever `limit` is above this value. */
@@ -41,6 +46,14 @@ export async function startFakeProServer(opts = {}) {
     projects: /** @type {Map<string, any>} */ (new Map()),
     spaces: /** @type {Map<string, { lastSeq: number, records: Map<string, any> }>} */ (new Map()),
     members: /** @type {Map<string, Set<string>>} */ (new Map()),
+    /** Team projects: `{ handle, role, status: 'active' | 'removed' }` per account. */
+    memberInfo: /** @type {Map<string, Map<string, { handle: string, role: string, status: string }>>} */ (new Map()),
+    /** Teams whose projects have an active Pro entitlement. */
+    proTeams: new Set(),
+    /** Join tickets by raw value. */
+    tickets: /** @type {Map<string, { accountId: string, projectId: string, expiresAt: number, used: boolean }>} */ (new Map()),
+    /** Dashboard sessions: cookie value → account id. */
+    sessions: /** @type {Map<string, string>} */ (new Map()),
     pollCount: 0,
     /** Milliseconds timestamp of each token poll. */
     pollTimes: /** @type {number[]} */ ([]),
@@ -92,6 +105,22 @@ export async function startFakeProServer(opts = {}) {
       return null;
     }
     const p = state.projects.get(projectId);
+    if (p?.ownerType === "team") {
+      const m = state.memberInfo.get(projectId)?.get(dev.accountId);
+      if (m?.status === "removed") {
+        respond(res, 403, { ok: false, error: { code: "forbidden", message: "You were removed from this project.", purge: true } });
+        return null;
+      }
+      if (m?.status !== "active") {
+        fail(res, 403, "forbidden");
+        return null;
+      }
+      if (!state.proTeams.has(p.teamId)) {
+        fail(res, 402, "pro_required", "The team has no active pro entitlement.");
+        return null;
+      }
+      return p;
+    }
     const member = state.members.get(projectId)?.has(dev.accountId);
     if (!p || (p.ownerId !== dev.accountId && !member)) {
       fail(res, 403, "forbidden");
@@ -128,10 +157,51 @@ export async function startFakeProServer(opts = {}) {
     return { key, status: "ok", seq: sp.lastSeq };
   }
 
+  const cookieAccount = (req) => {
+    const m = /(?:^|;\s*)__Host-mtl_ses=([^;]+)/.exec(req.headers.cookie || "");
+    return m ? state.sessions.get(m[1]) ?? null : null;
+  };
+  const findCode = (userCodeRaw) => {
+    const wanted = String(userCodeRaw || "").toUpperCase().replace(/[^A-Z]/g, "");
+    return [...state.codes.values()].find((c) => c.userCode.replace("-", "") === wanted);
+  };
+  const projectView = (p) => ({ id: p.id, name: p.name, origins: [...p.origins] });
+
   async function route(req, res, url, body) {
     const path = url.pathname;
     const method = req.method;
+
+    // The dashboard approval, as the browser makes it: a session cookie, no device token.
+    if (method === "POST" && path === "/v1/dash/device/approve") {
+      const accountId = cookieAccount(req);
+      if (!accountId) return fail(res, 401, "unauthorized");
+      const code = findCode(body?.user_code);
+      if (!code) return fail(res, 404, "not_found");
+      if (code.status !== "pending") return fail(res, 409, "conflict");
+      if (code.ticket && code.ticket.accountId !== accountId) return fail(res, 403, "forbidden", "This code belongs to a join ticket for another account.");
+      code.status = "approved";
+      code.accountId = accountId;
+      return respond(res, 200, { ok: true });
+    }
+
     if (req.headers["x-mental-protocol"] !== "1") return fail(res, 426, "upgrade_required", "Unsupported protocol version.");
+
+    if (method === "POST" && path === "/v1/join/start") {
+      const t = state.tickets.get(String(body?.join_ticket));
+      if (typeof body?.name !== "string" || typeof body?.platform !== "string") return fail(res, 400, "bad_request");
+      if (!t) return fail(res, 404, "not_found");
+      if (t.used || Date.now() > t.expiresAt) return fail(res, 410, "gone", "This join ticket is expired or already used.");
+      const device_code = `mtl_dvc_${rand(32)}`;
+      const user_code = `${rand(4, USER_CODE_ALPHABET)}-${rand(4, USER_CODE_ALPHABET)}`;
+      state.codes.set(device_code, {
+        userCode: user_code, status: "pending", name: body.name, polls: 0, accountId: null, ticket: t,
+        expiresAt: Date.now() + cfg.expiresIn * 1000,
+      });
+      return respond(res, 200, {
+        ok: true, device_code, user_code, verification_uri: `http://${req.headers.host}/device`,
+        expires_in: cfg.expiresIn, interval: cfg.interval, project: projectView(state.projects.get(t.projectId)),
+      });
+    }
 
     if (method === "POST" && path === "/v1/device/code") {
       if (typeof body?.name !== "string" || typeof body?.platform !== "string") return fail(res, 400, "bad_request");
@@ -156,12 +226,21 @@ export async function startFakeProServer(opts = {}) {
       if (Date.now() > code.expiresAt || (cfg.expireAfterPolls && code.polls >= cfg.expireAfterPolls)) return fail(res, 400, "expired_token");
       if (cfg.slowDownOnPolls.includes(code.polls)) return fail(res, 400, "slow_down");
       if (cfg.denyAfterPolls && code.polls >= cfg.denyAfterPolls) code.status = "denied";
-      if (cfg.approveAfterPolls && code.polls >= cfg.approveAfterPolls && code.status === "pending") {
+      if (code.ticket) {
+        if (cfg.ticketApproveAfterPolls && code.polls >= cfg.ticketApproveAfterPolls && code.status === "pending") {
+          code.status = "approved";
+          code.accountId = code.ticket.accountId;
+        }
+      } else if (cfg.approveAfterPolls && code.polls >= cfg.approveAfterPolls && code.status === "pending") {
         code.status = "approved";
         code.accountId = "acc_default00000000000";
       }
       if (code.status === "denied") return fail(res, 400, "access_denied");
       if (code.status === "pending") return fail(res, 400, "authorization_pending");
+      if (code.ticket) {
+        if (code.ticket.used) return fail(res, 400, "expired_token");
+        code.ticket.used = true;
+      }
       code.status = "used";
       return respond(res, 200, { ok: true, ...issueDevice(code.accountId, code.name) });
     }
@@ -191,7 +270,7 @@ export async function startFakeProServer(opts = {}) {
     if (method === "GET" && path === "/v1/projects") {
       const origin = url.searchParams.get("origin");
       const projects = [...state.projects.values()]
-        .filter((p) => (p.ownerId === dev.accountId || state.members.get(p.id)?.has(dev.accountId)) && (!origin || p.origins.includes(origin)))
+        .filter((p) => (p.ownerType === "team" ? state.memberInfo.get(p.id)?.get(dev.accountId)?.status === "active" : p.ownerId === dev.accountId || state.members.get(p.id)?.has(dev.accountId)) && (!origin || p.origins.includes(origin)))
         .map(({ id, name, kind, ownerType }) => ({ id, name, kind, owner_type: ownerType }));
       return respond(res, 200, { ok: true, projects });
     }
@@ -204,6 +283,33 @@ export async function startFakeProServer(opts = {}) {
       const p = { id, name: body.name, kind: body.kind, ownerType: "account", ownerId: dev.accountId, origins: body.origin ? [body.origin] : [] };
       state.projects.set(id, p);
       return respond(res, 200, { ok: true, project: { id, name: p.name, kind: p.kind, owner_type: "account" } });
+    }
+
+    if (method === "POST" && path === "/v1/join/redeem") {
+      const t = state.tickets.get(String(body?.join_ticket));
+      if (!t) return fail(res, 404, "not_found");
+      if (t.used || Date.now() > t.expiresAt) return fail(res, 410, "gone", "This join ticket is expired or already used.");
+      if (t.accountId !== dev.accountId) return fail(res, 403, "forbidden", "This join ticket is for another account.");
+      t.used = true;
+      return respond(res, 200, { ok: true, project: projectView(state.projects.get(t.projectId)) });
+    }
+
+    const one = /^\/v1\/projects\/([^/]+)$/.exec(path);
+    if (method === "GET" && one) {
+      const p = state.projects.get(decodeURIComponent(one[1]));
+      if (!p) return fail(res, 403, "forbidden");
+      let members;
+      if (p.ownerType === "team") {
+        const infos = state.memberInfo.get(p.id) ?? new Map();
+        const me = infos.get(dev.accountId);
+        if (me?.status === "removed") return respond(res, 403, { ok: false, error: { code: "forbidden", message: "You were removed from this project.", purge: true } });
+        if (me?.status !== "active") return fail(res, 403, "forbidden");
+        members = [...infos].filter(([, m]) => m.status === "active").map(([account_id, m]) => ({ account_id, handle: m.handle, role: m.role }));
+      } else {
+        if (p.ownerId !== dev.accountId && !state.members.get(p.id)?.has(dev.accountId)) return fail(res, 403, "forbidden");
+        members = [{ account_id: p.ownerId, handle: p.ownerId.slice(4, 12), role: "owner" }];
+      }
+      return respond(res, 200, { ok: true, project: { ...projectView(p), kind: p.kind, owner_type: p.ownerType }, members });
     }
 
     const m = /^\/v1\/spaces\/([^/]+)\/(push|changes)$/.exec(path);
@@ -222,7 +328,7 @@ export async function startFakeProServer(opts = {}) {
         const limit = Math.min(Number(url.searchParams.get("limit") ?? 500) || 500, 1000);
         if (state.changes500AboveLimit !== null && limit > state.changes500AboveLimit) return fail(res, 500, "internal");
         const visible = [...sp.records.values()]
-          .filter((r) => r.seq > since && (r.visibility === "team" || r.author_id === dev.accountId))
+          .filter((r) => r.seq > since && (state.leakPrivate || r.visibility === "team" || r.author_id === dev.accountId))
           .sort((a, b) => a.seq - b.seq);
         const page = [];
         let bytes = 0;
@@ -264,6 +370,49 @@ export async function startFakeProServer(opts = {}) {
     url: `http://127.0.0.1:${port}`,
     state,
     issueDevice,
+    /** A dashboard session for `accountId`; send it as the `__Host-mtl_ses` cookie. */
+    createSession(accountId) {
+      const token = `mtl_ses_${rand(32)}`;
+      state.sessions.set(token, accountId);
+      return token;
+    },
+    /** Creates a team-owned project with its owner as an active maintainer. Returns the project id. */
+    createTeamProject({ name = "Team project", origins = [], ownerAccountId, ownerHandle = "owner", teamId = `team_${rand(20)}` }) {
+      const id = `prj_${rand(20)}`;
+      state.projects.set(id, { id, name, kind: "repo", ownerType: "team", ownerId: teamId, teamId, origins: [...origins] });
+      state.proTeams.add(teamId);
+      state.memberInfo.set(id, new Map([[ownerAccountId, { handle: ownerHandle, role: "maintainer", status: "active" }]]));
+      return id;
+    },
+    /** Admits (or re-admits) a member of a team project. */
+    addMember(projectId, accountId, handle, role = "member") {
+      state.memberInfo.get(projectId).set(accountId, { handle, role, status: "active" });
+    },
+    /** What the dashboard's "Remove" does: the member's next space request answers 403 with `purge`. */
+    removeMember(projectId, accountId) {
+      state.memberInfo.get(projectId).get(accountId).status = "removed";
+    },
+    /** A join ticket for `accountId`, as the accept step would hand out. Returns the raw ticket. */
+    createJoinTicket({ accountId, projectId, ttlMs = 30 * 60_000 }) {
+      const ticket = `mtl_join_${rand(32)}`;
+      state.tickets.set(ticket, { accountId, projectId, expiresAt: Date.now() + ttlMs, used: false });
+      return ticket;
+    },
+    /**
+     * Plants a record exactly as given, as a misbehaving server would. `hash` defaults to the body's
+     * hash and `visibility` to `team`; `author_id` can be anything.
+     */
+    inject(projectId, { author_id, key, kind, body = null, hash, visibility = "team", deleted = false }) {
+      const sp = space(projectId);
+      sp.lastSeq += 1;
+      sp.records.set(`${author_id}|${key}`, {
+        author_id, key, kind, visibility, hash: hash ?? (deleted ? "-" : sha256(body)), body: deleted ? null : body, deleted,
+        seq: sp.lastSeq, device_id: "dev_injected", updated_at: Date.now(),
+      });
+      return sp.lastSeq;
+    },
+    /** Live record keys of one author in a project. */
+    liveKeys: (projectId, accountId) => [...space(projectId).records.values()].filter((r) => r.author_id === accountId && !r.deleted).map((r) => r.key).sort(),
     /** Requests matching `method` and a path prefix. */
     requests: (method, prefix = "") => state.log.filter((r) => r.method === method && r.path.startsWith(prefix)),
     /** True when any request body or URL ever contained `needle`. */

@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Mental Pro preview: `mental project link [--project <id>] [--create] [--name <name>]` and `mental project unlink` choose which Pro project a repo syncs to. A non-git personal bundle syncs to your single personal project. Unlinking never deletes server data.
 - `decide`, `attention` and `note` accept `--private`, which writes `visibility: private` so the record never goes to teammates. A `--no-redact` write now also records `redact: false`, and such a record is treated as private.
 - `mental pro status` also shows conflict copies, held deletes, held-back records and quota rejections.
+- Mental Pro preview: `mental join <mtl_join_ticket>` onboards you onto a team project. The ticket comes from the invite page after you accept in your browser. On a machine that is not paired yet, the command shows a device code that only the invited account can approve; on a paired machine it redeems the ticket. It binds the repo when its git origin matches the project (asking first, or `--yes`), then runs the first sync. A different origin, or no repository, prints a suggested `git clone` line and exits 3. When two local projects share the origin, it reports `skipped-ambiguous`, and `--binding <uuid>` picks one. An invite link or `mtl_inv_` code gets a message to open it in the browser first.
+- Mental Pro preview: in a team project, records that teammates wrote go to a read-only PeerOverlay under the cache folder (`mental/pro/<project>/peers/<member>/`), never into your bundle and never pushed. Journal hops of a team project are team-visible; your own records keep the same private rules as before. Search, list, heartbeat and status do not read the overlay.
+- Mental Pro preview: a team project's `mental pro status` shows the project name, the member count and the overlay record count per teammate.
+- Mental Pro preview: when the team removes you from a project, your next sync deletes that project's overlay and unlinks it. Your own records are never touched.
 
 ### Fixes
 - Mental Pro: `status/current.md` always syncs as private, because it lists the titles of private records and the latest journal resume.
@@ -38,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Mental Pro: `mental login --token -` reads the token from stdin and is the recommended form; a token passed as an argument now warns. A failed owner-only permission change on `pro.json` is now a warning.
 
 ### Changes
+- Mental Pro: a push now sends deletes first, and keeps sending them after the server refuses new records for lack of space, so a full project can always be emptied.
 - Credential redaction now recognizes Mental Pro token shapes (`mtl_…`).
 - The docs hub opens with the same sentence as the homepage, and the title sits closer to that lead.
 - The homepage hero uses a short lead and real space between the title, the lead, and the install card.
