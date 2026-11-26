@@ -35,7 +35,9 @@ export interface ProjectGrant extends Principal {
  * A team project needs the caller to be an active project member and an active
  * member of the owning team. Someone who was removed from the project or the
  * team gets 403 with `error.purge = true` (the CLI then deletes its copy of the
- * project's peer data); everyone else gets a plain 403.
+ * project's peer data); everyone else gets a plain 403. A member who
+ * was removed and then asked to join again (`requested`, flagged `had_access`)
+ * still gets the signal until they are re-admitted.
  *
  * @throws 401 for an unknown or revoked device, 403 for a missing project or no
  * access (a missing project and a stranger are indistinguishable on purpose),
@@ -54,7 +56,7 @@ export async function authorizeProject(
            AND EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.account_id = d.account_id AND m.status = 'active')
            AND EXISTS (SELECT 1 FROM team_members t WHERE t.team_id = p.owner_id AND t.account_id = d.account_id AND t.status = 'active')) AS allowed,
        p.owner_type = 'team'
-         AND (EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.account_id = d.account_id AND m.status = 'removed')
+         AND (EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.account_id = d.account_id AND (m.status = 'removed' OR (m.status = 'requested' AND m.had_access = 1)))
            OR EXISTS (SELECT 1 FROM team_members t WHERE t.team_id = p.owner_id AND t.account_id = d.account_id AND t.status = 'removed')) AS removed,
        EXISTS (SELECT 1 FROM entitlements e WHERE e.owner_type = p.owner_type AND e.owner_id = p.owner_id AND e.feature = 'pro'
          AND e.starts_at <= ?3 AND (e.ends_at IS NULL OR e.ends_at > ?3)) AS pro

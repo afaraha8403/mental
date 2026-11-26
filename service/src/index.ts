@@ -58,6 +58,7 @@ const ROUTES: Route[] = [
   { method: "POST", pattern: "/v1/dash/projects/:id/members", handler: teams.addProjectMember },
   { method: "POST", pattern: "/v1/dash/projects/:id/members/:acc/remove", handler: teams.removeProjectMember },
   { method: "POST", pattern: "/v1/dash/projects/:id/members/:acc/approve", handler: teams.approveRequest },
+  { method: "POST", pattern: "/v1/dash/projects/:id/members/:acc/erase-records", handler: teams.eraseMemberRecords },
   { method: "POST", pattern: "/v1/dash/projects/:id/join_policy", handler: teams.setJoinPolicy },
   { method: "POST", pattern: "/v1/dash/projects/:id/request", handler: teams.requestJoin },
   { method: "GET", pattern: "/v1/dash/audit", handler: teams.teamAudit },

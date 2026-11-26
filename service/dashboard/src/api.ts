@@ -341,6 +341,8 @@ const teamApi = {
     post(`/v1/dash/projects/${enc(project)}/members`, { account_id, role }),
   removeProjectMember: (project: string, account: string) =>
     post(`/v1/dash/projects/${enc(project)}/members/${enc(account)}/remove`, {}),
+  eraseProjectRecords: (project: string, account: string) =>
+    request<{ ok: true; erased: number }>('POST', `/v1/dash/projects/${enc(project)}/members/${enc(account)}/erase-records`, {}),
   approveProjectMember: (project: string, account: string) =>
     post(`/v1/dash/projects/${enc(project)}/members/${enc(account)}/approve`, {}),
   setJoinPolicy: (project: string, join_policy: JoinPolicy) =>

@@ -7,16 +7,30 @@ import { CopyBlock, Tabs } from '../widgets';
 
 const TICKET_MINUTES = 30;
 
-/** Best-effort `git clone` line for a normalized origin such as `github.com/balacode/mental`. */
-export function cloneCommand(origin: string): string {
-  const url = /^[a-z][a-z0-9+.-]*:\/\/|^git@/i.test(origin) ? origin : `https://${origin}.git`;
-  return `git clone ${url}`;
+// A normalized origin as the server stores it: host/path, nothing else. Anything
+// looser (spaces, quotes, backticks, schemes, userinfo) is admin-chosen text that
+// could steer a coding agent or a shell, so it is never put into a command or prompt.
+const SAFE_ORIGIN = /^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(?::\d{1,5})?(?:\/[A-Za-z0-9._~-]+){1,4}$/i;
+
+/** Returns the origin when it is a strict host/path, else null. */
+export function safeOrigin(origin: string): string | null {
+  return SAFE_ORIGIN.test(origin) ? origin : null;
 }
 
-/** The commands and agent prompt for one join ticket. Exported so tests pin the exact text. */
-export function joinCommands(ticket: string, projectNames: string[]) {
+/** `git clone` line for a strict host/path origin such as `github.com/balacode/mental`, or null for anything else. */
+export function cloneCommand(origin: string): string | null {
+  const safe = safeOrigin(origin);
+  return safe ? `git clone https://${safe.replace(/\.git$/, '')}.git` : null;
+}
+
+/**
+ * The commands and agent prompt for one join ticket. Exported so tests pin the exact text.
+ * The prompt never contains a project name (an admin chooses it); it names an origin only when it is a strict host/path.
+ */
+export function joinCommands(ticket: string, origins: string[]) {
   const npx = `npx -y @balacode/mental@latest join ${ticket}`;
-  const where = projectNames.length ? `the repository for ${projectNames.join(' or ')}` : 'the project repository';
+  const origin = origins.map(safeOrigin).find((o): o is string => o !== null);
+  const where = origin ? `a clone of the repository at ${origin}` : "the project's repository";
   return {
     have: `mental join ${ticket}`,
     nodeCheck: 'node -v',
@@ -28,8 +42,7 @@ export function joinCommands(ticket: string, projectNames: string[]) {
 
 function ConnectComputer({ result, expiresAt }: { result: AcceptResult; expiresAt: number }) {
   const heading = usePageHeading('Connect your computer');
-  const names = result.projects.map((p) => p.name);
-  const c = joinCommands(result.join_ticket, names);
+  const c = joinCommands(result.join_ticket, result.projects.flatMap((p) => p.origins));
   return (
     <section className="card">
       <h1 ref={heading} tabIndex={-1}>
@@ -120,13 +133,16 @@ function ProjectOrigin({ project }: { project: JoinTarget }) {
         <p className="muted">No repository origin is set for this project.</p>
       ) : (
         <ul className="plain">
-          {project.origins.map((o) => (
-            <li key={o}>
-              <span className="muted">Repository: </span>
-              <span className="mono">{o}</span>
-              <CopyBlock text={cloneCommand(o)} label="Copy clone command" />
-            </li>
-          ))}
+          {project.origins.map((o) => {
+            const clone = cloneCommand(o);
+            return (
+              <li key={o}>
+                <span className="muted">Repository: </span>
+                <span className="mono">{o}</span>
+                {clone && <CopyBlock text={clone} label="Copy clone command" />}
+              </li>
+            );
+          })}
         </ul>
       )}
     </li>

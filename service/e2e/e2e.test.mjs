@@ -754,7 +754,9 @@ describe("Mental Pro M3 end to end", { concurrency: false }, () => {
       return m.length ? m : null;
     }, { what: "invite mail" });
     assert.equal(INVITE_LINK_RE.exec(mails[0].text)[0], shown, "the mail carries the link the dashboard showed");
-    assert.match(mails[0].text, /E2E Team/);
+    // The mail names neither the team nor the inviter (sender-chosen text); the join page shows them.
+    assert.equal(mails[0].subject, "You've been invited to a team on Mental");
+    assert.doesNotMatch(mails[0].text, /E2E Team/);
     // The code is stored hashed and the link appears once: a reload no longer shows it.
     await ali.page.reload();
     await ali.page.getByRole("tab", { name: "Invites" }).click();

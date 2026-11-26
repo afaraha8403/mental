@@ -6,9 +6,9 @@ import type { SyncSpace } from "../src/sync-space";
 const namespace = env.SYNC_SPACE as DurableObjectNamespace<SyncSpace>;
 
 describe("SyncSpace", () => {
-  it("migrates to schema version 3 on first use", async () => {
+  it("migrates to schema version 4 on first use", async () => {
     const stub = namespace.get(namespace.idFromName("space-version"));
-    expect(await stub.schemaVersion()).toBe(3);
+    expect(await stub.schemaVersion()).toBe(4);
   });
 
   it("seeds last_seq and rejects an unknown record kind", async () => {

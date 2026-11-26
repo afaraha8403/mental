@@ -19,6 +19,7 @@ export function ProjectMembersPage({ id }: { id: string }) {
   const heading = usePageHeading(title);
   const [admit, setAdmit] = useState({ account: '', role: 'member' as ProjectRole });
   const [removing, setRemoving] = useState<ProjectMember | null>(null);
+  const [erasing, setErasing] = useState<ProjectMember | null>(null);
   const [notice, setNotice] = useState('');
   const act = useAction();
 
@@ -48,6 +49,9 @@ export function ProjectMembersPage({ id }: { id: string }) {
   const manage = isAdmin(team.role) || (mine?.status === 'active' && mine.role === 'maintainer');
   const active = pm.members.filter((m) => m.status === 'active');
   const requested = pm.members.filter((m) => m.status === 'requested');
+  const removed = pm.members.filter((m) => m.status === 'removed');
+  // Erasing another person's records is for team owners and admins, not project maintainers.
+  const mayErase = isAdmin(team.role);
   const taken = new Set(pm.members.filter((m) => m.status === 'active' || m.status === 'requested').map((m) => m.account_id));
   const candidates = team.members.filter((m) => m.status === 'active' && !taken.has(m.account_id));
 
@@ -81,6 +85,18 @@ export function ProjectMembersPage({ id }: { id: string }) {
     if (await act.run(() => api.removeProjectMember(id, m.account_id), fail('We could not remove that member. Try again.'))) {
       setRemoving(null);
       done(`Removed ${m.handle}.`);
+    }
+  }
+
+  async function erase(m: ProjectMember) {
+    let erased = 0;
+    if (
+      await act.run(async () => {
+        erased = (await api.eraseProjectRecords(id, m.account_id)).erased;
+      }, fail('We could not erase those records. Try again.'))
+    ) {
+      setErasing(null);
+      done(erased === 0 ? `${m.handle} has no records here.` : `Erased ${erased} ${erased === 1 ? 'record' : 'records'} by ${m.handle}.`);
     }
   }
 
@@ -252,6 +268,40 @@ export function ProjectMembersPage({ id }: { id: string }) {
           />
         )}
       </div>
+
+      {manage && mayErase && removed.length > 0 && (
+        <div className="item">
+          <h2>Removed members</h2>
+          <p>
+            Removing someone keeps what they wrote, as part of the team&apos;s history. Erase their records to delete
+            them from this project. Teammates&apos; copies are deleted on their next sync.
+          </p>
+          <ul className="plain">
+            {removed.map((m) => (
+              <li key={m.account_id} className="item-head">
+                <span>{m.handle}</span>
+                <button type="button" className="btn secondary" disabled={act.busy} onClick={() => setErasing(m)}>
+                  Erase records <span className="sr-only">by {m.handle}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {erasing && (
+            <Confirm
+              message={
+                <>
+                  Erase every record <strong>{erasing.handle}</strong> wrote to {project.name}? Their team notes,
+                  decisions and hops disappear for everyone. This cannot be undone.
+                </>
+              }
+              confirmLabel={`Erase records by ${erasing.handle}`}
+              busy={act.busy}
+              onConfirm={() => void erase(erasing)}
+              onCancel={() => setErasing(null)}
+            />
+          )}
+        </div>
+      )}
     </section>
   );
 }

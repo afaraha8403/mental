@@ -1,7 +1,7 @@
 import { type Ctx, requireDevice, requireSession, shield } from "./auth";
 import { isToken, newId, newToken, sha256Hex } from "./crypto";
 import { ApiError, ipKey, ok, readJson, requireString } from "./http";
-import { normalizeEmail } from "./login";
+import { normalizeEmail, rateKey } from "./login";
 import { sendMail } from "./mail";
 import { allocateCode } from "./device";
 import { auditStatement, teamHandles, teamManager } from "./teams";
@@ -12,8 +12,10 @@ const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Most invites one team may create per hour. */
 const MAX_INVITES_PER_TEAM_HOUR = 30;
-/** Most invites one address may receive per day, across all teams. */
+/** Most invites one mailbox (the address without its `+tag`) may receive per day, across all teams. */
 const MAX_INVITES_PER_ADDRESS_DAY = 5;
+/** Most invites one account may create per day, across all its teams. */
+const MAX_INVITES_PER_ACCOUNT_DAY = 50;
 /** Shortest gap between two mails of the same invite. */
 const RESEND_GAP_MS = 60 * 1000;
 const MAX_INVITE_PROJECTS = 10;
@@ -86,18 +88,25 @@ export async function listInvites(ctx: Ctx): Promise<Response> {
   return ok({ invites: await inviteRows(ctx.env, teamId, await teamHandles(ctx.env, teamId)) });
 }
 
-/** Mails an invite link. Returns false (never throws) when delivery fails, because the link is also shown in the dashboard. */
-async function mailInvite(env: Env, to: string, inviter: string, team: string, link: string): Promise<boolean> {
+/**
+ * Mails an invite link. Returns false (never throws) when delivery fails, because the link is also shown in the dashboard.
+ *
+ * The subject is fixed and the body names neither the team nor the inviter: both are
+ * chosen by the sender, and this mail comes from Mental's own address, so any text
+ * of theirs would carry Mental's authority (phishing text, links, look-alike names).
+ * The join page, on our own origin, shows the team and the inviter after the link is opened.
+ */
+async function mailInvite(env: Env, to: string, link: string): Promise<boolean> {
   const text =
-    `${inviter} invited you to join ${team} on Mental.\n\n` +
-    `Open this link and sign in as ${to}:\n\n${link}\n\n` +
-    "The link works once and expires in 7 days. If you do not know the sender, ignore this email.";
+    "You have been invited to join a team on Mental.\n\n" +
+    `Open this link and sign in as ${to} to see the details and accept:\n\n${link}\n\n` +
+    "The link works once and expires in 7 days. If you do not expect this invite, ignore this email.";
   const html =
-    `<p>${escapeHtml(inviter)} invited you to join ${escapeHtml(team)} on Mental.</p>` +
-    `<p>Open this link and sign in as ${escapeHtml(to)}:</p><p><a href="${link}">${link}</a></p>` +
-    "<p>The link works once and expires in 7 days. If you do not know the sender, ignore this email.</p>";
+    "<p>You have been invited to join a team on Mental.</p>" +
+    `<p>Open this link and sign in as ${escapeHtml(to)} to see the details and accept:</p><p><a href="${link}">${link}</a></p>` +
+    "<p>The link works once and expires in 7 days. If you do not expect this invite, ignore this email.</p>";
   try {
-    await sendMail(env, { to, subject: `${inviter} invited you to ${team} on Mental`.replace(/[\r\n]/g, " "), text, html });
+    await sendMail(env, { to, subject: "You've been invited to a team on Mental", text, html });
     return true;
   } catch (error) {
     console.error("invite mail failed", error);
@@ -146,13 +155,23 @@ export async function createInvite(ctx: Ctx): Promise<Response> {
   }
 
   const now = Date.now();
+  // The address cap counts the mailbox, so `a+1@x`, `a+2@x` ... share one budget.
+  const mailbox = rateKey(email);
+  const at = mailbox.indexOf("@");
+  const likeEscape = (v: string) => v.replace(/[\\%_]/g, (c) => `\\${c}`);
+  const variants = `${likeEscape(mailbox.slice(0, at))}+%${likeEscape(mailbox.slice(at))}`;
   const limits = await ctx.env.DB.prepare(
     `SELECT (SELECT COUNT(*) FROM invites WHERE team_id = ?1 AND created_at > ?3) AS team_hour,
-            (SELECT COUNT(*) FROM invites WHERE email_norm = ?2 AND created_at > ?4) AS address_day`,
+            (SELECT COUNT(*) FROM invites WHERE (email_norm = ?2 OR email_norm LIKE ?5 ESCAPE '\\') AND created_at > ?4) AS address_day,
+            (SELECT COUNT(*) FROM invites WHERE invited_by = ?6 AND created_at > ?4) AS account_day`,
   )
-    .bind(actor.teamId, email, now - HOUR_MS, now - DAY_MS)
-    .first<{ team_hour: number; address_day: number }>();
-  if ((limits?.team_hour ?? 0) >= MAX_INVITES_PER_TEAM_HOUR || (limits?.address_day ?? 0) >= MAX_INVITES_PER_ADDRESS_DAY) {
+    .bind(actor.teamId, mailbox, now - HOUR_MS, now - DAY_MS, variants, accountId)
+    .first<{ team_hour: number; address_day: number; account_day: number }>();
+  if (
+    (limits?.team_hour ?? 0) >= MAX_INVITES_PER_TEAM_HOUR ||
+    (limits?.address_day ?? 0) >= MAX_INVITES_PER_ADDRESS_DAY ||
+    (limits?.account_day ?? 0) >= MAX_INVITES_PER_ACCOUNT_DAY
+  ) {
     throw new ApiError(429, "rate_limited", "Too many invites. Try again later.");
   }
 
@@ -176,8 +195,7 @@ export async function createInvite(ctx: Ctx): Promise<Response> {
   ]);
 
   const link = `${ctx.url.origin}/join/${code}`;
-  const handles = await teamHandles(ctx.env, actor.teamId);
-  const mailed = await mailInvite(ctx.env, email, handles.get(accountId) ?? "A teammate", await teamName(ctx.env, actor.teamId), link);
+  const mailed = await mailInvite(ctx.env, email, link);
   return ok({
     invite: { id, link, email, role: body.role, project_ids: unique, expires_at: now + INVITE_TTL_MS, mailed },
   });
@@ -232,31 +250,40 @@ export async function resendInvite(ctx: Ctx): Promise<Response> {
   }
   const now = Date.now();
   const code = newToken("mtl_inv_");
-  const res = await ctx.env.DB.prepare(
-    `UPDATE invites SET code_hash = ?, expires_at = ?, last_sent_at = ?
-     WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND last_sent_at <= ?`,
-  )
-    .bind(await sha256Hex(code), now + INVITE_TTL_MS, now, invite.id, now - RESEND_GAP_MS)
-    .run();
+  // The audit row rides in the same batch and is written only when the update matched.
+  const [res] = await ctx.env.DB.batch([
+    ctx.env.DB.prepare(
+      `UPDATE invites SET code_hash = ?, expires_at = ?, last_sent_at = ?
+       WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND last_sent_at <= ?`,
+    ).bind(await sha256Hex(code), now + INVITE_TTL_MS, now, invite.id, now - RESEND_GAP_MS),
+    auditStatement(ctx.env, {
+      actor: accountId,
+      action: "invite.resend",
+      target: `invite:${invite.id}`,
+      teamId: invite.team_id,
+      detail: invite.email_norm,
+      onlyIf: "SELECT 1 WHERE changes() = 1",
+    }),
+  ]);
   if (res.meta.changes !== 1) throw new ApiError(429, "rate_limited", "This invite was mailed a moment ago. Wait a minute.");
-  await auditStatement(ctx.env, {
-    actor: accountId,
-    action: "invite.resend",
-    target: `invite:${invite.id}`,
-    teamId: invite.team_id,
-    detail: invite.email_norm,
-  }).run();
 
   const link = `${ctx.url.origin}/join/${code}`;
-  const handles = await teamHandles(ctx.env, invite.team_id);
-  const mailed = await mailInvite(
-    ctx.env,
-    invite.email_norm,
-    handles.get(accountId) ?? "A teammate",
-    await teamName(ctx.env, invite.team_id),
-    link,
-  );
+  const mailed = await mailInvite(ctx.env, invite.email_norm, link);
   return ok({ invite: { id: invite.id, link, email: invite.email_norm, expires_at: now + INVITE_TTL_MS, mailed } });
+}
+
+/** SQL for the claim: the invite's sender is still an active owner or admin of its team. */
+const MANAGER_INVITER = `EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = invites.team_id AND m.account_id = invites.invited_by
+  AND m.status = 'active' AND m.role IN ('owner', 'admin'))`;
+
+async function inviterIsManager(env: Env, invite: InviteRow): Promise<boolean> {
+  if (!invite.invited_by) return false;
+  const row = await env.DB.prepare(
+    "SELECT 1 AS yes FROM team_members WHERE team_id = ? AND account_id = ? AND status = 'active' AND role IN ('owner', 'admin')",
+  )
+    .bind(invite.team_id, invite.invited_by)
+    .first();
+  return Boolean(row);
 }
 
 async function inviteByCode(ctx: Ctx, code: string): Promise<InviteRow> {
@@ -367,7 +394,8 @@ function acceptResponse(team: { id: string; name: string }, projects: TicketedPr
  * POST /v1/dash/invites/:code/accept.
  *
  * - The caller needs a verified email equal to the invite's address (403 `email_mismatch`).
- * - Expired or revoked (or accepted by another account): 410 `gone`.
+ * - Expired or revoked (or accepted by another account): 410 `gone`. So is an
+ *   invite whose sender is no longer an active owner or admin of the team.
  * - The first accept claims the invite and, in one batch, creates the team
  *   membership, the listed project memberships, one join ticket per project and
  *   the audit rows. An existing active member keeps their role.
@@ -396,6 +424,8 @@ export async function acceptInvite(ctx: Ctx): Promise<Response> {
       return reAccept(ctx.env, invite, accountId, team);
     }
     if (invite.revoked_at !== null || invite.expires_at <= now) throw gone();
+    // An invite carries its sender's authority only while the sender still holds it.
+    if (!(await inviterIsManager(ctx.env, invite))) throw gone();
 
     const wanted = ids(invite);
     const live = wanted.length === 0 ? [] : (
@@ -420,13 +450,18 @@ export async function acceptInvite(ctx: Ctx): Promise<Response> {
     );
 
     // Every statement after the claim is guarded by it, so a lost race writes nothing.
-    const claim = "EXISTS (SELECT 1 FROM invites WHERE id = ? AND accepted_by = ? AND accepted_at = ?)";
-    const claimBinds = [invite.id, accountId, now];
+    // The nonce is per request: two parallel accepts by the same account in the same
+    // millisecond write equal accepted_by and accepted_at, but only one writes this value.
+    const nonce = newId("clm_");
+    const claim = "EXISTS (SELECT 1 FROM invites WHERE id = ? AND claim_nonce = ?)";
+    const claimBinds = [invite.id, nonce];
     const tickets = await mintTickets(ctx.env, accountId, projects, claim, claimBinds);
     const statements: D1PreparedStatement[] = [
       ctx.env.DB.prepare(
-        "UPDATE invites SET accepted_at = ?, accepted_by = ? WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?",
-      ).bind(now, accountId, invite.id, now),
+        `UPDATE invites SET accepted_at = ?, accepted_by = ?, claim_nonce = ?
+         WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+           AND ${MANAGER_INVITER}`,
+      ).bind(now, accountId, nonce, invite.id, now),
       ctx.env.DB.prepare(
         `INSERT INTO team_members (team_id, account_id, role, status, joined_at) SELECT ?, ?, ?, 'active', ? WHERE ${claim}
          ON CONFLICT (team_id, account_id) DO UPDATE SET status = 'active', role = excluded.role WHERE team_members.status = 'removed'`,
@@ -449,7 +484,7 @@ export async function acceptInvite(ctx: Ctx): Promise<Response> {
           target: `account:${accountId}`,
           teamId: invite.team_id,
           detail: invite.role,
-          onlyIf: `SELECT 1 FROM invites WHERE id = '${invite.id}' AND accepted_by = '${accountId}' AND accepted_at = ${now}`,
+          onlyIf: `SELECT 1 FROM invites WHERE id = '${invite.id}' AND claim_nonce = '${nonce}'`,
         }),
       );
     }
@@ -462,7 +497,7 @@ export async function acceptInvite(ctx: Ctx): Promise<Response> {
           target: `project:${p.id}`,
           teamId: invite.team_id,
           detail: `account:${accountId} member`,
-          onlyIf: `SELECT 1 FROM invites WHERE id = '${invite.id}' AND accepted_by = '${accountId}' AND accepted_at = ${now}`,
+          onlyIf: `SELECT 1 FROM invites WHERE id = '${invite.id}' AND claim_nonce = '${nonce}'`,
         }),
       );
     }
@@ -473,7 +508,7 @@ export async function acceptInvite(ctx: Ctx): Promise<Response> {
         target: `invite:${invite.id}`,
         teamId: invite.team_id,
         detail: invite.email_norm,
-        onlyIf: `SELECT 1 FROM invites WHERE id = '${invite.id}' AND accepted_by = '${accountId}' AND accepted_at = ${now}`,
+        onlyIf: `SELECT 1 FROM invites WHERE id = '${invite.id}' AND claim_nonce = '${nonce}'`,
       }),
     );
 

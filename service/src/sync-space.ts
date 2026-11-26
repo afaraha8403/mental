@@ -34,6 +34,19 @@ const MIGRATIONS: readonly string[] = [
   UPDATE meta SET v = (
     SELECT CAST(COALESCE(SUM(COALESCE(LENGTH(CAST(body AS BLOB)), 0) + LENGTH(CAST(key AS BLOB)) + 64), 0) AS TEXT) FROM records
   ) WHERE k = 'stored_bytes';`,
+  // One row per (author, key) whose record was team-visible and then turned
+  // private. Served to every other member as a tombstone, so their overlays drop
+  // the record. The record row itself is then hidden from them by its visibility.
+  `CREATE TABLE IF NOT EXISTS retractions (
+    author_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    device_id TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (author_id, key)
+  );
+  CREATE INDEX IF NOT EXISTS retractions_seq ON retractions (seq);`,
 ];
 
 const KINDS = ["hop", "decision", "attention", "note", "status", "presence"] as const;
@@ -256,6 +269,24 @@ export class SyncSpace extends DurableObject<Env> {
         this.addToCounter("total_rows", rowDelta);
         if (change.deleted) wroteTombstone = true;
         const seq = this.nextSeq();
+        // A record that was visible to the team and is no longer must be withdrawn
+        // from the peers that already hold it. A flip back to team supersedes it.
+        if (cur?.visibility === "team" && change.visibility === "private") {
+          wroteTombstone = true; // a retraction expires like a tombstone
+          sql.exec(
+            `INSERT INTO retractions (author_id, key, kind, seq, device_id, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT (author_id, key) DO UPDATE SET kind = excluded.kind, seq = excluded.seq,
+               device_id = excluded.device_id, updated_at = excluded.updated_at`,
+            principal.accountId,
+            change.key,
+            change.kind,
+            seq,
+            principal.deviceId,
+            now,
+          );
+        } else if (change.visibility === "team") {
+          sql.exec("DELETE FROM retractions WHERE author_id = ? AND key = ?", principal.accountId, change.key);
+        }
         sql.exec(
           `INSERT INTO records (author_id, key, kind, visibility, hash, body, seq, deleted, device_id, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -280,32 +311,76 @@ export class SyncSpace extends DurableObject<Env> {
     return { results, last_seq: this.lastSeq() };
   }
 
-  /** Purges tombstones older than {@link TOMBSTONE_TTL_MS}, releases their quota and re-arms for the rest. */
+  /** Purges tombstones and retractions older than {@link TOMBSTONE_TTL_MS}, releases the tombstones' quota and re-arms for the rest. */
   async alarm(): Promise<void> {
     this.ready();
     const sql = this.ctx.storage.sql;
     this.ctx.storage.transactionSync(() => {
+      const cutoff = Date.now() - TOMBSTONE_TTL_MS;
+      sql.exec("DELETE FROM retractions WHERE updated_at < ?", cutoff);
       const old = sql
         .exec<{ n: number; bytes: number }>(
           `SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(CAST(key AS BLOB)) + ?), 0) AS bytes
            FROM records WHERE deleted = 1 AND updated_at < ?`,
           ROW_OVERHEAD_BYTES,
-          Date.now() - TOMBSTONE_TTL_MS,
+          cutoff,
         )
         .one();
       if (old.n === 0) return;
-      sql.exec("DELETE FROM records WHERE deleted = 1 AND updated_at < ?", Date.now() - TOMBSTONE_TTL_MS);
+      sql.exec("DELETE FROM records WHERE deleted = 1 AND updated_at < ?", cutoff);
       this.addToCounter("stored_bytes", -old.bytes);
       this.addToCounter("total_rows", -old.n);
     });
     await this.armTombstoneAlarm(true);
   }
 
-  /** Schedules the purge for when the oldest tombstone turns 30 days old. No-op when one is already set. */
+  /**
+   * Tombstones every live record of one author, so peers' overlays drop them and
+   * the normal 30-day purge then removes the rows. Used when an account is
+   * deleted and when an admin erases a removed member's records. Idempotent.
+   *
+   * @returns The number of records that were live.
+   */
+  async eraseAuthor(authorId: string): Promise<number> {
+    this.ready();
+    this.assertLive();
+    const sql = this.ctx.storage.sql;
+    const erased = this.ctx.storage.transactionSync(() => {
+      const live = sql
+        .exec<{ n: number; bytes: number }>(
+          "SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(CAST(body AS BLOB))), 0) AS bytes FROM records WHERE author_id = ? AND deleted = 0",
+          authorId,
+        )
+        .one();
+      if (live.n === 0) return 0;
+      const base = this.lastSeq();
+      // One statement hands out a distinct, increasing seq per record, in old seq order.
+      sql.exec(
+        `UPDATE records SET deleted = 1, body = NULL, hash = '-', updated_at = ?2, seq = ?3 + t.rn
+         FROM (SELECT key AS k, ROW_NUMBER() OVER (ORDER BY seq) AS rn FROM records WHERE author_id = ?1 AND deleted = 0) AS t
+         WHERE records.author_id = ?1 AND records.key = t.k`,
+        authorId,
+        Date.now(),
+        base,
+      );
+      sql.exec("UPDATE meta SET v = ? WHERE k = 'last_seq'", String(base + live.n));
+      this.addToCounter("stored_bytes", -live.bytes);
+      this.addToCounter("live_keys", -live.n);
+      return live.n;
+    });
+    if (erased > 0) await this.armTombstoneAlarm();
+    return erased;
+  }
+
+  /** Schedules the purge for when the oldest tombstone or retraction turns 30 days old. No-op when one is already set. */
   private async armTombstoneAlarm(replace = false): Promise<void> {
     if (!replace && (await this.ctx.storage.getAlarm()) !== null) return;
     const row = this.ctx.storage.sql
-      .exec<{ oldest: number | null }>("SELECT MIN(updated_at) AS oldest FROM records WHERE deleted = 1")
+      .exec<{ oldest: number | null }>(
+        `SELECT MIN(t) AS oldest FROM (
+           SELECT MIN(updated_at) AS t FROM records WHERE deleted = 1
+           UNION ALL SELECT MIN(updated_at) FROM retractions)`,
+      )
       .one();
     if (row.oldest === null) return;
     await this.ctx.storage.setAlarm(Math.max(row.oldest + TOMBSTONE_TTL_MS, Date.now() + 1000));
@@ -347,16 +422,22 @@ export class SyncSpace extends DurableObject<Env> {
     this.ready();
     this.assertLive();
     const sql = this.ctx.storage.sql;
-    const where = ownOnly
-      ? "seq > ? AND author_id = ?"
-      : "seq > ? AND (visibility = 'team' OR author_id = ?)";
+    // Retractions (a record that turned private) reach every member but its
+    // author, as an ordinary tombstone. They never appear in an export.
+    const feed = ownOnly
+      ? `(SELECT author_id, key, kind, visibility, hash, body, seq, deleted, device_id, updated_at FROM records WHERE author_id = ?1)`
+      : `(SELECT author_id, key, kind, visibility, hash, body, seq, deleted, device_id, updated_at FROM records
+           WHERE visibility = 'team' OR author_id = ?1
+         UNION ALL
+         SELECT author_id, key, kind, 'team' AS visibility, '-' AS hash, NULL AS body, seq, 1 AS deleted, device_id, updated_at
+           FROM retractions WHERE author_id != ?1)`;
     // Size the page from lengths alone: loading `limit` bodies of 1 MiB each
     // would exceed both the Durable Object memory and the 32 MiB RPC return cap.
     const sizes = sql
       .exec<{ seq: number; bytes: number }>(
-        `SELECT seq, LENGTH(CAST(body AS BLOB)) AS bytes FROM records WHERE ${where} ORDER BY seq ASC LIMIT ?`,
-        since,
+        `SELECT seq, LENGTH(CAST(body AS BLOB)) AS bytes FROM ${feed} WHERE seq > ?2 ORDER BY seq ASC LIMIT ?3`,
         accountId,
+        since,
         limit + 1,
       )
       .toArray();
@@ -376,9 +457,9 @@ export class SyncSpace extends DurableObject<Env> {
         : sql
             .exec<Omit<ChangeRecord, "deleted"> & { deleted: number }>(
               `SELECT author_id, key, kind, visibility, hash, body, seq, deleted, device_id, updated_at
-               FROM records WHERE ${where} AND seq <= ? ORDER BY seq ASC`,
-              since,
+               FROM ${feed} WHERE seq > ?2 AND seq <= ?3 ORDER BY seq ASC`,
               accountId,
+              since,
               lastSeq,
             )
             .toArray()

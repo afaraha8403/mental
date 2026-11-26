@@ -415,8 +415,12 @@ describe("visibility", () => {
     await push(owner.device.token, project, [v1]);
     expect((await pull(mate.device.token, project)).body.changes).toHaveLength(1);
     await push(owner.device.token, project, [await change({ key: "k", body: "v2", visibility: "private", base: v1.hash })]);
-    expect((await pull(mate.device.token, project, "?since=0")).body.changes).toEqual([]);
+    const retracted = await pull(mate.device.token, project, "?since=0");
+    expect(retracted.body.changes).toHaveLength(1);
+    expect(retracted.body.changes[0]).toMatchObject({ key: "k", deleted: true, body: null, hash: "-" });
+    expect(JSON.stringify(retracted.body)).not.toContain("v2");
     expect((await pull(owner.device.token, project)).body.changes).toHaveLength(1);
+    expect((await pull(owner.device.token, project)).body.changes[0]).toMatchObject({ deleted: false, visibility: "private" });
   });
 
   it("keeps keys scoped to the author: the same key from two authors never collides", async () => {

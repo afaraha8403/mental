@@ -124,6 +124,31 @@ describe('project members: admin actions', () => {
     expect(api.count('POST', `${membersPath}/${BOB}/remove`)).toBe(1);
   });
 
+  it('offers "Erase records" for removed members to team admins only, after a confirm', async () => {
+    const gone: PM = { account_id: CY, handle: 'cy', role: 'member', status: 'removed' };
+    const api = mockApi({
+      ...signedIn,
+      ['GET ' + membersPath]: pm([bob, gone]),
+      ['GET ' + teamPath]: teamDetail('admin'),
+      [`POST ${membersPath}/${CY}/erase-records`]: ok({ erased: 3 }),
+    });
+    renderAt(page);
+    await userEvent.click(await screen.findByRole('button', { name: 'Erase records by cy' }));
+    expect(api.count('POST', `${membersPath}/${CY}/erase-records`)).toBe(0);
+    await userEvent.click(within(screen.getByRole('group', { name: 'Confirm' })).getByRole('button', { name: 'Erase records by cy' }));
+    expect(await screen.findByText('Erased 3 records by cy.')).toBeInTheDocument();
+    expect(api.count('POST', `${membersPath}/${CY}/erase-records`)).toBe(1);
+  });
+
+  it('shows no erase control to a project maintainer who is not a team admin, or for active members', async () => {
+    const gone: PM = { account_id: CY, handle: 'cy', role: 'member', status: 'removed' };
+    mockApi({ ...signedIn, ['GET ' + membersPath]: pm([ada('maintainer'), bob, gone]), ['GET ' + teamPath]: teamDetail('member') });
+    renderAt(page);
+    await screen.findByRole('heading', { name: 'acme-app: members' });
+    expect(screen.queryByRole('button', { name: /^Erase records/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Removed members' })).not.toBeInTheDocument();
+  });
+
   it('changes the join policy', async () => {
     const api = mockApi({
       ...signedIn,

@@ -4,6 +4,7 @@ import { hasActivePro } from "./entitlements";
 import { ApiError, ok, readJson, requireString } from "./http";
 import { type DeleteOptions, deleteProjectData, validOrigin } from "./projects";
 import { inviteRows } from "./invites";
+import { liveSpace, spaceStub } from "./spaces";
 
 /** Roles a team member can hold. */
 export type TeamRole = "owner" | "admin" | "member";
@@ -266,21 +267,29 @@ export async function setMemberRole(ctx: Ctx): Promise<Response> {
   }
   if (target.role === role) return ok();
   // One statement checks and writes, so two parallel demotions cannot leave no owner.
-  const res = await ctx.env.DB.prepare(
-    `UPDATE team_members SET role = ?3 WHERE team_id = ?1 AND account_id = ?2 AND status = 'active'
-       AND (role != 'owner' OR ?3 = 'owner' OR EXISTS (
-         SELECT 1 FROM team_members o WHERE o.team_id = ?1 AND o.role = 'owner' AND o.status = 'active' AND o.account_id != ?2))`,
-  )
-    .bind(actor.teamId, ctx.params.acc, role)
-    .run();
+  // The audit row and the invite revocation ride in the same batch: the row is written
+  // only when the update matched, and a member who can no longer invite loses the
+  // pending invites they sent (they carry authority their sender no longer has).
+  const [res] = await ctx.env.DB.batch([
+    ctx.env.DB.prepare(
+      `UPDATE team_members SET role = ?3 WHERE team_id = ?1 AND account_id = ?2 AND status = 'active'
+         AND (role != 'owner' OR ?3 = 'owner' OR EXISTS (
+           SELECT 1 FROM team_members o WHERE o.team_id = ?1 AND o.role = 'owner' AND o.status = 'active' AND o.account_id != ?2))`,
+    ).bind(actor.teamId, ctx.params.acc, role),
+    auditStatement(ctx.env, {
+      actor: accountId,
+      action: "team.member.role",
+      target: `account:${ctx.params.acc}`,
+      teamId: actor.teamId,
+      detail: `${target.role} -> ${role}`,
+      onlyIf: "SELECT 1 WHERE changes() = 1",
+    }),
+    ctx.env.DB.prepare(
+      `UPDATE invites SET revoked_at = ?3 WHERE team_id = ?1 AND invited_by = ?2 AND accepted_at IS NULL AND revoked_at IS NULL
+         AND EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = ?1 AND m.account_id = ?2 AND m.status = 'active' AND m.role = 'member')`,
+    ).bind(actor.teamId, ctx.params.acc, Date.now()),
+  ]);
   if (res.meta.changes !== 1) throw new ApiError(409, "sole_owner", "A team must keep at least one owner");
-  await auditStatement(ctx.env, {
-    actor: accountId,
-    action: "team.member.role",
-    target: `account:${ctx.params.acc}`,
-    teamId: actor.teamId,
-    detail: `${target.role} -> ${role}`,
-  }).run();
   return ok();
 }
 
@@ -317,7 +326,8 @@ async function dropMember(
   const now = Date.now();
   const statements = [
     env.DB.prepare(
-      `UPDATE project_members SET status = 'removed' WHERE account_id = ?2 AND status != 'removed'
+      `UPDATE project_members SET had_access = CASE WHEN status = 'active' THEN 1 ELSE had_access END, status = 'removed'
+       WHERE account_id = ?2 AND status != 'removed'
          AND project_id IN (SELECT id FROM projects WHERE owner_type = 'team' AND owner_id = ?1)`,
     ).bind(teamId, targetId),
     env.DB.prepare(
@@ -564,7 +574,9 @@ export async function removeProjectMember(ctx: Ctx): Promise<Response> {
   if (!row) throw new ApiError(404, "not_found", "Not a member of this project");
   if (row.status === "removed") return ok();
   await ctx.env.DB.batch([
-    ctx.env.DB.prepare("UPDATE project_members SET status = 'removed' WHERE project_id = ? AND account_id = ?").bind(
+    ctx.env.DB.prepare(
+      "UPDATE project_members SET had_access = CASE WHEN status = 'active' THEN 1 ELSE had_access END, status = 'removed' WHERE project_id = ? AND account_id = ?",
+    ).bind(
       access.projectId,
       ctx.params.acc,
     ),
@@ -577,6 +589,38 @@ export async function removeProjectMember(ctx: Ctx): Promise<Response> {
     }),
   ]);
   return ok();
+}
+
+/**
+ * POST /v1/dash/projects/:id/members/:acc/erase-records: tombstones every record
+ * the member wrote to this project's space, so peers' overlays drop them (the
+ * rows are purged after the normal 30 days). Only team owners and admins may,
+ * and only for a member whose project row is `removed`. Idempotent.
+ *
+ * Removing a member keeps their team records (the team's history); this is the
+ * separate, deliberate step that erases them.
+ *
+ * @throws 403 for a project maintainer who is not an owner or admin, 404 when the account has no row,
+ * 409 `conflict` while the member is not removed.
+ */
+export async function eraseMemberRecords(ctx: Ctx): Promise<Response> {
+  const { accountId } = await requireSession(ctx);
+  const access = await projectAccess(ctx, accountId);
+  if (access.teamRole === "member") throw new ApiError(403, "forbidden");
+  const row = await ctx.env.DB.prepare("SELECT status FROM project_members WHERE project_id = ? AND account_id = ?")
+    .bind(access.projectId, ctx.params.acc)
+    .first<{ status: string }>();
+  if (!row) throw new ApiError(404, "not_found", "Not a member of this project");
+  if (row.status !== "removed") throw new ApiError(409, "conflict", "Remove this member from the project first");
+  const erased = await liveSpace(spaceStub(ctx.env, access.projectId).eraseAuthor(ctx.params.acc));
+  await auditStatement(ctx.env, {
+    actor: accountId,
+    action: "project.member.erase",
+    target: `project:${access.projectId}`,
+    teamId: access.teamId,
+    detail: `account:${ctx.params.acc} ${erased} records`,
+  }).run();
+  return ok({ erased });
 }
 
 /** POST /v1/dash/projects/:id/join_policy. */
@@ -638,21 +682,22 @@ export async function requestJoin(ctx: Ctx): Promise<Response> {
 export async function approveRequest(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireSession(ctx);
   const access = await managedProject(ctx, accountId);
-  const res = await ctx.env.DB.prepare(
-    `UPDATE project_members SET status = 'active', role = 'member', added_by = ?3
-     WHERE project_id = ?1 AND account_id = ?2 AND status = 'requested'
-       AND EXISTS (SELECT 1 FROM team_members t WHERE t.team_id = ?4 AND t.account_id = ?2 AND t.status = 'active')`,
-  )
-    .bind(access.projectId, ctx.params.acc, accountId, access.teamId)
-    .run();
+  const [res] = await ctx.env.DB.batch([
+    ctx.env.DB.prepare(
+      `UPDATE project_members SET status = 'active', role = 'member', added_by = ?3
+       WHERE project_id = ?1 AND account_id = ?2 AND status = 'requested'
+         AND EXISTS (SELECT 1 FROM team_members t WHERE t.team_id = ?4 AND t.account_id = ?2 AND t.status = 'active')`,
+    ).bind(access.projectId, ctx.params.acc, accountId, access.teamId),
+    auditStatement(ctx.env, {
+      actor: accountId,
+      action: "project.member.approve",
+      target: `project:${access.projectId}`,
+      teamId: access.teamId,
+      detail: `account:${ctx.params.acc}`,
+      onlyIf: "SELECT 1 WHERE changes() = 1",
+    }),
+  ]);
   if (res.meta.changes !== 1) throw new ApiError(409, "conflict", "There is no pending request from this member");
-  await auditStatement(ctx.env, {
-    actor: accountId,
-    action: "project.member.approve",
-    target: `project:${access.projectId}`,
-    teamId: access.teamId,
-    detail: `account:${ctx.params.acc}`,
-  }).run();
   return ok();
 }
 

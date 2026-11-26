@@ -59,10 +59,10 @@ describe("creating invites", () => {
     expect(row).toMatchObject({ team_id: teamId, email_norm: to, role: "admin", invited_by: owner.session.accountId, accepted_at: null, revoked_at: null });
 
     const mail = await lastMail(to);
-    expect(mail.subject).toContain("invited you to");
+    expect(mail.subject).toBe("You've been invited to a team on Mental");
     expect(mail.text).toContain(inv.link);
     expect(mail.html).toContain(inv.link);
-    expect(mail.text).toContain(owner.session.email.split("@")[0]);
+    expect(mail.text).not.toContain(owner.session.email.split("@")[0]);
 
     const list = await call(`/v1/dash/teams/${teamId}/invites`, { cookie: owner.session.cookie });
     expect(JSON.stringify(list.body)).not.toContain(codeOf(inv.link));
@@ -70,16 +70,20 @@ describe("creating invites", () => {
     expect((await auditActions(owner.session.cookie, teamId))).toContain("invite.create");
   });
 
-  it("escapes team names in the mail html and keeps newlines out of the subject", async () => {
+  it("never puts the team name or the inviter's handle into the mail (sender-chosen text must not borrow Mental's authority)", async () => {
     const owner = await account();
-    const name = `<b>Evil</b> & "co" ${unique()}`;
+    const name = `SECURITY ALERT: verify at https://evil.example/login <b>Evil</b> ${unique()}`;
     const teamId = await createTeam(owner.session, name);
     const to = emailOf();
     await invite(owner, teamId, to);
     const mail = await lastMail(to);
-    expect(mail.html).not.toContain("<b>Evil</b>");
-    expect(mail.html).toContain("&#60;b&#62;Evil");
-    expect(mail.subject).not.toMatch(/[\r\n]/);
+    expect(mail.subject).toBe("You've been invited to a team on Mental");
+    for (const part of [mail.subject, mail.text, mail.html]) {
+      expect(part).not.toContain("evil.example");
+      expect(part).not.toContain("SECURITY ALERT");
+      expect(part).not.toContain(owner.session.email.split("@")[0]);
+    }
+    expect(mail.html).toContain(to);
   });
 
   it("still creates the invite and says mailed:false when delivery fails", async () => {

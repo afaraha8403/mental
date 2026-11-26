@@ -55,8 +55,10 @@ describe("team project records", () => {
     await push(a.device.token, project, [first]);
     expect(keys(await pull(b.device.token, project))).toContain("flip");
     await push(a.device.token, project, [await change({ key: "flip", body: "v1", visibility: "private", base: first.hash })]);
-    const afterFlip = await pull(b.device.token, project);
-    expect(keys(afterFlip)).not.toContain("flip");
+    // Peers no longer get the record; they get a tombstone for the key (a retraction).
+    const afterFlip = (await pull(b.device.token, project, "?since=0")).body.changes.filter((c: any) => c.key === "flip");
+    expect(afterFlip).toHaveLength(1);
+    expect(afterFlip[0]).toMatchObject({ deleted: true, body: null, hash: "-", visibility: "team", author_id: a.session.accountId });
   });
 
   it("a stranger and a requesting member get a plain 403 with no purge", async () => {

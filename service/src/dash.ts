@@ -1,6 +1,7 @@
 import { type Ctx, clearedSessionCookie, okWithCookie, requireSession, shield } from "./auth";
 import { newToken, sha256Hex } from "./crypto";
 import { ApiError, ok, readJson, requireString } from "./http";
+import { RETIRED } from "./sync-space";
 import { spaceStub } from "./spaces";
 import type { DeleteOptions } from "./projects";
 import { deleteTeamData } from "./teams";
@@ -169,7 +170,11 @@ export async function dashDeleteAccount(ctx: Ctx): Promise<Response> {
  * 3. Remove: teams in which this account is the only active member are
  *    deleted with everything in them (a team nobody else uses must not make
  *    the account undeletable); then one D1 batch deletes the rows. Memberships
- *    in other teams cascade away, and `teams.created_by` is set to null.
+ *    in other teams cascade away, and `teams.created_by` is set to null. Before
+ *    that batch, the account's records in every other team space it wrote to
+ *    (also after being removed from it) are tombstoned, so peers drop them.
+ *    The batch also revokes the invites the account sent and scrubs its
+ *    addresses from audit detail.
  *
  * Never unlocks the account on failure; the caller decides. A team project it
  * deletes is unlocked on failure unless `unlockOnFailure` is false (the hourly
@@ -193,10 +198,35 @@ export async function deleteAccountData(env: Env, accountId: string, options: De
     .all<{ team_id: string }>();
   for (const { team_id } of lone.results) await deleteTeamData(env, team_id, options);
 
+  // The account's records in the team spaces it wrote to (also after being removed
+  // from them): tombstoned so peers drop them, then purged by the normal alarm.
+  const written = await env.DB.prepare(
+    `SELECT DISTINCT p.id FROM projects p JOIN project_members m ON m.project_id = p.id
+     WHERE p.owner_type = 'team' AND m.account_id = ?`,
+  )
+    .bind(accountId)
+    .all<{ id: string }>();
+  for (const { id } of written.results) {
+    try {
+      await spaceStub(env, id).eraseAuthor(accountId);
+    } catch (error) {
+      if (!(error instanceof Error && error.message.includes(RETIRED))) throw error; // a deleted project has nothing left
+    }
+  }
+
   const emails = await env.DB.prepare("SELECT email_norm FROM account_emails WHERE account_id = ?")
     .bind(accountId)
     .all<{ email_norm: string }>();
   await env.DB.batch([
+    // Invites this account sent stop working, and its addresses leave the audit text of other people's invites.
+    env.DB.prepare(
+      "UPDATE invites SET revoked_at = ? WHERE invited_by = ? AND accepted_at IS NULL AND revoked_at IS NULL",
+    ).bind(Date.now(), accountId),
+    ...emails.results.map((e) =>
+      env.DB.prepare(
+        `UPDATE audit_log SET detail = REPLACE(detail, ?1, '[deleted address]') WHERE detail LIKE '%' || ?2 || '%' ESCAPE '\\'`,
+      ).bind(e.email_norm, e.email_norm.replace(/[\\%_]/g, (c) => `\\${c}`)),
+    ),
     env.DB.prepare("DELETE FROM projects WHERE owner_type = 'account' AND owner_id = ?").bind(accountId),
     env.DB.prepare("DELETE FROM entitlements WHERE owner_type = 'account' AND owner_id = ?").bind(accountId),
     ...emails.results.map((e) =>

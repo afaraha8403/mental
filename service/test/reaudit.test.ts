@@ -166,7 +166,7 @@ describe("N1: tombstones and key bytes count toward the space quota", () => {
     });
     expect(await meta(project, "total_rows")).toBe("2");
     expect(await meta(project, "stored_bytes")).toBe(String(5 + 2 + 64 + 4 + 64));
-    expect(await meta(project, "schema_version")).toBe("3");
+    expect(await meta(project, "schema_version")).toBe("4");
   });
 });
 
