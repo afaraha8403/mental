@@ -374,7 +374,7 @@ function treeSignature(root) {
     }
     for (const entry of entries) {
       if (entry.name.startsWith(".") || entry.name === "status") continue;
-      if (dir === root && entry.name === "projects") continue;
+      if (dir === root && (entry.name === "projects" || entry.name === "conflicts")) continue;
       const abs = join(dir, entry.name);
       if (entry.isDirectory()) {
         walk(abs);

@@ -184,6 +184,34 @@ export function setBindingServerProject(home, id, serverProjectId) {
 }
 
 /**
+ * The Pro project that the non-git personal bundle (`~/.mental`) syncs to, or null.
+ * It lives at the top level of `bindings.json` because the personal bundle has no binding.
+ * @param {string} home
+ * @returns {string | null}
+ */
+export function getPersonalServerProject(home) {
+  const id = loadBindings(home).personal?.serverProjectId;
+  return typeof id === "string" && id ? id : null;
+}
+
+/**
+ * Remember (or with null, forget) the Pro project of the personal bundle.
+ * @param {string} home
+ * @param {string | null} serverProjectId
+ * @returns {boolean} Whether the file changed.
+ */
+export function setPersonalServerProject(home, serverProjectId) {
+  return withFileLock(bindingsLock(home), () => {
+    const data = loadBindings(home);
+    if (getPersonalServerProject(home) === serverProjectId) return false;
+    if (serverProjectId === null) delete data.personal;
+    else data.personal = { serverProjectId };
+    saveBindings(home, data);
+    return true;
+  });
+}
+
+/**
  * Read optional `.mental-id` (uuid only) from a directory.
  * @param {string} dir
  * @returns {string | null}

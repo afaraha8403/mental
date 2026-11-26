@@ -1,47 +1,31 @@
 /**
- * `mental sync [--project <id>] [--background]` — push and pull journal hops with Mental Pro.
+ * `mental sync [--project <id>] [--background] [--confirm-deletes]` — push and pull journal hops,
+ * decisions, attention, notes and status with Mental Pro.
  */
-import { loadBindings, setBindingServerProject } from "../lib/bindings.mjs";
 import { getRemoteUrl, normalizeOrigin } from "../lib/git.mjs";
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { createProClient, ProError, resolveStoredServer } from "../lib/pro-client.mjs";
-import { acquireBackgroundLock, readSyncState, syncHops, writeSyncState } from "../lib/pro-sync.mjs";
+import { linkPersonal, linkRepoByOrigin } from "../lib/pro-link.mjs";
+import { acquireBackgroundLock, readSyncState, resolveProTarget, setTargetLink, syncHops, writeSyncState } from "../lib/pro-sync.mjs";
 import { loadProCredentials } from "../lib/pro.mjs";
-import { resolveBundle } from "../lib/resolve.mjs";
 
 const SERVER_PROJECT_RE = /^prj_[A-Za-z0-9]{20}$/;
 
-/**
- * Finds or creates the server project for a binding's git origin.
- * @param {ReturnType<typeof createProClient>} client
- * @param {{ name: string, origin: string | null }} want
- * @returns {Promise<{ id: string, how: "existing" | "created" }>}
- * @throws {ProError} `no-origin` or `project-ambiguous`.
- */
-async function linkByOrigin(client, { name, origin }) {
-  if (!origin) {
-    throw new ProError("no-origin", "This project has no git origin, so Mental cannot match it to a Pro project.");
-  }
-  const { projects } = await client.listProjects(origin);
-  const matches = Array.isArray(projects) ? projects : [];
-  if (matches.length === 1) return { id: matches[0].id, how: "existing" };
-  if (matches.length > 1) {
-    const err = new ProError("project-ambiguous", `${matches.length} Pro projects match ${origin}.`);
-    err.hint = `Pick one with --project <id>: ${matches.map((p) => `${p.id} (${p.name})`).join(", ")}`;
-    throw err;
-  }
-  const { project } = await client.createProject({ name, kind: "repo", origin });
-  return { id: project.id, how: "created" };
-}
-
-/** @param {{ project: { name: string, serverProjectId: string }, linked: string, pushed: number, pulled: number, rejected: number, held: Array<{ date: string, time: string | null, kinds: string[] }> }} d */
+/** @param {any} d */
 function formatSync(d) {
   const lines = [`synced ${d.project.name} (${d.project.serverProjectId}): pushed ${d.pushed}, pulled ${d.pulled}`];
   if (d.linked !== "existing-link") lines.push(`linked: ${d.linked}`);
+  const r = d.records;
+  if (r?.deletedRemote) lines.push(`deleted on the server: ${r.deletedRemote}`);
+  if (r?.deletedLocal) lines.push(`deleted here (deleted on another device): ${r.deletedLocal}`);
+  if (r?.restored) lines.push(`kept the server's edited copy instead of deleting: ${r.restored}`);
+  if (r?.conflicts) lines.push(`conflicts: ${r.conflicts} — your version is under conflicts/, see the "Sync conflict" attention item(s)`);
+  if (d.deletesHeld) lines.push(`${d.deletesHeld} delete(s) held back, not sent. Run \`mental sync --confirm-deletes\` if you meant to delete them.`);
   if (d.rejected) lines.push(`rejected by server or invalid: ${d.rejected}`);
-  if (d.quotaExceeded?.count) lines.push(`quota exceeded: ${d.quotaExceeded.count} hop(s) not stored on the server (keys ${d.quotaExceeded.keys.join(", ")}); local files untouched`);
+  if (d.quotaExceeded?.count) lines.push(`quota exceeded: ${d.quotaExceeded.count} record(s) not stored on the server (keys ${d.quotaExceeded.keys.join(", ")}); local files untouched`);
   if (d.partial) lines.push(`pull stopped early (${d.partial}); run \`mental sync\` again to continue`);
   for (const h of d.held) lines.push(`held back ${h.date} ${h.time ?? ""} (${h.kinds.join(", ")}) — never sent`.replace("  ", " "));
+  for (const h of d.heldRecords ?? []) lines.push(`held back ${h.path} (${h.kinds.join(", ")}) — never sent`);
   return lines.join("\n");
 }
 
@@ -56,6 +40,8 @@ export async function cmdSync(args, io = {}) {
   const home = args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
   const cwd = args.cwd ?? process.cwd();
   const background = args.flags?.background === true;
+  // A background run never confirms deletes: only a person typing the flag does.
+  const confirmDeletes = !background && args.flags?.["confirm-deletes"] === true;
   /** @type {string[]} */
   const warnings = [];
   const fail = (error, code = 1) => {
@@ -71,15 +57,12 @@ export async function cmdSync(args, io = {}) {
   if (!creds) {
     return fail({ code: "not-logged-in", message: "Not logged in to Mental Pro.", hint: "Run `mental login`." });
   }
-  const resolved = resolveBundle({ cwd, home, env, dir: args.dir ?? null, write: !background });
+  const resolved = resolveProTarget({ cwd, home, env, dir: args.dir ?? null, write: !background });
   if (!resolved.ok) return fail(resolved.error);
-  const where = resolved.data;
-  const binding = where.id ? loadBindings(home).bindings.find((b) => b.id === where.id) : null;
-  if (!where.id || !binding) {
-    return fail({ code: "no-project", message: "This directory is not bound to a Mental project.", hint: "Run `mental where` inside a git repository first." });
-  }
+  const target = resolved.data;
+  const where = target.where;
 
-  const release = background ? acquireBackgroundLock(home, where.id, env) : () => {};
+  const release = background ? acquireBackgroundLock(home, target.localId, env) : () => {};
   if (!release) return 0;
   let server;
   try {
@@ -93,31 +76,45 @@ export async function cmdSync(args, io = {}) {
   }
   const client = createProClient({ server, token: creds.token });
   /** @type {import("../lib/pro-sync.mjs").SyncState} */
-  const state = { at: new Date().toISOString(), mode: background ? "background" : "foreground", ok: false, error: null, serverProjectId: binding.serverProjectId ?? null, pushed: 0, pulled: 0, rejected: 0, held: [], quotaExceeded: { count: 0, keys: [] }, partial: null };
+  const state = { at: new Date().toISOString(), mode: background ? "background" : "foreground", ok: false, error: null, serverProjectId: target.serverProjectId, pushed: 0, pulled: 0, rejected: 0, held: [], heldRecords: [], deletesHeld: 0, quotaExceeded: { count: 0, keys: [] }, partial: null };
   try {
-    let serverProjectId = flagProject ?? binding.serverProjectId ?? null;
+    let serverProjectId = flagProject ?? target.serverProjectId;
     let linked = flagProject ? "flag" : "existing-link";
     if (!serverProjectId) {
       if (background) throw new ProError("not-linked", "Project is not linked yet. Run `mental sync` once in the foreground.");
-      const origin = binding.origins?.[0] ?? normalizeOrigin(where.gitRoot ? getRemoteUrl(where.gitRoot, "origin", { env }) : null);
-      const found = await linkByOrigin(client, { name: binding.name, origin });
+      let found;
+      if (target.personal) {
+        found = await linkPersonal(client, { name: target.name, create: false });
+      } else {
+        const origin = target.origin ?? normalizeOrigin(where.gitRoot ? getRemoteUrl(where.gitRoot, "origin", { env }) : null);
+        found = await linkRepoByOrigin(client, { name: target.name, origin, create: true });
+      }
       serverProjectId = found.id;
       linked = found.how;
     }
-    if (serverProjectId !== binding.serverProjectId) setBindingServerProject(home, where.id, serverProjectId);
+    if (serverProjectId !== target.serverProjectId) setTargetLink(home, target, serverProjectId);
     state.serverProjectId = serverProjectId;
-    const r = await syncHops({ home, env, localId: where.id, root: where.root, gitRoot: where.gitRoot, serverProjectId, client });
-    Object.assign(state, { ok: true, pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, held: r.held, quotaExceeded: r.quotaExceeded, partial: r.partial });
-    writeSyncState(home, where.id, env, state);
-    const data = { project: { id: where.id, name: binding.name, serverProjectId }, linked, pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, held: r.held, quotaExceeded: r.quotaExceeded, partial: r.partial, lastSeq: r.lastSeq };
+    const r = await syncHops({
+      home, env, localId: target.localId, root: where.root, gitRoot: where.gitRoot, serverProjectId, client,
+      concepts: { personal: target.personal, confirmDeletes },
+    });
+    Object.assign(state, { ok: true, pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, held: r.held, heldRecords: r.heldRecords, deletesHeld: r.deletesHeld, records: r.records, quotaExceeded: r.quotaExceeded, partial: r.partial });
+    writeSyncState(home, target.localId, env, state);
+    const data = {
+      project: { id: target.localId, name: target.name, serverProjectId }, linked,
+      pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, held: r.held, heldRecords: r.heldRecords,
+      deletesHeld: r.deletesHeld, records: r.records, quotaExceeded: r.quotaExceeded, partial: r.partial, lastSeq: r.lastSeq,
+    };
     printResult(stdout, { ...args, warnings }, true, data, undefined, formatSync);
     return 0;
   } catch (err) {
     if (!(err instanceof ProError)) throw err;
-    const prev = readSyncState(home, where.id, env);
+    const prev = readSyncState(home, target.localId, env);
     state.error = { code: err.code, message: err.message };
     state.held = prev?.held ?? [];
-    writeSyncState(home, where.id, env, state);
+    state.heldRecords = prev?.heldRecords ?? [];
+    state.deletesHeld = prev?.deletesHeld ?? 0;
+    writeSyncState(home, target.localId, env, state);
     return fail({ code: err.code, message: err.message, ...(err.hint ? { hint: err.hint } : {}) }, err.code === "project-ambiguous" ? EXIT_USAGE : 1);
   } finally {
     release();

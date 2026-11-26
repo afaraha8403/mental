@@ -169,6 +169,7 @@ function runTool(name, args, ctx) {
         "move-to": args.move_to,
         ref: args.ref,
         "no-redact": args.no_redact === true,
+        private: args.private === true,
       },
     });
   }
@@ -194,13 +195,14 @@ function runTool(name, args, ctx) {
         project: args.project,
         ref: args.ref,
         "no-redact": args.no_redact === true,
+        private: args.private === true,
       },
     });
   }
   if (name === "note") {
     return capture(cmdNote, {
       ...base,
-      flags: { title: args.title, status: args.status, description: args.description, body: args.body, slug: args.slug, tag: args.tag, project: args.project, ref: args.ref, "no-redact": args.no_redact === true },
+      flags: { title: args.title, status: args.status, description: args.description, body: args.body, slug: args.slug, tag: args.tag, project: args.project, ref: args.ref, "no-redact": args.no_redact === true, private: args.private === true },
     });
   }
   if (name === "park") {

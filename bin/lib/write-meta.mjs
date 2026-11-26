@@ -94,7 +94,7 @@ export function suggestTranscriptRef(gitRoot) {
 /**
  * @param {{ flags?: Record<string, string | boolean | string[]>, env?: NodeJS.ProcessEnv }} args
  * @param {{ gitRoot?: string | null }} where
- * @returns {{ ok: true, noRedact: boolean, refs: string[], anchor: { head: string, paths: string[] } | null, refHint: string | null } | { ok: false, error: { code: string, message: string, hint: string } }}
+ * @returns {{ ok: true, noRedact: boolean, visibility?: "private", refs: string[], anchor: { head: string, paths: string[] } | null, refHint: string | null } | { ok: false, error: { code: string, message: string, hint: string } }}
  */
 export function writeExtras(args, where) {
   const gitRoot = where?.gitRoot || null;
@@ -120,6 +120,7 @@ export function writeExtras(args, where) {
   return {
     ok: true,
     noRedact: args.flags?.["no-redact"] === true,
+    visibility: args.flags?.private === true ? "private" : undefined,
     refs,
     anchor,
     refHint,

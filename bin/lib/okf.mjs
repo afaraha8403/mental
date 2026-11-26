@@ -274,6 +274,7 @@ export function stringifyFrontmatter(data, body) {
   for (const [k, v] of Object.entries(data)) {
     if (v == null) continue;
     if (Array.isArray(v)) lines.push(`${k}: ${quoteFrontmatterList(v)}`);
+    else if (k === "redact" && (v === false || v === "false")) lines.push("redact: false");
     else lines.push(`${k}: ${quoteFrontmatterScalar(v)}`);
   }
   lines.push("---", "");
@@ -904,6 +905,8 @@ export function writeAttention(root, opts) {
           from: from || undefined,
           against: against || undefined,
           via: via || undefined,
+          visibility: opts.visibility === "private" ? "private" : undefined,
+          redact: opts.noRedact ? false : undefined,
         },
         opts.anchor,
         opts.refs,
@@ -938,6 +941,8 @@ export function updateAttention(root, rel, opts) {
   if (nextTags !== undefined) data.tags = nextTags;
   data.timestamp = now.toISOString();
   data.type = "Attention";
+  if (opts.visibility === "private") data.visibility = "private";
+  if (opts.noRedact) data.redact = false;
   stampAnchor(data, opts.anchor, opts.refs);
   let nextBody = got.data.body;
   if (body != null && body !== "") {
@@ -1057,6 +1062,8 @@ export function writeDecision(root, opts) {
           timestamp: ts,
           status,
           via: via || undefined,
+          visibility: opts.visibility === "private" ? "private" : undefined,
+          redact: opts.noRedact ? false : undefined,
         },
         opts.anchor,
         opts.refs,
@@ -1088,6 +1095,8 @@ export function updateDecision(root, rel, opts) {
   if (nextTags !== undefined) data.tags = nextTags;
   data.timestamp = now.toISOString();
   data.type = "Decision";
+  if (opts.visibility === "private") data.visibility = "private";
+  if (opts.noRedact) data.redact = false;
   stampAnchor(data, opts.anchor, opts.refs);
   let nextBody = got.data.body;
   if (body != null && body !== "") {
@@ -1125,6 +1134,8 @@ export function writeNote(root, opts) {
           tags: tagsToStore(tags) ?? [],
           timestamp: ts,
           status,
+          visibility: opts.visibility === "private" ? "private" : undefined,
+          redact: opts.noRedact ? false : undefined,
         },
         opts.anchor,
         opts.refs,

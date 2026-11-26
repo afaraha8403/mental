@@ -212,6 +212,8 @@ function walk(base, dir, out) {
     if (name.startsWith(".") || name === "status") continue;
     // Personal ~/.mental contains UUID slices here; never mix them into this catalog.
     if (dir === base && name === "projects") continue;
+    // Sync conflict copies are kept for a person to compare; they must never look like records.
+    if (dir === base && name === "conflicts") continue;
     const abs = join(dir, name);
     let st;
     try {

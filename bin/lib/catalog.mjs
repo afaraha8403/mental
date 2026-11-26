@@ -72,6 +72,7 @@ const WRITE_PROJECT = v("project", { summary: "File into another project's bundl
 const VIA = v("via", { summary: "Short client token (cursor, claude-code, copilot, codex, opencode, mcp, cli). Not a session id." });
 const REF = v("ref", { repeat: true, summary: "Link to the full session (https URL or repo-relative path). Repeatable. Never fetched." });
 const NO_REDACT = b("no-redact", { mcpName: "no_redact", summary: "Store text as given. Logged on the result. Default redacts obvious credentials locally." });
+const PRIVATE = b("private", { summary: "Write visibility: private, so this record never goes to teammates through Mental Pro" });
 const AGAINST = v("against", { summary: "Repo-relative plan path (no ..)" });
 const TITLE = v("title", { summary: "OKF title (same title updates)" });
 const BODY = v("body", { summary: "Section or file body" });
@@ -148,6 +149,7 @@ export const CATALOG = {
       VIA,
       REF,
       NO_REDACT,
+      PRIVATE,
     ],
     effects: "idempotent",
     mcp: true,
@@ -178,6 +180,7 @@ export const CATALOG = {
       VIA,
       REF,
       NO_REDACT,
+      PRIVATE,
     ],
     effects: "idempotent",
     mcp: true,
@@ -390,6 +393,7 @@ export const CATALOG = {
       WRITE_PROJECT,
       REF,
       NO_REDACT,
+      PRIVATE,
     ],
     effects: "idempotent",
     mcp: true,
@@ -580,19 +584,34 @@ export const CATALOG = {
   sync: {
     name: "sync",
     group: "Setup",
-    summary: "Mental Pro preview: link this repo by git origin, push new journal hops and pull teammates' and your other devices' hops. Hops with secrets or home paths are held back.",
-    usage: `${CMD} sync [--project <prj_id>] [--background]`,
-    examples: [`${CMD} sync`, `${CMD} sync --json`, `${CMD} sync --project prj_xxxxxxxxxxxxxxxxxxxx`],
+    summary: "Mental Pro preview: link this repo by git origin, push new and changed journal hops, decisions, attention, notes and status, and pull your other devices' changes. Records with secrets or home paths are held back. A concurrent edit keeps both versions (yours under conflicts/).",
+    usage: `${CMD} sync [--project <prj_id>] [--background] [--confirm-deletes]`,
+    examples: [`${CMD} sync`, `${CMD} sync --json`, `${CMD} sync --project prj_xxxxxxxxxxxxxxxxxxxx`, `${CMD} sync --confirm-deletes`],
     flags: [
       v("project", { summary: "Mental Pro project id to link to (needed when several match this origin)" }),
-      b("background", { summary: "Quiet run used by the CLI itself; one at a time, never fails the caller" }),
+      b("background", { summary: "Quiet run used by the CLI itself; one at a time, never fails the caller; never confirms deletes" }),
+      b("confirm-deletes", { summary: "Send held deletes: more than 20 local deletions, or more than 25% of the synced records, wait for this flag" }),
     ],
     effects: "non_idempotent",
+  },
+  project: {
+    name: "project",
+    group: "Setup",
+    summary: "Mental Pro preview: `project link` ties this repo (or the personal bundle) to a Pro project; `project unlink` forgets the link locally. Unlink never deletes server data.",
+    usage: `${CMD} project link [--project <prj_id>] [--create] [--name <name>] | project unlink`,
+    examples: [`${CMD} project link`, `${CMD} project link --create --name "My project"`, `${CMD} project link --project prj_xxxxxxxxxxxxxxxxxxxx`, `${CMD} project unlink`],
+    flags: [
+      v("project", { summary: "Mental Pro project id to link to" }),
+      b("create", { summary: "Create a new Pro project instead of looking for one (the personal bundle's single personal project, or a repo project)" }),
+      v("name", { summary: "Name for a project that --create makes (default: the local project name)" }),
+    ],
+    effects: "non_idempotent",
+    rest: { name: "sub", summary: "link or unlink", required: true },
   },
   pro: {
     name: "pro",
     group: "Setup",
-    summary: "Mental Pro preview: `pro status` shows login, link, last sync result and held-back hops. No network.",
+    summary: "Mental Pro preview: `pro status` shows login, link, last sync result, conflicts, held deletes, held-back records and quota rejections. No network.",
     usage: `${CMD} pro status`,
     examples: [`${CMD} pro status`, `${CMD} pro status --json`],
     flags: [],

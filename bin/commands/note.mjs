@@ -58,6 +58,7 @@ export function cmdNote(args, io = {}) {
       slug: typeof args.flags?.slug === "string" ? args.flags.slug : undefined,
       tags: tagged.tags,
       noRedact: extra.noRedact,
+      visibility: extra.visibility,
       gitRoot: resolved.data.gitRoot,
       anchor: extra.anchor,
       refs: extra.refs,

@@ -1,12 +1,11 @@
 /**
  * `mental pro status` — what Mental Pro is doing on this machine. Never touches the network.
  */
-import { loadBindings } from "../lib/bindings.mjs";
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { ProError, resolveStoredServer } from "../lib/pro-client.mjs";
-import { BACKGROUND_INTERVAL_MS, readSyncState } from "../lib/pro-sync.mjs";
+import { countConflictCopies } from "../lib/pro-concepts.mjs";
+import { BACKGROUND_INTERVAL_MS, readSyncState, resolveProTarget } from "../lib/pro-sync.mjs";
 import { loadProCredentials } from "../lib/pro.mjs";
-import { resolveBundle } from "../lib/resolve.mjs";
 
 /** @param {any} d */
 function formatStatus(d) {
@@ -19,8 +18,11 @@ function formatStatus(d) {
     if (!s) lines.push("last sync: never");
     else if (s.ok) lines.push(`last sync: ${s.at} (${s.mode}) pushed ${s.pushed}, pulled ${s.pulled}`);
     else lines.push(`last sync FAILED: ${s.at} (${s.mode}) ${s.error?.code}: ${s.error?.message}`);
-    if (s?.quotaExceeded?.count) lines.push(`quota exceeded: ${s.quotaExceeded.count} hop(s) not stored on the server (keys ${s.quotaExceeded.keys.join(", ")}); local files untouched`);
+    if (s?.quotaExceeded?.count) lines.push(`quota rejections: ${s.quotaExceeded.count} record(s) not stored on the server (keys ${s.quotaExceeded.keys.join(", ")}); local files untouched`);
+    if (d.conflicts) lines.push(`conflicts: ${d.conflicts} copy(ies) under conflicts/ — compare with the synced files, then delete the copies`);
+    if (d.deletesHeld) lines.push(`held deletes: ${d.deletesHeld} — run \`mental sync --confirm-deletes\` to send them`);
     for (const h of d.held) lines.push(`held back ${h.date} ${h.time ?? ""} (${h.kinds.join(", ")}) — never sent`.replace("  ", " "));
+    for (const h of d.heldRecords) lines.push(`held back ${h.path} (${h.kinds.join(", ")}) — never sent`);
   }
   return lines.join("\n");
 }
@@ -41,7 +43,7 @@ export function cmdPro(args, io = {}) {
   }
   const creds = home ? loadProCredentials(home) : null;
   if (!creds) {
-    printResult(stdout, args, true, { loggedIn: false, server: null, deviceId: null, project: null, lastSync: null, held: [] }, undefined, formatStatus);
+    printResult(stdout, args, true, { loggedIn: false, server: null, deviceId: null, project: null, lastSync: null, held: [], heldRecords: [], deletesHeld: 0, conflicts: 0, quotaRejections: 0 }, undefined, formatStatus);
     return 0;
   }
   /** @type {string[]} */
@@ -56,17 +58,20 @@ export function cmdPro(args, io = {}) {
     printResult(stdout, args, false, undefined, { code: err.code, message: err.message });
     return EXIT_USAGE;
   }
-  const resolved = resolveBundle({ cwd: args.cwd ?? process.cwd(), home, env, dir: args.dir ?? null, write: false });
-  const where = resolved.ok ? resolved.data : null;
-  const binding = where?.id ? loadBindings(home).bindings.find((b) => b.id === where.id) : null;
-  const lastSync = binding ? readSyncState(home, binding.id, env) : null;
+  const resolved = resolveProTarget({ cwd: args.cwd ?? process.cwd(), home, env, dir: args.dir ?? null });
+  const target = resolved.ok ? resolved.data : null;
+  const lastSync = target ? readSyncState(home, target.localId, env) : null;
   const data = {
     loggedIn: true,
     server,
     deviceId: creds.deviceId,
-    project: binding ? { id: binding.id, name: binding.name, serverProjectId: binding.serverProjectId ?? null } : null,
+    project: target ? { id: target.localId, name: target.name, serverProjectId: target.serverProjectId } : null,
     lastSync,
     held: lastSync?.held ?? [],
+    heldRecords: lastSync?.heldRecords ?? [],
+    deletesHeld: lastSync?.deletesHeld ?? 0,
+    conflicts: target ? countConflictCopies(target.where.root) : 0,
+    quotaRejections: lastSync?.quotaExceeded?.count ?? 0,
     backgroundIntervalMs: BACKGROUND_INTERVAL_MS,
   };
   printResult(stdout, { ...args, warnings }, true, data, undefined, formatStatus);

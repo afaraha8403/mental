@@ -155,6 +155,7 @@ export function cmdAttention(args, io = {}) {
   const reopening = Boolean(existing && existing.status === "resolved" && !statusFlag);
   const meta = {
     noRedact: extra.noRedact,
+    visibility: extra.visibility,
     gitRoot: resolved.data.gitRoot,
     anchor: extra.anchor,
     refs: extra.refs,

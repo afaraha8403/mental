@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Mental Pro preview: `mental login` pairs this machine with a Pro account through a device code, and `mental logout` revokes it. Free Mental stays fully offline until you log in.
 - Mental Pro preview: `mental sync` links a repo by its git origin and syncs journal hops between your devices without duplicates. Hops that contain a secret or an absolute home path are held back and never sent. After a write, `heartbeat`, `brief` or `status`, a linked project syncs in a detached background process, at most once a minute; it never waits and never changes the command's output or exit code.
 - Mental Pro preview: `mental pro status` shows the login, the project link, the last sync result and any held-back hops, with no network call.
+- Mental Pro preview: `mental sync` now also syncs decisions, attention, notes and the derived status between your devices, byte for byte. A concurrent edit of one file keeps both versions: the synced one stays in place and your own version moves to `conflicts/` (never searched or synced), with one `Sync conflict: <path>` attention item. A delete on one device removes the file on the others only when they did not edit it.
+- Mental Pro preview: a sync that would delete more than 20 files, or more than 25% of the synced records, holds those deletes and says so; `mental sync --confirm-deletes` sends them. Background syncs never confirm deletes.
+- Mental Pro preview: `mental project link [--project <id>] [--create] [--name <name>]` and `mental project unlink` choose which Pro project a repo syncs to. A non-git personal bundle syncs to your single personal project. Unlinking never deletes server data.
+- `decide`, `attention` and `note` accept `--private`, which writes `visibility: private` so the record never goes to teammates. A `--no-redact` write now also records `redact: false`, and such a record is treated as private.
+- `mental pro status` also shows conflict copies, held deletes, held-back records and quota rejections.
 
 ### Fixes
 - Mental Pro: the stored device token is only ever sent to the server saved in `pro.json`. A different `MENTAL_PRO_SERVER` is ignored with a warning, and only a fresh `mental login` can use it. Every server URL must be https (or http on localhost).

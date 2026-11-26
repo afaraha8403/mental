@@ -105,6 +105,7 @@ export function cmdDecide(args, io = {}) {
   }
   const meta = {
     noRedact: extra.noRedact,
+    visibility: extra.visibility,
     gitRoot: resolved.data.gitRoot,
     anchor: extra.anchor,
     refs: extra.refs,
