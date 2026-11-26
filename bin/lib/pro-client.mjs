@@ -16,7 +16,7 @@ export const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 // C0, DEL and C1: nothing a server says may reach the terminal as an escape sequence.
 // eslint-disable-next-line no-control-regex
-const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/g;
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Cf}\u{E0000}-\u{E007F}]/gu;
 
 const HTTP_CODES = {
   426: "upgrade_required",

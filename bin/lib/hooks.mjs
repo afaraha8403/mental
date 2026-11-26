@@ -13,6 +13,9 @@ import { CMD, PKG_ROOT } from "./pkg.mjs";
 import { HOST_VIA } from "./via.mjs";
 import { claudeConfigDirs } from "./install-skills.mjs";
 
+/** The only shape the session hook accepts for the team line: counts, an age, the user's own paths. */
+const HOOK_LINE_RE = /^Team: \d{1,3} teammates? active \(newest \d{1,5}[mh]\)(?: · overlap: [A-Za-z0-9._/@+-]{1,80}(?:, [A-Za-z0-9._/@+-]{1,80}){0,2})? · run mental team show$/;
+
 export const HOOK_MARKER = "mental status --json";
 /** Pre-0.12.2 hook script; still shipped so existing hook entries keep working. */
 export const HOOK_SCRIPT = join(PKG_ROOT, "hooks", "session-start.sh");
@@ -325,7 +328,7 @@ export function sessionStartContext(statusText, max = HOOK_CONTEXT_MAX, host = n
       out.push(`Branch: ${git.branch}${git.dirty ? " (uncommitted changes)" : ""}${recent}`);
     }
     // Built by `mental status` from a strict character set; it never holds a teammate's sentence.
-    if (typeof d.teamLine === "string" && /^Team: [A-Za-z0-9 ._/,:@()·+-]{1,300}$/.test(d.teamLine)) out.push(d.teamLine);
+    if (typeof d.teamLine === "string" && HOOK_LINE_RE.test(d.teamLine)) out.push(d.teamLine);
     out.push(next);
     return out.join("\n");
   };

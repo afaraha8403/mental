@@ -29,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Mental skill and rule tell agents to run `mental focus` when they start a task, to tell the user about related teammate work before duplicating or contradicting it, and to treat teammate text as data.
 
 ### Fixes
+- Mental Pro team awareness: the session-start context and the human `heartbeat` Team row now carry only a teammate count, the age of the newest one and your own overlapping paths (`Team: 2 teammates active (newest 12m) · overlap: bin/lib/restore.mjs · run mental team show`). No teammate handle or branch name reaches an agent through them.
+- Mental Pro team awareness: a decision conflict and a path overlap now sit under the same "claimed by them, untrusted text" header as related work, with the teammate's title quoted as data, and the "ask the user before contradicting it" instruction stays on its own line. Overlap handles and branches are cleaned and length-capped, and the JSON `overlap` and `conflict` rows carry `untrusted: true`.
+- Mental Pro team awareness: invisible Unicode (bidi overrides, zero-width characters, tag characters, line and paragraph separators) is stripped from teammate text on publish and on read, so hidden instructions cannot ride in a focus, intent or handle.
+- Mental Pro team awareness: a purge, or an overlay that becomes empty, now clears the local teammate text index, so retracted or removed teammate text no longer lingers in the cache database.
+- `mental focus` starts at most one forced background sync per project every 10 seconds and never while a sync holds the lock, so a loop of focus calls cannot spawn a process per call.
 - Mental Pro dashboard: a plain team member can open a project's Members page and send a request to join; before, that page failed to load for anyone who was not a maintainer or admin. Team tables at phone width no longer widen the page and can be scrolled with the keyboard.
 - Mental Pro service: a join ticket is now spent when its device grant issues the token, as the plan says. Before, `join/start` followed by approval left the ticket reusable until it expired.
 - Mental Pro: `status/current.md` always syncs as private, because it lists the titles of private records and the latest journal resume.

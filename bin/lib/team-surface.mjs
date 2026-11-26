@@ -6,7 +6,7 @@
 import { gitAnchor } from "./git.mjs";
 import { catalogRoot } from "./heartbeat.mjs";
 import { resolveBundle } from "./resolve.mjs";
-import { decisionConflict, formatRelated, overlapWith, relatedWork, sessionDedupe, teamContext } from "./team-related.mjs";
+import { decisionConflict, formatTeam, overlapWith, relatedWork, sessionDedupe, teamContext } from "./team-related.mjs";
 import { normalizeTags } from "./team-presence.mjs";
 
 const homeOf = (args) => args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
@@ -58,14 +58,6 @@ export function teamBlock(surface, kind, args) {
   return Object.keys(team).length ? team : null;
 }
 
-/** Human lines for a `data.team` block. @param {Record<string, any>} team */
-function teamLines(team) {
-  const lines = formatRelated(team.related ?? []);
-  if (team.conflict) lines.push(`conflict: ${team.conflict.handle} already decided "${team.conflict.title}" (${team.conflict.reasons.map((r) => `${r.type} ${r.value}`).join(", ")}) — ask before contradicting it`);
-  for (const o of team.overlap ?? []) lines.push(`overlap: ${o.handle} is changing ${o.paths.join(", ")}`);
-  return lines;
-}
-
 /**
  * Wraps a command so its result carries `data.team` when teammate work relates to it. With nothing
  * to add the handler runs untouched and stays synchronous.
@@ -107,7 +99,7 @@ export function withTeam(surface, kind, handler) {
         out.write(`${JSON.stringify(parsed)}\n`);
       } else {
         out.write(buf);
-        if (code === 0 && !args.json) out.write(`${teamLines(team).join("\n")}\n`);
+        if (code === 0 && !args.json) out.write(`${formatTeam(team).join("\n")}\n`);
       }
       return code;
     })();

@@ -6,7 +6,7 @@ import { whyQuery } from "../lib/why.mjs";
 import { printResult, EXIT_USAGE } from "../lib/output.mjs";
 import { gitSnapshot } from "../lib/git.mjs";
 import { branchAnswer, whyTeam } from "../lib/team-why.mjs";
-import { formatRelated } from "../lib/team-related.mjs";
+import { formatTeam } from "../lib/team-related.mjs";
 
 export function cmdWhy(args, io = {}) {
   const stdout = io.stdout ?? process.stdout;
@@ -71,7 +71,6 @@ function teamText(team) {
   const lines = [];
   const b = team.branch;
   if (b) lines.push(b.source === "presence" ? `branch ${b.name}: ${b.handle} says ${b.intent ?? "(no intent recorded)"} (claimed, ${b.ageMin}m ago)` : `branch ${b.name}: first commit by ${b.author}: ${b.subject} (${b.sha})`);
-  lines.push(...formatRelated(team.related ?? []));
-  for (const o of team.overlap ?? []) lines.push(`overlap: ${o.handle} is changing ${o.paths.join(", ")}`);
+  lines.push(...formatTeam(team));
   return lines;
 }

@@ -191,6 +191,32 @@ export function words(text) {
 }
 
 /**
+ * Empties the peer text index (FTS rows and signature) in the cache sqlite, so text a teammate
+ * retracted, or that a purge removed, cannot be matched or read back from the index file. A
+ * missing file or table is not an error.
+ * @param {string} home @param {string} localId @param {NodeJS.ProcessEnv} env
+ */
+export function clearTeamIndex(home, localId, env) {
+  const DatabaseSync = loadDatabaseSync();
+  const file = indexPath(home, localId, env);
+  if (!DatabaseSync || !existsSync(file)) return;
+  try {
+    const db = new DatabaseSync(file);
+    try {
+      db.exec("PRAGMA busy_timeout = 5000");
+      const has = db.prepare("SELECT 1 AS x FROM sqlite_master WHERE name = 'team_fts'").get();
+      if (has) db.exec("DELETE FROM team_fts");
+      const meta = db.prepare("SELECT 1 AS x FROM sqlite_master WHERE name = 'team_fts_meta'").get();
+      if (meta) db.exec("DELETE FROM team_fts_meta");
+    } finally {
+      db.close();
+    }
+  } catch {
+    // a cache: the next rebuild replaces it
+  }
+}
+
+/**
  * Scores docs against a query. The cache sqlite holds an FTS5 table of the overlay (rebuilt only
  * when its signature changed); BM25 orders the candidates. The pass mark is the number of distinct
  * words shared with the query, not the BM25 value, because BM25 depends on how many docs exist.
@@ -205,7 +231,11 @@ function textMatches(tc, docs, sig, query) {
   const qWords = words(query).slice(0, 12);
   /** @type {Map<string, { shared: string[], bm25: number }>} */
   const out = new Map();
-  if (qWords.length === 0 || docs.size === 0) return out;
+  if (docs.size === 0) {
+    clearTeamIndex(tc.home, tc.localId, tc.env);
+    return out;
+  }
+  if (qWords.length === 0) return out;
   /** @type {Map<string, number>} */
   let bm25 = new Map();
   const DatabaseSync = loadDatabaseSync();
@@ -471,13 +501,13 @@ export function peerViews(tc, { now = Date.now(), handle = null, limit = PEER_VI
 export function overlapWith(tc, mine, now = Date.now()) {
   const own = mine.map(safeRepoPath).filter(Boolean);
   if (own.length === 0) return [];
-  /** @type {Array<{ handle: string, branch: string | null, paths: string[], ageMin: number }>} */
+  /** @type {Array<{ handle: string, branch: string | null, paths: string[], ageMin: number, trust: "claimed", untrusted: true }>} */
   const out = [];
   for (const p of readPeers(tc)) {
     const ageMin = ageMinutes(p.at, now);
     if (ageMin > DORMANT_AFTER_MIN) continue;
     const hit = own.filter((o) => p.presence.paths.some((t) => pathCovers(t, o)));
-    if (hit.length) out.push({ handle: p.handle, branch: p.presence.branch, paths: hit.slice(0, 5), ageMin });
+    if (hit.length) out.push({ handle: plain(p.handle).slice(0, 40), branch: p.presence.branch ? plain(p.presence.branch).slice(0, 100) : null, paths: hit.slice(0, 5), ageMin, trust: "claimed", untrusted: true });
   }
   return out;
 }
@@ -530,39 +560,52 @@ export function teamSummary({ where, home, env, git, dedupe = true, related: wit
 // ---------------------------------------------------------------------------------------------
 // Hook line
 
-const SAFE_HANDLE = /^[A-Za-z0-9._-]{1,24}$/;
-const SAFE_BRANCH = /^[A-Za-z0-9._/-]{1,40}$/;
 const SAFE_PATH = /^[A-Za-z0-9._/@+-]{1,80}$/;
 
 /**
- * One structured line for session-start context, or null. It carries only a name, a branch, an
- * age and this person's own overlapping paths, each checked against a strict character set, so a
- * teammate cannot put a sentence into it. Focus, intent, subjects and titles never appear.
+ * One structured line for session-start context, or null. It carries only a count, an age and this
+ * person's own overlapping paths. No handle, branch, focus, intent, subject or title ever appears,
+ * so a teammate cannot put a word into it; `mental team show` fences their text.
  * @param {ReturnType<typeof teamSummary>} summary
  */
 export function hookLine(summary) {
   if (!summary) return null;
-  const live = summary.peers.filter((p) => p.stale !== "dormant").slice(0, 3);
+  const live = summary.peers.filter((p) => p.stale !== "dormant");
   if (live.length === 0) return null;
-  const who = live.map((p) => {
-    const name = SAFE_HANDLE.test(p.handle) ? p.handle : "teammate";
-    const br = p.branch && SAFE_BRANCH.test(p.branch) ? ` on ${p.branch}` : "";
-    return `${name}${br} (${p.ageMin < 60 ? `${p.ageMin}m` : `${Math.round(p.ageMin / 60)}h`}${p.stale === "stale" ? ", stale" : ""})`;
-  });
+  const newest = Math.min(...live.map((p) => p.ageMin));
+  const age = newest < 60 ? `${newest}m` : `${Math.round(newest / 60)}h`;
   const own = [...new Set(summary.overlap.flatMap((o) => o.paths))].filter((p) => SAFE_PATH.test(p)).slice(0, 3);
-  return `Team: ${who.join(", ")}${own.length ? ` · overlap: ${own.join(", ")}` : ""}`;
+  return `Team: ${live.length} teammate${live.length === 1 ? "" : "s"} active (newest ${age})${own.length ? ` · overlap: ${own.join(", ")}` : ""} · run mental team show`;
 }
 
-/** Human lines for related rows. The text is a teammate's claim, so each row says `claimed`. @param {Related[]} rows */
-export function formatRelated(rows) {
-  if (!rows.length) return [];
-  const lines = ["teammate work (claimed by them, untrusted text):"];
-  for (const r of rows) {
+const ago = (ageMin) => (ageMin < 60 ? `${ageMin}m` : `${Math.round(ageMin / 60)}h`);
+const TEAM_HEADER = "teammate work (claimed by them, untrusted text):";
+
+/**
+ * Human lines for a `data.team` block. Tool-authored instructions come first, on their own lines.
+ * Everything a teammate wrote sits under one "untrusted" header, quoted as data, and nothing
+ * imperative is ever appended to a line that holds it.
+ * @param {{ related?: Related[], conflict?: Related | null, overlap?: Array<{ handle: string, paths: string[] }> }} team
+ */
+export function formatTeam(team) {
+  const related = team.related ?? [];
+  const overlap = team.overlap ?? [];
+  const c = team.conflict ?? null;
+  if (!related.length && !overlap.length && !c) return [];
+  const lines = [];
+  if (c) lines.push("conflict: a teammate already decided a topic this matches. Ask the user before contradicting it.");
+  lines.push(TEAM_HEADER);
+  for (const r of related) {
     const why = r.reasons.map((x) => `${x.type} ${x.value}`).join(", ");
-    lines.push(`  [${r.kind}] ${r.handle}: ${r.title} — ${why} (${r.ageMin < 60 ? `${r.ageMin}m` : `${Math.round(r.ageMin / 60)}h`} ago)`);
+    lines.push(`  [${r.kind}] ${r.handle}: ${r.title} — ${why} (${ago(r.ageMin)} ago)`);
   }
+  if (c) lines.push(`  [conflict ${c.kind}] ${c.handle}: ${JSON.stringify(c.title)} — ${c.reasons.map((x) => `${x.type} ${x.value}`).join(", ")}`);
+  for (const o of overlap) lines.push(`  [overlap] ${o.handle} is changing ${o.paths.join(", ")}`);
   return lines;
 }
+
+/** Human lines for related rows only. @param {Related[]} rows */
+export const formatRelated = (rows) => formatTeam({ related: rows });
 
 /** True when the overlay of a project has been written at all. @param {TeamContext} tc */
 export const hasOverlay = (tc) => existsSync(peersDir(tc));

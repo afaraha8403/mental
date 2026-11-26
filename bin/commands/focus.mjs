@@ -10,7 +10,7 @@ import { maybeStartBackgroundSync } from "../lib/pro-sync.mjs";
 import { resolveBundle } from "../lib/resolve.mjs";
 import { sanitizeVia } from "../lib/via.mjs";
 import { normalizeTags, porcelainPaths, safeRepoPath, storeFocus } from "../lib/team-presence.mjs";
-import { formatRelated, overlapWith, relatedWork, sessionDedupe, teamContext } from "../lib/team-related.mjs";
+import { formatTeam, overlapWith, relatedWork, sessionDedupe, teamContext } from "../lib/team-related.mjs";
 
 const MAX_TEXT = 500;
 
@@ -68,8 +68,7 @@ export function cmdFocus(args, io = {}) {
   };
   printResult(stdout, args, true, data, undefined, (d) => {
     const lines = [`focus: ${d.focus.text}${d.focus.paths.length ? ` (${d.focus.paths.join(", ")})` : ""}`];
-    lines.push(...formatRelated(d.team.related));
-    for (const o of d.team.overlap ?? []) lines.push(`overlap: ${o.handle} is changing ${o.paths.join(", ")}`);
+    lines.push(...formatTeam(d.team));
     if (d.team.related.length === 0 && !d.team.overlap) lines.push(d.team.on ? "no teammate work relates to this" : "no recent commits by others touch these paths");
     return lines.join("\n");
   });

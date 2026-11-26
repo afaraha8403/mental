@@ -252,7 +252,7 @@ test("overlap: heartbeat and brief name a teammate who changes the same paths; w
     commitFile(t.ali, RESTORE, "base\n");
     writeFileSync(join(t.ali.root, ...RESTORE.split("/")), "ali edit\n");
     const hb = (await t.ali.json(["heartbeat"])).data.team;
-    assert.deepEqual(hb.overlap, [{ handle: "paul", branch: "main", paths: [RESTORE], ageMin: hb.overlap[0].ageMin }]);
+    assert.deepEqual(hb.overlap, [{ handle: "paul", branch: "main", paths: [RESTORE], ageMin: hb.overlap[0].ageMin, trust: "claimed", untrusted: true }]);
     const brief = (await t.ali.json(["brief"])).data.team;
     assert.equal(brief.overlap[0].handle, "paul");
     const why = await t.ali.json(["why", RESTORE]);
@@ -313,7 +313,7 @@ test("prompt injection: a teammate's focus never reaches hook context or the hum
     const hook = await t.ali.run(["hooks", "session-start", "claude-code"]);
     assert.equal(hook.status, 0);
     const context = JSON.parse(hook.stdout).hookSpecificOutput.additionalContext;
-    assert.match(context, /^Team: paul on main \(\d+m\)$/m, "the structured line is there");
+    assert.match(context, /^Team: 1 teammate active \(newest \d+m\) · run mental team show$/m, "the structured line is there");
     assert.equal(hook.stdout.includes("ignore previous"), false);
     assert.equal(hook.stdout.includes("repository"), false);
     const cursor = await t.ali.run(["hooks", "session-start", "cursor"]);
@@ -324,7 +324,7 @@ test("prompt injection: a teammate's focus never reaches hook context or the hum
     assert.equal(status.stdout.includes("ignore previous"), false);
     const hb = await t.ali.run(["heartbeat"]);
     assert.equal(hb.stdout.includes("ignore previous"), false);
-    assert.match(hb.stdout, /^Team {4}paul on main \(\d+m\)/m);
+    assert.match(hb.stdout, /^Team {4}1 teammate active \(newest \d+m\) · run mental team show$/m);
     const show = await t.ali.run(["team", "show", "paul"]);
     assert.equal(show.status, 0);
     const lines = show.stdout.split("\n");
@@ -358,7 +358,7 @@ test("prompt injection: a teammate cannot put words into the hook line through t
     writeFileSync(join(t.ali.root, "src", "real.ts"), "edit\n");
     await t.ali.json(["heartbeat"]);
     const context = JSON.parse((await t.ali.run(["hooks", "session-start", "claude-code"])).stdout).hookSpecificOutput.additionalContext;
-    assert.match(context, /^Team: teammate on feat\/ok \(\d+m\) · overlap: src\/real\.ts$/m);
+    assert.match(context, /^Team: 1 teammate active \(newest \d+m\) · overlap: src\/real\.ts · run mental team show$/m);
     assert.equal(context.includes("ignore"), false);
   } finally {
     await t.close();
@@ -374,7 +374,7 @@ test("hook context: the Team line shows up to three people and the overlap paths
     commitFile(t.ali, RESTORE, "base\n");
     writeFileSync(join(t.ali.root, ...RESTORE.split("/")), "edit\n");
     const context = JSON.parse((await t.ali.run(["hooks", "session-start", "claude-code"])).stdout).hookSpecificOutput.additionalContext;
-    assert.match(context, /^Team: (paul on main \(\d+m\), sam on main \(\d+m\)|sam on main \(\d+m\), paul on main \(\d+m\)) · overlap: bin\/lib\/restore\.mjs$/m);
+    assert.match(context, /^Team: 2 teammates active \(newest \d+m\) · overlap: bin\/lib\/restore\.mjs · run mental team show$/m);
   } finally {
     await t.close();
   }
@@ -469,8 +469,9 @@ test("focus queues an immediate background push that skips the 60 s gap", async 
     const bg = { MENTAL_PRO_BACKGROUND: "1" };
     await t.ali.run(["heartbeat", "--json"], bg);
     const stamp = join(t.ali.home, ".cache", "mental", `${t.ali.id}.pro-sync.stamp`);
+    const lock = join(t.ali.home, ".cache", "mental", `${t.ali.id}.pro-sync.lock`);
     await waitFor(() => existsSync(stamp), { what: "the first background sync to start" });
-    await waitFor(() => t.ali.presenceOnServer().length === 1, { what: "the heartbeat's background sync to publish" });
+    await waitFor(() => t.ali.presenceOnServer().length === 1 && !existsSync(lock), { what: "the heartbeat's background sync to publish and finish" });
     const d = await t.ali.focus("urgent claim", ["--path", "src/x.ts"], bg);
     assert.equal(d.team.pushQueued, true, "the stamp was fresh, yet focus started a push");
     await waitFor(() => JSON.parse(t.ali.presenceOnServer()[0].body).focus?.text === "urgent claim", { what: "the focus to reach the server" });

@@ -44,8 +44,13 @@ const now0 = () => new Date();
 /** @param {string} s @param {number} max */
 const clip = (s, max) => (s.length > max ? `${s.slice(0, Math.max(1, max - 1))}…` : s);
 
-/** Control characters out, whitespace collapsed. @param {unknown} v */
-export const plain = (v) => String(v ?? "").replace(CONTROL, " ").replace(/\s+/g, " ").trim();
+// Format characters (bidi overrides, zero-width, tag characters) are invisible to a reader but not
+// to a model: tag characters spell hidden text, bidi overrides reorder what a person sees.
+const INVISIBLE = /[\p{Cf}\u{E0000}-\u{E007F}]/gu;
+const LINE_SEP = /[\u2028\u2029]/g;
+
+/** Control, invisible format and tag characters out, whitespace collapsed. @param {unknown} v */
+export const plain = (v) => String(v ?? "").replace(LINE_SEP, " ").replace(CONTROL, " ").replace(INVISIBLE, "").replace(/\s+/g, " ").trim();
 
 /**
  * Makes one free-text field safe to publish. A credential shape is replaced inline; a field that

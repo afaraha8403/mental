@@ -9,6 +9,7 @@ import { createProClient, ProError, resolveStoredServer } from "../lib/pro-clien
 import { linkPersonal, linkRepoByOrigin, verifyProject } from "../lib/pro-link.mjs";
 import { acquireBackgroundLock, clearSyncState, forgetLedger, openLedger, readSyncState, resolveProTarget, setTargetLink, syncHops, writeSyncState } from "../lib/pro-sync.mjs";
 import { publishPresence } from "../lib/team-presence.mjs";
+import { clearTeamIndex } from "../lib/team-related.mjs";
 import { ensureProjectInfo, projectCacheDir, purgeProjectCache } from "../lib/pro-team.mjs";
 import { loadProCredentials } from "../lib/pro.mjs";
 
@@ -84,6 +85,7 @@ export async function syncLinkedProject({ home, env, client, target, serverProje
  */
 export function purgeLinkedProject({ home, env, target, serverProjectId }) {
   purgeProjectCache(home, env, serverProjectId);
+  clearTeamIndex(home, target.localId, env);
   forgetLedger(home, target.localId, serverProjectId, env);
   clearSyncState(home, target.localId, env);
   if (target.serverProjectId === serverProjectId) {

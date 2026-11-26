@@ -59,6 +59,9 @@ import { cacheMentalDir } from "./watermark.mjs";
 
 /** Minimum gap between two background sync spawns for one project. */
 export const BACKGROUND_INTERVAL_MS = 60_000;
+/** At most one forced (`mental focus`) background sync per project in this window. */
+const FORCED_FLOOR_MS = 10_000;
+
 /** A background lock older than this belongs to a crashed run. */
 const LOCK_STALE_MS = 120_000;
 const PUSH_BATCH = 500;
@@ -1129,7 +1132,7 @@ export function clearSyncState(home, id, env) {
  * Starts a detached `mental sync --background` after a successful command, at most once per
  * 60 s per project. Does nothing without valid credentials and a linked project. Never throws
  * and never waits: the calling command's output and exit code are not affected.
- * `force` skips the 60 s gap once (`mental focus` wants its claim out now); the lock still keeps runs apart.
+ * `force` skips the 60 s gap (`mental focus` wants its claim out now) but keeps a 10 s floor and never starts while a run holds the lock.
  * @param {{ cwd: string, home: string | null, env: NodeJS.ProcessEnv, dir?: string | null, force?: boolean }} ctx
  * @returns {boolean} Whether a process was spawned.
  */
@@ -1141,6 +1144,16 @@ export function maybeStartBackgroundSync({ cwd, home, env, dir = null, force = f
     const id = target.data.localId;
     const stamp = cachePath(home, id, env, "stamp");
     if (!force && existsSync(stamp) && Date.now() - statSync(stamp).mtimeMs < BACKGROUND_INTERVAL_MS) return false;
+    if (force) {
+      // A forced start still has a floor: a loop of `mental focus` must not spawn a process per call.
+      // The run that holds the lock, or the next trigger after the floor, carries the change.
+      const forced = cachePath(home, id, env, "forced");
+      if (existsSync(forced) && Date.now() - statSync(forced).mtimeMs < FORCED_FLOOR_MS) return false;
+      const lock = cachePath(home, id, env, "lock");
+      if (existsSync(lock) && Date.now() - statSync(lock).mtimeMs < LOCK_STALE_MS) return false;
+      mkdirSync(dirname(forced), { recursive: true });
+      writeFileSync(forced, `${new Date().toISOString()}\n`);
+    }
     mkdirSync(dirname(stamp), { recursive: true });
     writeFileSync(stamp, `${new Date().toISOString()}\n`);
     utimesSync(stamp, new Date(), new Date());
