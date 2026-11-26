@@ -1,0 +1,187 @@
+---
+import {LegalFrame} from '../components/LegalFrame';
+import Layout from '../layouts/Layout.astro';
+import {SITE_URL} from '../site';
+---
+
+<Layout
+  title="Privacy (draft) · Mental CLI"
+  description="Draft privacy notice for free Mental and Mental Pro (preview)."
+  canonical={`${SITE_URL}/privacy`}
+  noindex
+>
+  <LegalFrame client:load>
+    <article class="docs-prose">
+      <blockquote>
+        <p><strong>Draft — not legal advice. Pending review.</strong></p>
+      </blockquote>
+
+      <h1>Privacy</h1>
+      <p>
+        Free Mental keeps your data on your machine. Mental Pro (preview) is an optional hosted
+        service. If you do not turn Pro on, none of the Pro sections apply to you.
+      </p>
+
+      <h2 id="free">Free Mental</h2>
+      <p>
+        Free Mental has no account, no telemetry and no Mental server. Your journal, decisions,
+        notes and time tracking stay in files on your machine. Free Mental makes two kinds of network
+        call:
+      </p>
+      <ul>
+        <li>
+          <strong>Update check.</strong> When its cache is stale, the CLI asks npm for the latest
+          version of <code>@balacode/mental</code>. It sends the package name only. Set
+          <code>MENTAL_SKIP_UPDATE_CHECK=1</code> to turn it off.
+        </li>
+        <li>
+          <strong>Decision models (optional).</strong> Only if you set a provider key, Mental sends
+          redacted text to the provider you chose. Turn it off with
+          <code>mental option decide off</code>.
+        </li>
+      </ul>
+      <p>
+        The dashboard listens on <code>127.0.0.1</code> only. API keys you add are stored in
+        <code>~/.mental/config.json</code> on your machine.
+      </p>
+
+      <h2 id="pro">Mental Pro (preview)</h2>
+      <p>
+        Mental Pro syncs your Mental records between your devices and, in later releases, lets you
+        share them with a team. It runs only after you sign in and pair a device with
+        <code>mental login</code>. This section describes how the preview works today.
+      </p>
+
+      <h3 id="pro-stored">What we store</h3>
+      <ul>
+        <li>
+          <strong>Account.</strong> Your email address and an optional display name. Sign-in uses a
+          single-use email link, so there is no password.
+        </li>
+        <li>
+          <strong>Sessions and devices.</strong> Dashboard sessions and each paired device: the
+          device name, platform, creation time and revocation status. Sessions also keep a
+          user-agent string and a shortened IP address.
+        </li>
+        <li>
+          <strong>Teams.</strong> Team names, who belongs to each team and in what role, and
+          invites. An invite holds the invited email address, the role and the projects it covers.
+        </li>
+        <li>
+          <strong>Projects.</strong> Project names and their origins (the repository addresses you
+          link to a project).
+        </li>
+        <li>
+          <strong>Synced Mental records.</strong> Journal hops, decisions, attention items, notes
+          and status. We store the full text of each record, plus who wrote it, which device pushed
+          it, and when.
+        </li>
+      </ul>
+
+      <h3 id="pro-where">Where it is stored</h3>
+      <p>
+        On Cloudflare. The API runs on Cloudflare Workers. Accounts, teams, devices and invites are
+        in Cloudflare D1. Each project&rsquo;s records are in its own Cloudflare Durable Object.
+        Sign-in and invite emails are sent with Cloudflare Email Service. Cloudflare processes this
+        data for us.
+      </p>
+
+      <h3 id="pro-never">What never leaves your machine</h3>
+      <ul>
+        <li>Time tracking and hours (<code>time.sqlite</code>).</li>
+        <li>Your config and API keys (<code>config.json</code>).</li>
+        <li>Your Pro login file (<code>pro.json</code>) and your repository bindings (<code>bindings.json</code>).</li>
+        <li>Absolute paths that contain your home folder.</li>
+        <li>
+          Any record the pre-upload scan flags as holding a secret. The CLI holds that record back
+          and reports it in <code>mental doctor</code>. It does not rewrite the record to send it.
+        </li>
+      </ul>
+      <p>
+        The scan is a safeguard, not a guarantee. Do not write secrets into Mental records.
+      </p>
+
+      <h3 id="pro-visibility">Who can see what</h3>
+      <ul>
+        <li>
+          <strong>Personal projects.</strong> Only the devices paired to your account.
+        </li>
+        <li>
+          <strong>Team projects.</strong> Team-visible records are visible to the members the
+          project admits. Team admins decide who is admitted.
+        </li>
+        <li>
+          <strong>Private records.</strong> Only the devices of the author, even inside a team
+          project.
+        </li>
+        <li>
+          Mental staff do not browse your records as part of normal operation. [Operator access
+          policy — TBD]
+        </li>
+      </ul>
+
+      <h3 id="pro-retention">Retention</h3>
+      <ul>
+        <li>Dashboard sessions last 30 days.</li>
+        <li>
+          Expired sign-in links, device codes and similar short-lived items are purged hourly.
+        </li>
+        <li>
+          When you delete a record, a deletion marker (a tombstone) is kept for 30 days so your
+          other devices learn about it, then purged.
+        </li>
+        <li>
+          Cloudflare keeps database backups for a limited time. Deleted data can remain in those
+          backups until they expire (up to 30 days). [Backup retention — TBD, verify]
+        </li>
+      </ul>
+
+      <h3 id="pro-export-delete">Export and deletion</h3>
+      <ul>
+        <li>
+          <strong>Export.</strong> The dashboard lets you download your synced records as a JSON
+          file. Export does not require a paid plan.
+        </li>
+        <li>
+          <strong>Delete a project.</strong> Deleting a project wipes its records from the service.
+        </li>
+        <li>
+          <strong>Delete your account.</strong> Deleting your account signs out every session and
+          device at once and wipes the projects you own, then removes your account.
+        </li>
+        <li>
+          <strong>Copies on other machines.</strong> Records already pulled to your own devices
+          stay there. Records already pulled to a teammate&rsquo;s machine cannot be deleted
+          remotely. Removing a member stops further access, and their next sync tells their CLI to
+          delete its local copy of that project&rsquo;s shared data, but we cannot force that.
+        </li>
+      </ul>
+
+      <h3 id="pro-security">Security</h3>
+      <ul>
+        <li>All traffic uses HTTPS.</li>
+        <li>
+          Device tokens, session tokens, sign-in links and invite codes are stored only as hashes.
+          Links and codes are single use and expire.
+        </li>
+        <li>
+          Dashboard cookies are <code>Secure</code>, <code>HttpOnly</code> and host-only. State
+          changing requests must come from the dashboard's own origin (the server checks the Origin header).
+        </li>
+        <li>Sign-in, invite and email endpoints are rate limited.</li>
+      </ul>
+      <p>
+        No service is perfectly secure. If you find a problem, write to the contact address below.
+      </p>
+
+      <h2 id="contact">Contact</h2>
+      <p>[contact email — TBD]</p>
+
+      <h2 id="changes">Changes</h2>
+      <p>
+        This page is a draft and will change before Mental Pro leaves preview. [Effective date and
+        change notice process — TBD]
+      </p>
+    </article>
+  </LegalFrame>
+</Layout>

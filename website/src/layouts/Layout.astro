@@ -13,11 +13,13 @@ interface Props {
   title?: string;
   description?: string;
   canonical?: string;
+  noindex?: boolean;
 }
 
 const title = Astro.props.title ?? TITLE;
 const description = Astro.props.description ?? DESCRIPTION;
 const canonical = Astro.props.canonical ?? SITE_URL;
+const noindex = Astro.props.noindex ?? false;
 const jsonLd = {
   '@context': 'https://schema.org',
   '@type': 'SoftwareApplication',
@@ -47,6 +49,7 @@ const jsonLd = {
     <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)" />
     <title>{title}</title>
     <meta name="description" content={description} />
+    {noindex && <meta name="robots" content="noindex" />}
     <link rel="canonical" href={canonical} />
     <link rel="icon" href="/favicon.png" type="image/png" sizes="32x32" />
     <link rel="apple-touch-icon" href="/logo.png" />

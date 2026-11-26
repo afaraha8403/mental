@@ -1,0 +1,95 @@
+---
+import {LegalFrame} from '../components/LegalFrame';
+import Layout from '../layouts/Layout.astro';
+import {SITE_URL} from '../site';
+---
+
+<Layout
+  title="Terms (draft) · Mental CLI"
+  description="Draft terms of service for Mental Pro (preview)."
+  canonical={`${SITE_URL}/terms`}
+  noindex
+>
+  <LegalFrame client:load>
+    <article class="docs-prose">
+      <blockquote>
+        <p><strong>Draft — not legal advice. Pending review.</strong></p>
+      </blockquote>
+
+      <h1>Terms</h1>
+      <p>
+        These terms cover Mental Pro (preview), the optional hosted service. The free Mental CLI is
+        open source under the MIT license and runs on your machine. These terms do not change that
+        license.
+      </p>
+
+      <h2 id="preview">A preview service</h2>
+      <p>
+        Mental Pro is a preview. It can have bugs, outages and breaking changes. We provide it
+        &ldquo;as is&rdquo;, with no warranty of any kind and no promise of availability. Your local
+        Mental files remain the source of truth, so keep them. Do not rely on the service as your
+        only copy of anything.
+      </p>
+
+      <h2 id="account">Your account</h2>
+      <ul>
+        <li>You sign in with an email address you control. Keep your devices and sign-in links safe.</li>
+        <li>You are responsible for what happens under your account and paired devices.</li>
+        <li>You can revoke a device or delete your account at any time from the dashboard.</li>
+      </ul>
+
+      <h2 id="use">Acceptable use</h2>
+      <ul>
+        <li>
+          Do not abuse invites or email. Do not invite people who have not agreed to hear from you,
+          and do not use Mental to send spam.
+        </li>
+        <li>
+          Do not store other people&rsquo;s secrets, credentials or personal data in Mental records,
+          and do not store your own secrets there either.
+        </li>
+        <li>Do not break the law, or store content you have no right to store.</li>
+        <li>
+          Do not probe, overload or bypass the limits of the service, or use another person&rsquo;s
+          account or device.
+        </li>
+      </ul>
+
+      <h2 id="quotas">Limits</h2>
+      <p>
+        Each account can own up to 50 projects. Each project can hold up to 256 MiB of synced data.
+        Other limits, such as request rates and email quotas, can apply and can change. A change that
+        would go over a limit is refused. The rest of your data keeps syncing.
+      </p>
+
+      <h2 id="teams">Teams</h2>
+      <p>
+        If you join a team, other members the project admits can see the team-visible records you
+        sync to it. Private records stay with your devices. Copies a teammate already pulled cannot
+        be deleted remotely. See the <a href="/privacy">Privacy</a> page.
+      </p>
+
+      <h2 id="changes">Changes and ending the service</h2>
+      <p>
+        We can change, limit or end Mental Pro, or any part of it, including during the preview. We
+        will try to give notice and a chance to export your data first. [Notice period — TBD]
+      </p>
+
+      <h2 id="termination">Termination</h2>
+      <p>
+        You can stop at any time by deleting your account. We can suspend or close an account that
+        breaks these terms or puts the service at risk. You can export your data from the dashboard
+        before an account closes where we are able to allow it.
+      </p>
+
+      <h2 id="liability">Liability</h2>
+      <p>[Limitation of liability — TBD, pending legal review]</p>
+
+      <h2 id="law">Governing law</h2>
+      <p>[Governing law and venue — TBD]</p>
+
+      <h2 id="contact">Contact</h2>
+      <p>[contact email — TBD]</p>
+    </article>
+  </LegalFrame>
+</Layout>

@@ -13,7 +13,8 @@ export default defineConfig({
   integrations: [
     react(),
     sitemap({
-      filter: (page) => !page.includes('/404'),
+      filter: (page) =>
+        !page.includes('/404') && !page.endsWith('/privacy') && !page.endsWith('/terms'),
     }),
   ],
   markdown: {

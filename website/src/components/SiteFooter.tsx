@@ -30,6 +30,8 @@ export function SiteFooter() {
           <Link href={LICENSE_URL} isExternalLink>
             MIT license
           </Link>
+          <Link href="/privacy">Privacy</Link>
+          <Link href="/terms">Terms</Link>
         </HStack>
         <Text type="supporting" color="secondary">
           Mental CLI v{VERSION}. Local-first. No account. MIT.
