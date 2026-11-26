@@ -1,7 +1,7 @@
 import { type Ctx, readBearer } from "./auth";
 import { sha256Hex } from "./crypto";
 import { ApiError, ok, readText } from "./http";
-import type { Principal, SyncSpace } from "./sync-space";
+import { RETIRED, type Principal, type SyncSpace } from "./sync-space";
 
 const MAX_PUSH_BYTES = 4 * 1024 * 1024;
 const MAX_PUSH_CHANGES = 500;
@@ -11,6 +11,16 @@ const MAX_LIMIT = 1000;
 /** Returns the SyncSpace stub for a project. Only call it after authorization. */
 export function spaceStub(env: Env, projectId: string): DurableObjectStub<SyncSpace> {
   return env.SYNC_SPACE.get(env.SYNC_SPACE.idFromName(projectId));
+}
+
+/** Maps the error of a retired (deleted) space to the same 403 as a missing project. */
+export async function liveSpace<T>(call: Promise<T>): Promise<T> {
+  try {
+    return await call;
+  } catch (error) {
+    if (error instanceof Error && error.message.includes(RETIRED)) throw new ApiError(403, "forbidden");
+    throw error;
+  }
 }
 
 /**
@@ -30,7 +40,7 @@ export async function authorizeSpace(ctx: Ctx): Promise<Principal> {
          AND e.starts_at <= ?3 AND (e.ends_at IS NULL OR e.ends_at > ?3)) AS pro
      FROM devices d
      JOIN accounts a ON a.id = d.account_id AND a.deleted_at IS NULL
-     LEFT JOIN projects p ON p.id = ?2
+     LEFT JOIN projects p ON p.id = ?2 AND p.deleted_at IS NULL
      WHERE d.token_hash = ?1 AND d.revoked_at IS NULL`,
   )
     .bind(tokenHash, ctx.params.projectId, Date.now())
@@ -55,7 +65,7 @@ export async function push(ctx: Ctx): Promise<Response> {
   if (body.changes.length > MAX_PUSH_CHANGES) {
     throw new ApiError(400, "bad_request", `At most ${MAX_PUSH_CHANGES} changes per push`);
   }
-  const result = await spaceStub(ctx.env, ctx.params.projectId).push(principal, body.changes);
+  const result = await liveSpace(spaceStub(ctx.env, ctx.params.projectId).push(principal, body.changes));
   return ok({ ...result });
 }
 
@@ -64,7 +74,7 @@ export async function changes(ctx: Ctx): Promise<Response> {
   const principal = await authorizeSpace(ctx);
   const since = integerParam(ctx.url, "since", 0, 0);
   const limit = Math.min(integerParam(ctx.url, "limit", DEFAULT_LIMIT, 1), MAX_LIMIT);
-  const result = await spaceStub(ctx.env, ctx.params.projectId).changes(principal, since, limit);
+  const result = await liveSpace(spaceStub(ctx.env, ctx.params.projectId).changes(principal, since, limit));
   return ok({ ...result });
 }
 

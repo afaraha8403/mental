@@ -1,9 +1,12 @@
 import { type Ctx, requireDevice, requireSession } from "./auth";
 import { newId } from "./crypto";
 import { ApiError, ok, readJson, requireString } from "./http";
+import { spaceStub } from "./spaces";
 
 /** Most projects one account may own. */
 export const MAX_PROJECTS_PER_ACCOUNT = 50;
+/** Longest project name, in characters. */
+const MAX_NAME = 100;
 
 interface ProjectRow {
   id: string;
@@ -15,8 +18,10 @@ interface ProjectRow {
 
 // A project is visible to its account owner and to active members (team projects).
 const ACCESSIBLE = `(
-  (p.owner_type = 'account' AND p.owner_id = ?1)
-  OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.account_id = ?1 AND m.status = 'active')
+  p.deleted_at IS NULL AND (
+    (p.owner_type = 'account' AND p.owner_id = ?1)
+    OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.account_id = ?1 AND m.status = 'active')
+  )
 )`;
 
 /** GET /v1/projects: projects the device can access, optionally filtered by origin. */
@@ -34,38 +39,37 @@ export async function listProjects(ctx: Ctx): Promise<Response> {
   return ok({ projects: results });
 }
 
-/** POST /v1/projects: creates a project owned by the caller's account. */
-export async function createProject(ctx: Ctx): Promise<Response> {
-  const { accountId } = await requireDevice(ctx);
-  const body = await readJson(ctx.request);
-  const name = requireString(body.name, "name", 100);
-  if (body.kind !== "repo" && body.kind !== "personal") {
-    throw new ApiError(400, "bad_request", "kind must be repo or personal");
-  }
-  const origin =
-    body.origin === undefined || body.origin === null
-      ? null
-      : requireString(body.origin, "origin", 512);
-
+/**
+ * Creates an account-owned project, plus its first origin when given.
+ *
+ * @throws 409 `project_limit` at the cap, 409 `conflict` for a second personal project.
+ */
+export async function insertProject(
+  env: Env,
+  accountId: string,
+  name: string,
+  kind: "repo" | "personal",
+  origin: string | null,
+): Promise<string> {
   const id = newId("prj_");
   // The cap check and the insert are one statement so parallel creates cannot
   // both pass the count. The origin row only follows a project that was created.
   const statements = [
-    ctx.env.DB.prepare(
+    env.DB.prepare(
       `INSERT INTO projects (id, owner_type, owner_id, name, kind, created_at)
        SELECT ?1, 'account', ?2, ?3, ?4, ?5
        WHERE (SELECT COUNT(*) FROM projects WHERE owner_type = 'account' AND owner_id = ?2) < ?6`,
-    ).bind(id, accountId, name, body.kind, Date.now(), MAX_PROJECTS_PER_ACCOUNT),
+    ).bind(id, accountId, name, kind, Date.now(), MAX_PROJECTS_PER_ACCOUNT),
   ];
   if (origin) {
     statements.push(
-      ctx.env.DB.prepare(
+      env.DB.prepare(
         "INSERT INTO project_origins (project_id, origin_norm) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM projects WHERE id = ?1)",
       ).bind(id, origin),
     );
   }
   try {
-    const [created] = await ctx.env.DB.batch(statements);
+    const [created] = await env.DB.batch(statements);
     if (created.meta.changes !== 1) {
       throw new ApiError(409, "project_limit", `An account can own at most ${MAX_PROJECTS_PER_ACCOUNT} projects`);
     }
@@ -77,7 +81,164 @@ export async function createProject(ctx: Ctx): Promise<Response> {
     }
     throw error;
   }
-  return ok({ project: { id, name, kind: body.kind, owner_type: "account" } });
+  return id;
+}
+
+/** Reads `{ name, kind }` from a create body. @throws 400 when either is invalid. */
+export function readNewProject(body: Record<string, unknown>): { name: string; kind: "repo" | "personal" } {
+  const name = requireString(body.name, "name", MAX_NAME);
+  if (body.kind !== "repo" && body.kind !== "personal") {
+    throw new ApiError(400, "bad_request", "kind must be repo or personal");
+  }
+  return { name, kind: body.kind };
+}
+
+/** POST /v1/projects: creates a project owned by the caller's account. */
+export async function createProject(ctx: Ctx): Promise<Response> {
+  const { accountId } = await requireDevice(ctx);
+  const body = await readJson(ctx.request);
+  const { name, kind } = readNewProject(body);
+  const origin =
+    body.origin === undefined || body.origin === null ? null : validOrigin(body.origin);
+  const id = await insertProject(ctx.env, accountId, name, kind, origin);
+  return ok({ project: { id, name, kind, owner_type: "account" } });
+}
+
+/** POST /v1/dash/projects: the dashboard's create. Same rules and caps as the device API. */
+export async function dashCreateProject(ctx: Ctx): Promise<Response> {
+  const { accountId } = await requireSession(ctx);
+  const { name, kind } = readNewProject(await readJson(ctx.request));
+  const id = await insertProject(ctx.env, accountId, name, kind, null);
+  return ok({ project: { id, name, kind, owner_type: "account" } });
+}
+
+/**
+ * Loads a project that the account owns directly.
+ *
+ * @throws 403 for a missing project, another account's project and a
+ * team-owned project (team administration arrives in M3). The three look the same.
+ */
+export async function ownedProject(
+  env: Env,
+  accountId: string,
+  projectId: string,
+  includeDeleting = false,
+): Promise<{ id: string; name: string }> {
+  const row = await env.DB.prepare(
+    `SELECT id, name FROM projects
+     WHERE id = ? AND owner_type = 'account' AND owner_id = ? AND (?3 = 1 OR deleted_at IS NULL)`,
+  )
+    .bind(projectId, accountId, includeDeleting ? 1 : 0)
+    .first<{ id: string; name: string }>();
+  if (!row) throw new ApiError(403, "forbidden");
+  return row;
+}
+
+/** POST /v1/dash/projects/:id/rename. */
+export async function dashRenameProject(ctx: Ctx): Promise<Response> {
+  const { accountId } = await requireSession(ctx);
+  const name = requireString((await readJson(ctx.request)).name, "name", MAX_NAME);
+  await ownedProject(ctx.env, accountId, ctx.params.id);
+  await ctx.env.DB.prepare(
+    "UPDATE projects SET name = ? WHERE id = ? AND owner_type = 'account' AND owner_id = ? AND deleted_at IS NULL",
+  )
+    .bind(name, ctx.params.id, accountId)
+    .run();
+  return ok();
+}
+
+/**
+ * POST /v1/dash/projects/:id/delete. The order is the contract:
+ *
+ * 1. Lock: `deleted_at` is set. Space authorization, listings and renames
+ *    refuse the project from this moment, so no new push can start.
+ * 2. Wipe: the SyncSpace is emptied and retired, which also refuses a push that
+ *    was authorized before the lock and reaches the space only now.
+ * 3. Remove: the D1 rows go (origins, members and tickets cascade).
+ *
+ * A failed wipe unlocks the project so the call can be retried. A crash
+ * between 1 and 3 leaves a locked project that the hourly cleanup finishes.
+ */
+export async function dashDeleteProject(ctx: Ctx): Promise<Response> {
+  const { accountId } = await requireSession(ctx);
+  const body = await readJson(ctx.request);
+  const project = await ownedProject(ctx.env, accountId, ctx.params.id, true);
+  if (typeof body.confirm !== "string" || body.confirm !== project.name) {
+    throw new ApiError(400, "bad_request", "confirm must be the exact project name");
+  }
+  await deleteProjectData(ctx.env, project.id);
+  return ok();
+}
+
+/** Runs the lock, wipe and remove steps of a project delete. Also used by the hourly cleanup. */
+export async function deleteProjectData(env: Env, projectId: string): Promise<void> {
+  await env.DB.prepare("UPDATE projects SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ?")
+    .bind(Date.now(), projectId)
+    .run();
+  try {
+    await spaceStub(env, projectId).retire();
+  } catch (error) {
+    await env.DB.prepare("UPDATE projects SET deleted_at = NULL WHERE id = ?").bind(projectId).run();
+    throw error;
+  }
+  await env.DB.prepare("DELETE FROM projects WHERE id = ?").bind(projectId).run();
+}
+
+/** Most origins one project may carry. */
+export const MAX_ORIGINS_PER_PROJECT = 20;
+
+/**
+ * Validates a normalized origin such as `github.com/acme/app`: 1-512 characters,
+ * no whitespace or control characters, no scheme, and no userinfo
+ * (`user:token@host`), which could carry a credential into the database.
+ */
+export function validOrigin(value: unknown): string {
+  const origin = requireString(value, "origin", 512);
+  const host = origin.split("/")[0];
+  if (/[\s\x00-\x1f\x7f]/.test(origin) || origin.includes("://") || host.includes("@")) {
+    throw new ApiError(400, "bad_request", "origin must look like host/path, with no scheme or credentials");
+  }
+  return origin;
+}
+
+/** POST /v1/projects/:id/origins. Idempotent for an origin the project already has. */
+export async function addOrigin(ctx: Ctx): Promise<Response> {
+  const { accountId } = await requireDevice(ctx);
+  const origin = validOrigin((await readJson(ctx.request)).origin);
+  await ownedProject(ctx.env, accountId, ctx.params.id);
+  // Cap and insert in one statement, like project creation.
+  const res = await ctx.env.DB.prepare(
+    `INSERT INTO project_origins (project_id, origin_norm)
+     SELECT ?1, ?2
+     WHERE (SELECT COUNT(*) FROM project_origins WHERE project_id = ?1) < ?3
+       AND EXISTS (SELECT 1 FROM projects WHERE id = ?1 AND deleted_at IS NULL)
+     ON CONFLICT DO NOTHING`,
+  )
+    .bind(ctx.params.id, origin, MAX_ORIGINS_PER_PROJECT)
+    .run();
+  if (res.meta.changes === 0) {
+    const has = await ctx.env.DB.prepare(
+      "SELECT 1 AS yes FROM project_origins WHERE project_id = ? AND origin_norm = ?",
+    )
+      .bind(ctx.params.id, origin)
+      .first();
+    if (!has) {
+      throw new ApiError(409, "conflict", `A project can have at most ${MAX_ORIGINS_PER_PROJECT} origins`);
+    }
+  }
+  return ok();
+}
+
+/** DELETE /v1/projects/:id/origins?origin=. Idempotent for an origin the project does not have. */
+export async function removeOrigin(ctx: Ctx): Promise<Response> {
+  const { accountId } = await requireDevice(ctx);
+  const origin = ctx.url.searchParams.get("origin");
+  if (!origin) throw new ApiError(400, "bad_request", "origin is required");
+  await ownedProject(ctx.env, accountId, ctx.params.id);
+  await ctx.env.DB.prepare("DELETE FROM project_origins WHERE project_id = ? AND origin_norm = ?")
+    .bind(ctx.params.id, origin.trim())
+    .run();
+  return ok();
 }
 
 /** GET /v1/dash/projects: projects of the signed-in account with their origins. */

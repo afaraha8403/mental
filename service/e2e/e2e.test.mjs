@@ -1,5 +1,5 @@
 /**
- * End-to-end suite for Mental Pro M1: the real CLI, the real Worker (`wrangler dev`, local D1 and
+ * End-to-end suite for Mental Pro M1 (plus the M2 project scenario, 13): the real CLI, the real Worker (`wrangler dev`, local D1 and
  * Durable Objects) and the real dashboard in Chromium. Run with `npm run e2e`.
  *
  * Tests run in order and share state (accounts, devices, the project). Scenario numbers follow the
@@ -8,7 +8,7 @@
  */
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -174,7 +174,7 @@ after(async () => {
   }
   await browser?.close().catch(() => {});
   server?.stop();
-  for (const k of ["A", "B", "C", "D"]) if (s[k]) rmSync(s[k].home, { recursive: true, force: true });
+  for (const k of ["A", "B", "C", "D", "M2"]) if (s[k]) rmSync(s[k].home, { recursive: true, force: true });
 });
 
 describe("Mental Pro M1 end to end", { concurrency: false }, () => {
@@ -510,6 +510,62 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
     await labelled(page, "devices (rename form)");
     await noOverflow(page, "devices (rename form)");
     await ctx.close();
+  });
+
+  test("13. (M2) projects: create, rename, export download, delete, in the browser", async () => {
+    const page = s.page1;
+    const h = makeHome({ origin: origin() });
+    s.M2 = h;
+    const creds = await pair(h, page, "e2e-device-M2");
+    await page.goto(`${base()}/projects`);
+    await page.getByRole("heading", { name: "Projects", level: 1 }).waitFor();
+
+    await page.getByLabel("Project name").first().fill("e2e-made");
+    await page.getByRole("button", { name: "Create project" }).click();
+    const made = page.getByRole("heading", { name: "e2e-made", level: 2 });
+    await made.waitFor();
+    const list = (await dash(s.ctx1, "GET", "/v1/dash/projects")).json.projects;
+    const project = list.find((p) => p.name === "e2e-made");
+    assert.ok(project, "created project is listed by the API");
+    assert.equal(project.kind, "repo");
+
+    await page.getByRole("button", { name: "Rename e2e-made" }).click();
+    const nameField = page.locator(`#name-${project.id}`);
+    await nameField.fill("e2e-renamed");
+    await page.getByRole("button", { name: "Save" }).click();
+    await page.getByRole("heading", { name: "e2e-renamed", level: 2 }).waitFor();
+    assert.ok((await dash(s.ctx1, "GET", "/v1/dash/projects")).json.projects.some((p) => p.name === "e2e-renamed"));
+
+    // A device pushes a record, so the export has something to prove.
+    const body = "m2 export body é";
+    const hash = createHash("sha256").update(body).digest("hex");
+    const pushed = await deviceApi(creds.token, "POST", `/v1/spaces/${project.id}/push`, {
+      body: { changes: [{ key: "notes/m2.md", kind: "note", visibility: "private", base: null, hash, body }] },
+    });
+    assert.equal(pushed.status, 200, JSON.stringify(pushed.json));
+
+    await page.goto(`${base()}/account`);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("link", { name: "Export my data" }).click(),
+    ]);
+    assert.match(download.suggestedFilename(), /^mental-export-\d{4}-\d{2}-\d{2}\.json$/);
+    const exported = JSON.parse(readFileSync(await download.path(), "utf8"));
+    assert.equal(exported.account.emails[0].email, EMAIL1);
+    const mine = exported.projects.find((p) => p.project.id === project.id);
+    assert.ok(mine, "export lists the project");
+    assert.equal(mine.project.name, "e2e-renamed");
+    assert.deepEqual(mine.records.map((r) => [r.key, r.body, r.deleted]), [["notes/m2.md", body, false]]);
+
+    await page.goto(`${base()}/projects`);
+    await page.getByRole("button", { name: "Delete e2e-renamed" }).click();
+    const confirmButton = page.getByRole("button", { name: "Delete project" });
+    assert.equal(await confirmButton.isDisabled(), true, "delete needs the typed name");
+    await page.getByLabel(/Type e2e-renamed to confirm/).fill("e2e-renamed");
+    await confirmButton.click();
+    await page.getByRole("heading", { name: "e2e-renamed", level: 2 }).waitFor({ state: "detached" });
+    assert.ok(!(await dash(s.ctx1, "GET", "/v1/dash/projects")).json.projects.some((p) => p.id === project.id));
+    assert.equal((await deviceApi(creds.token, "GET", `/v1/spaces/${project.id}/changes`)).status, 403, "the space is gone");
   });
 
   test("9. account deletion: tokens die, projects vanish, the same email starts a fresh account", async () => {

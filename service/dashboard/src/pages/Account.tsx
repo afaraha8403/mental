@@ -86,6 +86,17 @@ export function AccountPage({ me }: { me: Me }) {
       </div>
 
       <div className="item">
+        <h2>Your data</h2>
+        <p>
+          Download everything Mental Pro holds for you: your projects and every record in them, as one JSON file.
+          Large accounts take a moment to start downloading.
+        </p>
+        <a className="btn secondary" href={api.exportUrl} download>
+          Export my data
+        </a>
+      </div>
+
+      <div className="item">
         <h2>Sessions</h2>
         <p>Sign out of every browser where you are signed in, including this one. Paired devices stay connected.</p>
         {signOutError && (

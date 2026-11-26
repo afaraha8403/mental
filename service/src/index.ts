@@ -1,6 +1,7 @@
 import { type Ctx, checkOrigin } from "./auth";
-import { purgeExpired } from "./cleanup";
+import { finishStuckDeletes, purgeExpired } from "./cleanup";
 import * as dash from "./dash";
+import { dashExport } from "./export";
 import * as device from "./device";
 import { ApiError, failure, ok } from "./http";
 import { linkInfo, login, logout, verify } from "./login";
@@ -35,6 +36,10 @@ const ROUTES: Route[] = [
   { method: "POST", pattern: "/v1/dash/devices/:id/revoke", handler: dash.dashRevoke },
   { method: "POST", pattern: "/v1/dash/devices/:id/rename", handler: dash.dashRename },
   { method: "GET", pattern: "/v1/dash/projects", handler: projects.dashProjects },
+  { method: "POST", pattern: "/v1/dash/projects", handler: projects.dashCreateProject },
+  { method: "POST", pattern: "/v1/dash/projects/:id/rename", handler: projects.dashRenameProject },
+  { method: "POST", pattern: "/v1/dash/projects/:id/delete", handler: projects.dashDeleteProject },
+  { method: "GET", pattern: "/v1/dash/export", handler: dashExport },
   { method: "POST", pattern: "/v1/dash/account/delete", handler: dash.dashDeleteAccount },
   { method: "POST", pattern: "/v1/dash/sessions/revoke-all", handler: dash.dashRevokeAllSessions },
 
@@ -45,6 +50,8 @@ const ROUTES: Route[] = [
   { method: "GET", pattern: "/v1/me", handler: device.me },
   { method: "GET", pattern: "/v1/projects", handler: projects.listProjects },
   { method: "POST", pattern: "/v1/projects", handler: projects.createProject },
+  { method: "POST", pattern: "/v1/projects/:id/origins", handler: projects.addOrigin },
+  { method: "DELETE", pattern: "/v1/projects/:id/origins", handler: projects.removeOrigin },
   { method: "POST", pattern: "/v1/spaces/:projectId/push", handler: spaces.push },
   { method: "GET", pattern: "/v1/spaces/:projectId/changes", handler: spaces.changes },
 
@@ -183,5 +190,6 @@ export default {
   /** Hourly cron: deletes expired login links, device codes, sessions and lookup counters. */
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
     await purgeExpired(env);
+    await finishStuckDeletes(env);
   },
 } satisfies ExportedHandler<Env>;

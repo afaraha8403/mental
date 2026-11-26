@@ -249,6 +249,30 @@ input[aria-invalid='true'] {
   border-color: var(--danger);
   color: var(--bg);
 }
+.choice {
+  border: 0;
+  padding: 0;
+  margin-inline: 0;
+}
+.choice legend {
+  font-weight: 500;
+  margin-bottom: 0.375rem;
+  padding: 0;
+}
+.radio {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  font-weight: 400;
+  min-height: 2.75rem;
+  align-items: center;
+}
+.radio input {
+  width: 1.25rem;
+  min-height: 0;
+  height: 1.25rem;
+  flex: none;
+}
 .btn:disabled {
   opacity: 0.55;
   cursor: not-allowed;

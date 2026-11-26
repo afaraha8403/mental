@@ -40,6 +40,9 @@ export const MAX_SPACE_KEYS = 200_000;
 /** Body bytes after which `changes` stops adding rows to a page. */
 const PAGE_BYTE_BUDGET = 4 * 1024 * 1024;
 
+/** Message of the error a retired space throws. */
+export const RETIRED = "space_retired";
+
 /** The verified caller, passed by the Worker after D1 authorization. */
 export interface Principal {
   accountId: string;
@@ -171,6 +174,7 @@ export class SyncSpace extends DurableObject<Env> {
   ): Promise<{ results: PushResult[]; last_seq: number }> {
     const parsed = await Promise.all(changes.map(parseChange));
     this.ready();
+    this.assertLive();
     const sql = this.ctx.storage.sql;
     const now = Date.now();
     const results = this.ctx.storage.transactionSync(() =>
@@ -256,16 +260,42 @@ export class SyncSpace extends DurableObject<Env> {
     since: number,
     limit: number,
   ): { changes: ChangeRecord[]; last_seq: number; more: boolean } {
+    return this.page(principal.accountId, since, limit, false);
+  }
+
+  /**
+   * Like {@link changes} for the data export: tombstones included, and with
+   * `ownOnly` just the records the account itself wrote (its share of a team
+   * space). Pages by the same byte budget, so a caller loops until `more` is false.
+   */
+  exportPage(
+    accountId: string,
+    since: number,
+    limit: number,
+    ownOnly: boolean,
+  ): { changes: ChangeRecord[]; last_seq: number; more: boolean } {
+    return this.page(accountId, since, limit, ownOnly);
+  }
+
+  private page(
+    accountId: string,
+    since: number,
+    limit: number,
+    ownOnly: boolean,
+  ): { changes: ChangeRecord[]; last_seq: number; more: boolean } {
     this.ready();
+    this.assertLive();
     const sql = this.ctx.storage.sql;
-    const where = "seq > ? AND (visibility = 'team' OR author_id = ?)";
+    const where = ownOnly
+      ? "seq > ? AND author_id = ?"
+      : "seq > ? AND (visibility = 'team' OR author_id = ?)";
     // Size the page from lengths alone: loading `limit` bodies of 1 MiB each
     // would exceed both the Durable Object memory and the 32 MiB RPC return cap.
     const sizes = sql
       .exec<{ seq: number; bytes: number }>(
         `SELECT seq, LENGTH(CAST(body AS BLOB)) AS bytes FROM records WHERE ${where} ORDER BY seq ASC LIMIT ?`,
         since,
-        principal.accountId,
+        accountId,
         limit + 1,
       )
       .toArray();
@@ -287,7 +317,7 @@ export class SyncSpace extends DurableObject<Env> {
               `SELECT author_id, key, kind, visibility, hash, body, seq, deleted, device_id, updated_at
                FROM records WHERE ${where} AND seq <= ? ORDER BY seq ASC`,
               since,
-              principal.accountId,
+              accountId,
               lastSeq,
             )
             .toArray()
@@ -299,6 +329,24 @@ export class SyncSpace extends DurableObject<Env> {
   async deleteAll(): Promise<void> {
     await this.ctx.storage.deleteAll();
     this.needsMigrate = true;
+  }
+
+  /**
+   * Wipes the space for good and marks it retired. Every later `push`, `changes`
+   * and `exportPage` call throws {@link RETIRED}, so a request that was
+   * authorized before the project was deleted cannot write into the emptied
+   * space. Project ids are never reused, so the marker (one meta row, no
+   * content) never needs clearing.
+   */
+  async retire(): Promise<void> {
+    await this.ctx.storage.deleteAll();
+    this.migrate();
+    this.ctx.storage.sql.exec("INSERT INTO meta (k, v) VALUES ('retired', '1')");
+  }
+
+  private assertLive(): void {
+    const row = this.ctx.storage.sql.exec("SELECT 1 AS yes FROM meta WHERE k = 'retired'").toArray()[0];
+    if (row) throw new Error(RETIRED);
   }
 
   private lastSeq(): number {

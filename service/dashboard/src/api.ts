@@ -105,5 +105,16 @@ export const api = {
   revokeDevice: (id: string) => post(`/v1/dash/devices/${encodeURIComponent(id)}/revoke`),
   renameDevice: (id: string, name: string) => post(`/v1/dash/devices/${encodeURIComponent(id)}/rename`, { name }),
   projects: () => request<{ ok: true; projects: Project[] }>('GET', '/v1/dash/projects'),
+  createProject: (name: string, kind: 'repo' | 'personal') =>
+    request<{ ok: true; project: { id: string; name: string; kind: string; owner_type: string } }>(
+      'POST',
+      '/v1/dash/projects',
+      { name, kind },
+    ),
+  renameProject: (id: string, name: string) => post(`/v1/dash/projects/${encodeURIComponent(id)}/rename`, { name }),
+  deleteProject: (id: string, confirm: string) =>
+    post(`/v1/dash/projects/${encodeURIComponent(id)}/delete`, { confirm }),
+  /** Plain link, not fetch: the browser streams a large export straight to disk. */
+  exportUrl: '/v1/dash/export',
   deleteAccount: () => post('/v1/dash/account/delete', { confirm: 'DELETE' }),
 };
