@@ -2,7 +2,7 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import headersFile from "../dashboard/public/_headers?raw";
-import { finishStuckAccountDeletes, purgeExpired } from "../src/cleanup";
+import { finishStuckAccountDeletes, purgeFailedLookups } from "../src/cleanup";
 import { MAX_SPACE_ROWS, TOMBSTONE_TTL_MS, type SyncSpace } from "../src/sync-space";
 import { account, call, change, db, envWith, freshIp, newProject, pull, push, signIn, unique, lastMail } from "./helpers";
 
@@ -99,7 +99,7 @@ describe("N2b: failed user-code lookups never block globally", () => {
     await seed("net:1.2.3.4", 3, old);
     await seed("net48:2001:db8:abcd::/48", 3, old);
     await seed("net48:2001:db8:abcd::/48", 2);
-    await purgeExpired(env as Env);
+    await purgeFailedLookups(env as Env);
     expect(await count("SELECT COUNT(*) AS n FROM failed_lookups")).toBe(2);
     await db().prepare("DELETE FROM failed_lookups").run();
   });

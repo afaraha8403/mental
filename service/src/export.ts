@@ -1,9 +1,14 @@
 import { type Ctx, requireSession } from "./auth";
+import { ApiError } from "./http";
 import { liveSpace, spaceStub } from "./spaces";
 import type { ChangeRecord } from "./sync-space";
 
 /** Records per page asked from a space. The space also stops a page at its byte budget. */
 const PAGE_LIMIT = 1000;
+
+/** Exports one account may start per window. A full export reads every space, so it is expensive. */
+const EXPORTS_PER_WINDOW = 5;
+const EXPORT_WINDOW_MS = 60 * 60 * 1000;
 
 interface ExportProject {
   id: string;
@@ -24,11 +29,26 @@ interface ExportProject {
  * record the account may see; team projects export only the records the
  * account wrote itself. Other authors' private records never appear.
  *
+ * At most 5 exports start per account per hour (429 `rate_limited`).
+ *
  * A failure after the first byte cannot change the 200 status, so it aborts the
  * stream: the download fails instead of finishing as a valid-looking short file.
  */
 export async function dashExport(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireSession(ctx);
+  // Counted in failed_lookups (a generic scope/time counter the hourly cleanup
+  // purges). The count and the insert are one statement, so parallel requests
+  // cannot pass the cap together.
+  const now = Date.now();
+  const counted = await ctx.env.DB.prepare(
+    `INSERT INTO failed_lookups (scope, at)
+     SELECT ?1, ?2 WHERE (SELECT COUNT(*) FROM failed_lookups WHERE scope = ?1 AND at > ?3) < ?4`,
+  )
+    .bind(`export:${accountId}`, now, now - EXPORT_WINDOW_MS, EXPORTS_PER_WINDOW)
+    .run();
+  if (counted.meta.changes !== 1) {
+    throw new ApiError(429, "rate_limited", `At most ${EXPORTS_PER_WINDOW} exports per hour. Try again later.`);
+  }
   const [account, emails, projects] = await ctx.env.DB.batch([
     ctx.env.DB.prepare("SELECT id, display_name FROM accounts WHERE id = ?").bind(accountId),
     ctx.env.DB.prepare(

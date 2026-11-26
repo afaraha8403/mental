@@ -2,6 +2,7 @@ import { type Ctx, clearedSessionCookie, okWithCookie, requireSession, shield } 
 import { newToken, sha256Hex } from "./crypto";
 import { ApiError, ok, readJson, requireString } from "./http";
 import { spaceStub } from "./spaces";
+import type { DeleteOptions } from "./projects";
 import { deleteTeamData } from "./teams";
 
 /** GET /v1/dash/me: the account, its addresses and entitlements. */
@@ -170,9 +171,11 @@ export async function dashDeleteAccount(ctx: Ctx): Promise<Response> {
  *    the account undeletable); then one D1 batch deletes the rows. Memberships
  *    in other teams cascade away, and `teams.created_by` is set to null.
  *
- * Does not unlock on failure; the caller decides.
+ * Never unlocks the account on failure; the caller decides. A team project it
+ * deletes is unlocked on failure unless `unlockOnFailure` is false (the hourly
+ * cleanup, which keeps every lock and retries).
  */
-export async function deleteAccountData(env: Env, accountId: string): Promise<void> {
+export async function deleteAccountData(env: Env, accountId: string, options: DeleteOptions = {}): Promise<void> {
   await env.DB.prepare("UPDATE accounts SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ?")
     .bind(Date.now(), accountId)
     .run();
@@ -188,7 +191,7 @@ export async function deleteAccountData(env: Env, accountId: string): Promise<vo
   )
     .bind(accountId)
     .all<{ team_id: string }>();
-  for (const { team_id } of lone.results) await deleteTeamData(env, team_id);
+  for (const { team_id } of lone.results) await deleteTeamData(env, team_id, options);
 
   const emails = await env.DB.prepare("SELECT email_norm FROM account_emails WHERE account_id = ?")
     .bind(accountId)

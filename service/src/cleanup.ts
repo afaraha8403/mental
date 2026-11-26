@@ -8,9 +8,7 @@ const FAILED_LOOKUP_KEEP_MS = DAY_MS;
 /**
  * Deletes rows that can no longer be used: login links, device codes and
  * sessions that expired more than a day ago, and old failed-lookup counters.
- * The day of grace keeps recent rows around for support questions. It also
- * finishes project deletions that were locked more than an hour ago and never
- * completed (the Worker died between the lock and the row removal).
+ * The day of grace keeps recent rows around for support questions.
  */
 export async function purgeExpired(env: Env, now = Date.now()): Promise<void> {
   const cutoff = now - DAY_MS;
@@ -20,13 +18,43 @@ export async function purgeExpired(env: Env, now = Date.now()): Promise<void> {
     env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(cutoff),
     env.DB.prepare("DELETE FROM join_tickets WHERE expires_at < ?").bind(cutoff),
     env.DB.prepare("DELETE FROM invites WHERE expires_at < ?").bind(now - 30 * DAY_MS),
-    env.DB.prepare("DELETE FROM failed_lookups WHERE at < ?").bind(now - FAILED_LOOKUP_KEEP_MS),
   ]);
+}
+
+/** Deletes failed-lookup counters (and export-rate rows) past the day of grace. */
+export async function purgeFailedLookups(env: Env, now = Date.now()): Promise<void> {
+  await env.DB.prepare("DELETE FROM failed_lookups WHERE at < ?").bind(now - FAILED_LOOKUP_KEEP_MS).run();
+}
+
+/**
+ * The hourly job. Every step runs in its own try/catch, so one failing step
+ * (a locked table, a broken Durable Object) never skips the others. Failures
+ * are logged, not rethrown: the next hour retries all of them.
+ */
+export async function runCleanup(env: Env, now = Date.now()): Promise<void> {
+  const steps: [string, () => Promise<void>][] = [
+    ["purge expired rows", () => purgeExpired(env, now)],
+    ["purge failed lookups", () => purgeFailedLookups(env, now)],
+    ["finish stuck project deletes", () => finishStuckDeletes(env, now)],
+    ["finish stuck account deletes", () => finishStuckAccountDeletes(env, now)],
+  ];
+  for (const [name, step] of steps) {
+    try {
+      await step();
+    } catch (error) {
+      console.error(`cleanup step failed: ${name}`, error);
+    }
+  }
 }
 
 const STUCK_DELETE_MS = 60 * 60 * 1000;
 
-/** Completes project deletions that were locked but never finished. */
+/**
+ * Completes project deletions that were locked but never finished (the Worker
+ * died between the lock and the row removal). A failed wipe keeps the lock and
+ * logs a warning: the person asked for this deletion, so the project must not
+ * come back. The next hour retries.
+ */
 export async function finishStuckDeletes(env: Env, now = Date.now()): Promise<void> {
   const { results } = await env.DB.prepare(
     "SELECT id FROM projects WHERE deleted_at IS NOT NULL AND deleted_at < ? LIMIT 50",
@@ -35,14 +63,17 @@ export async function finishStuckDeletes(env: Env, now = Date.now()): Promise<vo
     .all<{ id: string }>();
   for (const { id } of results) {
     try {
-      await deleteProjectData(env, id);
+      await deleteProjectData(env, id, { unlockOnFailure: false });
     } catch (error) {
-      console.error("stuck project delete failed", id, error);
+      console.warn("stuck project delete failed; keeping the lock, retrying next hour", id, error);
     }
   }
 }
 
-/** Completes account deletions that were locked but never finished (the Worker died mid-delete). */
+/**
+ * Completes account deletions that were locked but never finished (the Worker
+ * died mid-delete). A failure keeps every lock and retries next hour.
+ */
 export async function finishStuckAccountDeletes(env: Env, now = Date.now()): Promise<void> {
   const { results } = await env.DB.prepare(
     "SELECT id FROM accounts WHERE deleted_at IS NOT NULL AND deleted_at < ? LIMIT 50",
@@ -51,9 +82,9 @@ export async function finishStuckAccountDeletes(env: Env, now = Date.now()): Pro
     .all<{ id: string }>();
   for (const { id } of results) {
     try {
-      await deleteAccountData(env, id);
+      await deleteAccountData(env, id, { unlockOnFailure: false });
     } catch (error) {
-      console.error("stuck account delete failed", id, error);
+      console.warn("stuck account delete failed; keeping the lock, retrying next hour", id, error);
     }
   }
 }

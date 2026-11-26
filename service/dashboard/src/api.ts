@@ -90,6 +90,8 @@ export interface TeamProject {
   origins: string[];
   join_policy: JoinPolicy;
   membership: { role: ProjectRole; status: string } | null;
+  /** True for team owners, admins and the project's maintainers (they may rename). */
+  can_manage?: boolean;
 }
 
 export type InviteStatus = 'pending' | 'accepted' | 'expired' | 'revoked';
@@ -250,6 +252,7 @@ async function teamDetail(id: string): Promise<TeamDetail> {
       name: p.name,
       origins: p.origins ?? [],
       join_policy: p.join_policy ?? 'admin',
+      can_manage: Boolean(p.can_manage),
       // The server sends the viewer's own row as my_role / my_status.
       membership: p.membership ?? (p.my_status ? { role: (p.my_role ?? 'member') as ProjectRole, status: p.my_status } : null),
     })),

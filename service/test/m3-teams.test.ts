@@ -405,13 +405,18 @@ describe("team projects and admission", () => {
     expect((await call(`/v1/dash/projects/${project}/join_policy`, { json: { join_policy: "request" }, cookie: owner.session.cookie })).status).toBe(403);
   });
 
-  it("keeps team projects out of owner-only routes (rename, delete, origins)", async () => {
+  it("lets a team owner administer a team project, but a plain member (even one admitted) not", async () => {
     const owner = await account();
+    const member = await account();
     const teamId = await team(owner);
     const project = await createTeamProject(owner.session, teamId, "managed");
-    expect((await call(`/v1/dash/projects/${project}/rename`, { json: { name: "x" }, cookie: owner.session.cookie })).status).toBe(403);
-    expect((await call(`/v1/dash/projects/${project}/delete`, { json: { confirm: "managed" }, cookie: owner.session.cookie })).status).toBe(403);
-    expect((await call(`/v1/projects/${project}/origins`, { json: { origin: "github.com/a/b" }, bearer: owner.device.token })).status).toBe(403);
+    await admit(teamId, project, member.session.accountId);
+    expect((await call(`/v1/dash/projects/${project}/rename`, { json: { name: "x" }, cookie: member.session.cookie })).status).toBe(403);
+    expect((await call(`/v1/dash/projects/${project}/delete`, { json: { confirm: "managed" }, cookie: member.session.cookie })).status).toBe(403);
+    expect((await call(`/v1/projects/${project}/origins`, { json: { origin: "github.com/a/b" }, bearer: member.device.token })).status).toBe(403);
+    expect((await call(`/v1/dash/projects/${project}/rename`, { json: { name: "x" }, cookie: owner.session.cookie })).status).toBe(200);
+    expect((await call(`/v1/projects/${project}/origins`, { json: { origin: "github.com/a/b" }, bearer: owner.device.token })).status).toBe(200);
+    expect((await call(`/v1/dash/projects/${project}/delete`, { json: { confirm: "x" }, cookie: owner.session.cookie })).status).toBe(200);
   });
 });
 

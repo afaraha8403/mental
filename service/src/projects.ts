@@ -2,7 +2,7 @@ import { type Ctx, requireDevice, requireSession } from "./auth";
 import { newId } from "./crypto";
 import { ApiError, ok, readJson, requireString } from "./http";
 import { authorizeProject, spaceStub } from "./spaces";
-import { teamHandles } from "./teams";
+import { deleteTeamProject, managedProject, renameTeamProject, teamHandles } from "./teams";
 
 /** Most projects one account may own. */
 export const MAX_PROJECTS_PER_ACCOUNT = 50;
@@ -135,10 +135,20 @@ export async function ownedProject(
   return row;
 }
 
-/** POST /v1/dash/projects/:id/rename. */
+async function isTeamProject(env: Env, projectId: string): Promise<boolean> {
+  const row = await env.DB.prepare("SELECT owner_type FROM projects WHERE id = ?").bind(projectId).first<{ owner_type: string }>();
+  return row?.owner_type === "team";
+}
+
+/**
+ * POST /v1/dash/projects/:id/rename. An account project is renamed by its
+ * owner; a team project by a team owner or admin or the project's maintainer.
+ */
 export async function dashRenameProject(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireSession(ctx);
-  const name = requireString((await readJson(ctx.request)).name, "name", MAX_NAME);
+  const body = await readJson(ctx.request);
+  if (await isTeamProject(ctx.env, ctx.params.id)) return renameTeamProject(ctx, accountId, body);
+  const name = requireString(body.name, "name", MAX_NAME);
   await ownedProject(ctx.env, accountId, ctx.params.id);
   await ctx.env.DB.prepare(
     "UPDATE projects SET name = ? WHERE id = ? AND owner_type = 'account' AND owner_id = ? AND deleted_at IS NULL",
@@ -158,11 +168,14 @@ export async function dashRenameProject(ctx: Ctx): Promise<Response> {
  * 3. Remove: the D1 rows go (origins, members and tickets cascade).
  *
  * A failed wipe unlocks the project so the call can be retried. A crash
- * between 1 and 3 leaves a locked project that the hourly cleanup finishes.
+ * between 1 and 3 leaves a locked project that the hourly cleanup finishes
+ * (and keeps locked while it keeps failing). A team project goes through
+ * {@link deleteTeamProject}.
  */
 export async function dashDeleteProject(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireSession(ctx);
   const body = await readJson(ctx.request);
+  if (await isTeamProject(ctx.env, ctx.params.id)) return deleteTeamProject(ctx, accountId, body);
   const project = await ownedProject(ctx.env, accountId, ctx.params.id, true);
   if (typeof body.confirm !== "string" || body.confirm !== project.name) {
     throw new ApiError(400, "bad_request", "confirm must be the exact project name");
@@ -171,18 +184,32 @@ export async function dashDeleteProject(ctx: Ctx): Promise<Response> {
   return ok();
 }
 
+/** How a delete behaves when it fails part-way. */
+export interface DeleteOptions {
+  /**
+   * Clear the lock when the wipe fails, so the person can retry (the default,
+   * for a request they just made). The hourly cleanup passes `false`: a
+   * deletion that was asked for must never be undone by a retry job.
+   */
+  unlockOnFailure?: boolean;
+  /** Extra statements (audit rows) that run in the same batch as the row removal. */
+  alongside?: D1PreparedStatement[];
+}
+
 /** Runs the lock, wipe and remove steps of a project delete. Also used by the hourly cleanup. */
-export async function deleteProjectData(env: Env, projectId: string): Promise<void> {
+export async function deleteProjectData(env: Env, projectId: string, options: DeleteOptions = {}): Promise<void> {
   await env.DB.prepare("UPDATE projects SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ?")
     .bind(Date.now(), projectId)
     .run();
   try {
     await spaceStub(env, projectId).retire();
   } catch (error) {
-    await env.DB.prepare("UPDATE projects SET deleted_at = NULL WHERE id = ?").bind(projectId).run();
+    if (options.unlockOnFailure ?? true) {
+      await env.DB.prepare("UPDATE projects SET deleted_at = NULL WHERE id = ?").bind(projectId).run();
+    }
     throw error;
   }
-  await env.DB.prepare("DELETE FROM projects WHERE id = ?").bind(projectId).run();
+  await env.DB.batch([env.DB.prepare("DELETE FROM projects WHERE id = ?").bind(projectId), ...(options.alongside ?? [])]);
 }
 
 /** Most origins one project may carry. */
@@ -202,11 +229,22 @@ export function validOrigin(value: unknown): string {
   return origin;
 }
 
+/**
+ * Authorizes origin management: the owner of an account project, or for a team
+ * project a team owner or admin or the project's maintainer.
+ *
+ * @throws 403 for everyone else, removed members and plain members included.
+ */
+async function originManager(ctx: Ctx, accountId: string): Promise<void> {
+  if (await isTeamProject(ctx.env, ctx.params.id)) await managedProject(ctx, accountId);
+  else await ownedProject(ctx.env, accountId, ctx.params.id);
+}
+
 /** POST /v1/projects/:id/origins. Idempotent for an origin the project already has. */
 export async function addOrigin(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireDevice(ctx);
   const origin = validOrigin((await readJson(ctx.request)).origin);
-  await ownedProject(ctx.env, accountId, ctx.params.id);
+  await originManager(ctx, accountId);
   // Cap and insert in one statement, like project creation.
   const res = await ctx.env.DB.prepare(
     `INSERT INTO project_origins (project_id, origin_norm)
@@ -235,7 +273,7 @@ export async function removeOrigin(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireDevice(ctx);
   const origin = ctx.url.searchParams.get("origin");
   if (!origin) throw new ApiError(400, "bad_request", "origin is required");
-  await ownedProject(ctx.env, accountId, ctx.params.id);
+  await originManager(ctx, accountId);
   await ctx.env.DB.prepare("DELETE FROM project_origins WHERE project_id = ? AND origin_norm = ?")
     .bind(ctx.params.id, origin.trim())
     .run();

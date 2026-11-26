@@ -2,7 +2,7 @@ import { type Ctx, requireSession, shield } from "./auth";
 import { newId } from "./crypto";
 import { hasActivePro } from "./entitlements";
 import { ApiError, ok, readJson, requireString } from "./http";
-import { deleteProjectData, validOrigin } from "./projects";
+import { type DeleteOptions, deleteProjectData, validOrigin } from "./projects";
 import { inviteRows } from "./invites";
 
 /** Roles a team member can hold. */
@@ -419,14 +419,14 @@ interface ProjectAccess {
  * @throws 403 when the project is missing, deleted, not team-owned, or the
  * caller is not an active member of its team.
  */
-async function projectAccess(ctx: Ctx, accountId: string): Promise<ProjectAccess> {
+async function projectAccess(ctx: Ctx, accountId: string, includeDeleting = false): Promise<ProjectAccess> {
   const row = await ctx.env.DB.prepare(
     `SELECT p.id, p.owner_id AS team_id, tm.role AS team_role,
        (SELECT m.role FROM project_members m WHERE m.project_id = p.id AND m.account_id = ?2 AND m.status = 'active') AS project_role
      FROM projects p JOIN team_members tm ON tm.team_id = p.owner_id AND tm.account_id = ?2 AND tm.status = 'active'
-     WHERE p.id = ?1 AND p.owner_type = 'team' AND p.deleted_at IS NULL`,
+     WHERE p.id = ?1 AND p.owner_type = 'team' AND (?3 = 1 OR p.deleted_at IS NULL)`,
   )
-    .bind(ctx.params.id, accountId)
+    .bind(ctx.params.id, accountId, includeDeleting ? 1 : 0)
     .first<{ id: string; team_id: string; team_role: TeamRole; project_role: string | null }>();
   if (!row) throw new ApiError(403, "forbidden");
   return {
@@ -438,7 +438,8 @@ async function projectAccess(ctx: Ctx, accountId: string): Promise<ProjectAccess
   };
 }
 
-async function managedProject(ctx: Ctx, accountId: string): Promise<ProjectAccess> {
+/** Like {@link projectAccess}, but only team owners and admins and the project's maintainers pass. @throws 403 otherwise. */
+export async function managedProject(ctx: Ctx, accountId: string): Promise<ProjectAccess> {
   const access = await projectAccess(ctx, accountId);
   if (!access.canManage) throw new ApiError(403, "forbidden");
   return access;
@@ -449,6 +450,56 @@ function projectRole(value: unknown): "maintainer" | "member" {
     throw new ApiError(400, "bad_request", "role must be maintainer or member");
   }
   return value;
+}
+
+/**
+ * Renames a team project (called by the shared rename route). Team owners,
+ * admins and the project's maintainers may rename; everyone else gets 403.
+ */
+export async function renameTeamProject(ctx: Ctx, accountId: string, body: Record<string, unknown>): Promise<Response> {
+  const name = readName(body.name);
+  const access = await managedProject(ctx, accountId);
+  const before = await ctx.env.DB.prepare("SELECT name FROM projects WHERE id = ?").bind(access.projectId).first<{ name: string }>();
+  await ctx.env.DB.batch([
+    ctx.env.DB.prepare("UPDATE projects SET name = ? WHERE id = ? AND deleted_at IS NULL").bind(name, access.projectId),
+    auditStatement(ctx.env, {
+      actor: accountId,
+      action: "team.project.rename",
+      target: `project:${access.projectId}`,
+      teamId: access.teamId,
+      detail: `${before?.name ?? ""} -> ${name}`,
+      onlyIf: `SELECT 1 FROM projects WHERE id = '${access.projectId}' AND deleted_at IS NULL`,
+    }),
+  ]);
+  return ok();
+}
+
+/**
+ * Deletes a team project (called by the shared delete route). Only team owners
+ * and admins may; a project maintainer may not. Same order and confirm-by-name
+ * as an account project: lock, wipe the space, remove the rows (with the audit
+ * row in the same batch). A failed wipe unlocks the project for a retry.
+ */
+export async function deleteTeamProject(ctx: Ctx, accountId: string, body: Record<string, unknown>): Promise<Response> {
+  const access = await projectAccess(ctx, accountId, true);
+  if (access.teamRole === "member") throw new ApiError(403, "forbidden");
+  const project = await ctx.env.DB.prepare("SELECT name FROM projects WHERE id = ?").bind(access.projectId).first<{ name: string }>();
+  if (!project) throw new ApiError(403, "forbidden");
+  if (typeof body.confirm !== "string" || body.confirm !== project.name) {
+    throw new ApiError(400, "bad_request", "confirm must be the exact project name");
+  }
+  await deleteProjectData(ctx.env, access.projectId, {
+    alongside: [
+      auditStatement(ctx.env, {
+        actor: accountId,
+        action: "team.project.delete",
+        target: `project:${access.projectId}`,
+        teamId: access.teamId,
+        detail: project.name,
+      }),
+    ],
+  });
+  return ok();
 }
 
 /** GET /v1/dash/projects/:id/members: every member row of a project (any status) for those who manage it. */
@@ -630,11 +681,11 @@ export async function teamAudit(ctx: Ctx): Promise<Response> {
  * the team's entitlements and audit rows, then the team (members and invites
  * cascade). Used when the last member's account is deleted.
  */
-export async function deleteTeamData(env: Env, teamId: string): Promise<void> {
+export async function deleteTeamData(env: Env, teamId: string, options: DeleteOptions = {}): Promise<void> {
   const { results } = await env.DB.prepare("SELECT id FROM projects WHERE owner_type = 'team' AND owner_id = ?")
     .bind(teamId)
     .all<{ id: string }>();
-  for (const { id } of results) await deleteProjectData(env, id);
+  for (const { id } of results) await deleteProjectData(env, id, options);
   await env.DB.batch([
     env.DB.prepare("DELETE FROM entitlements WHERE owner_type = 'team' AND owner_id = ?").bind(teamId),
     env.DB.prepare("DELETE FROM audit_log WHERE team_id = ?").bind(teamId),

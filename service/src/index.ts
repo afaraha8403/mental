@@ -1,5 +1,5 @@
 import { type Ctx, checkOrigin } from "./auth";
-import { finishStuckAccountDeletes, finishStuckDeletes, purgeExpired } from "./cleanup";
+import { runCleanup } from "./cleanup";
 import * as dash from "./dash";
 import { dashExport } from "./export";
 import * as device from "./device";
@@ -219,10 +219,8 @@ export default {
     }
   },
 
-  /** Hourly cron: deletes expired login links, device codes, sessions and lookup counters. */
+  /** Hourly cron: purges expired rows and finishes stuck deletions, each step isolated. */
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
-    await purgeExpired(env);
-    await finishStuckDeletes(env);
-    await finishStuckAccountDeletes(env);
+    await runCleanup(env);
   },
 } satisfies ExportedHandler<Env>;

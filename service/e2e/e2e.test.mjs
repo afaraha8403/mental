@@ -1093,4 +1093,43 @@ describe("Mental Pro M3 end to end", { concurrency: false }, () => {
     }
     await acct.ctx.close();
   });
+
+  test("23. team admin: Sam, promoted to admin, renames a team project, manages its origin from the device, and deletes it in the browser", async () => {
+    const made = await dash(s.ali.ctx, "POST", `/v1/dash/teams/${s.teamId}/projects`, { name: "Disposable" });
+    assert.equal(made.status, 200, JSON.stringify(made.json));
+    const id = made.json.project.id;
+    const page = s.sam.page;
+    const gate = await deviceApi(s.samCreds.token, "POST", `/v1/projects/${id}/origins`, { body: { origin: "github.com/e2e/nope" } });
+    assert.equal(gate.status, 403, "a plain team member cannot manage origins");
+
+    const promoted = await dash(s.ali.ctx, "POST", `/v1/dash/teams/${s.teamId}/members/${s.samAccount}/role`, { role: "admin" });
+    assert.equal(promoted.status, 200, JSON.stringify(promoted.json));
+
+    await page.goto(`${base()}/teams/${s.teamId}`);
+    await page.getByRole("tab", { name: "Projects" }).click();
+    await page.getByRole("button", { name: "Rename Disposable" }).click();
+    await page.getByLabel("New name for Disposable").fill("Disposable Renamed");
+    await page.getByRole("button", { name: "Save" }).click();
+    await page.getByRole("heading", { name: "Disposable Renamed", level: 2 }).waitFor();
+    const listed = (await dash(s.ali.ctx, "GET", `/v1/dash/teams/${s.teamId}`)).json.projects;
+    assert.ok(listed.some((p) => p.id === id && p.name === "Disposable Renamed"));
+
+    const origin = `github.com/e2e/disposable-${rid}`;
+    assert.equal((await deviceApi(s.samCreds.token, "POST", `/v1/projects/${id}/origins`, { body: { origin } })).status, 200);
+    assert.equal((await deviceApi(s.samCreds.token, "GET", `/v1/projects/${id}`)).status, 403, "the admin is not a project member, so the space view stays closed");
+    const withOrigin = (await dash(s.ali.ctx, "GET", `/v1/dash/teams/${s.teamId}`)).json.projects.find((p) => p.id === id);
+    assert.deepEqual(withOrigin.origins, [origin]);
+    assert.equal((await deviceApi(s.samCreds.token, "DELETE", `/v1/projects/${id}/origins?origin=${encodeURIComponent(origin)}`)).status, 200);
+
+    await page.getByRole("button", { name: "Delete Disposable Renamed" }).click();
+    const confirmButton = page.getByRole("button", { name: "Delete project" });
+    assert.equal(await confirmButton.isDisabled(), true, "delete needs the typed name");
+    await page.getByLabel(/Type Disposable Renamed to confirm/).fill("Disposable Renamed");
+    await confirmButton.click();
+    await page.getByRole("heading", { name: "Disposable Renamed", level: 2 }).waitFor({ state: "detached" });
+    const after = (await dash(s.ali.ctx, "GET", `/v1/dash/teams/${s.teamId}`)).json.projects;
+    assert.ok(!after.some((p) => p.id === id), "the project is gone");
+    const actions = (await dash(s.ali.ctx, "GET", `/v1/dash/audit?team=${s.teamId}`)).json.entries.map((e) => e.action);
+    for (const a of ["team.project.rename", "team.project.delete"]) assert.ok(actions.includes(a), `audit has ${a}`);
+  });
 });
