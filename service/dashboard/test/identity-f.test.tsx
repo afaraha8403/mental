@@ -5,8 +5,8 @@ import { ADA, DEVICES, ME, NOW, TEAM_ID, fail, mockApi, ok, renderAt, signedIn, 
 
 // Appendix F envelopes. `pro`, `has_recovery_code` and `notices` ride on GET /v1/dash/me.
 const DAY = 86_400_000;
-const proNone = { state: 'none', source: null, ends_at: null, grace_until: null };
-const meWith = (extra: object = {}) => ok({ ...ME, pro: { state: 'active', source: 'grant', ends_at: null, grace_until: null }, has_recovery_code: true, notices: [], ...extra });
+const proNone = { active: false, source: null, ends_at: null, grace_until: null };
+const meWith = (extra: object = {}) => ok({ ...ME, pro: { active: true, source: 'account', ends_at: null, grace_until: null }, has_recovery_code: true, notices: [], ...extra });
 const enc = encodeURIComponent;
 const REC = 'mtl_rec_' + 'R'.repeat(32);
 const REC2 = 'mtl_rec_' + 'S'.repeat(32);
@@ -22,14 +22,14 @@ describe('Pro state', () => {
   });
 
   it('shows the source and end date when Pro is active', async () => {
-    mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ pro: { state: 'active', source: 'grant', ends_at: NOW + 30 * DAY, grace_until: null } }) });
+    mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ pro: { active: true, source: 'account', ends_at: NOW + 30 * DAY, grace_until: null } }) });
     renderAt('/projects');
     const banner = await screen.findByRole('complementary', { name: 'Pro status' });
     expect(banner).toHaveTextContent(/Pro is active \(preview grant, until .+\)\./);
   });
 
   it('says syncing is read-only until the grace date', async () => {
-    mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ pro: { state: 'grace', source: 'grant', ends_at: NOW - 2 * DAY, grace_until: NOW + 12 * DAY } }) });
+    mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ pro: { active: false, source: 'account', ends_at: NOW - 2 * DAY, grace_until: NOW + 12 * DAY } }) });
     renderAt('/projects');
     const banner = await screen.findByRole('complementary', { name: 'Pro status' });
     expect(banner).toHaveTextContent(/Pro ended on .+; syncing is read-only until .+\./);

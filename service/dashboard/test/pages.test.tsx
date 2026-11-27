@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { DEVICES, NOW, fail, mockApi, ok, renderAt, signedIn } from './helpers';
+import { DEVICES, ME, NOW, fail, mockApi, ok, renderAt, signedIn } from './helpers';
 
 describe('devices', () => {
   it('lists devices with created date and revoked state', async () => {
@@ -102,24 +102,25 @@ describe('projects', () => {
 
 describe('account', () => {
   it('shows emails and the preview plan', async () => {
-    mockApi(signedIn);
+    mockApi({ ...signedIn, 'GET /v1/dash/me': ok({ ...ME, pro: { active: true, source: 'account', ends_at: null, grace_until: null } }) });
     renderAt('/account');
     expect(await screen.findByText('ada@example.com')).toBeInTheDocument();
     expect(screen.getByText('Primary')).toBeInTheDocument();
     expect(screen.getByText('Verified')).toBeInTheDocument();
-    expect(screen.getByText('Pro (preview)')).toBeInTheDocument();
+    expect(screen.getAllByText('Pro is active (preview grant).').length).toBeGreaterThan(0);
   });
 
-  it('hides an expired entitlement', async () => {
+  it('says Pro is not active once the server reports it ended past grace', async () => {
     mockApi({
       ...signedIn,
       'GET /v1/dash/me': ok({
         account: { id: 'a', display_name: null, emails: [] },
         entitlements: [{ feature: 'pro', source: 'grant', starts_at: NOW - 9e9, ends_at: NOW - 1000 }],
+        pro: { active: false, source: 'account', ends_at: NOW - 1000 - 20 * 86_400_000, grace_until: null },
       }),
     });
     renderAt('/account');
-    expect(await screen.findByText('No active plan.')).toBeInTheDocument();
+    expect((await screen.findAllByText(/Pro is not active on this account/)).length).toBeGreaterThan(0);
   });
 
   it('deletes only after the exact word DELETE, then returns to sign in', async () => {

@@ -26,7 +26,7 @@ export function freePort() {
 
 /**
  * Builds the dashboard, applies migrations to a fresh state dir and starts wrangler.
- * @returns {Promise<{ base: string, port: number, outbox: (email: string) => Promise<any[]>, stop: () => void, log: () => string }>}
+ * @returns {Promise<{ base: string, port: number, outbox: (email: string) => Promise<any[]>, grantPro: (email: string) => void, revokePro: (email: string) => void, d1: (sql: string) => any[], stop: () => void, log: () => string }>}
  */
 export async function startServer() {
   const cleanups = [];
@@ -109,7 +109,19 @@ export async function startServer() {
       const body = await r.json();
       return body.messages ?? body.outbox ?? [];
     };
-    return { base, port, outbox, stop, log: () => out };
+    // No account has Pro by default, so a scenario that syncs grants it the way an
+    // operator would: through scripts/pro.mjs against this run's local D1.
+    const proScript = (args) =>
+      execFileSync(process.execPath, [join(SERVICE, "scripts", "pro.mjs"), ...args, "--local", "--persist-to", state], { cwd: SERVICE, env, stdio: "pipe", encoding: "utf8" });
+    const grantPro = (email) => proScript(["grant", "--email", email, "--note", "e2e"]);
+    const revokePro = (email) => proScript(["revoke", "--email", email]);
+    // Direct SQL on this run's local D1, for states the operator script cannot make (a grant that ended weeks ago).
+    const d1 = (sql) => {
+      // `--json` prints through wrangler's logger, so the suite's WRANGLER_LOG=warn would give empty output.
+      const out = execFileSync(WRANGLER, ["d1", "execute", "mental-pro", "--local", "--persist-to", state, "--command", sql, "--json"], { cwd: SERVICE, env: { ...env, WRANGLER_LOG: "log" }, stdio: "pipe", encoding: "utf8" });
+      return JSON.parse(out.slice(out.indexOf("[")))[0].results;
+    };
+    return { base, port, outbox, grantPro, revokePro, d1, stop, log: () => out };
   } catch (err) {
     stop();
     throw err;

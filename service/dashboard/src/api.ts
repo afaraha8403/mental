@@ -242,22 +242,31 @@ function toNotice(n: Raw): Notice {
   };
 }
 
+/**
+ * Maps the server's `{ active, source, ends_at, grace_until }` (Appendix F1) to the dashboard state:
+ * active, else grace while `grace_until` is set, else none. A bare boolean (older servers) is accepted.
+ */
+function toProState(p: unknown): ProState | null {
+  if (typeof p === 'boolean') return { state: p ? 'active' : 'none', source: null, ends_at: null, grace_until: null };
+  if (!p || typeof p !== 'object') return null;
+  const o = p as Raw;
+  return {
+    state: o.active === true ? 'active' : o.grace_until ? 'grace' : 'none',
+    source: typeof o.source === 'string' ? o.source : null,
+    ends_at: o.ends_at ?? null,
+    grace_until: o.grace_until ?? null,
+  };
+}
+
 /** Maps `GET /v1/dash/me`. When the server sends no `pro`, derives it from the entitlements. */
 async function toMe(): Promise<Me> {
   const r = await request<Raw>('GET', '/v1/dash/me');
   const entitlements = (r.entitlements ?? []) as Me['entitlements'];
   const now = Date.now();
   const live = entitlements.find((e) => e.feature === 'pro' && e.starts_at <= now && (e.ends_at === null || e.ends_at > now));
-  const p = r.pro as Raw | boolean | null | undefined;
-  let pro: ProState;
-  if (p && typeof p === 'object') {
-    const state = p.state === 'active' || p.state === 'grace' ? p.state : p.state === 'none' || p.state === 'inactive' ? 'none' : p.active ? 'active' : p.grace_until ? 'grace' : 'none';
-    pro = { state, source: p.source ?? null, ends_at: p.ends_at ?? null, grace_until: p.grace_until ?? null };
-  } else if (p === true || (p === undefined && live)) {
-    pro = { state: 'active', source: live?.source ?? null, ends_at: live?.ends_at ?? null, grace_until: null };
-  } else {
-    pro = { state: 'none', source: null, ends_at: null, grace_until: null };
-  }
+  const pro = toProState(r.pro) ?? (live
+    ? { state: 'active' as const, source: live.source, ends_at: live.ends_at, grace_until: null }
+    : { state: 'none' as const, source: null, ends_at: null, grace_until: null });
   return {
     account: r.account,
     entitlements,
@@ -342,7 +351,7 @@ async function teamDetail(id: string): Promise<TeamDetail> {
   const projectNames = new Map<string, string>(((r.projects ?? []) as Raw[]).map((p) => [p.id, p.name]));
   return {
     team: { id: team.id, name: team.name, slug: team.slug },
-    pro: typeof team.pro === 'boolean' ? team.pro : null,
+    pro: team.pro === undefined || team.pro === null ? null : toProState(team.pro)!.state === 'active',
     role: (team.role ?? r.role ?? null) as TeamRole | null,
     members: (r.members ?? []) as TeamMember[],
     projects: ((r.projects ?? []) as Raw[]).map((p) => ({

@@ -1,17 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { api, ApiError, type Me } from '../api';
-import { describeError, formatTime, useAction, usePageHeading } from '../hooks';
+import { describeError, useAction, usePageHeading } from '../hooks';
 import { useRouter } from '../router';
 import { useSession } from '../session';
 import { CopyBlock, proMessage } from '../widgets';
 import { Emails, RecoveryCode } from './AccountSecurity';
 import { NoticeList } from './Notices';
-
-function planLabel(e: Me['entitlements'][number]): string {
-  if (e.feature !== 'pro') return e.feature;
-  const base = e.source === 'grant' ? 'Pro (preview)' : 'Pro';
-  return e.ends_at ? `${base}, until ${formatTime(e.ends_at)}` : base;
-}
 
 const NAME_PATTERN = /^[A-Za-z0-9 ._-]{1,40}$/;
 
@@ -122,8 +116,6 @@ export function AccountPage({ me }: { me: Me }) {
   const [signOutError, setSignOutError] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const now = Date.now();
-  const active = me.entitlements.filter((e) => e.starts_at <= now && (e.ends_at === null || e.ends_at > now));
 
   async function remove(e: FormEvent) {
     e.preventDefault();
@@ -172,15 +164,6 @@ export function AccountPage({ me }: { me: Me }) {
       <div className="item">
         <h2>Plan</h2>
         <p>{proMessage(me.pro)}</p>
-        {active.length === 0 ? (
-          <p>No active plan.</p>
-        ) : (
-          <ul className="plain">
-            {active.map((e) => (
-              <li key={`${e.feature}-${e.source}-${e.starts_at}`}>{planLabel(e)}</li>
-            ))}
-          </ul>
-        )}
       </div>
 
       <div className="item">

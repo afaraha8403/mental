@@ -119,7 +119,7 @@ export function Confirm({
 /** Plain-language Pro state for the account, with the date that matters. */
 export function proMessage(pro: ProState): string {
   if (pro.state === 'active') {
-    const source = pro.source === 'grant' ? 'preview grant' : pro.source;
+    const source = pro.source === 'account' || pro.source === 'grant' ? 'preview grant' : pro.source === 'owner' ? 'through a team owner' : pro.source;
     const bits = [source, pro.ends_at ? `until ${formatDate(pro.ends_at)}` : null].filter(Boolean).join(', ');
     return bits ? `Pro is active (${bits}).` : 'Pro is active.';
   }
