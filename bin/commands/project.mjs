@@ -7,7 +7,8 @@ import { createProClient, ProError, resolveStoredServer } from "../lib/pro-clien
 import { linkPersonal, linkRepoByOrigin, verifyProject } from "../lib/pro-link.mjs";
 import { markBindingTeamLinked } from "../lib/bindings.mjs";
 import { clearSyncState, forgetLedger, resolveProTarget, setTargetLink } from "../lib/pro-sync.mjs";
-import { loadProCredentials } from "../lib/pro.mjs";
+import { chooseProfile, pinTarget } from "../lib/pro-profile.mjs";
+import { defaultProfileName, validProfileName } from "../lib/pro.mjs";
 
 const SERVER_PROJECT_RE = /^prj_[A-Za-z0-9]{20}$/;
 const MAX_NAME = 200;
@@ -46,6 +47,9 @@ export async function cmdProject(args, io = {}) {
     if (flagName !== undefined && (typeof flagName !== "string" || !flagName.trim() || flagName.length > MAX_NAME)) {
       return fail({ code: "usage", message: `--name must be 1 to ${MAX_NAME} characters.` }, EXIT_USAGE);
     }
+    if (args.flags?.profile !== undefined && !validProfileName(args.flags.profile)) {
+      return fail({ code: "usage", message: "--profile must be 1 to 32 characters of a-z, 0-9 and -, starting with a letter or digit." }, EXIT_USAGE);
+    }
     if (flagName !== undefined && !create) {
       return fail({ code: "usage", message: "--name only applies together with --create." }, EXIT_USAGE);
     }
@@ -68,8 +72,10 @@ export async function cmdProject(args, io = {}) {
     return 0;
   }
 
-  const creds = loadProCredentials(home);
-  if (!creds) return fail({ code: "not-logged-in", message: "Not logged in to Mental Pro.", hint: "Run `mental login`." });
+  // --profile picks (and re-pins) the identity; otherwise the pinned profile, else the default. Only that profile is queried.
+  const choice = chooseProfile(home, { pinned: target.proProfile ?? null, flag: typeof args.flags?.profile === "string" ? args.flags.profile : null });
+  if (!choice.ok) return fail(choice.error, choice.error.code === "usage" ? EXIT_USAGE : 1);
+  const { creds, name: profile } = choice;
   let server;
   try {
     const r = resolveStoredServer(env, creds);
@@ -96,13 +102,18 @@ export async function cmdProject(args, io = {}) {
       const origin = target.origin ?? normalizeOrigin(target.where.gitRoot ? getRemoteUrl(target.where.gitRoot, "origin", { env }) : null);
       ({ id, how, ownerType = "account" } = create ? await createOnly(client, { name, kind: "repo", origin }) : await linkRepoByOrigin(client, { name, origin, create: false }));
     }
+    if (profile !== (target.proProfile ?? null)) {
+      // A different identity means a different account's view of the project: drop the old link's ledger too.
+      if (target.serverProjectId && id === target.serverProjectId && (target.proProfile ?? defaultProfileName(home)) !== profile) forgetLedger(home, target.localId, target.serverProjectId, env);
+      pinTarget(home, target, profile);
+    }
     if (id !== target.serverProjectId) {
       if (target.serverProjectId) forgetLedger(home, target.localId, target.serverProjectId, env);
       setTargetLink(home, target, id);
     }
     // History before this moment stays private (Appendix C addendum 1).
     if (ownerType === "team" && !target.personal) markBindingTeamLinked(home, target.localId);
-    printResult(stdout, { ...args, warnings }, true, { project: { id: target.localId, name: target.name, serverProjectId: id }, linked: how }, undefined, (d) =>
+    printResult(stdout, { ...args, warnings }, true, { project: { id: target.localId, name: target.name, serverProjectId: id }, linked: how, profile }, undefined, (d) =>
       `linked ${d.project.name} to ${d.project.serverProjectId} (${d.linked}). Run \`mental sync\`.`,
     );
     return 0;

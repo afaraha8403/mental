@@ -51,6 +51,8 @@ export function isPortableSliceId(id) {
  *   serverProjectId?: string,
  *   teamLinkedAt?: string,
  *   purgedFrom?: string,
+ *   proProfile?: string,
+ *   restoredAt?: string,
  * }> }}
  */
 export function loadBindings(home) {
@@ -228,6 +230,38 @@ export function markBindingPurged(home, id, serverProjectId) {
 }
 
 /**
+ * Stamps the moment `mental restore` wrote files into a binding. The next Pro sync of that project
+ * runs in reconcile mode until it completes (Appendix F4). `id` null stamps the personal bundle.
+ * @param {string} home @param {string | null} id Local binding id.
+ * @param {string} [at] ISO time; defaults to now.
+ * @returns {boolean} Whether a stamp was stored.
+ */
+export function markBindingRestored(home, id, at = new Date().toISOString()) {
+  return withFileLock(bindingsLock(home), () => {
+    const data = loadBindings(home);
+    if (id === null) {
+      data.personal = { ...(data.personal ?? {}), restoredAt: at };
+    } else {
+      const binding = data.bindings.find((b) => b.id === id);
+      if (!binding) return false;
+      binding.restoredAt = at;
+    }
+    saveBindings(home, data);
+    return true;
+  });
+}
+
+/**
+ * When `mental restore` last wrote the personal bundle, or null.
+ * @param {string} home
+ * @returns {string | null}
+ */
+export function getPersonalRestoredAt(home) {
+  const at = loadBindings(home).personal?.restoredAt;
+  return typeof at === "string" && at ? at : null;
+}
+
+/**
  * The Pro project that the non-git personal bundle (`~/.mental`) syncs to, or null.
  * It lives at the top level of `bindings.json` because the personal bundle has no binding.
  * @param {string} home
@@ -248,11 +282,71 @@ export function setPersonalServerProject(home, serverProjectId) {
   return withFileLock(bindingsLock(home), () => {
     const data = loadBindings(home);
     if (getPersonalServerProject(home) === serverProjectId) return false;
-    if (serverProjectId === null) delete data.personal;
-    else data.personal = { serverProjectId };
+    const keep = {};
+    for (const k of ["restoredAt", "proProfile"]) if (data.personal?.[k]) keep[k] = data.personal[k];
+    if (serverProjectId === null) {
+      if (Object.keys(keep).length) data.personal = keep;
+      else delete data.personal;
+    } else data.personal = { serverProjectId, ...keep };
     saveBindings(home, data);
     return true;
   });
+}
+
+/**
+ * The Pro identity profile a local binding is pinned to, or null when it is not pinned yet.
+ * @param {string} home @param {string | null} id Local binding id; null is the personal bundle.
+ * @returns {string | null}
+ */
+export function getBindingProProfile(home, id) {
+  const data = loadBindings(home);
+  const p = id === null ? data.personal?.proProfile : data.bindings.find((b) => b.id === id)?.proProfile;
+  return typeof p === "string" && p ? p : null;
+}
+
+/**
+ * Pins a binding (or, with a null id, the personal bundle) to a Pro identity profile.
+ * @param {string} home @param {string | null} id @param {string} profile
+ * @returns {boolean} Whether the file changed.
+ */
+export function setBindingProProfile(home, id, profile) {
+  return withFileLock(bindingsLock(home), () => {
+    const data = loadBindings(home);
+    const holder = id === null ? (data.personal ??= {}) : data.bindings.find((b) => b.id === id);
+    if (!holder || holder.proProfile === profile) return false;
+    holder.proProfile = profile;
+    saveBindings(home, data);
+    return true;
+  });
+}
+
+/**
+ * Points every pin at `from` to `to` after a profile rename.
+ * @param {string} home @param {string} from @param {string} to
+ * @returns {number} How many pins changed.
+ */
+export function renameBindingProProfile(home, from, to) {
+  return withFileLock(bindingsLock(home), () => {
+    const data = loadBindings(home);
+    const holders = [...data.bindings, ...(data.personal ? [data.personal] : [])].filter((h) => h.proProfile === from);
+    for (const h of holders) h.proProfile = to;
+    if (holders.length) saveBindings(home, data);
+    return holders.length;
+  });
+}
+
+/**
+ * How many bindings (and the personal bundle) are pinned to each profile name.
+ * @param {string} home
+ * @returns {Map<string, number>}
+ */
+export function countBindingProProfiles(home) {
+  const data = loadBindings(home);
+  const counts = new Map();
+  for (const h of [...data.bindings, ...(data.personal ? [data.personal] : [])]) {
+    if (h.proProfile) counts.set(h.proProfile, (counts.get(h.proProfile) ?? 0) + 1);
+  }
+  return counts;
 }
 
 /**

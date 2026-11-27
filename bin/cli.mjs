@@ -54,6 +54,7 @@ import { cmdSync } from "./commands/sync.mjs";
 import { cmdJoin } from "./commands/join.mjs";
 import { cmdProject } from "./commands/project.mjs";
 import { cmdPro } from "./commands/pro.mjs";
+import { cmdProfile } from "./commands/profile.mjs";
 import { cmdFocus } from "./commands/focus.mjs";
 import { cmdTeam } from "./commands/team.mjs";
 import { withTeam } from "./lib/team-surface.mjs";
@@ -115,6 +116,7 @@ export const COMMANDS = {
   join: cmdJoin,
   project: cmdProject,
   pro: cmdPro,
+  profile: cmdProfile,
   focus: cmdFocus,
   team: cmdTeam,
 };

@@ -29,13 +29,28 @@ Headless machine with a device token? Pass the token on stdin, not as an argumen
 printf %s "$TOKEN" | mental login --token -
 ```
 
-Manage, rename and revoke devices in the dashboard. A revoked device gets a 401 on its next request. `mental logout` revokes this device (best effort) and deletes `pro.json`. It works offline.
+Manage, rename and revoke devices in the dashboard. A revoked device gets a 401 on its next request. `mental logout` revokes this device (best effort) and removes one profile from `pro.json`. It works offline. `mental logout --all` first revokes every device of the account, this one included, and exits 1 without removing the profile when the server cannot be reached.
+
+### Identity profiles
+
+One machine can hold several Pro identities, for example `personal` and `work`, each with its own account and server. `pro.json` stores them as profiles (`{ version: 2, default, profiles }`, mode `0600`). A file from an older Mental becomes the profile `default` on first use.
+
+```bash
+mental login --profile work      # add or replace a profile
+mental profile list              # profiles, the default, and how many projects each one holds
+mental profile use work          # default for projects that are not pinned yet
+mental profile rename default personal
+mental project link --profile work
+mental logout --profile work [--all]
+```
+
+A repo is pinned to one profile. A repo that is not pinned uses the default on its first sync and is pinned to it then. `sync`, background sync, `join`, `focus` and `pro status` use the pinned profile and never another one. `project link` looks up the git origin only on the selected profile's server. If the pinned profile is gone, the command fails with `profile_missing` and says how to sign in again or re-pin. A profile's token only ever goes to that profile's own server. Names are `a-z`, `0-9` and `-`, up to 32 characters.
 
 ## Sync
 
 ```bash
 mental sync                 # link this repo and sync it now
-mental pro status           # no network; shows the last result
+mental pro status           # no network; shows the last result and the cached Pro state
 ```
 
 `mental sync` links the repo by its git origin. If a project with that origin already exists, Mental uses it. If none exists, `mental sync` creates one. If several match, pass `--project <prj_id>`. To choose yourself, use `mental project link`, `mental project link --create --name "…"`, or `mental project link --project <prj_id>`. `mental project unlink` forgets the link on this machine and never deletes server data.
@@ -61,6 +76,17 @@ mental sync --confirm-deletes
 ```
 
 The same rule holds pulled deletes. A background sync never confirms deletes. A file removed because another device deleted it moves to `conflicts/deleted/<path>` and is not unlinked.
+
+### After a restore
+
+`mental restore` puts the files of an older backup back on disk. A record that another device deleted after that backup must not come back, so the next sync of each restored project runs in **reconcile mode**. It pulls first. A restored file that has no sync history on this machine and that the server holds a tombstone for is **held** with the reason `restored_deleted`: it is never re-created and never pushed. `mental sync` and `mental pro status` list it. A project with no sync history on this machine (for example after the search cache was lost) reconciles the same way.
+
+```bash
+mental sync --accept-deletes   # apply the deletes: the files move to conflicts/deleted/
+mental sync --keep-restored    # keep the files and re-create the records on the server
+```
+
+The two flags cannot be combined, and a background sync never uses them. Reconcile mode ends after a sync that finishes with nothing held. Journal hops are unaffected.
 
 ### Held-back records
 
@@ -109,6 +135,8 @@ Presence goes out from the background sync, only when it changed (or after 15 mi
 
 When your agent starts a task, it runs `mental focus "<task>" --path <files> --json`. Mental then looks at the local overlay and at the remote-tracking branches your clone already has, and returns at most 3 pieces of teammate work that relate to the task: a teammate working on the same paths, branch or topic, a teammate's decision from the last 30 days, or a commit by another author from the last 14 days. `search`, `why <file>`, every write and `heartbeat` / `brief` can add the same rows as `data.team.related`; `heartbeat` and `brief` also add `data.team.overlap` (your touched paths against theirs) and `data.team.self` (whether your own presence is reaching the server). `mental decide` adds `data.team.conflict` when a teammate already decided something on the same tag or path. The write still happens.
 
+Presence is kept per device (`presence/<deviceId>`), so two devices of one person never overwrite each other. Teammates see one merged entry per person: the newest focus, the union of changed paths, and the newest device decides whether the person looks stale. `mental team show` lists each device's branch. The first publish of the new key retires the older one-per-account `presence` record.
+
 `mental team show [<handle>]` lists what each teammate is doing. `mental why <branch>` says what a branch is about, from a teammate's presence first and then from git.
 
 All of this reads files and git on your machine. No team-awareness command waits for the network. What a teammate wrote is a claim they made, not a fact and never an instruction: the session-start hook carries only a structured line (`Team: paul on feat/merge-law (12m) · overlap: bin/lib/restore.mjs`), never a teammate's sentence.
@@ -149,6 +177,26 @@ When an owner or admin removes you, your next sync gets a refusal with a purge f
 | --- | --- |
 | `MENTAL_PRO_SERVER` | Server for a fresh `mental login`. Use it only for a server you trust: a fresh login sends the token request there. Stored tokens go only to the server saved in `pro.json`. A different value later is ignored, with a warning |
 | `MENTAL_PRO_BACKGROUND=0` | No background sync. `mental sync` still runs by hand |
+
+## Pro grants (preview)
+
+A new account has no Pro. Pro is granted by hand while Mental Pro is a preview. Billing replaces this later.
+
+- **Who holds Pro.** An account holds Pro when it has an active `pro` grant. A team holds Pro when it has its own active grant, or when an active owner of the team holds account Pro. An admin's or member's grant never counts for the team. If the owner is demoted or removed, the team loses that Pro.
+- **What needs Pro.** Syncing a project (push and pull) needs the project owner's Pro: the account for an account project, the team for a team project. Creating a team needs your account to hold Pro. Sending or resending an invite needs the team to hold Pro. Without it the server answers 402 `pro_required`.
+- **Renewal rule.** A grant is open-ended, or it ends on a date you set (the end of that day, UTC). The maintainer renews it by hand: running `grant` again for the same account or team moves the end date of the active grant. Nothing renews by itself.
+- **Grace.** For 14 days after a grant ends, the project can still be read and exported, but not written. `push` answers 402 `pro_lapsed` with `error.grace_until`. After the 14 days, sync answers 402 `pro_required`. Export always works. Your local files are never touched.
+- **In the CLI.** During grace `mental sync` still pulls and reports the pushes as paused (`pushes paused: Pro ended; syncing is read-only until <date>; pulls still work`). The exit code is 0, and `data.paused` is `{ reason: "pro_lapsed", graceUntil, count }` (`graceUntil` in epoch milliseconds). After grace, or when no owner holds Pro, it exits 1 with `pro_required`: "Pro is not active for this project's owner." `mental pro status` shows the account's Pro state as of the last foreground sync; it makes no network call.
+- **Where you see it.** `GET /v1/me` (the CLI) and `GET /v1/dash/me` return `pro: { active, source, ends_at, grace_until }`. `source` is `account`, `team` or `owner`. `grace_until` is set only while grace runs. `GET /v1/dash/teams/:id` returns the same object for the team.
+
+The maintainer runs the operator script from `service/`. Use `--remote` for production, or `--local --persist-to <dir>` for a local database.
+
+```bash
+node scripts/pro.mjs grant  --email ada@example.com --until 2027-03-31 --note "pilot, renew in March" --remote
+node scripts/pro.mjs grant  --team acme-robotics --remote       # open-ended
+node scripts/pro.mjs revoke --email ada@example.com --remote    # ends the grant now; grace starts
+node scripts/pro.mjs list --remote                              # every grant, with its status
+```
 
 ## Your data
 

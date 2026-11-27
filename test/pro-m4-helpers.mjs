@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { gitEnv, git, tempDir } from "./helpers.mjs";
@@ -36,7 +36,7 @@ export async function m4Team() {
       return { r, out: r.stdout.trim().startsWith("{") ? envelope(r) : null };
     };
     /** `presence` records of one person on the fake server. */
-    d.presenceOnServer = (who = d) => serverRecords(team.fake, team.pid).filter((r) => r.kind === "presence" && r.author_id === who.account);
+    d.presenceOnServer = (who = d) => serverRecords(team.fake, team.pid).filter((r) => r.kind === "presence" && !r.deleted && r.author_id === who.account);
   }
   return { ...team, ali, paul, sam, requestCount: () => team.fake.state.log.length };
 }
@@ -46,10 +46,13 @@ export const presenceBody = (rec) => JSON.parse(rec.body);
 
 /** Rewrites the stored time of a teammate's presence in `viewer`'s overlay (the server's stamp). */
 export function ageOverlayPresence(viewer, who, ageMs) {
-  const file = join(viewer.overlay(who), "presence.json");
-  const j = JSON.parse(readFileSync(file, "utf8"));
-  j.at = Date.now() - ageMs;
-  writeFileSync(file, JSON.stringify(j));
+  const dir = viewer.overlay(who);
+  const files = [join(dir, "presence.json"), ...(existsSync(join(dir, "presence")) ? readdirSync(join(dir, "presence")).map((n) => join(dir, "presence", n)) : [])].filter((f) => existsSync(f));
+  for (const file of files) {
+    const j = JSON.parse(readFileSync(file, "utf8"));
+    j.at = Date.now() - ageMs;
+    writeFileSync(file, JSON.stringify(j));
+  }
 }
 
 /**

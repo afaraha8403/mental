@@ -27,7 +27,7 @@ import {
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { withFileLock, writeAtomic } from "./atomic.mjs";
-import { getPersonalServerProject, loadBindings, markBindingPurged, markBindingTeamLinked, setBindingServerProject, setPersonalServerProject } from "./bindings.mjs";
+import { getPersonalRestoredAt, getPersonalServerProject, loadBindings, markBindingPurged, markBindingTeamLinked, setBindingServerProject, setPersonalServerProject } from "./bindings.mjs";
 import { indexPath, loadDatabaseSync, reindexBundle } from "./index.mjs";
 import { hopIdentity, journalHops, parseFrontmatter, stringifyFrontmatter } from "./okf.mjs";
 import {
@@ -51,9 +51,9 @@ import {
 } from "./pro-concepts.mjs";
 import { ProError } from "./pro-client.mjs";
 import { ensurePeerDir, isSafeId, listPeerKeys, removePeerFile, safeMkdirs } from "./pro-team.mjs";
-import { loadProCredentials } from "./pro.mjs";
+import { chooseProfile } from "./pro-profile.mjs";
 import { loadEnvSecretValues, scanForUpload } from "./redact.mjs";
-import { PRESENCE_KEY, validatePresence } from "./team-presence.mjs";
+import { parsePresenceKey, validatePresence } from "./team-presence.mjs";
 import { resolveBundle } from "./resolve.mjs";
 import { cacheMentalDir } from "./watermark.mjs";
 
@@ -85,6 +85,8 @@ const MAX_QUOTA_KEYS = 100;
 // rewrite the screen when printed, so it is refused instead of cleaned.
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
+/** Reason on a held record: a restore brought back a file the server had already deleted. */
+export const RESTORED_DELETED = "restored_deleted";
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const DATED_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.md$/;
 
@@ -314,7 +316,9 @@ export function openLedger(home, localId, serverProjectId, env) {
       db.exec("PRAGMA busy_timeout = 5000");
       db.exec(
         "CREATE TABLE IF NOT EXISTS sync_ledger (project TEXT NOT NULL, key TEXT NOT NULL, base_hash TEXT NOT NULL, seq INTEGER NOT NULL, visibility TEXT NOT NULL DEFAULT 'private', PRIMARY KEY (project, key));" +
-          "CREATE TABLE IF NOT EXISTS sync_state (project TEXT PRIMARY KEY, last_seq INTEGER NOT NULL);",
+          "CREATE TABLE IF NOT EXISTS sync_state (project TEXT PRIMARY KEY, last_seq INTEGER NOT NULL);" +
+          "CREATE TABLE IF NOT EXISTS sync_held (project TEXT NOT NULL, key TEXT NOT NULL, seq INTEGER NOT NULL, visibility TEXT NOT NULL, PRIMARY KEY (project, key));" +
+          "CREATE TABLE IF NOT EXISTS sync_meta (project TEXT PRIMARY KEY, completed_at TEXT NOT NULL);",
       );
       // A cache from the M1 CLI has no visibility column. That CLI pulled every change and ignored
       // the record kinds it did not know, so its cursor is past records this CLI must fetch. The
@@ -369,6 +373,30 @@ export function openLedger(home, localId, serverProjectId, env) {
       if (!isSeq(seq)) throw malformedSeq("cursor");
       db?.prepare("INSERT OR REPLACE INTO sync_state (project, last_seq) VALUES (?, ?)").run(serverProjectId, seq);
     },
+    /** Files a restore brought back that the server holds a tombstone for (Appendix F4). */
+    heldAll() {
+      return (db?.prepare("SELECT key, seq, visibility FROM sync_held WHERE project = ?").all(serverProjectId) ?? []).map((r) => ({
+        key: String(r.key), seq: Number(r.seq), visibility: /** @type {"team" | "private"} */ (r.visibility === "team" ? "team" : "private"),
+      }));
+    },
+    /** @param {string} key @param {number} seq @param {"team" | "private"} visibility */
+    hold(key, seq, visibility) {
+      if (!isSeq(seq)) throw malformedSeq("held");
+      db?.prepare("INSERT OR REPLACE INTO sync_held (project, key, seq, visibility) VALUES (?, ?, ?, ?)").run(serverProjectId, key, seq, visibility);
+    },
+    /** @param {string} key */
+    unhold(key) {
+      db?.prepare("DELETE FROM sync_held WHERE project = ? AND key = ?").run(serverProjectId, key);
+    },
+    /** ISO time the last sync finished its pull, or null. */
+    completedAt() {
+      const row = db?.prepare("SELECT completed_at FROM sync_meta WHERE project = ?").get(serverProjectId);
+      return row ? String(row.completed_at) : null;
+    },
+    /** @param {string} at */
+    markCompleted(at) {
+      db?.prepare("INSERT OR REPLACE INTO sync_meta (project, completed_at) VALUES (?, ?)").run(serverProjectId, at);
+    },
     close() {
       try {
         db?.close();
@@ -406,7 +434,7 @@ export function forgetLedger(home, localId, serverProjectId, env) {
     const db = new DatabaseSync(file);
     try {
       db.exec("PRAGMA busy_timeout = 5000");
-      for (const sql of ["DELETE FROM sync_ledger WHERE project = ?", "DELETE FROM sync_state WHERE project = ?"]) {
+      for (const sql of ["DELETE FROM sync_ledger WHERE project = ?", "DELETE FROM sync_state WHERE project = ?", "DELETE FROM sync_held WHERE project = ?", "DELETE FROM sync_meta WHERE project = ?"]) {
         try {
           db.prepare(sql).run(serverProjectId);
         } catch {
@@ -476,8 +504,11 @@ export function writeSyncState(home, id, env, state) {
  * @typedef {{
  *   personal?: boolean,
  *   confirmDeletes?: boolean,
+ *   acceptDeletes?: boolean,
+ *   keepRestored?: boolean,
  * }} ConceptOptions
  * `personal` makes every record private. `confirmDeletes` lets held deletes through.
+ * `acceptDeletes` and `keepRestored` settle restored files the server deleted (Appendix F4).
  *
  * @typedef {{
  *   pushed: number, pulled: number, deletedLocal: number, deletedRemote: number,
@@ -521,19 +552,21 @@ const printable = (key) => String(key).replace(/[\u0000-\u001f\u007f-\u009f]/g, 
  *   home: string, env: NodeJS.ProcessEnv, localId: string, root: string, gitRoot: string | null,
  *   serverProjectId: string, client: ReturnType<import("./pro-client.mjs").createProClient>, pageLimit?: number,
  *   concepts?: ConceptOptions | null,
+ *   restoredAt?: string | null,
  *   team?: { projectDir: string, linkedAt?: string | null } | null,
  * }} opts
  * `pageLimit` is the first `changes` page size (default 500); tests lower it.
  * `team` marks a team project: hops go out as `team`, and records that other members wrote are
  * written to the PeerOverlay under `team.projectDir` instead of the bundle.
  * `concepts` turns on decision, attention, note and status sync; without it only hops sync.
- * @returns {Promise<{ pushed: number, pulled: number, rejected: number, rejectedRecords: RejectedRecord[], held: HeldHop[], heldRecords: HeldRecord[], deletesHeld: number, pullDeletesHeld: number, records: ConceptCounts, lastSeq: number, quotaExceeded: { count: number, keys: string[] }, partial: "stalled" | "limit" | null, peers: { written: number, removed: number, presence: number, authors: string[] } }>}
+ * @returns {Promise<{ pushed: number, pulled: number, rejected: number, rejectedRecords: RejectedRecord[], held: HeldHop[], heldRecords: HeldRecord[], deletesHeld: number, pullDeletesHeld: number, reconcile: boolean, records: ConceptCounts, lastSeq: number, quotaExceeded: { count: number, keys: string[] }, partial: "stalled" | "limit" | null, peers: { written: number, removed: number, presence: number, authors: string[] } }>}
  * `pushed` and `pulled` count hops and concept files together. `quotaExceeded.count` is every
  * record the server refused with `quota_exceeded`; `keys` lists the first 100.
  * `partial` says why the pull stopped before the server had nothing more.
+ * `reconcile` says this run pulled first and held restored files that the server had deleted.
  * @throws {import("./pro-client.mjs").ProError}
  */
-export async function syncHops({ home, env, localId, root, gitRoot, serverProjectId, client, pageLimit = PULL_PAGE_LIMIT, concepts = null, team = null }) {
+export async function syncHops({ home, env, localId, root, gitRoot, serverProjectId, client, pageLimit = PULL_PAGE_LIMIT, concepts = null, team = null, restoredAt = null }) {
   const ledger = openLedger(home, localId, serverProjectId, env);
   try {
     const envValues = loadEnvSecretValues(gitRoot);
@@ -565,52 +598,108 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
     };
     const collides = (key) => [...(foldIndex.get(foldKey(key)) ?? [])].some((k) => k !== key);
     let touchedLocal = false;
-    /** @type {Array<{ key: string, kind: string, visibility: string, base: string | null, hash: string, body?: string, deleted?: true }>} */
-    const outgoing = [];
-    /** @type {HeldHop[]} */
-    const unsendableHops = [];
-    for (const hop of listLocalHops(root, unsendableHops)) {
-      if (ledger.get(hop.key)) continue;
-      const scan = scanForUpload(hop.text, { envValues });
-      if (scan.hit) {
-        // The title can carry the secret, so a held hop is named by date and time only.
-        held.push({ date: hop.date, time: hop.heading.match(/^\d{1,2}:\d{2}/)?.[0] ?? null, kinds: scan.kinds });
-        continue;
+    const acceptDeletes = concepts?.acceptDeletes === true;
+    const keepRestored = concepts?.keepRestored === true && !acceptDeletes;
+    /** Keys of restored files the server deleted that this run must not push (Appendix F4). */
+    const heldKeys = new Set();
+    /**
+     * Settles a restored file that has no ledger row and meets a server tombstone. `--accept-deletes`
+     * moves it to conflicts/deleted/, `--keep-restored` lets it be re-created, otherwise it is held.
+     * @returns {"accepted" | "kept" | "held"}
+     */
+    const settleRestored = (key, seq, vis) => {
+      if (acceptDeletes) {
+        removeConceptFile(root, key);
+        ledger.set(key, "-", seq, vis);
+        ledger.unhold(key);
+        heldKeys.delete(key);
+        records.deletedLocal += 1;
+        touchedLocal = true;
+        return "accepted";
       }
-      const hopVisibility = team && !hopIsHistory(hop, team.linkedAt) ? "team" : "private";
-      outgoing.push({ key: hop.key, kind: "hop", visibility: hopVisibility, base: null, hash: hop.key, body: hop.wire });
-    }
-    held.push(...unsendableHops);
-
+      if (keepRestored) {
+        ledger.set(key, "-", seq, vis);
+        ledger.unhold(key);
+        heldKeys.delete(key);
+        return "kept";
+      }
+      ledger.hold(key, seq, vis);
+      heldKeys.add(key);
+      return "held";
+    };
+    // Reconcile mode (Appendix F4): this project was restored since its last completed sync, or has no
+    // ledger yet. It pulls first, so a record another device deleted is seen before anything is pushed.
+    let reconcile = false;
     if (conceptsOn) {
+      for (const h of ledger.heldAll()) {
+        const abs = safeConceptPath(root, h.key);
+        const cur = abs ? readConceptFile(abs) : { text: null };
+        if (cur.text === null && !cur.invalid) {
+          ledger.set(h.key, "-", h.seq, h.visibility);
+          ledger.unhold(h.key);
+        } else settleRestored(h.key, h.seq, h.visibility);
+      }
+      const stamp = Date.parse(restoredAt ?? "");
+      const done = Date.parse(ledger.completedAt() ?? "");
       const rows = ledger.all();
       const local = listLocalConcepts(root);
-      for (const key of rows.keys()) remember(key);
-      for (const key of local.present) remember(key);
-      for (const f of local.files) {
-        const row = rows.get(f.key);
-        if (row && row.baseHash === f.hash) continue;
-        // The key is sent too, so it is scanned with the body.
-        const scan = scanForUpload(`${f.key}\n${f.text}`, { envValues });
-        if (scan.hit) {
-          heldRecords.push({ path: f.key, kinds: scan.kinds });
-          continue;
-        }
-        outgoing.push({ key: f.key, kind: f.kind, visibility: visibilityOf(f.key, f.text, { personal, teamLinkedAt: team?.linkedAt ?? null }), base: row ? row.baseHash : null, hash: f.hash, body: f.text });
-      }
-      for (const u of local.unsendable) heldRecords.push({ path: u.key, kinds: [u.reason] });
-      if (local.complete) {
-        const tombstones = [];
-        for (const [key, row] of rows) {
-          if (row.baseHash === "-" || !isConceptKey(key) || local.present.has(key)) continue;
-          tombstones.push({ key, kind: kindForKey(key), visibility: row.visibility, base: row.baseHash, hash: "-", deleted: /** @type {const} */ (true) });
-        }
-        const live = [...rows].filter(([key, r]) => r.baseHash !== "-" && isConceptKey(key)).length;
-        if (tombstones.length > 0 && !concepts?.confirmDeletes && deletesNeedConfirmation(tombstones.length, live)) deletesHeld = tombstones.length;
-        // First in line, so a full space can never starve a delete behind creates it refuses.
-        else outgoing.unshift(...tombstones);
+      reconcile = heldKeys.size > 0 || (rows.size === 0 && local.files.length > 0) || (Number.isFinite(stamp) && !(stamp <= done));
+      if (reconcile) {
+        for (const key of rows.keys()) remember(key);
+        for (const key of local.present) remember(key);
       }
     }
+    /** @type {Array<{ key: string, kind: string, visibility: string, base: string | null, hash: string, body?: string, deleted?: true }>} */
+    const outgoing = [];
+    /** Builds the push list. Runs after any reconcile pull, so it sees the ledger that pull left. */
+    const buildOutgoing = () => {
+      /** @type {HeldHop[]} */
+      const unsendableHops = [];
+      for (const hop of listLocalHops(root, unsendableHops)) {
+        if (ledger.get(hop.key)) continue;
+        const scan = scanForUpload(hop.text, { envValues });
+        if (scan.hit) {
+          // The title can carry the secret, so a held hop is named by date and time only.
+          held.push({ date: hop.date, time: hop.heading.match(/^\d{1,2}:\d{2}/)?.[0] ?? null, kinds: scan.kinds });
+          continue;
+        }
+        const hopVisibility = team && !hopIsHistory(hop, team.linkedAt) ? "team" : "private";
+        outgoing.push({ key: hop.key, kind: "hop", visibility: hopVisibility, base: null, hash: hop.key, body: hop.wire });
+      }
+      held.push(...unsendableHops);
+
+      if (conceptsOn) {
+        const rows = ledger.all();
+        const local = listLocalConcepts(root);
+        for (const key of rows.keys()) remember(key);
+        for (const key of local.present) remember(key);
+        for (const f of local.files) {
+          const row = rows.get(f.key);
+          if (row && row.baseHash === f.hash) continue;
+          if (heldKeys.has(f.key)) continue;
+          // The key is sent too, so it is scanned with the body.
+          const scan = scanForUpload(`${f.key}\n${f.text}`, { envValues });
+          if (scan.hit) {
+            heldRecords.push({ path: f.key, kinds: scan.kinds });
+            continue;
+          }
+          outgoing.push({ key: f.key, kind: f.kind, visibility: visibilityOf(f.key, f.text, { personal, teamLinkedAt: team?.linkedAt ?? null }), base: row ? row.baseHash : null, hash: f.hash, body: f.text });
+        }
+        for (const u of local.unsendable) heldRecords.push({ path: u.key, kinds: [u.reason] });
+        if (local.complete) {
+          const tombstones = [];
+          for (const [key, row] of rows) {
+            if (row.baseHash === "-" || !isConceptKey(key) || local.present.has(key)) continue;
+            tombstones.push({ key, kind: kindForKey(key), visibility: row.visibility, base: row.baseHash, hash: "-", deleted: /** @type {const} */ (true) });
+          }
+          const live = [...rows].filter(([key, r]) => r.baseHash !== "-" && isConceptKey(key)).length;
+          if (tombstones.length > 0 && !concepts?.confirmDeletes && deletesNeedConfirmation(tombstones.length, live)) deletesHeld = tombstones.length;
+          // First in line, so a full space can never starve a delete behind creates it refuses.
+          else outgoing.unshift(...tombstones);
+        }
+      }
+
+    };
 
     let pushed = 0;
     const quotaExceeded = { count: 0, keys: /** @type {string[]} */ ([]) };
@@ -648,6 +737,8 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
     /** @returns {object | null} A change to send again, when the conflict is only a recreate. */
     const resolvePushConflict = (change, server) => {
       if (server.deleted === true) {
+        // A file with no ledger row that meets a tombstone in reconcile mode came back from a backup.
+        if (reconcile && change.base === null && !change.deleted && settleRestored(change.key, server.seq, change.visibility) !== "kept") return null;
         ledger.set(change.key, "-", server.seq, change.visibility);
         return change.deleted ? null : { ...change, base: "-" };
       }
@@ -673,47 +764,61 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
       return null;
     };
 
-    let pending = outgoing;
-    for (let round = 0; round < 2 && pending.length > 0; round += 1) {
-      /** @type {typeof outgoing} */
-      const retries = [];
-      for (const whole of pushBatches(pending)) {
-        // Once the space is full, only deletes still go out: they free room and are never refused.
-        const batch = quotaExceeded.count > 0 ? whole.filter((c) => c.deleted) : whole;
-        if (batch.length === 0) continue;
-        const res = await client.push(serverProjectId, batch);
-        const sent = new Map(batch.map((c) => [c.key, c]));
-        for (const r of Array.isArray(res.results) ? res.results : []) {
-          const change = typeof r?.key === "string" ? sent.get(r.key) : undefined;
-          if (!change) continue;
-          if (r.status === "ok" && !isSeq(r.seq)) throw malformedSeq("push result");
-          if (r.status === "conflict" && r.server?.hash && !isSeq(r.server.seq)) throw malformedSeq("push conflict");
-          if (r.status === "ok") {
-            ledger.set(change.key, change.deleted ? "-" : change.hash, r.seq, change.visibility === "team" ? "team" : "private");
-            if (change.deleted) records.deletedRemote += 1;
-            else {
-              pushed += 1;
-              if (change.kind !== "hop") records.pushed += 1;
-            }
-          } else if (r.status === "conflict" && r.server?.hash) {
-            if (change.kind === "hop") {
-              // A hop key is its own content hash, so a conflict means the server already holds it.
-              ledger.set(change.key, r.server.hash, r.server.seq);
+    /** Set when the server answers 402 `pro_lapsed` (grace period): pushes stop, the pull below still runs. */
+    let paused = null;
+    const pushOrPause = async (batch) => {
+      try {
+        return await client.push(serverProjectId, batch);
+      } catch (err) {
+        if (!(err instanceof ProError) || err.code !== "pro_lapsed") throw err;
+        paused = { reason: "pro_lapsed", graceUntil: err.graceUntil, count: outgoing.length };
+        return null;
+      }
+    };
+    const runPush = async () => {
+      let pending = outgoing;
+      for (let round = 0; round < 2 && pending.length > 0; round += 1) {
+        /** @type {typeof outgoing} */
+        const retries = [];
+        for (const whole of pushBatches(pending)) {
+          // Once the space is full, only deletes still go out: they free room and are never refused.
+          const batch = quotaExceeded.count > 0 ? whole.filter((c) => c.deleted) : whole;
+          if (batch.length === 0) continue;
+          const res = await pushOrPause(batch);
+          if (!res) break;
+          const sent = new Map(batch.map((c) => [c.key, c]));
+          for (const r of Array.isArray(res.results) ? res.results : []) {
+            const change = typeof r?.key === "string" ? sent.get(r.key) : undefined;
+            if (!change) continue;
+            if (r.status === "ok" && !isSeq(r.seq)) throw malformedSeq("push result");
+            if (r.status === "conflict" && r.server?.hash && !isSeq(r.server.seq)) throw malformedSeq("push conflict");
+            if (r.status === "ok") {
+              ledger.set(change.key, change.deleted ? "-" : change.hash, r.seq, change.visibility === "team" ? "team" : "private");
+              if (change.deleted) records.deletedRemote += 1;
+              else {
+                pushed += 1;
+                if (change.kind !== "hop") records.pushed += 1;
+              }
+            } else if (r.status === "conflict" && r.server?.hash) {
+              if (change.kind === "hop") {
+                // A hop key is its own content hash, so a conflict means the server already holds it.
+                ledger.set(change.key, r.server.hash, r.server.seq);
+              } else {
+                const again = resolvePushConflict(change, r.server);
+                if (again) retries.push(again);
+              }
             } else {
-              const again = resolvePushConflict(change, r.server);
-              if (again) retries.push(again);
+              if (r.status === "rejected" && r.code === "quota_exceeded") {
+                rejected += 1;
+                quotaExceeded.count += 1;
+                if (quotaExceeded.keys.length < MAX_QUOTA_KEYS) quotaExceeded.keys.push(change.key);
+              } else reject(change.key, typeof r.code === "string" ? r.code : "rejected");
             }
-          } else {
-            if (r.status === "rejected" && r.code === "quota_exceeded") {
-              rejected += 1;
-              quotaExceeded.count += 1;
-              if (quotaExceeded.keys.length < MAX_QUOTA_KEYS) quotaExceeded.keys.push(change.key);
-            } else reject(change.key, typeof r.code === "string" ? r.code : "rejected");
           }
         }
+        pending = paused ? [] : retries;
       }
-      pending = retries;
-    }
+    };
 
     let myAccount = null;
     /** Pulled concept records are applied only when this account wrote them (teams arrive in M3). */
@@ -835,11 +940,13 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
      * body plus the server's own timestamp and hash (the author's `updatedAt` is only a claim).
      */
     const applyPeerPresence = (dir, c) => {
-      const file = join(dir, `${PRESENCE_KEY}.json`);
-      if (c.key !== PRESENCE_KEY) {
+      // One file per device (`presence/<deviceId>.json`); the legacy account-wide key keeps `presence.json`.
+      const pk = parsePresenceKey(c.key);
+      if (!pk) {
         reject(c.key, "key");
         return;
       }
+      const file = pk.deviceId ? join(dir, "presence", `${pk.deviceId}.json`) : join(dir, "presence.json");
       if (c.deleted === true) {
         try {
           unlinkSync(file);
@@ -858,6 +965,14 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
         reject(c.key, "invalid");
         return;
       }
+      if (pk.deviceId) {
+        try {
+          safeMkdirs(dir, ["presence"]);
+        } catch {
+          reject(c.key, "overlay");
+          return;
+        }
+      }
       try {
         if (JSON.parse(readFileSync(file, "utf8"))?.hash === c.hash) return;
       } catch {
@@ -869,7 +984,7 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
     };
 
     /** Deletes from other devices, held back until the whole pull is known (see the end of the loop). */
-    const pendingDeletes = [];
+    let pendingDeletes = [];
 
     /** Applies one pulled concept record to the bundle (Appendix B, "Applying a pulled change"). */
     const applyPulledConcept = async (c) => {
@@ -905,6 +1020,7 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
         return;
       }
       remember(c.key);
+      if (c.deleted !== true && heldKeys.delete(c.key)) ledger.unhold(c.key);
       const row = ledger.get(c.key);
       const base = row ? row.baseHash : null;
       const cur = readConceptFile(abs);
@@ -917,6 +1033,11 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
       if (c.deleted === true) {
         if (exists && curHash === base) {
           pendingDeletes.push({ key: c.key, seq: c.seq, vis });
+          return;
+        }
+        // A restored file the server deleted is never re-created on its own (Appendix F4).
+        if (reconcile && row === null && exists) {
+          settleRestored(c.key, c.seq, vis);
           return;
         }
         // A changed local file stays. The ledger now says "tombstoned", so the next push recreates it.
@@ -941,97 +1062,114 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
       settleConflict(c.key, { hash: c.hash, body: c.body, seq: c.seq });
     };
 
-    let since = ledger.lastSeq();
-    let pulled = 0;
-    let limit = Math.max(1, pageLimit);
-    let pages = 0;
-    let bytes = 0;
-    /** @type {"stalled" | "limit" | null} */
-    let partial = null;
-    for (;;) {
-      if (pages >= MAX_PULL_PAGES || bytes >= MAX_PULL_BYTES) {
-        partial = "limit";
-        break;
-      }
-      pages += 1;
-      let res;
-      try {
-        res = await client.changes(serverProjectId, since, limit);
-      } catch (err) {
-        // One retry with a smaller page: a server that 500s on a big page often copes with half.
-        if (!(err instanceof ProError) || err.status !== 500) throw err;
-        limit = Math.max(PULL_LIMIT_FLOOR, Math.floor(limit / 2));
-        res = await client.changes(serverProjectId, since, limit);
-      }
-      const changes = Array.isArray(res.changes) ? res.changes : [];
-      // Checked before anything is applied, so one bad page changes neither the cursor nor the ledger.
-      if (!isSeq(res.last_seq)) throw malformedSeq("last_seq");
-      for (const c of changes) if (!isSeq(c?.seq)) throw malformedSeq("change seq");
-      const before = since;
-      for (const c of changes) {
-        since = Math.max(since, c.seq);
-        if (typeof c.body === "string") bytes += Buffer.byteLength(c.body);
-        // One record that cannot be applied is named and skipped. Letting it throw would leave the
-        // cursor behind it, and the same record would stop every later sync.
+    /** One full pull from the stored cursor. Reconcile mode runs it twice: before and after the push. */
+    const runPull = async () => {
+      pullDeletesHeld = 0;
+      pendingDeletes = [];
+      let since = ledger.lastSeq();
+      let pulled = 0;
+      let limit = Math.max(1, pageLimit);
+      let pages = 0;
+      let bytes = 0;
+      /** @type {"stalled" | "limit" | null} */
+      let partial = null;
+      for (;;) {
+        if (pages >= MAX_PULL_PAGES || bytes >= MAX_PULL_BYTES) {
+          partial = "limit";
+          break;
+        }
+        pages += 1;
+        let res;
         try {
-          if (team && !(await isMine(c))) {
-            applyPeer(c);
-            continue;
+          res = await client.changes(serverProjectId, since, limit);
+        } catch (err) {
+          // One retry with a smaller page: a server that 500s on a big page often copes with half.
+          if (!(err instanceof ProError) || err.status !== 500) throw err;
+          limit = Math.max(PULL_LIMIT_FLOOR, Math.floor(limit / 2));
+          res = await client.changes(serverProjectId, since, limit);
+        }
+        const changes = Array.isArray(res.changes) ? res.changes : [];
+        // Checked before anything is applied, so one bad page changes neither the cursor nor the ledger.
+        if (!isSeq(res.last_seq)) throw malformedSeq("last_seq");
+        for (const c of changes) if (!isSeq(c?.seq)) throw malformedSeq("change seq");
+        const before = since;
+        for (const c of changes) {
+          since = Math.max(since, c.seq);
+          if (typeof c.body === "string") bytes += Buffer.byteLength(c.body);
+          // One record that cannot be applied is named and skipped. Letting it throw would leave the
+          // cursor behind it, and the same record would stop every later sync.
+          try {
+            if (team && !(await isMine(c))) {
+              applyPeer(c);
+              continue;
+            }
+            if (conceptsOn && (c.kind === "decision" || c.kind === "attention" || c.kind === "note" || c.kind === "status")) {
+              await applyPulledConcept(c);
+              continue;
+            }
+            if (c.kind !== "hop" || c.deleted || typeof c.body !== "string") continue;
+            if (c.key !== c.hash || sha256(c.body) !== c.hash || Buffer.byteLength(c.body) > MAX_HOP_BYTES) {
+              reject(c.key, "invalid");
+              continue;
+            }
+            const r = insertHop(root, c.body);
+            if (r.invalid) {
+              reject(c.key, "invalid");
+              continue;
+            }
+            if (r.added) {
+              pulled += 1;
+              touchedLocal = true;
+            }
+            ledger.set(c.key, c.hash, c.seq);
+          } catch (err) {
+            // A broken connection or cache is not this record's fault: stop, so the cursor stays put.
+            if (err instanceof ProError || err?.code === "ERR_SQLITE_ERROR") throw err;
+            reject(c.key, "error");
           }
-          if (conceptsOn && (c.kind === "decision" || c.kind === "attention" || c.kind === "note" || c.kind === "status")) {
-            await applyPulledConcept(c);
-            continue;
-          }
-          if (c.kind !== "hop" || c.deleted || typeof c.body !== "string") continue;
-          if (c.key !== c.hash || sha256(c.body) !== c.hash || Buffer.byteLength(c.body) > MAX_HOP_BYTES) {
-            reject(c.key, "invalid");
-            continue;
-          }
-          const r = insertHop(root, c.body);
-          if (r.invalid) {
-            reject(c.key, "invalid");
-            continue;
-          }
-          if (r.added) {
-            pulled += 1;
+        }
+        if (!res.more || changes.length === 0) {
+          since = Math.max(since, res.last_seq);
+          break;
+        }
+        if (since <= before) {
+          partial = "stalled";
+          break;
+        }
+      }
+      let storedSince = since;
+      if (pendingDeletes.length > 0) {
+        const live = [...ledger.all()].filter(([key, r]) => r.baseHash !== "-" && isConceptKey(key)).length;
+        if (!concepts?.confirmDeletes && deletesNeedConfirmation(pendingDeletes.length, live)) {
+          pullDeletesHeld = pendingDeletes.length;
+          // The held tombstones must come again on the next pull, so the cursor stops just before the first.
+          storedSince = Math.max(0, Math.min(since, ...pendingDeletes.map((d) => d.seq)) - 1);
+        } else {
+          for (const d of pendingDeletes) {
+            removeConceptFile(root, d.key);
+            ledger.set(d.key, "-", d.seq, d.vis);
+            records.deletedLocal += 1;
             touchedLocal = true;
           }
-          ledger.set(c.key, c.hash, c.seq);
-        } catch (err) {
-          // A broken connection or cache is not this record's fault: stop, so the cursor stays put.
-          if (err instanceof ProError || err?.code === "ERR_SQLITE_ERROR") throw err;
-          reject(c.key, "error");
         }
       }
-      if (!res.more || changes.length === 0) {
-        since = Math.max(since, res.last_seq);
-        break;
-      }
-      if (since <= before) {
-        partial = "stalled";
-        break;
-      }
-    }
-    let storedSince = since;
-    if (pendingDeletes.length > 0) {
-      const live = [...ledger.all()].filter(([key, r]) => r.baseHash !== "-" && isConceptKey(key)).length;
-      if (!concepts?.confirmDeletes && deletesNeedConfirmation(pendingDeletes.length, live)) {
-        pullDeletesHeld = pendingDeletes.length;
-        // The held tombstones must come again on the next pull, so the cursor stops just before the first.
-        storedSince = Math.max(0, Math.min(since, ...pendingDeletes.map((d) => d.seq)) - 1);
-      } else {
-        for (const d of pendingDeletes) {
-          removeConceptFile(root, d.key);
-          ledger.set(d.key, "-", d.seq, d.vis);
-          records.deletedLocal += 1;
-          touchedLocal = true;
-        }
-      }
-    }
-    ledger.setLastSeq(storedSince);
+      ledger.setLastSeq(storedSince);
+      return { pulled, partial, storedSince };
+    };
+
+    let pulled = 0;
+    if (reconcile) pulled += (await runPull()).pulled;
+    buildOutgoing();
+    await runPush();
+    const tail = await runPull();
+    pulled += tail.pulled;
+    const { partial, storedSince } = tail;
+    // A pull that stopped early has not seen every tombstone, so reconcile mode must run again.
+    if (conceptsOn && partial === null) ledger.markCompleted(new Date().toISOString());
+    for (const h of ledger.heldAll()) heldRecords.push({ path: h.key, kinds: [RESTORED_DELETED] });
     if (touchedLocal && !personal) reindexBundle({ root, id: localId, home, env });
     return {
-      pushed, pulled: pulled + records.pulled, rejected, rejectedRecords, held, heldRecords, deletesHeld, pullDeletesHeld, records, lastSeq: storedSince, quotaExceeded, partial,
+      pushed, pulled: pulled + records.pulled, rejected, rejectedRecords, held, heldRecords, deletesHeld, pullDeletesHeld, reconcile, records, lastSeq: storedSince, quotaExceeded, partial, paused,
       peers: { written: peers.written, removed: peers.removed, presence: peers.presence, authors: [...peers.authors] },
     };
   } finally {
@@ -1084,6 +1222,8 @@ export function acquireBackgroundLock(home, id, env) {
  *   personal: boolean,
  *   teamLinkedAt?: string | null,
  *   purgedFrom?: string | null,
+ *   proProfile?: string | null,
+ *   restoredAt?: string | null,
  * }} ProTarget
  */
 
@@ -1102,10 +1242,10 @@ export function resolveProTarget({ cwd, home, env, dir = null, write = false }) 
   if (where.id) {
     const binding = loadBindings(home).bindings.find((b) => b.id === where.id);
     if (binding) {
-      return { ok: true, data: { where, localId: where.id, name: binding.name, origin: binding.origins?.[0] ?? null, serverProjectId: binding.serverProjectId ?? null, personal: false, teamLinkedAt: binding.teamLinkedAt ?? null, purgedFrom: binding.purgedFrom ?? null } };
+      return { ok: true, data: { where, localId: where.id, name: binding.name, origin: binding.origins?.[0] ?? null, serverProjectId: binding.serverProjectId ?? null, personal: false, teamLinkedAt: binding.teamLinkedAt ?? null, purgedFrom: binding.purgedFrom ?? null, proProfile: binding.proProfile ?? null, restoredAt: binding.restoredAt ?? null } };
     }
   } else if (where.mode === "personal") {
-    return { ok: true, data: { where, localId: PERSONAL_LOCAL_ID, name: "personal", origin: null, serverProjectId: getPersonalServerProject(home), personal: true } };
+    return { ok: true, data: { where, localId: PERSONAL_LOCAL_ID, name: "personal", origin: null, serverProjectId: getPersonalServerProject(home), personal: true, proProfile: loadBindings(home).personal?.proProfile ?? null, restoredAt: getPersonalRestoredAt(home) } };
   }
   return { ok: false, error: { code: "no-project", message: "This directory is not bound to a Mental project.", hint: "Run `mental where` inside a git repository first." } };
 }
@@ -1138,9 +1278,11 @@ export function clearSyncState(home, id, env) {
  */
 export function maybeStartBackgroundSync({ cwd, home, env, dir = null, force = false }) {
   try {
-    if (!home || env.MENTAL_PRO_BACKGROUND === "0" || !loadProCredentials(home)) return false;
+    if (!home || env.MENTAL_PRO_BACKGROUND === "0") return false;
     const target = resolveProTarget({ cwd, home, env, dir });
     if (!target.ok || !target.data.serverProjectId) return false;
+    // Only the pinned profile counts: a project pinned to a missing profile never syncs as another.
+    if (!chooseProfile(home, { pinned: target.data.proProfile }).ok) return false;
     const id = target.data.localId;
     const stamp = cachePath(home, id, env, "stamp");
     if (!force && existsSync(stamp) && Date.now() - statSync(stamp).mtimeMs < BACKGROUND_INTERVAL_MS) return false;

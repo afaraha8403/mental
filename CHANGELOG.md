@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Features
+- Mental Pro preview: presence is published per device (`presence/<deviceId>`), the older one-per-account record is retired on the first publish, and teammates see one merged entry per person. `mental team show` lists each device's branch.
+- Mental Pro preview: `mental sync --accept-deletes` and `mental sync --keep-restored` settle restored files that another device deleted while the backup was old (see `docs/pro.md`, "After a restore").
+- Mental Pro preview: identity profiles. One machine can hold several Pro accounts, for example `personal` and `work`, each with its own server. `mental login --profile <name>`, `mental logout [--profile <name>] [--all]`, `mental profile list|use|rename` and `mental project link --profile <name>` manage them. A repo is pinned to one profile (the default on its first sync) and `sync`, background sync, `join`, `focus` and `pro status` never use another profile's token. A missing pinned profile fails with `profile_missing`. A version 1 `pro.json` migrates to the profile `default`.
+- Mental Pro preview: `mental logout --all` revokes every device of the account on the server, then removes the profile.
+- Mental Pro preview: during the 14-day grace after Pro ends, `mental sync` still pulls and reports pushes as paused (exit 0, `data.paused`). `pro_required` now says "Pro is not active for this project's owner." `mental pro status` shows the account's Pro state as of the last sync, with no network call.
 - Mental Pro preview: `mental login` pairs this machine with a Pro account through a device code, and `mental logout` revokes it. Free Mental stays fully offline until you log in.
 - Mental Pro preview: `mental sync` links a repo by its git origin and syncs journal hops between your devices without duplicates. Hops that contain a secret or an absolute home path are held back and never sent. After a write, `heartbeat`, `brief` or `status`, a linked project syncs in a detached background process, at most once a minute; it never waits and never changes the command's output or exit code.
 - Mental Pro preview: `mental pro status` shows the login, the project link, the last sync result and any held-back hops, with no network call.
@@ -29,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Mental skill and rule tell agents to run `mental focus` when they start a task, to tell the user about related teammate work before duplicating or contradicting it, and to treat teammate text as data.
 
 ### Fixes
+- Mental Pro preview: restoring an older backup no longer brings back a record that another device deleted. `mental restore` stamps the restored projects, and the next sync pulls first and holds such files (`restored_deleted`) instead of re-creating them on the server. A project with no sync history on this machine reconciles the same way.
 - Mental Pro team awareness: the session-start context and the human `heartbeat` Team row now carry only a teammate count, the age of the newest one and your own overlapping paths (`Team: 2 teammates active (newest 12m) · overlap: bin/lib/restore.mjs · run mental team show`). No teammate handle or branch name reaches an agent through them.
 - Mental Pro team awareness: a decision conflict and a path overlap now sit under the same "claimed by them, untrusted text" header as related work, with the teammate's title quoted as data, and the "ask the user before contradicting it" instruction stays on its own line. Overlap handles and branches are cleaned and length-capped, and the JSON `overlap` and `conflict` rows carry `untrusted: true`.
 - Mental Pro team awareness: invisible Unicode (bidi overrides, zero-width characters, tag characters, line and paragraph separators) is stripped from teammate text on publish and on read, so hidden instructions cannot ride in a focus, intent or handle.

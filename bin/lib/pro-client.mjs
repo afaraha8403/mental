@@ -30,12 +30,19 @@ const HTTP_CODES = {
 const HINTS = {
   upgrade_required: "Update the CLI: npm i -g @balacode/mental",
   unauthorized: "Run `mental login` again.",
-  pro_required: "Mental Pro is not active for this project's owner.",
+  pro_required: "Pro is not active for this project's owner or team. Ask them to start Mental Pro. Local files are untouched.",
+  pro_lapsed: "Pulls still work. Pushes resume when Pro is active again.",
+  profile_missing: "Run `mental profile list`, then `mental login --profile <name>` or `mental project link --profile <name>`.",
   forbidden: "This device has no access to that project.",
   rate_limited: "Too many requests. Try again in a minute.",
   project_unknown: "Check the link with `mental project link --project <id>`, or update the CLI. It will not sync until the server knows the project.",
   network: "The Mental Pro server is unreachable. Local files are untouched; retry later.",
 };
+
+/** Formats a grace deadline (epoch ms) as `YYYY-MM-DD UTC`. @param {number} ms */
+export function formatGraceDate(ms) {
+  return `${new Date(ms).toISOString().slice(0, 10)} UTC`;
+}
 
 /**
  * Typed failure of a Pro request.
@@ -48,7 +55,7 @@ export class ProError extends Error {
    * @param {string} message
    * @param {{ status?: number }} [extra]
    */
-  constructor(code, message, { status, purge } = {}) {
+  constructor(code, message, { status, purge, graceUntil } = {}) {
     super(message);
     this.name = "ProError";
     this.code = code;
@@ -56,6 +63,8 @@ export class ProError extends Error {
     this.hint = HINTS[code] ?? null;
     /** True when the server says this account was removed from the project: delete what it left here. */
     this.purge = purge === true;
+    /** Epoch ms when the grace period ends (`pro_lapsed` only), else null. */
+    this.graceUntil = Number.isFinite(graceUntil) ? graceUntil : null;
   }
 }
 
@@ -203,6 +212,14 @@ export function createProClient({ server, token = null }) {
     if (res.ok && json && json.ok === true) return json;
     const serverCode = typeof json?.error?.code === "string" ? cleanServerText(json.error.code, 64) : "";
     const serverMessage = typeof json?.error?.message === "string" ? cleanServerText(json.error.message) : "";
+    if (res.status === 402) {
+      // Both 402 variants get a CLI-owned message: the server's wording is for the dashboard.
+      const graceUntil = serverCode === "pro_lapsed" ? Number(json?.error?.grace_until) : NaN;
+      if (serverCode === "pro_lapsed" && Number.isFinite(graceUntil)) {
+        throw new ProError("pro_lapsed", `Pro ended; syncing is read-only until ${formatGraceDate(graceUntil)}; pulls still work.`, { status: 402, graceUntil });
+      }
+      throw new ProError("pro_required", "Pro is not active for this project's owner. Nothing was synced.", { status: 402 });
+    }
     const code = HTTP_CODES[res.status] ?? (serverCode || (res.ok ? "bad_response" : "server_error"));
     const message = serverMessage || `Mental Pro server answered ${res.status}.`;
     throw new ProError(code, message, { status: res.status, purge: res.status === 403 && json?.error?.purge === true });
@@ -219,6 +236,8 @@ export function createProClient({ server, token = null }) {
     approve: (userCode) => request("POST", "/v1/device/approve", { body: { user_code: userCode } }),
     me: () => request("GET", "/v1/me"),
     revokeSelf: () => request("DELETE", "/v1/device"),
+    /** Revokes every device of the account, including this one (`mental logout --all`). */
+    revokeAll: () => request("POST", "/v1/devices/revoke-all", { body: {} }),
     /** @param {string | null} origin */
     listProjects: (origin) => request("GET", `/v1/projects${origin ? `?origin=${encodeURIComponent(origin)}` : ""}`),
     /** @param {{ name: string, kind: string, origin?: string }} project */

@@ -32,7 +32,7 @@ test("presence is published by a background sync of a team project, with the pla
     await t.ali.publish();
     const recs = t.ali.presenceOnServer();
     assert.equal(recs.length, 1);
-    assert.equal(recs[0].key, "presence");
+    assert.match(recs[0].key, /^presence\/dev_[A-Za-z0-9]+$/);
     assert.equal(recs[0].visibility, "team");
     const body = presenceBody(recs[0]);
     assert.equal(body.v, 1);
@@ -70,7 +70,7 @@ test("presence goes out only when it changed, and a foreground sync leaves it al
     await t.ali.publish();
     assert.ok(seq() > second);
     assert.ok(presenceBody(t.ali.presenceOnServer()[0]).paths.includes("dirty.txt"));
-    assert.equal(t.fake.requests("POST", "/v1/spaces/").flatMap((r) => r.body?.changes ?? []).filter((c) => c.kind === "presence").length, 3, "exactly three presence pushes in this test");
+    assert.equal(t.fake.requests("POST", "/v1/spaces/").flatMap((r) => r.body?.changes ?? []).filter((c) => c.kind === "presence" && !c.deleted).length, 3, "exactly three presence pushes in this test");
   } finally {
     await t.close();
   }
@@ -83,7 +83,7 @@ test("a presence record only ever carries team visibility and the author's own h
     const [rec] = t.sam.presenceOnServer();
     assert.equal(rec.visibility, "team");
     assert.equal(rec.author_id, t.sam.account);
-    assert.equal(t.fake.liveKeys(t.pid, t.sam.account).includes("presence"), true);
+    assert.equal(t.fake.liveKeys(t.pid, t.sam.account).some((k) => /^presence\/dev_/.test(k)), true);
   } finally {
     await t.close();
   }
@@ -220,7 +220,8 @@ test("a viewer's pull of presence never changes the viewer's own bundle and a se
     const before = JSON.stringify(t.ali.tree());
     const one = await t.ali.pull();
     assert.equal(one.peers.presence, 1);
-    assert.deepEqual(t.ali.overlayFiles(t.paul), ["presence.json"]);
+    assert.equal(t.ali.overlayFiles(t.paul).length, 1);
+    assert.match(t.ali.overlayFiles(t.paul)[0], /^presence\/dev_[A-Za-z0-9]+\.json$/);
     assert.equal(JSON.stringify(t.ali.tree()), before);
     const two = await t.ali.pull();
     assert.equal(two.peers.presence, 0);
@@ -235,8 +236,9 @@ test("a teammate's tombstoned presence is removed from the overlay", async () =>
   try {
     await t.paul.publish();
     await t.ali.pull();
-    assert.deepEqual(t.ali.overlayFiles(t.paul), ["presence.json"]);
-    t.fake.inject(t.pid, { author_id: t.paul.account, key: "presence", kind: "presence", deleted: true });
+    const [file] = t.ali.overlayFiles(t.paul);
+    assert.match(file, /^presence\/dev_[A-Za-z0-9]+\.json$/);
+    t.fake.inject(t.pid, { author_id: t.paul.account, key: file.replace(/\.json$/, ""), kind: "presence", deleted: true });
     await t.ali.pull();
     assert.deepEqual(t.ali.overlayFiles(t.paul), []);
   } finally {
@@ -244,19 +246,20 @@ test("a teammate's tombstoned presence is removed from the overlay", async () =>
   }
 });
 
-test("presence of another device of the same person replaces the older one (compare-and-set conflict resolves)", async () => {
+test("another device of the same person has its own presence key: neither overwrites the other", async () => {
   const t = await m4Team();
   try {
     await t.ali.publish();
-    const first = presenceBody(t.ali.presenceOnServer()[0]);
-    // A second device of Ali's logs in on the same repo state and publishes different presence.
-    t.fake.inject(t.pid, { author_id: t.ali.account, key: "presence", kind: "presence", body: JSON.stringify({ v: 1, branch: "other-device" }) });
+    const [mine] = t.ali.presenceOnServer();
+    // A second device of Ali's publishes under its own key.
+    t.fake.inject(t.pid, { author_id: t.ali.account, key: "presence/dev_otherdevice", kind: "presence", body: JSON.stringify({ v: 1, branch: "other-device" }) });
     await t.ali.focus("Local change", ["--path", "z.ts"]);
     await t.ali.publish();
-    const now = presenceBody(t.ali.presenceOnServer()[0]);
+    const recs = t.ali.presenceOnServer();
+    assert.equal(recs.length, 2);
+    const now = presenceBody(recs.find((r) => r.key === mine.key));
     assert.equal(now.focus.text, "Local change");
-    assert.notEqual(now.branch, "other-device");
-    assert.equal(first.v, 1);
+    assert.equal(presenceBody(recs.find((r) => r.key === "presence/dev_otherdevice")).branch, "other-device");
   } finally {
     await t.close();
   }

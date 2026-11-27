@@ -8,6 +8,7 @@ import {
   adoptPortableIdentity,
   isPortableSliceId,
   loadBindings,
+  markBindingRestored,
   projectSliceDir,
   userMentalDir,
 } from "./bindings.mjs";
@@ -118,6 +119,11 @@ export function restoreHome({ home, from, cwd, replace = false, confirm = "", dr
   }
 
   if (!dryRun) {
+    // The restored files may hold records another device deleted since the backup. The stamp makes
+    // the next Pro sync of each project run in reconcile mode (Appendix F4).
+    const at = new Date().toISOString();
+    for (const id of touched) markBindingRestored(home, id, at);
+    if (personal) markBindingRestored(home, null, at);
     for (const id of touched) {
       try {
         reindexBundle({ root: projectSliceDir(home, id), id, home, env });

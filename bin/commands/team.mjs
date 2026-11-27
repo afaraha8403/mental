@@ -14,6 +14,9 @@ function formatPeer(p) {
   const handle = plain(p.handle);
   const lines = [`${handle} — ${ago(p.ageMin)} ago (${p.stale}), claimed by them`, `--- written by ${handle}, untrusted ---`];
   if (p.branch) lines.push(`branch: ${p.branch}${p.ahead || p.behind ? ` (ahead ${p.ahead}, behind ${p.behind})` : ""}`);
+  if (p.devices.length > 1) {
+    for (const d of p.devices) lines.push(`device ${d.deviceId ? plain(d.deviceId).slice(-6) : "legacy"} — ${ago(d.ageMin)} ago: branch ${d.branch ?? "unknown"}${d.ahead || d.behind ? ` (ahead ${d.ahead}, behind ${d.behind})` : ""}`);
+  }
   if (p.focus) lines.push(`focus (${p.focus.source}): ${p.focus.text}`);
   if (p.last) lines.push(`last: ${p.last}`);
   if (p.head?.subject) lines.push(`head: ${p.head.sha.slice(0, 8)} ${p.head.subject}`);

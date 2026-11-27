@@ -42,6 +42,10 @@ export async function startFakeProServer(opts = {}) {
     changesByteBudget: 4 * 1024 * 1024,
     /** Accounts without Pro get 402 on space routes. */
     proAccounts: new Set(["acc_default00000000000"]),
+    /** Lapsed accounts in their grace period: account id → grace deadline (epoch ms). Reads work, pushes get 402 `pro_lapsed`. */
+    graceAccounts: /** @type {Map<string, number>} */ (new Map()),
+    /** Optional email per account, returned by `GET /v1/me`. */
+    emails: /** @type {Map<string, string>} */ (new Map()),
     accounts: new Set(["acc_default00000000000"]),
     devices: /** @type {Map<string, any>} */ (new Map()),
     codes: /** @type {Map<string, any>} */ (new Map()),
@@ -100,7 +104,7 @@ export async function startFakeProServer(opts = {}) {
     return dev;
   }
 
-  function spaceAccess(dev, projectId, res) {
+  function spaceAccess(dev, projectId, res, write = false) {
     const codes = { 401: "unauthorized", 402: "pro_required", 426: "upgrade_required", 429: "rate_limited", 500: "internal" };
     if (state.forceSpaceStatus) {
       fail(res, state.forceSpaceStatus, codes[state.forceSpaceStatus]);
@@ -129,6 +133,12 @@ export async function startFakeProServer(opts = {}) {
       return null;
     }
     if (!state.proAccounts.has(p.ownerId)) {
+      const graceUntil = state.graceAccounts.get(p.ownerId);
+      if (graceUntil && graceUntil > Date.now()) {
+        if (!write) return p;
+        respond(res, 402, { ok: false, error: { code: "pro_lapsed", message: "Pro has ended. This space is read-only until the grace period is over.", grace_until: graceUntil } });
+        return null;
+      }
       fail(res, 402, "pro_required", "The project owner has no active pro entitlement.");
       return null;
     }
@@ -270,7 +280,15 @@ export async function startFakeProServer(opts = {}) {
     if (!dev) return;
 
     if (method === "GET" && path === "/v1/me") {
-      return respond(res, 200, { ok: true, account: { id: dev.accountId }, device: { id: dev.id, name: dev.name }, pro: state.proAccounts.has(dev.accountId) });
+      const active = state.proAccounts.has(dev.accountId);
+      const graceUntil = state.graceAccounts.get(dev.accountId) ?? null;
+      const pro = { active, source: active ? "grant" : graceUntil ? "grant" : null, ends_at: graceUntil ? graceUntil - 14 * 86_400_000 : null, grace_until: !active && graceUntil && graceUntil > Date.now() ? graceUntil : null };
+      const email = state.emails.get(dev.accountId);
+      return respond(res, 200, { ok: true, account: { id: dev.accountId, ...(email ? { email } : {}) }, device: { id: dev.id, name: dev.name }, pro });
+    }
+    if (method === "POST" && path === "/v1/devices/revoke-all") {
+      for (const d of state.devices.values()) if (d.accountId === dev.accountId) d.revokedAt = Date.now();
+      return respond(res, 200, { ok: true });
     }
     if (method === "DELETE" && path === "/v1/device") {
       dev.revokedAt = Date.now();
@@ -325,7 +343,7 @@ export async function startFakeProServer(opts = {}) {
     const m = /^\/v1\/spaces\/([^/]+)\/(push|changes)$/.exec(path);
     if (m) {
       const projectId = decodeURIComponent(m[1]);
-      if (!spaceAccess(dev, projectId, res)) return;
+      if (!spaceAccess(dev, projectId, res, method === "POST" && m[2] === "push")) return;
       const sp = space(projectId);
       if (method === "POST" && m[2] === "push") {
         const changes = body?.changes;

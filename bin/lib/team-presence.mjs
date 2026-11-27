@@ -21,7 +21,29 @@ import { loadEnvSecretValues, redactText, scanForUpload } from "./redact.mjs";
 import { sanitizeVia } from "./via.mjs";
 import { cacheMentalDir } from "./watermark.mjs";
 
+/** The key one device of an older CLI published presence under: one record per account. */
 export const PRESENCE_KEY = "presence";
+const DEVICE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * Record key of one device's presence (Appendix F6). One key per device, so two devices of one
+ * person never overwrite each other.
+ * @param {string} deviceId
+ */
+export const presenceKey = (deviceId) => `presence/${deviceId}`;
+
+/**
+ * Splits a presence record key. Server data is untrusted, so only the legacy key and
+ * `presence/<safe device id>` pass.
+ * @param {unknown} key
+ * @returns {{ deviceId: string | null } | null} `deviceId` is null for the legacy key.
+ */
+export function parsePresenceKey(key) {
+  if (key === PRESENCE_KEY) return { deviceId: null };
+  if (typeof key !== "string" || !key.startsWith("presence/")) return null;
+  const id = key.slice("presence/".length);
+  return DEVICE_ID_RE.test(id) ? { deviceId: id } : null;
+}
 /** Presence that did not change is sent again after this long, so teammates see a live person. */
 export const PRESENCE_REFRESH_MS = 15 * 60_000;
 /** A focus set with `mental focus` counts for this long; after that the resume line stands in. */
@@ -389,22 +411,46 @@ export async function publishPresence({ home, env, localId, root, gitRoot, teamL
     return { sent: false, reason: "held" };
   }
   try {
-    let base = ledger.get(PRESENCE_KEY)?.baseHash ?? null;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const res = await client.push(serverProjectId, [{ key: PRESENCE_KEY, kind: "presence", visibility: "team", base, hash: built.hash, body: built.wire }]);
-      const r = (Array.isArray(res.results) ? res.results : []).find((x) => x?.key === PRESENCE_KEY);
-      if (r?.status === "ok" && Number.isSafeInteger(r.seq)) {
-        ledger.set(PRESENCE_KEY, built.hash, r.seq, "team");
-        record(home, localId, env, now, true, null, built.contentHash);
-        return { sent: true };
-      }
-      if (r?.status === "conflict" && r.server?.hash && attempt === 0) {
-        // Another device of this person wrote presence since; the newer write wins.
-        base = r.server.deleted === true ? "-" : String(r.server.hash);
-        continue;
-      }
-      record(home, localId, env, now, false, `rejected: ${r?.code ?? r?.status ?? "no result"}`, null);
+    const deviceId = (await client.me())?.device?.id;
+    if (typeof deviceId !== "string" || !DEVICE_ID_RE.test(deviceId)) {
+      record(home, localId, env, now, false, "rejected: the server did not name this device", null);
       return { sent: false, reason: "rejected" };
+    }
+    const key = presenceKey(deviceId);
+    // The first publish of the per-device key also tombstones the legacy one-per-account key, once:
+    // the ledger row for it reads "-" afterwards.
+    const targets = [
+      { key, base: ledger.get(key)?.baseHash ?? null, done: false },
+      { key: PRESENCE_KEY, base: ledger.get(PRESENCE_KEY)?.baseHash ?? null, done: ledger.get(PRESENCE_KEY)?.baseHash === "-", legacy: true },
+    ];
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const todo = targets.filter((t) => !t.done);
+      if (todo.length === 0) break;
+      const res = await client.push(
+        serverProjectId,
+        todo.map((t) => (t.legacy ? { key: t.key, kind: "presence", visibility: "team", base: t.base, hash: "-", deleted: true } : { key: t.key, kind: "presence", visibility: "team", base: t.base, hash: built.hash, body: built.wire })),
+      );
+      const results = Array.isArray(res.results) ? res.results : [];
+      for (const t of todo) {
+        const r = results.find((x) => x?.key === t.key);
+        if (r?.status === "ok" && Number.isSafeInteger(r.seq)) {
+          ledger.set(t.key, t.legacy ? "-" : built.hash, r.seq, "team");
+          t.done = true;
+        } else if (r?.status === "conflict" && r.server?.hash && Number.isSafeInteger(r.server.seq)) {
+          // Another device of this person wrote since; the newer write wins, and a tombstone is already what the legacy key wants.
+          if (t.legacy && r.server.deleted === true) {
+            ledger.set(t.key, "-", r.server.seq, "team");
+            t.done = true;
+          } else t.base = r.server.deleted === true ? "-" : String(r.server.hash);
+        } else if (!t.legacy) {
+          record(home, localId, env, now, false, `rejected: ${r?.code ?? r?.status ?? "no result"}`, null);
+          return { sent: false, reason: "rejected" };
+        } else t.done = true;
+      }
+    }
+    if (targets[0].done) {
+      record(home, localId, env, now, true, null, built.contentHash);
+      return { sent: true };
     }
     return { sent: false, reason: "conflict" };
   } catch (err) {

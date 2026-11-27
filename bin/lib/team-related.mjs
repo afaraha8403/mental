@@ -32,6 +32,9 @@ const DECISION_DAYS = 30;
 const COMMIT_DAYS = 14;
 const MAX_COMMITS = 300;
 const MAX_REASONS = 3;
+const MAX_MERGED_PATHS = 50;
+const MAX_MERGED_BRANCHES = 10;
+const MAX_VIEW_DEVICES = 5;
 /** A text-only match needs this many distinct shared words. One shared word is noise. */
 export const TEXT_MIN_SHARED = 2;
 const SESSION_MAX_MS = 8 * 3600_000;
@@ -73,7 +76,7 @@ export function teamContext({ where, home, env }) {
 // Overlay
 
 /**
- * @typedef {{ accountId: string, handle: string, hash: string, at: number, presence: NonNullable<ReturnType<typeof validatePresence>> }} Peer
+ * @typedef {{ accountId: string, handle: string, hash: string, at: number, presence: NonNullable<ReturnType<typeof validatePresence>>, devices: Array<{ deviceId: string | null, hash: string, at: number, presence: NonNullable<ReturnType<typeof validatePresence>> }> }} Peer
  * @typedef {{ accountId: string, handle: string, ref: string, title: string, status: string, tags: string[], paths: string[], at: number, text: string, hash: string }} PeerDecision
  */
 
@@ -83,8 +86,44 @@ const peersDir = (tc) => join(tc.projectDir, "peers");
 const handleOf = (tc, accountId) => tc.info.members.find((m) => m.accountId === accountId)?.handle ?? null;
 
 /**
- * Teammates' presence from the overlay. A person who is no longer a project member is left out
- * (the member list is cached for at most five minutes).
+ * Merges one person's per-device presence into one view (Appendix F6). The newest device sets the
+ * staleness and the branch, head and sync state. The newest focus wins. Paths are unioned, newest
+ * device first, and capped. Branch intents are unioned by name, the most recently seen winning.
+ * @param {Array<{ deviceId: string | null, hash: string, at: number, presence: NonNullable<ReturnType<typeof validatePresence>> }>} devices
+ * @returns {{ hash: string, at: number, presence: NonNullable<ReturnType<typeof validatePresence>> }}
+ */
+export function mergeDevices(devices) {
+  const byAge = [...devices].sort((a, b) => b.at - a.at);
+  const newest = byAge[0];
+  const focusAt = (d) => (d.presence.focus ? (Date.parse(d.presence.focus.at ?? "") || d.at) : -1);
+  const focusDevice = [...devices].filter((d) => d.presence.focus).sort((a, b) => focusAt(b) - focusAt(a))[0];
+  const paths = [];
+  for (const d of byAge) for (const p of d.presence.paths) if (!paths.includes(p) && paths.length < MAX_MERGED_PATHS) paths.push(p);
+  const branches = new Map();
+  for (const d of byAge) {
+    for (const b of d.presence.branches) {
+      const have = branches.get(b.name);
+      if (!have || (Date.parse(b.lastSeen ?? "") || 0) > (Date.parse(have.lastSeen ?? "") || 0)) branches.set(b.name, b);
+    }
+  }
+  const firstWith = (key) => byAge.find((d) => d.presence[key])?.presence[key] ?? null;
+  return {
+    hash: newest.hash,
+    at: newest.at,
+    presence: {
+      ...newest.presence,
+      focus: focusDevice?.presence.focus ?? null,
+      paths,
+      last: firstWith("last"),
+      plan: firstWith("plan"),
+      branches: [...branches.values()].sort((a, b) => (Date.parse(b.lastSeen ?? "") || 0) - (Date.parse(a.lastSeen ?? "") || 0)).slice(0, MAX_MERGED_BRANCHES),
+    },
+  };
+}
+
+/**
+ * Teammates' presence from the overlay, one entry per person with their devices merged. A person
+ * who is no longer a project member is left out (the member list is cached for at most five minutes).
  * @param {TeamContext} tc
  * @returns {Peer[]}
  */
@@ -100,14 +139,30 @@ export function readPeers(tc) {
   for (const d of dirs) {
     const handle = handleOf(tc, d.name);
     if (!handle) continue;
+    const base = join(peersDir(tc), d.name);
+    const files = [{ deviceId: null, file: join(base, "presence.json") }];
     try {
-      const j = JSON.parse(readFileSync(join(peersDir(tc), d.name, "presence.json"), "utf8"));
-      const presence = validatePresence(JSON.stringify(j?.presence));
-      if (!presence || typeof j.hash !== "string" || !Number.isFinite(j.at)) continue;
-      out.push({ accountId: d.name, handle, hash: j.hash, at: j.at, presence });
+      for (const e of readdirSync(join(base, "presence"), { withFileTypes: true })) {
+        if (e.isFile() && e.name.endsWith(".json") && isSafeId(e.name.slice(0, -5))) files.push({ deviceId: e.name.slice(0, -5), file: join(base, "presence", e.name) });
+      }
     } catch {
-      // no presence from this person yet
+      // no per-device presence yet
     }
+    /** @type {Parameters<typeof mergeDevices>[0]} */
+    const devices = [];
+    for (const f of files) {
+      try {
+        const j = JSON.parse(readFileSync(f.file, "utf8"));
+        const presence = validatePresence(JSON.stringify(j?.presence));
+        if (!presence || typeof j.hash !== "string" || !Number.isFinite(j.at)) continue;
+        devices.push({ deviceId: f.deviceId, hash: j.hash, at: j.at, presence });
+      } catch {
+        // no presence from this device yet
+      }
+    }
+    if (devices.length === 0) continue;
+    const merged = mergeDevices(devices);
+    out.push({ accountId: d.name, handle, ...merged, devices: devices.sort((a, b) => b.at - a.at) });
   }
   return out.sort((a, b) => b.at - a.at);
 }
@@ -490,6 +545,9 @@ export function peerViews(tc, { now = Date.now(), handle = null, limit = PEER_VI
         handle: p.handle, ageMin, stale: staleLabel(ageMin), trust: /** @type {const} */ ("claimed"), untrusted: /** @type {const} */ (true),
         branch: pr.branch, head: pr.head, ahead: pr.ahead, behind: pr.behind, via: pr.via,
         focus: pr.focus, last: pr.last, plan: pr.plan, paths: pr.paths.slice(0, 10), branches: pr.branches.slice(0, 5),
+        devices: p.devices.slice(0, MAX_VIEW_DEVICES).map((d) => ({
+          deviceId: d.deviceId, ageMin: ageMinutes(d.at, now), via: d.presence.via, branch: d.presence.branch, ahead: d.presence.ahead, behind: d.presence.behind,
+        })),
       };
     });
 }

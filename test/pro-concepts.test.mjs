@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { localDate } from "../bin/lib/okf.mjs";
 import assert from "node:assert/strict";
 import { appendFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -464,7 +465,7 @@ test("cache loss on both homes yields conflict copies only where content truly d
     const prj = prjOf(first);
     await b.sync();
     // History moves on: A edits one decision and syncs; B edits another and does not.
-    const [one, two] = ["D one", "D two"].map((t) => `decisions/${new Date().toISOString().slice(0, 10)}-${t.toLowerCase().replace(/ /g, "-")}.md`);
+    const [one, two] = ["D one", "D two"].map((t) => `decisions/${localDate()}-${t.toLowerCase().replace(/ /g, "-")}.md`);
     const stamp = (d) => (rel, text) => appendFileSync(d.abs(rel), text);
     stamp(a)(one, "\nA's later edit.\n");
     await a.sync();

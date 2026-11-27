@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { createProClient, ProError, resolveProServer, resolveStoredServer, scaledSleep } from "../lib/pro-client.mjs";
-import { clearProCredentials, loadProCredentials, saveProCredentials } from "../lib/pro.mjs";
+import { DEFAULT_PROFILE, clearProCredentials, defaultProfileName, loadProCredentials, saveProCredentials, saveProSnapshot, validProfileName } from "../lib/pro.mjs";
 
 const TOKEN_RE = /^mtl_dev_[A-Za-z0-9]{32}$/;
 const SLOW_DOWN_STEP_MS = 5000;
@@ -74,8 +74,19 @@ export async function deviceGrant(client, { name, env, stderr, open, start }) {
   throw new ProError("expired_token", "The login code expired before it was approved.");
 }
 
-/** @param {{ account?: { id: string }, device?: { id: string, name: string }, pro?: boolean, server: string }} d */
-const formatLogin = (d) => `logged in to ${d.server} (device ${d.device?.name ?? d.device?.id ?? "?"}, Pro ${d.pro ? "active" : "not active"})`;
+/** @param {{ account?: { id: string }, device?: { id: string, name: string }, pro?: boolean, server: string, profile?: string }} d */
+const formatLogin = (d) => `logged in to ${d.server} as profile ${d.profile} (device ${d.device?.name ?? d.device?.id ?? "?"}, Pro ${d.pro ? "active" : "not active"})`;
+
+/** `me.pro` is a boolean on older servers and `{ active, … }` on current ones. */
+const proActive = (pro) => (pro && typeof pro === "object" ? pro.active === true : Boolean(pro));
+
+/** @param {unknown} flag @returns {string | null | undefined} undefined = flag given but invalid */
+function profileFlag(flag) {
+  if (flag === undefined) return null;
+  return validProfileName(flag) ? flag : undefined;
+}
+
+const PROFILE_USAGE = "--profile must be 1 to 32 characters of a-z, 0-9 and -, starting with a letter or digit.";
 
 /**
  * @param {object} args
@@ -96,14 +107,18 @@ export async function cmdLogin(args, io = {}) {
     return code;
   };
   if (!home) return fail({ code: "no-home", message: "HOME is unset; Mental Pro login needs a home directory." });
-  const existing = loadProCredentials(home);
+  const wanted = profileFlag(flags.profile);
+  if (wanted === undefined) return fail({ code: "usage", message: PROFILE_USAGE }, EXIT_USAGE);
+  // No --profile: sign in again as the default profile (or create `default`).
+  const profile = wanted ?? defaultProfileName(home) ?? DEFAULT_PROFILE;
+  const existing = loadProCredentials(home, profile);
 
   try {
     if (flags.approve !== undefined) {
       if (typeof flags.approve !== "string" || !/^[A-Za-z]{4}-?[A-Za-z]{4}$/.test(flags.approve)) {
         return fail({ code: "usage", message: "--approve needs the code shown on the other device, like BCDF-GHJK.", hint: "mental login --approve BCDF-GHJK" }, EXIT_USAGE);
       }
-      if (!existing) return fail({ code: "not-logged-in", message: "Log in on this machine first.", hint: "Run `mental login`." });
+      if (!existing) return fail({ code: "not-logged-in", message: wanted ? `The profile ${wanted} is not logged in here.` : "Log in on this machine first.", hint: wanted ? `Run \`mental login --profile ${wanted}\`.` : "Run `mental login`." });
       const stored = resolveStoredServer(env, existing);
       if (stored.warning) warnings.push(stored.warning);
       await createProClient({ server: stored.server, token: existing.token }).approve(flags.approve);
@@ -133,14 +148,15 @@ export async function cmdLogin(args, io = {}) {
     const me = await createProClient({ server, token }).me();
     deviceId = me.device?.id ?? deviceId;
     try {
-      const saved = (io.saveCredentials ?? saveProCredentials)(home, { server, deviceId, token });
+      const saved = (io.saveCredentials ?? saveProCredentials)(home, { server, deviceId, token, ...(me.account?.id ? { accountId: String(me.account.id) } : {}), ...(typeof me.account?.email === "string" ? { email: me.account.email } : {}) }, { profile });
+      if (me.pro !== undefined) saveProSnapshot(home, profile, me.pro);
       if (saved.aclApplied === false) {
         warnings.push(`Could not restrict ${saved.path} to your account; other local users may be able to read the token. Fix its permissions or run \`mental logout\`.`);
       }
     } catch (err) {
       return fail({ code: "bad-credentials", message: err instanceof Error ? err.message : String(err) });
     }
-    const data = { server, account: me.account, device: me.device, pro: Boolean(me.pro), ...(grant ? { userCode: grant.userCode, verificationUri: grant.verificationUri } : {}) };
+    const data = { server, profile, account: me.account, device: me.device, pro: proActive(me.pro), ...(grant ? { userCode: grant.userCode, verificationUri: grant.verificationUri } : {}) };
     printResult(stdout, { ...args, warnings, stderr }, true, data, undefined, formatLogin);
     return 0;
   } catch (err) {
@@ -159,23 +175,44 @@ export async function cmdLogout(args, io = {}) {
   const stdout = io.stdout ?? process.stdout;
   const env = args.env ?? process.env;
   const home = args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
-  const creds = home ? loadProCredentials(home) : null;
-  let revoked = false;
+  const all = args.flags?.all === true;
   /** @type {string[]} */
   const warnings = [];
+  const wanted = profileFlag(args.flags?.profile);
+  if (wanted === undefined) {
+    printResult(stdout, { ...args, warnings }, false, undefined, { code: "usage", message: PROFILE_USAGE });
+    return EXIT_USAGE;
+  }
+  const profile = wanted ?? (home ? defaultProfileName(home) : null);
+  if (wanted && home && !loadProCredentials(home, wanted)) {
+    printResult(stdout, { ...args, warnings }, true, { loggedOut: false, revoked: false, all, profile: wanted }, undefined, () => `profile ${wanted} is not logged in`);
+    return 0;
+  }
+  const creds = home && profile ? loadProCredentials(home, profile) : null;
+  let revoked = false;
   if (creds) {
     try {
       const stored = resolveStoredServer(env, creds);
       if (stored.warning) warnings.push(stored.warning);
-      await createProClient({ server: stored.server, token: creds.token }).revokeSelf();
+      const client = createProClient({ server: stored.server, token: creds.token });
+      await (all ? client.revokeAll() : client.revokeSelf());
       revoked = true;
-    } catch {
-      // best effort: the local credentials are removed either way
+    } catch (err) {
+      // `logout` is best effort: the local profile goes either way. `--all` is a security action, so
+      // only a token the server already rejects (nothing left to revoke) lets it remove the profile.
+      const gone = err instanceof ProError && err.code === "unauthorized";
+      if (all && !gone) {
+        const why = err instanceof ProError ? err.message : String(err);
+        printResult(stdout, { ...args, warnings }, false, undefined, { code: err instanceof ProError ? err.code : "network", message: `Could not revoke the account's devices: ${why}`, hint: "The profile was kept so you can retry `mental logout --all`, or revoke devices on the dashboard." });
+        return 1;
+      }
     }
   }
-  const cleared = home ? clearProCredentials(home) : false;
-  printResult(stdout, { ...args, warnings }, true, { loggedOut: cleared, revoked }, undefined, (d) =>
-    d.loggedOut ? `logged out${d.revoked ? "" : " (the server could not be told; revoke the device on the dashboard)"}` : "not logged in",
+  const cleared = home ? clearProCredentials(home, profile) : false;
+  printResult(stdout, { ...args, warnings }, true, { loggedOut: cleared, revoked, all, profile: cleared ? profile : null }, undefined, (d) =>
+    d.loggedOut
+      ? `logged out of profile ${d.profile}${d.all && d.revoked ? " and revoked every device of the account" : d.revoked ? "" : " (the server could not be told; revoke the device on the dashboard)"}`
+      : "not logged in",
   );
   return 0;
 }

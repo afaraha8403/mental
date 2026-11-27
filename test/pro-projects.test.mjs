@@ -144,7 +144,7 @@ test("a non-git personal bundle syncs to the account's single personal project",
     assert.equal(made.data.linked, "created");
     const prj = prjOf(made);
     assert.equal(fake.state.projects.get(prj).kind, "personal");
-    assert.deepEqual(loadBindings(a.home).personal, { serverProjectId: prj });
+    assert.deepEqual(loadBindings(a.home).personal, { serverProjectId: prj, proProfile: "default" });
 
     const first = await pa.json(["sync"]);
     assert.equal(first.ok, true, JSON.stringify(first));
@@ -186,7 +186,7 @@ test("a non-git personal bundle syncs to the account's single personal project",
     const wrong2 = await pa.json(["project", "unlink"]);
     assert.equal(wrong2.data.unlinked, true);
     assert.equal((await pa.json(["project", "link", "--project", repoPrj])).error.code, "wrong-kind");
-    assert.equal(loadBindings(a.home).personal, undefined, "unlink cleared the personal link");
+    assert.equal(loadBindings(a.home).personal?.serverProjectId, undefined, "unlink cleared the personal link");
   } finally {
     await fake.close();
   }

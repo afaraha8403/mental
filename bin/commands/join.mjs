@@ -9,12 +9,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { createInterface } from "node:readline";
 import { getRemoteUrl, normalizeOrigin } from "../lib/git.mjs";
-import { loadBindings, markBindingTeamLinked, projectSliceDir } from "../lib/bindings.mjs";
+import { getBindingProProfile, loadBindings, markBindingTeamLinked, projectSliceDir } from "../lib/bindings.mjs";
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { cleanServerText, createProClient, ProError, resolveProServer, resolveStoredServer } from "../lib/pro-client.mjs";
 import { forgetLedger, resolveProTarget, setTargetLink } from "../lib/pro-sync.mjs";
 import { ensureProjectInfo } from "../lib/pro-team.mjs";
-import { loadProCredentials, saveProCredentials } from "../lib/pro.mjs";
+import { chooseProfile, pinTarget, pinnedProfile } from "../lib/pro-profile.mjs";
+import { DEFAULT_PROFILE, defaultProfileName, loadProCredentials, saveProCredentials, validProfileName } from "../lib/pro.mjs";
 import { deviceGrant } from "./login.mjs";
 import { formatPurge, formatSync, purgeLinkedProject, syncLinkedProject } from "./sync.mjs";
 
@@ -92,7 +93,28 @@ export async function cmdJoin(args, io = {}) {
     return fail({ code: "usage", message: "--binding must be a local project id (a UUID). `mental where` shows it." }, EXIT_USAGE);
   }
 
-  const existing = loadProCredentials(home);
+  if (flags.profile !== undefined && !validProfileName(flags.profile)) {
+    return fail({ code: "usage", message: "--profile must be 1 to 32 characters of a-z, 0-9 and -, starting with a letter or digit." }, EXIT_USAGE);
+  }
+  // Which identity redeems the ticket: --profile, else the profile the repo (or --binding) is pinned to,
+  // else the default. A missing pinned profile is an error; only an explicit --profile (or no profile at
+  // all) pairs a new one.
+  const flagProfile = typeof flags.profile === "string" ? flags.profile : null;
+  const pinnedHere = flagProfile
+    ? null
+    : typeof flags.binding === "string"
+      ? getBindingProProfile(home, flags.binding)
+      : (() => {
+          const here = resolveProTarget({ cwd, home, env, dir: null, write: false });
+          return here.ok ? (here.data.proProfile ?? null) : null;
+        })();
+  const profile = flagProfile ?? pinnedHere ?? defaultProfileName(home) ?? DEFAULT_PROFILE;
+  if (pinnedHere) {
+    const picked = chooseProfile(home, { pinned: pinnedHere });
+    if (!picked.ok && picked.error.code !== "not-logged-in") return fail(picked.error);
+    if (!picked.ok) return fail({ code: "profile_missing", message: `The Mental Pro profile "${pinnedHere}" is not on this machine (this project is pinned to it).`, hint: `Run \`mental login --profile ${pinnedHere}\` to sign in again, or \`mental join --profile <name>\` to use another profile.` });
+  }
+  const existing = loadProCredentials(home, profile);
   /** @type {{ id: string, name: string }} */
   let project;
   let client;
@@ -121,7 +143,7 @@ export async function cmdJoin(args, io = {}) {
       });
       client = createProClient({ server, token: grant.token });
       const me = await client.me();
-      const saved = saveProCredentials(home, { server, deviceId: me.device?.id ?? grant.device_id, token: grant.token });
+      const saved = saveProCredentials(home, { server, deviceId: me.device?.id ?? grant.device_id, token: grant.token, ...(me.account?.id ? { accountId: String(me.account.id) } : {}) }, { profile });
       if (saved.aclApplied === false) {
         warnings.push(`Could not restrict ${saved.path} to your account; other local users may be able to read the token. Fix its permissions or run \`mental logout\`.`);
       }
@@ -172,7 +194,7 @@ export async function cmdJoin(args, io = {}) {
     const gitRoot = (b.paths ?? []).find((p) => existsSync(p)) ?? null;
     target = {
       where: { root: projectSliceDir(home, b.id), id: b.id, mode: "home", reason: "--binding", gitRoot },
-      localId: b.id, name: b.name, origin: b.origins?.[0] ?? null, serverProjectId: b.serverProjectId ?? null, personal: false,
+      localId: b.id, name: b.name, origin: b.origins?.[0] ?? null, serverProjectId: b.serverProjectId ?? null, personal: false, proProfile: b.proProfile ?? null,
     };
   } else {
     const resolved = resolveProTarget({ cwd, home, env, dir: null, write: true });
@@ -189,7 +211,7 @@ export async function cmdJoin(args, io = {}) {
       const gitRoot = (b.paths ?? []).find((p) => existsSync(p)) ?? null;
       target = {
         where: { root: projectSliceDir(home, b.id), id: b.id, mode: "home", reason: "chosen", gitRoot },
-        localId: b.id, name: b.name, origin: b.origins?.[0] ?? null, serverProjectId: b.serverProjectId ?? null, personal: false,
+        localId: b.id, name: b.name, origin: b.origins?.[0] ?? null, serverProjectId: b.serverProjectId ?? null, personal: false, proProfile: b.proProfile ?? null,
       };
     } else if (!resolved.ok) {
       return fail({ code: resolved.error.code, message: resolved.error.message, ...(resolved.error.hint ? { hint: resolved.error.hint } : {}) });
@@ -228,12 +250,13 @@ export async function cmdJoin(args, io = {}) {
     target = { ...target, serverProjectId: project.id };
   }
 
+  if (pinnedProfile(home, target) !== profile) pinTarget(home, target, profile);
   try {
     const { r } = await syncLinkedProject({ home, env, client, target, serverProjectId: project.id });
     const sync = {
       project: { id: target.localId, name: target.name, serverProjectId: project.id }, linked: "join",
       pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, rejectedRecords: r.rejectedRecords, held: r.held, heldRecords: r.heldRecords,
-      deletesHeld: r.deletesHeld, pullDeletesHeld: r.pullDeletesHeld, records: r.records, quotaExceeded: r.quotaExceeded, partial: r.partial, lastSeq: r.lastSeq, peers: r.peers,
+      deletesHeld: r.deletesHeld, pullDeletesHeld: r.pullDeletesHeld, records: r.records, quotaExceeded: r.quotaExceeded, partial: r.partial, lastSeq: r.lastSeq, peers: r.peers, paused: r.paused ?? null,
     };
     const data = { project: detail, paired, bound: true, binding: target.localId, sync };
     printResult(stdout, { ...args, warnings, stderr }, true, data, undefined, (d) => `joined ${d.project.name} (${d.project.id}) and bound this repo\n${formatSync(d.sync)}`);

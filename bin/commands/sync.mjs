@@ -1,17 +1,18 @@
 /**
- * `mental sync [--project <id>] [--background] [--confirm-deletes]` — push and pull journal hops,
+ * `mental sync [--project <id>] [--background] [--confirm-deletes] [--accept-deletes | --keep-restored]` — push and pull journal hops,
  * decisions, attention, notes and status with Mental Pro.
  */
 import { markBindingPurged, markBindingTeamLinked } from "../lib/bindings.mjs";
 import { getRemoteUrl, normalizeOrigin } from "../lib/git.mjs";
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
-import { createProClient, ProError, resolveStoredServer } from "../lib/pro-client.mjs";
+import { createProClient, formatGraceDate, ProError, resolveStoredServer } from "../lib/pro-client.mjs";
 import { linkPersonal, linkRepoByOrigin, verifyProject } from "../lib/pro-link.mjs";
-import { acquireBackgroundLock, clearSyncState, forgetLedger, openLedger, readSyncState, resolveProTarget, setTargetLink, syncHops, writeSyncState } from "../lib/pro-sync.mjs";
+import { RESTORED_DELETED, acquireBackgroundLock, clearSyncState, forgetLedger, openLedger, readSyncState, resolveProTarget, setTargetLink, syncHops, writeSyncState } from "../lib/pro-sync.mjs";
 import { publishPresence } from "../lib/team-presence.mjs";
 import { clearTeamIndex } from "../lib/team-related.mjs";
 import { ensureProjectInfo, projectCacheDir, purgeProjectCache } from "../lib/pro-team.mjs";
-import { loadProCredentials } from "../lib/pro.mjs";
+import { chooseProfile, pinTarget } from "../lib/pro-profile.mjs";
+import { proEnabled, saveProSnapshot } from "../lib/pro.mjs";
 
 const SERVER_PROJECT_RE = /^prj_[A-Za-z0-9]{20}$/;
 
@@ -27,6 +28,7 @@ export function formatSync(d) {
   if (r?.deletedLocal) lines.push(`deleted here (deleted on another device): ${r.deletedLocal}`);
   if (r?.restored) lines.push(`kept the server's edited copy instead of deleting: ${r.restored}`);
   if (r?.conflicts) lines.push(`conflicts: ${r.conflicts} — your version is under conflicts/, see the "Sync conflict" attention item(s)`);
+  if (d.paused) lines.push(`pushes paused: Pro ended${d.paused.graceUntil ? `; syncing is read-only until ${formatGraceDate(d.paused.graceUntil)}` : ""}; pulls still work. ${d.paused.count} record(s) wait to be sent when Pro is active again.`);
   if (d.deletesHeld) lines.push(`${d.deletesHeld} delete(s) held back, not sent. Run \`mental sync --confirm-deletes\` if you meant to delete them.`);
   if (d.pullDeletesHeld) lines.push(`pull_deletes_held: ${d.pullDeletesHeld} delete(s) from other devices not applied here. Run \`mental sync --confirm-deletes\` to apply them (the files move to conflicts/deleted/).`);
   if (d.peers && (d.peers.written || d.peers.removed)) lines.push(`teammates: ${d.peers.written} record(s) stored, ${d.peers.removed} removed (read-only cache outside your project files)`);
@@ -36,7 +38,10 @@ export function formatSync(d) {
   if (d.quotaExceeded?.count) lines.push(`quota exceeded: ${d.quotaExceeded.count} record(s) not stored on the server (keys ${d.quotaExceeded.keys.join(", ")}); local files untouched`);
   if (d.partial) lines.push(`pull stopped early (${d.partial}); run \`mental sync\` again to continue`);
   for (const h of d.held) lines.push(`held back ${h.date} ${h.time ?? ""} (${h.kinds.join(", ")}) — never sent`.replace("  ", " "));
-  for (const h of d.heldRecords ?? []) lines.push(`held back ${h.path} (${h.kinds.join(", ")}) — never sent`);
+  const restored = (d.heldRecords ?? []).filter((h) => h.kinds.includes(RESTORED_DELETED));
+  for (const h of (d.heldRecords ?? []).filter((x) => !restored.includes(x))) lines.push(`held back ${h.path} (${h.kinds.join(", ")}) — never sent`);
+  for (const h of restored) lines.push(`held back ${h.path} (${RESTORED_DELETED}) — restored from a backup, but another device deleted it`);
+  if (restored.length) lines.push(`${restored.length} restored file(s) held. Run \`mental sync --accept-deletes\` to apply the delete (the files move to conflicts/deleted/), or \`mental sync --keep-restored\` to keep them and re-create the records.`);
   return lines.join("\n");
 }
 
@@ -44,10 +49,10 @@ export function formatSync(d) {
  * One sync of a linked project: learns whether it is a team project, then pushes and pulls.
  * Presence (M4) is published by background runs only, which the CLI starts itself after commands and
  * `mental focus`; a manual foreground `mental sync` leaves it alone.
- * @param {{ home: string, env: NodeJS.ProcessEnv, client: ReturnType<typeof createProClient>, target: import("../lib/pro-sync.mjs").ProTarget, serverProjectId: string, confirmDeletes?: boolean, background?: boolean }} opts
+ * @param {{ home: string, env: NodeJS.ProcessEnv, client: ReturnType<typeof createProClient>, target: import("../lib/pro-sync.mjs").ProTarget, serverProjectId: string, confirmDeletes?: boolean, acceptDeletes?: boolean, keepRestored?: boolean, background?: boolean }} opts
  * @throws {ProError} Including a 403 with `purge`, which the caller hands to `purgeLinkedProject`.
  */
-export async function syncLinkedProject({ home, env, client, target, serverProjectId, confirmDeletes = false, background = false }) {
+export async function syncLinkedProject({ home, env, client, target, serverProjectId, confirmDeletes = false, acceptDeletes = false, keepRestored = false, background = false }) {
   // A personal bundle is never a team project, so it makes no extra request.
   let info = target.personal ? null : await ensureProjectInfo(client, { home, env, projectId: serverProjectId });
   const projectDir = projectCacheDir(home, env, serverProjectId);
@@ -57,7 +62,8 @@ export async function syncLinkedProject({ home, env, client, target, serverProje
   const linkedAt = isTeam && !target.personal ? (target.teamLinkedAt ?? markBindingTeamLinked(home, target.localId)) : null;
   const r = await syncHops({
     home, env, localId: target.localId, root: target.where.root, gitRoot: target.where.gitRoot, serverProjectId, client,
-    concepts: { personal: target.personal, confirmDeletes },
+    concepts: { personal: target.personal, confirmDeletes, acceptDeletes, keepRestored },
+    restoredAt: target.restoredAt ?? null,
     team: isTeam ? { projectDir, linkedAt } : null,
   });
   // Presence is current state, so the pre-link history rule does not apply. Team projects only.
@@ -113,6 +119,9 @@ export async function cmdSync(args, io = {}) {
   const background = args.flags?.background === true;
   // A background run never confirms deletes: only a person typing the flag does.
   const confirmDeletes = !background && args.flags?.["confirm-deletes"] === true;
+  // Settling restored files is a person's decision too, so a background run never does it.
+  const acceptDeletes = !background && args.flags?.["accept-deletes"] === true;
+  const keepRestored = !background && args.flags?.["keep-restored"] === true;
   /** @type {string[]} */
   const warnings = [];
   const fail = (error, code = 1) => {
@@ -120,12 +129,14 @@ export async function cmdSync(args, io = {}) {
     return background ? 0 : code;
   };
 
+  if (acceptDeletes && keepRestored) {
+    return fail({ code: "usage", message: "--accept-deletes and --keep-restored cannot be used together.", hint: "Pick one: apply the deletes, or keep the restored files." }, EXIT_USAGE);
+  }
   const flagProject = args.flags?.project;
   if (flagProject !== undefined && (typeof flagProject !== "string" || !SERVER_PROJECT_RE.test(flagProject))) {
     return fail({ code: "usage", message: "--project must be a Pro project id like prj_… (20 letters or digits).", hint: "mental sync --project prj_xxxxxxxxxxxxxxxxxxxx" }, EXIT_USAGE);
   }
-  const creds = home ? loadProCredentials(home) : null;
-  if (!creds) {
+  if (!home || !proEnabled(home)) {
     return fail({ code: "not-logged-in", message: "Not logged in to Mental Pro.", hint: "Run `mental login`." });
   }
   const resolved = resolveProTarget({ cwd, home, env, dir: args.dir ?? null, write: !background });
@@ -140,6 +151,11 @@ export async function cmdSync(args, io = {}) {
     }, EXIT_USAGE);
   }
 
+  // The binding's pinned profile, else the default. Never another profile's token.
+  const choice = chooseProfile(home, { pinned: target.proProfile ?? null });
+  if (!choice.ok) return fail(choice.error, choice.error.code === "usage" ? EXIT_USAGE : 1);
+  const { creds, name: profile } = choice;
+
   const release = background ? acquireBackgroundLock(home, target.localId, env) : () => {};
   if (!release) return 0;
   let server;
@@ -152,7 +168,17 @@ export async function cmdSync(args, io = {}) {
     release();
     return fail({ code: err.code, message: err.message }, EXIT_USAGE);
   }
+  if (!choice.pinned) pinTarget(home, target, profile);
   const client = createProClient({ server, token: creds.token });
+  /** Refreshes the cached Pro state that `mental pro status` shows. Best effort, foreground only. */
+  const refreshPro = async () => {
+    if (background) return;
+    try {
+      saveProSnapshot(home, profile, (await client.me()).pro);
+    } catch {
+      // the cache stays as it was
+    }
+  };
   /** @type {import("../lib/pro-sync.mjs").SyncState} */
   const state = { at: new Date().toISOString(), mode: background ? "background" : "foreground", ok: false, error: null, serverProjectId: target.serverProjectId, pushed: 0, pulled: 0, rejected: 0, held: [], heldRecords: [], deletesHeld: 0, pullDeletesHeld: 0, rejectedRecords: [], quotaExceeded: { count: 0, keys: [] }, partial: null };
   try {
@@ -174,15 +200,16 @@ export async function cmdSync(args, io = {}) {
     }
     if (serverProjectId !== target.serverProjectId) setTargetLink(home, target, serverProjectId);
     state.serverProjectId = serverProjectId;
-    const { r } = await syncLinkedProject({ home, env, client, target, serverProjectId, confirmDeletes, background });
-    Object.assign(state, { ok: true, pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, held: r.held, heldRecords: r.heldRecords, deletesHeld: r.deletesHeld, pullDeletesHeld: r.pullDeletesHeld, rejectedRecords: r.rejectedRecords, records: r.records, quotaExceeded: r.quotaExceeded, partial: r.partial });
+    const { r } = await syncLinkedProject({ home, env, client, target, serverProjectId, confirmDeletes, acceptDeletes, keepRestored, background });
+    Object.assign(state, { ok: true, pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, held: r.held, heldRecords: r.heldRecords, deletesHeld: r.deletesHeld, pullDeletesHeld: r.pullDeletesHeld, rejectedRecords: r.rejectedRecords, records: r.records, quotaExceeded: r.quotaExceeded, partial: r.partial, paused: r.paused });
     writeSyncState(home, target.localId, env, state);
     const data = {
       project: { id: target.localId, name: target.name, serverProjectId }, linked,
       pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, rejectedRecords: r.rejectedRecords, held: r.held, heldRecords: r.heldRecords,
-      deletesHeld: r.deletesHeld, pullDeletesHeld: r.pullDeletesHeld, records: r.records, quotaExceeded: r.quotaExceeded, partial: r.partial, lastSeq: r.lastSeq,
-      peers: r.peers,
+      deletesHeld: r.deletesHeld, pullDeletesHeld: r.pullDeletesHeld, reconcile: r.reconcile, records: r.records, quotaExceeded: r.quotaExceeded, partial: r.partial, lastSeq: r.lastSeq,
+      peers: r.peers, paused: r.paused ?? null, profile,
     };
+    await refreshPro();
     printResult(stdout, { ...args, warnings }, true, data, undefined, formatSync);
     return 0;
   } catch (err) {
@@ -194,6 +221,7 @@ export async function cmdSync(args, io = {}) {
     }
     const prev = readSyncState(home, target.localId, env);
     state.error = { code: err.code, message: err.message };
+    if (err.code === "pro_required" || err.code === "pro_lapsed") await refreshPro();
     state.held = prev?.held ?? [];
     state.heldRecords = prev?.heldRecords ?? [];
     state.deletesHeld = prev?.deletesHeld ?? 0;

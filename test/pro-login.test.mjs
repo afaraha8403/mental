@@ -147,7 +147,7 @@ test("logout revokes the device and clears pro.json", async () => {
     loginHome(home, fake);
     const r = await mentalAsync(home, root, ["logout", "--json"], env(fake));
     assert.equal(r.status, 0);
-    assert.deepEqual(envelope(r).data, { loggedOut: true, revoked: true });
+    assert.deepEqual(envelope(r).data, { loggedOut: true, revoked: true, all: false, profile: "default" });
     assert.equal(existsSync(proCredentialsPath(home)), false);
     assert.ok([...fake.state.devices.values()].every((d) => d.revokedAt));
     const again = envelope(await mentalAsync(home, root, ["logout", "--json"], env(fake)));
@@ -164,7 +164,7 @@ test("logout clears pro.json even when the server is unreachable", async () => {
   await fake.close();
   const r = await mentalAsync(home, root, ["logout", "--json"], env(fake));
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(envelope(r).data, { loggedOut: true, revoked: false });
+  assert.deepEqual(envelope(r).data, { loggedOut: true, revoked: false, all: false, profile: "default" });
   assert.equal(existsSync(proCredentialsPath(home)), false);
 });
 

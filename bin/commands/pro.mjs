@@ -2,16 +2,30 @@
  * `mental pro status` — what Mental Pro is doing on this machine. Never touches the network.
  */
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
-import { ProError, resolveStoredServer } from "../lib/pro-client.mjs";
+import { formatGraceDate, ProError, resolveStoredServer } from "../lib/pro-client.mjs";
 import { countConflictCopies } from "../lib/pro-concepts.mjs";
 import { BACKGROUND_INTERVAL_MS, readSyncState, resolveProTarget } from "../lib/pro-sync.mjs";
 import { overlayCounts, readProjectInfo } from "../lib/pro-team.mjs";
-import { loadProCredentials } from "../lib/pro.mjs";
+import { chooseProfile } from "../lib/pro-profile.mjs";
+import { loadProSnapshot, proEnabled } from "../lib/pro.mjs";
+
+/**
+ * The cached account Pro state as one line. It comes from the last sync, never from the network.
+ * @param {{ active: boolean, graceUntil: number | null, at: string } | null} s
+ */
+function formatProState(s) {
+  if (!s) return "Pro: unknown until the next `mental sync`.";
+  const asOf = `(as of ${s.at.slice(0, 10)})`;
+  if (s.active) return `Pro: active ${asOf}`;
+  if (s.graceUntil && s.graceUntil > Date.now()) return `Pro: ended; syncing is read-only until ${formatGraceDate(s.graceUntil)}, pulls still work ${asOf}`;
+  return `Pro: not active ${asOf}`;
+}
 
 /** @param {any} d */
 function formatStatus(d) {
   if (!d.loggedIn) return "Mental Pro: not logged in (run `mental login`).";
-  const lines = [`Mental Pro: logged in to ${d.server} (device ${d.deviceId}).`];
+  const lines = [`Mental Pro: logged in to ${d.server} as profile ${d.profile} (device ${d.deviceId}).`];
+  lines.push(formatProState(d.proState));
   if (!d.project) lines.push("project: none bound here");
   else {
     lines.push(`project: ${d.project.name} → ${d.project.serverProjectId ?? "not linked (run `mental sync`)"}`);
@@ -25,12 +39,16 @@ function formatStatus(d) {
     else if (s.ok) lines.push(`last sync: ${s.at} (${s.mode}) pushed ${s.pushed}, pulled ${s.pulled}`);
     else lines.push(`last sync FAILED: ${s.at} (${s.mode}) ${s.error?.code}: ${s.error?.message}`);
     if (s?.quotaExceeded?.count) lines.push(`quota rejections: ${s.quotaExceeded.count} record(s) not stored on the server (keys ${s.quotaExceeded.keys.join(", ")}); local files untouched`);
+    if (s?.paused) lines.push(`pushes paused: Pro ended${s.paused.graceUntil ? `; read-only until ${formatGraceDate(s.paused.graceUntil)}` : ""}; ${s.paused.count} record(s) wait to be sent`);
     if (d.conflicts) lines.push(`conflicts: ${d.conflicts} copy(ies) under conflicts/ — compare with the synced files, then delete the copies`);
     if (d.deletesHeld) lines.push(`held deletes: ${d.deletesHeld} — run \`mental sync --confirm-deletes\` to send them`);
     if (d.pullDeletesHeld) lines.push(`pull_deletes_held: ${d.pullDeletesHeld} — deletes from other devices not applied; run \`mental sync --confirm-deletes\` to apply them`);
     for (const x of d.rejectedRecords ?? []) lines.push(`rejected ${x.key} (${x.reason}) — not applied`);
     for (const h of d.held) lines.push(`held back ${h.date} ${h.time ?? ""} (${h.kinds.join(", ")}) — never sent`.replace("  ", " "));
-    for (const h of d.heldRecords) lines.push(`held back ${h.path} (${h.kinds.join(", ")}) — never sent`);
+    for (const h of d.heldRecords) {
+      if (h.kinds.includes("restored_deleted")) lines.push(`held back ${h.path} (restored_deleted) — restored from a backup, deleted on another device; run \`mental sync --accept-deletes\` or \`mental sync --keep-restored\``);
+      else lines.push(`held back ${h.path} (${h.kinds.join(", ")}) — never sent`);
+    }
   }
   return lines.join("\n");
 }
@@ -49,11 +67,18 @@ export function cmdPro(args, io = {}) {
     printResult(stdout, args, false, undefined, { code: "usage", message: `Unknown pro subcommand: ${sub}`, hint: "mental pro status" });
     return EXIT_USAGE;
   }
-  const creds = home ? loadProCredentials(home) : null;
-  if (!creds) {
-    printResult(stdout, args, true, { loggedIn: false, server: null, deviceId: null, project: null, lastSync: null, team: null, held: [], heldRecords: [], deletesHeld: 0, pullDeletesHeld: 0, rejectedRecords: [], conflicts: 0, quotaRejections: 0 }, undefined, formatStatus);
+  if (!home || !proEnabled(home)) {
+    printResult(stdout, args, true, { loggedIn: false, profile: null, proState: null, server: null, deviceId: null, project: null, lastSync: null, team: null, held: [], heldRecords: [], deletesHeld: 0, pullDeletesHeld: 0, rejectedRecords: [], conflicts: 0, quotaRejections: 0 }, undefined, formatStatus);
     return 0;
   }
+  const resolved = resolveProTarget({ cwd: args.cwd ?? process.cwd(), home, env, dir: args.dir ?? null });
+  const target = resolved.ok ? resolved.data : null;
+  const choice = chooseProfile(home, { pinned: target?.proProfile ?? null });
+  if (!choice.ok) {
+    printResult(stdout, args, false, undefined, choice.error);
+    return 1;
+  }
+  const { creds, name: profile } = choice;
   /** @type {string[]} */
   const warnings = [];
   let server;
@@ -66,8 +91,6 @@ export function cmdPro(args, io = {}) {
     printResult(stdout, args, false, undefined, { code: err.code, message: err.message });
     return EXIT_USAGE;
   }
-  const resolved = resolveProTarget({ cwd: args.cwd ?? process.cwd(), home, env, dir: args.dir ?? null });
-  const target = resolved.ok ? resolved.data : null;
   const lastSync = target ? readSyncState(home, target.localId, env) : null;
   const info = target?.serverProjectId ? readProjectInfo(home, env, target.serverProjectId) : null;
   const team =
@@ -84,6 +107,8 @@ export function cmdPro(args, io = {}) {
       : null;
   const data = {
     loggedIn: true,
+    profile,
+    proState: loadProSnapshot(home, profile),
     server,
     deviceId: creds.deviceId,
     project: target ? { id: target.localId, name: target.name, serverProjectId: target.serverProjectId } : null,
