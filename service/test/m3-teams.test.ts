@@ -28,13 +28,13 @@ describe("account display name", () => {
 });
 
 describe("create, list and read teams", () => {
-  it("creates a team with the caller as owner, a slug, a team Pro grant and an audit row", async () => {
+  it("creates a team with the caller as owner, a slug, an audit row and no team entitlement of its own", async () => {
     const owner = await account();
     const res = await call("/v1/dash/teams", { json: { name: "  Acme Robotics  " }, cookie: owner.session.cookie });
     expect(res.status).toBe(200);
     expect(res.body.team).toEqual({ id: expect.stringMatching(/^team_[A-Za-z0-9]{20}$/), name: "Acme Robotics", slug: expect.stringMatching(/^acme-robotics/), role: "owner" });
     const id = res.body.team.id;
-    expect(await count("SELECT COUNT(*) AS n FROM entitlements WHERE owner_type = 'team' AND owner_id = ? AND feature = 'pro' AND ends_at IS NULL", id)).toBe(1);
+    expect(await count("SELECT COUNT(*) AS n FROM entitlements WHERE owner_type = 'team' AND owner_id = ?", id)).toBe(0);
     expect((await auditOf(owner.session.cookie, id)).map((e) => e.action)).toEqual(["team.create"]);
     const list = await call("/v1/dash/teams", { cookie: owner.session.cookie });
     expect(list.body).toEqual({ ok: true, teams: [{ id, name: "Acme Robotics", slug: res.body.team.slug, role: "owner" }] });
@@ -77,7 +77,7 @@ describe("create, list and read teams", () => {
     await call("/v1/dash/account/name", { json: { display_name: "Olive" }, cookie: owner.session.cookie });
 
     const asOwner = (await call(`/v1/dash/teams/${teamId}`, { cookie: owner.session.cookie })).body;
-    expect(asOwner.team).toMatchObject({ id: teamId, role: "owner", pro: true });
+    expect(asOwner.team).toMatchObject({ id: teamId, role: "owner", pro: { active: true, source: "owner", ends_at: null, grace_until: null } });
     expect(asOwner.members).toEqual([
       { account_id: owner.session.accountId, handle: "Olive", email: owner.session.email, role: "owner", status: "active" },
       { account_id: member.session.accountId, handle: member.session.email.split("@")[0], email: member.session.email, role: "member", status: "active" },
@@ -302,7 +302,7 @@ describe("team projects and admission", () => {
     expect((await post({ name: "" })).status).toBe(400);
     expect((await post({ name: "a", origin: "https://github.com/x" })).status).toBe(400);
     expect((await post({ name: "a", origin: "user:tok@github.com/x" })).status).toBe(400);
-    await db().prepare("DELETE FROM entitlements WHERE owner_type = 'team' AND owner_id = ?").bind(teamId).run();
+    await db().prepare("DELETE FROM entitlements WHERE owner_id IN (?, ?)").bind(teamId, owner.session.accountId).run();
     const res = await post({ name: "ok" });
     expect(res.status).toBe(402);
     expect(res.body.error.code).toBe("pro_required");

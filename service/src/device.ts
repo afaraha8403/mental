@@ -1,6 +1,7 @@
 import { type Ctx, requireDevice, requireSession, shield } from "./auth";
-import { hasActivePro } from "./entitlements";
+import { accountPro } from "./entitlements";
 import { isToken, newId, newToken, newUserCode, normalizeUserCode, sha256Hex } from "./crypto";
+import { announceDeviceApproval, revokeDevices } from "./identity";
 import { ApiError, clientIp, ipKey, ipKey48, ipPrefix, ok, readJson, requireString } from "./http";
 
 const CODE_TTL_MS = 10 * 60 * 1000;
@@ -96,16 +97,16 @@ export async function pollToken(ctx: Ctx): Promise<Response> {
 
   // Approved: the status flip is the single-use gate, so a parallel poll gets nothing.
   const claimed = await ctx.env.DB.prepare(
-    "UPDATE device_codes SET status = 'used' WHERE device_code_hash = ? AND status = 'approved' RETURNING account_id, join_ticket_id",
+    "UPDATE device_codes SET status = 'used' WHERE device_code_hash = ? AND status = 'approved' RETURNING account_id, join_ticket_id, approver_device_id",
   )
     .bind(hash)
-    .first<{ account_id: string; join_ticket_id: string | null }>();
+    .first<{ account_id: string; join_ticket_id: string | null; approver_device_id: string | null }>();
   if (!claimed) throw expired;
 
   const token = newToken("mtl_dev_");
   const deviceId = newId("dev_");
   const insertDevice = ctx.env.DB.prepare(
-    "INSERT INTO devices (id, account_id, name, platform, token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    "INSERT INTO devices (id, account_id, name, platform, token_hash, created_at, approved_by_device_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
   ).bind(
     deviceId,
     claimed.account_id,
@@ -113,6 +114,7 @@ export async function pollToken(ctx: Ctx): Promise<Response> {
     row.requested_platform,
     await sha256Hex(token),
     now,
+    claimed.approver_device_id,
   );
   // A join ticket is spent the moment its device grant issues a token (Appendix C addendum 4).
   await ctx.env.DB.batch(
@@ -241,17 +243,22 @@ async function decide(
   accountId: string,
   input: unknown,
   status: "approved" | "denied",
+  approver: { deviceId: string; name: string } | null = null,
 ): Promise<Response> {
   await shield(ctx.env, `uc:${accountId}`);
   const code = userCodeFrom(input);
-  await pendingRequest(ctx, code, accountId);
+  const request = await pendingRequest(ctx, code, accountId);
   const result = await ctx.env.DB.prepare(
-    "UPDATE device_codes SET status = ?, account_id = ? WHERE user_code = ? AND status = 'pending' AND expires_at > ?",
+    "UPDATE device_codes SET status = ?, account_id = ?, approver_device_id = ? WHERE user_code = ? AND status = 'pending' AND expires_at > ?",
   )
-    .bind(status, accountId, code, Date.now())
+    .bind(status, accountId, status === "approved" ? (approver?.deviceId ?? null) : null, code, Date.now())
     .run();
   if (result.meta.changes !== 1) {
     throw new ApiError(409, "conflict", "This request was already handled");
+  }
+  // A device vouching for another device is the path a stolen token would use to clone itself.
+  if (status === "approved" && approver) {
+    await announceDeviceApproval(ctx.env, accountId, approver, { name: request.name, platform: request.platform });
   }
   return ok();
 }
@@ -274,13 +281,13 @@ export async function dashDeny(ctx: Ctx): Promise<Response> {
 export async function deviceApprove(ctx: Ctx): Promise<Response> {
   const device = await requireDevice(ctx);
   const body = await readJson(ctx.request);
-  return decide(ctx, device.accountId, body.user_code, "approved");
+  return decide(ctx, device.accountId, body.user_code, "approved", { deviceId: device.deviceId, name: device.deviceName });
 }
 
-/** GET /v1/me: who the calling device belongs to and whether Pro is active. */
+/** GET /v1/me: who the calling device belongs to and the account's Pro state (`pro: { active, source, ends_at, grace_until }`). */
 export async function me(ctx: Ctx): Promise<Response> {
   const device = await requireDevice(ctx);
-  const pro = await hasActivePro(ctx.env, "account", device.accountId);
+  const pro = await accountPro(ctx.env, device.accountId);
   return ok({
     account: { id: device.accountId },
     device: { id: device.deviceId, name: device.deviceName },
@@ -291,8 +298,6 @@ export async function me(ctx: Ctx): Promise<Response> {
 /** DELETE /v1/device: revokes the calling device. */
 export async function deleteSelf(ctx: Ctx): Promise<Response> {
   const device = await requireDevice(ctx);
-  await ctx.env.DB.prepare("UPDATE devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
-    .bind(Date.now(), device.deviceId)
-    .run();
+  await revokeDevices(ctx.env, device.accountId, [device.deviceId]);
   return ok();
 }

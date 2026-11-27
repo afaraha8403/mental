@@ -2,7 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import type { SyncSpace } from "../src/sync-space";
-import { account, call, change, db, newProject, pairDevice, pull, push, sha256, signIn } from "./helpers";
+import { account, call, change, db, grantPro, newProject, pairDevice, pull, push, sha256, signIn } from "./helpers";
 
 const count = async (sql: string, ...args: unknown[]) =>
   (await db().prepare(sql).bind(...args).first<{ n: number }>())!.n;
@@ -97,6 +97,7 @@ describe("POST /v1/dash/account/delete", () => {
     const again = await signIn(first.session.email);
     expect(again.created).toBe(true);
     expect(again.accountId).not.toBe(first.session.accountId);
+    await grantPro("account", again.accountId);
     const paired = await pairDevice(again);
     const fresh = await newProject(paired.token, "personal");
     expect(fresh).not.toBe(project);

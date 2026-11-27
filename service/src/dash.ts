@@ -1,12 +1,14 @@
 import { type Ctx, clearedSessionCookie, okWithCookie, requireSession, shield } from "./auth";
 import { newToken, sha256Hex } from "./crypto";
-import { ApiError, ok, readJson, requireString } from "./http";
+import { accountPro } from "./entitlements";
+import { ApiError, ok, readJson, readText, requireString } from "./http";
+import { identityMeFields, liveDevicesAmong, parseAlso, revokeDevices } from "./identity";
 import { RETIRED } from "./sync-space";
 import { spaceStub } from "./spaces";
 import type { DeleteOptions } from "./projects";
 import { deleteTeamData } from "./teams";
 
-/** GET /v1/dash/me: the account, its addresses and entitlements. */
+/** GET /v1/dash/me: the account, its addresses, entitlements and Pro state (`pro: { active, source, ends_at, grace_until }`). */
 export async function dashMe(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireSession(ctx);
   const [account, emails, entitlements] = await ctx.env.DB.batch([
@@ -22,6 +24,8 @@ export async function dashMe(ctx: Ctx): Promise<Response> {
   return ok({
     account: { ...row, emails: emails.results },
     entitlements: entitlements.results,
+    ...(await identityMeFields(ctx.env, accountId)),
+    pro: await accountPro(ctx.env, accountId),
   });
 }
 
@@ -76,27 +80,44 @@ export async function dashRevokeAllSessions(ctx: Ctx): Promise<Response> {
   return okWithCookie(clearedSessionCookie());
 }
 
-/** GET /v1/dash/devices: every device of the account, revoked ones included. */
+/**
+ * GET /v1/dash/devices: every device of the account, revoked ones included,
+ * with the device that approved it (`approved_by_device_id`, `approved_by_name`;
+ * null for a browser approval) and the ids of the devices it approved (`children`).
+ */
 export async function dashDevices(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireSession(ctx);
   const { results } = await ctx.env.DB.prepare(
-    "SELECT id, name, platform, created_at, revoked_at FROM devices WHERE account_id = ? ORDER BY created_at DESC, id",
+    `SELECT d.id, d.name, d.platform, d.created_at, d.revoked_at, d.approved_by_device_id, p.name AS approved_by_name
+     FROM devices d LEFT JOIN devices p ON p.id = d.approved_by_device_id
+     WHERE d.account_id = ? ORDER BY d.created_at DESC, d.id`,
   )
     .bind(accountId)
-    .all();
-  return ok({ devices: results });
+    .all<{ id: string; approved_by_device_id: string | null }>();
+  const children = new Map<string, string[]>();
+  for (const d of results) {
+    if (d.approved_by_device_id) children.set(d.approved_by_device_id, [...(children.get(d.approved_by_device_id) ?? []), d.id]);
+  }
+  return ok({ devices: results.map((d) => ({ ...d, children: children.get(d.id) ?? [] })) });
 }
 
-/** POST /v1/dash/devices/:id/revoke. A device of another account is reported as not found. */
+/**
+ * POST /v1/dash/devices/:id/revoke, with an optional `{ also: [deviceIds] }`.
+ * Revokes that device plus exactly the listed ones; nothing else, so a device's
+ * children stay until the person picks them. Every listed device must be a live
+ * device of this account, or nothing is revoked (400). A device of another
+ * account in the URL is reported as not found.
+ */
 export async function dashRevoke(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireSession(ctx);
+  const also = parseAlso(await readText(ctx.request, 64 * 1024));
   await ownedDevice(ctx, accountId);
-  await ctx.env.DB.prepare(
-    "UPDATE devices SET revoked_at = ? WHERE id = ? AND account_id = ? AND revoked_at IS NULL",
-  )
-    .bind(Date.now(), ctx.params.id, accountId)
-    .run();
-  return ok();
+  const extra = also.filter((id) => id !== ctx.params.id);
+  const live = await liveDevicesAmong(ctx.env, accountId, extra);
+  if (extra.some((id) => !live.has(id))) {
+    throw new ApiError(400, "bad_request", "also must list live devices of this account");
+  }
+  return ok({ revoked: await revokeDevices(ctx.env, accountId, [ctx.params.id, ...extra]) });
 }
 
 /** POST /v1/dash/devices/:id/rename. */

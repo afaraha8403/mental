@@ -1,5 +1,6 @@
 import { type Ctx, readBearer } from "./auth";
 import { sha256Hex } from "./crypto";
+import { ownerPro, requireSpacePro } from "./entitlements";
 import { ApiError, ok, readText } from "./http";
 import { RETIRED, type Principal, type SyncSpace } from "./sync-space";
 
@@ -41,57 +42,56 @@ export interface ProjectGrant extends Principal {
  *
  * @throws 401 for an unknown or revoked device, 403 for a missing project or no
  * access (a missing project and a stranger are indistinguishable on purpose),
- * 402 when `requirePro` and the owner has no active Pro entitlement.
+ * 402 `pro_required` when `requirePro` is set and the owner has no Pro (grace over),
+ * 402 `pro_lapsed` for `"write"` during the grace period (see {@link requireSpacePro}).
  */
 export async function authorizeProject(
   ctx: Ctx,
   projectId: string,
-  requirePro: boolean,
+  requirePro: false | "read" | "write",
 ): Promise<ProjectGrant> {
   const tokenHash = await sha256Hex(readBearer(ctx.request));
   const row = await ctx.env.DB.prepare(
-    `SELECT d.id AS device_id, d.account_id, p.id AS project_id, p.owner_type,
+    `SELECT d.id AS device_id, d.account_id, p.id AS project_id, p.owner_type, p.owner_id,
        (p.owner_type = 'account' AND p.owner_id = d.account_id)
          OR (p.owner_type = 'team'
            AND EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.account_id = d.account_id AND m.status = 'active')
            AND EXISTS (SELECT 1 FROM team_members t WHERE t.team_id = p.owner_id AND t.account_id = d.account_id AND t.status = 'active')) AS allowed,
        p.owner_type = 'team'
          AND (EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.account_id = d.account_id AND (m.status = 'removed' OR (m.status = 'requested' AND m.had_access = 1)))
-           OR EXISTS (SELECT 1 FROM team_members t WHERE t.team_id = p.owner_id AND t.account_id = d.account_id AND t.status = 'removed')) AS removed,
-       EXISTS (SELECT 1 FROM entitlements e WHERE e.owner_type = p.owner_type AND e.owner_id = p.owner_id AND e.feature = 'pro'
-         AND e.starts_at <= ?3 AND (e.ends_at IS NULL OR e.ends_at > ?3)) AS pro
+           OR EXISTS (SELECT 1 FROM team_members t WHERE t.team_id = p.owner_id AND t.account_id = d.account_id AND t.status = 'removed')) AS removed
      FROM devices d
      JOIN accounts a ON a.id = d.account_id AND a.deleted_at IS NULL
      LEFT JOIN projects p ON p.id = ?2 AND p.deleted_at IS NULL
      WHERE d.token_hash = ?1 AND d.revoked_at IS NULL`,
   )
-    .bind(tokenHash, projectId, Date.now())
+    .bind(tokenHash, projectId)
     .first<{
       device_id: string;
       account_id: string;
       project_id: string | null;
       owner_type: "account" | "team" | null;
+      owner_id: string | null;
       allowed: number | null;
       removed: number | null;
-      pro: number | null;
     }>();
   if (!row) throw new ApiError(401, "unauthorized");
-  if (!row.project_id || !row.owner_type || !row.allowed) {
+  if (!row.project_id || !row.owner_type || !row.owner_id || !row.allowed) {
     throw new ApiError(403, "forbidden", "forbidden", row?.removed ? { purge: true } : {});
   }
-  if (requirePro && !row.pro) throw new ApiError(402, "pro_required", "Pro is not active for this project");
+  if (requirePro) requireSpacePro(await ownerPro(ctx.env, row.owner_type, row.owner_id), requirePro === "write");
   return { accountId: row.account_id, deviceId: row.device_id, projectId: row.project_id, ownerType: row.owner_type };
 }
 
 /** Authorizes a device for a space request (project from the `:projectId` path segment). */
-export async function authorizeSpace(ctx: Ctx): Promise<Principal> {
-  const grant = await authorizeProject(ctx, ctx.params.projectId, true);
+export async function authorizeSpace(ctx: Ctx, mode: "read" | "write"): Promise<Principal> {
+  const grant = await authorizeProject(ctx, ctx.params.projectId, mode);
   return { accountId: grant.accountId, deviceId: grant.deviceId };
 }
 
 /** POST /v1/spaces/:projectId/push. */
 export async function push(ctx: Ctx): Promise<Response> {
-  const principal = await authorizeSpace(ctx);
+  const principal = await authorizeSpace(ctx, "write");
   const body = parseObject(await readText(ctx.request, MAX_PUSH_BYTES));
   if (!Array.isArray(body.changes)) throw new ApiError(400, "bad_request", "changes must be an array");
   if (body.changes.length > MAX_PUSH_CHANGES) {
@@ -103,7 +103,7 @@ export async function push(ctx: Ctx): Promise<Response> {
 
 /** GET /v1/spaces/:projectId/changes. */
 export async function changes(ctx: Ctx): Promise<Response> {
-  const principal = await authorizeSpace(ctx);
+  const principal = await authorizeSpace(ctx, "read");
   const since = integerParam(ctx.url, "since", 0, 0);
   const limit = Math.min(integerParam(ctx.url, "limit", DEFAULT_LIMIT, 1), MAX_LIMIT);
   const result = await liveSpace(spaceStub(ctx.env, ctx.params.projectId).changes(principal, since, limit));

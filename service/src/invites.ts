@@ -4,6 +4,7 @@ import { ApiError, ipKey, ok, readJson, requireString } from "./http";
 import { normalizeEmail, rateKey } from "./login";
 import { sendMail } from "./mail";
 import { allocateCode } from "./device";
+import { requireActivePro, teamPro } from "./entitlements";
 import { auditStatement, teamHandles, teamManager } from "./teams";
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -128,6 +129,7 @@ async function teamName(env: Env, teamId: string): Promise<string> {
 export async function createInvite(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireSession(ctx);
   const actor = await teamManager(ctx.env, accountId, ctx.params.id);
+  requireActivePro(await teamPro(ctx.env, actor.teamId), "This team has no active Pro entitlement");
   await shield(ctx.env, `invite:${accountId}`);
   const body = await readJson(ctx.request);
   const email = normalizeEmail(body.email);
@@ -246,6 +248,7 @@ export async function revokeInvite(ctx: Ctx): Promise<Response> {
 export async function resendInvite(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireSession(ctx);
   const invite = await managedInvite(ctx, accountId);
+  requireActivePro(await teamPro(ctx.env, invite.team_id), "This team has no active Pro entitlement");
   if (invite.accepted_at !== null || invite.revoked_at !== null) {
     throw new ApiError(409, "conflict", "Only a pending or expired invite can be resent");
   }

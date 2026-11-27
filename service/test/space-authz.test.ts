@@ -67,10 +67,10 @@ describe("space authorization", () => {
     expect(p.body.error.code).toBe("pro_required");
   });
 
-  it("returns 402 for an expired entitlement and for one that has not started", async () => {
+  it("returns 402 for an entitlement that ended past grace and for one that has not started", async () => {
     const { session, device } = await account();
     const prj = await newProject(device.token);
-    await db().prepare("UPDATE entitlements SET ends_at = ? WHERE owner_id = ?").bind(Date.now() - 1, session.accountId).run();
+    await db().prepare("UPDATE entitlements SET ends_at = ? WHERE owner_id = ?").bind(Date.now() - 15 * 86_400_000, session.accountId).run();
     expect((await pull(device.token, prj)).status).toBe(402);
     await db().prepare("UPDATE entitlements SET ends_at = NULL, starts_at = ? WHERE owner_id = ?").bind(Date.now() + 60_000, session.accountId).run();
     expect((await pull(device.token, prj)).status).toBe(402);

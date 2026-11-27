@@ -16,11 +16,6 @@
   // Hourly purge of expired login links, device codes and sessions.
   "triggers": { "crons": ["17 * * * *"] },
 
-  "vars": {
-    // Preview grant: every new account gets a free `pro` entitlement. Remove
-    // when billing exists.
-    "PRO_DEFAULT_GRANT": "1",
-  },
   "routes": [{ "pattern": "app.getmental.dev", "custom_domain": true }],
 
   "d1_databases": [

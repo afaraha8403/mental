@@ -6,6 +6,7 @@ import * as device from "./device";
 import * as invites from "./invites";
 import * as teams from "./teams";
 import { ApiError, failure, ok } from "./http";
+import { addEmail, deleteEmail, dashRevokeAllDevices, deviceRevokeAll, markNoticeRead, recover, regenerateRecoveryCode, setPrimaryEmail, verifyEmail } from "./identity";
 import { linkInfo, login, logout, verify } from "./login";
 import { isDevMode, readOutbox } from "./mail";
 import * as projects from "./projects";
@@ -29,12 +30,15 @@ const ROUTES: Route[] = [
   { method: "GET", pattern: "/auth/link-info", handler: linkInfo },
   { method: "POST", pattern: "/auth/verify", handler: verify },
   { method: "POST", pattern: "/auth/logout", handler: logout },
+  { method: "POST", pattern: "/auth/verify-email", handler: verifyEmail },
+  { method: "POST", pattern: "/auth/recover", handler: recover },
 
   { method: "GET", pattern: "/v1/dash/me", handler: dash.dashMe },
   { method: "GET", pattern: "/v1/dash/device", handler: device.dashDevice },
   { method: "POST", pattern: "/v1/dash/device/approve", handler: device.dashApprove },
   { method: "POST", pattern: "/v1/dash/device/deny", handler: device.dashDeny },
   { method: "GET", pattern: "/v1/dash/devices", handler: dash.dashDevices },
+  { method: "POST", pattern: "/v1/dash/devices/revoke-all", handler: dashRevokeAllDevices },
   { method: "POST", pattern: "/v1/dash/devices/:id/revoke", handler: dash.dashRevoke },
   { method: "POST", pattern: "/v1/dash/devices/:id/rename", handler: dash.dashRename },
   { method: "GET", pattern: "/v1/dash/projects", handler: projects.dashProjects },
@@ -46,6 +50,11 @@ const ROUTES: Route[] = [
   { method: "POST", pattern: "/v1/dash/sessions/revoke-all", handler: dash.dashRevokeAllSessions },
   { method: "POST", pattern: "/v1/dash/account/name", handler: dash.dashSetName },
   { method: "POST", pattern: "/v1/dash/login-link", handler: dash.dashLoginLink },
+  { method: "POST", pattern: "/v1/dash/account/emails", handler: addEmail },
+  { method: "POST", pattern: "/v1/dash/account/emails/primary", handler: setPrimaryEmail },
+  { method: "DELETE", pattern: "/v1/dash/account/emails", handler: deleteEmail },
+  { method: "POST", pattern: "/v1/dash/account/recovery-code", handler: regenerateRecoveryCode },
+  { method: "POST", pattern: "/v1/dash/notices/:id/read", handler: markNoticeRead },
 
   { method: "POST", pattern: "/v1/dash/teams", handler: teams.createTeam },
   { method: "GET", pattern: "/v1/dash/teams", handler: teams.listTeams },
@@ -75,6 +84,7 @@ const ROUTES: Route[] = [
   { method: "POST", pattern: "/v1/device/token", handler: device.pollToken },
   { method: "POST", pattern: "/v1/device/approve", handler: device.deviceApprove },
   { method: "DELETE", pattern: "/v1/device", handler: device.deleteSelf },
+  { method: "POST", pattern: "/v1/devices/revoke-all", handler: deviceRevokeAll },
   { method: "GET", pattern: "/v1/me", handler: device.me },
   { method: "GET", pattern: "/v1/projects", handler: projects.listProjects },
   { method: "GET", pattern: "/v1/projects/:id", handler: projects.getProject },
@@ -119,6 +129,7 @@ function isDeviceApi(path: string): boolean {
   return (
     path === "/v1/device" ||
     path.startsWith("/v1/device/") ||
+    path.startsWith("/v1/devices/") ||
     path.startsWith("/v1/join/") ||
     path === "/v1/me" ||
     path === "/v1/projects" ||

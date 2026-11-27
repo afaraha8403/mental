@@ -95,7 +95,7 @@ export async function linkInfo(ctx: Ctx): Promise<Response> {
   const token = ctx.url.searchParams.get("token");
   if (!isToken(token, "mtl_lnk_")) throw new ApiError(401, "unauthorized");
   const row = await ctx.env.DB.prepare(
-    "SELECT email_norm FROM login_links WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?",
+    "SELECT email_norm FROM login_links WHERE token_hash = ? AND purpose != 'verify_email' AND used_at IS NULL AND expires_at > ?",
   )
     .bind(await sha256Hex(token), Date.now())
     .first<{ email_norm: string }>();
@@ -105,7 +105,7 @@ export async function linkInfo(ctx: Ctx): Promise<Response> {
   let sameAccount: boolean | null = null;
   if (viewer) {
     const mine = await ctx.env.DB.prepare(
-      "SELECT 1 AS yes FROM account_emails WHERE account_id = ? AND email_norm = ?",
+      "SELECT 1 AS yes FROM account_emails WHERE account_id = ? AND email_norm = ? AND verified_at IS NOT NULL",
     )
       .bind(viewer.accountId, row.email_norm)
       .first();
@@ -122,16 +122,18 @@ export async function verify(ctx: Ctx): Promise<Response> {
 
   const now = Date.now();
   const spent = await ctx.env.DB.prepare(
-    "UPDATE login_links SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? RETURNING email_norm",
+    "UPDATE login_links SET used_at = ? WHERE token_hash = ? AND purpose != 'verify_email' AND used_at IS NULL AND expires_at > ? RETURNING email_norm",
   )
     .bind(now, await sha256Hex(body.token), now)
     .first<{ email_norm: string }>();
   if (!spent) throw new ApiError(401, "unauthorized");
 
-  const { accountId, created } = await findOrCreateAccount(ctx.env, spent.email_norm, now);
+  const { accountId, created, recoveryCode } = await findOrCreateAccount(ctx.env, spent.email_norm, now);
   const session = await createSession(ctx, accountId);
   return okWithCookie(sessionCookie(session), {
     account: { id: accountId, email: spent.email_norm, created },
+    // Shown exactly once: only the hash is stored, and only account creation returns it.
+    ...(recoveryCode ? { recovery_code: recoveryCode } : {}),
   });
 }
 
@@ -150,31 +152,33 @@ async function findOrCreateAccount(
   env: Env,
   email: string,
   now: number,
-): Promise<{ accountId: string; created: boolean }> {
+): Promise<{ accountId: string; created: boolean; recoveryCode?: string }> {
+  // Only a verified row proves who holds the address. An unverified row is another
+  // account's pending claim and must never sign this person in to that account.
   const find = () =>
-    env.DB.prepare("SELECT account_id FROM account_emails WHERE email_norm = ?")
+    env.DB.prepare("SELECT account_id FROM account_emails WHERE email_norm = ? AND verified_at IS NOT NULL")
       .bind(email)
       .first<{ account_id: string }>();
   const existing = await find();
   if (existing) return { accountId: existing.account_id, created: false };
 
   const accountId = newId("acc_");
+  const recoveryCode = newToken("mtl_rec_");
   const statements = [
-    env.DB.prepare("INSERT INTO accounts (id, created_at) VALUES (?, ?)").bind(accountId, now),
+    // The link just proved control of the address, so a pending claim on it by another account is dropped.
+    env.DB.prepare("DELETE FROM account_emails WHERE email_norm = ? AND verified_at IS NULL").bind(email),
+    env.DB.prepare("INSERT INTO accounts (id, created_at, recovery_hash) VALUES (?, ?, ?)").bind(
+      accountId,
+      now,
+      await sha256Hex(recoveryCode),
+    ),
     env.DB.prepare(
       "INSERT INTO account_emails (email_norm, account_id, verified_at, is_primary) VALUES (?, ?, ?, 1)",
     ).bind(email, accountId, now),
   ];
-  if (env.PRO_DEFAULT_GRANT === "1") {
-    statements.push(
-      env.DB.prepare(
-        "INSERT INTO entitlements (owner_type, owner_id, feature, source, starts_at, ends_at) VALUES ('account', ?, 'pro', 'grant', ?, NULL)",
-      ).bind(accountId, now),
-    );
-  }
   try {
     await env.DB.batch(statements);
-    return { accountId, created: true };
+    return { accountId, created: true, recoveryCode };
   } catch (error) {
     // Two links for one new address verified at once: the batch is atomic, so
     // the loser rolled back and the winner's account is the one to use.

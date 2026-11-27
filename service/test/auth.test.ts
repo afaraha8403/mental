@@ -125,7 +125,7 @@ describe("/auth/verify", () => {
     expect(post.status).toBe(200);
   });
 
-  it("creates account, verified email and Pro grant, and sets a hardened cookie", async () => {
+  it("creates account and verified email with no Pro, and sets a hardened cookie", async () => {
     const to = email();
     await call("/auth/login", { json: { email: to } });
     const token = tokenFromMail((await lastMail(to)).text);
@@ -145,17 +145,9 @@ describe("/auth/verify", () => {
     expect(row.verified_at).toBeGreaterThan(0);
     expect(row.is_primary).toBe(1);
     const grant = await db().prepare("SELECT feature, source, ends_at FROM entitlements WHERE owner_type='account' AND owner_id = ?").bind(row.account_id).all<any>();
-    expect(grant.results).toEqual([{ feature: "pro", source: "grant", ends_at: null }]);
+    expect(grant.results).toEqual([]);
   });
 
-  it("skips the grant when PRO_DEFAULT_GRANT is not 1", async () => {
-    const to = email();
-    await call("/auth/login", { json: { email: to } });
-    const token = tokenFromMail((await lastMail(to)).text);
-    const res = await call("/auth/verify", { json: { token }, env: envWith({ PRO_DEFAULT_GRANT: "0" }) });
-    const n = await db().prepare("SELECT COUNT(*) AS n FROM entitlements WHERE owner_id = ?").bind(res.body.account.id).first<any>();
-    expect(n.n).toBe(0);
-  });
 
   it("rejects a second use of the same token with 401", async () => {
     const to = email();
@@ -200,7 +192,7 @@ describe("/auth/verify", () => {
     const n = await db().prepare("SELECT COUNT(*) AS n FROM account_emails WHERE email_norm = ?").bind(first.email).first<any>();
     expect(n.n).toBe(1);
     const grants = await db().prepare("SELECT COUNT(*) AS n FROM entitlements WHERE owner_id = ?").bind(first.accountId).first<any>();
-    expect(grants.n).toBe(1);
+    expect(grants.n).toBe(0);
   });
 
   it("logs in by normalized address regardless of case", async () => {

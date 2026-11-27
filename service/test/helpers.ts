@@ -126,9 +126,23 @@ export async function pairDevice(session: Session, name = "laptop"): Promise<Pai
   return { token: token.body.token, deviceId: token.body.device_id };
 }
 
-/** A signed-in account with one paired device. */
-export async function account(name = "laptop") {
+/** Grants a `pro` entitlement directly in D1, as the operator script does. `endsAt` null is open-ended. */
+export async function grantPro(
+  ownerType: "account" | "team",
+  ownerId: string,
+  o: { startsAt?: number; endsAt?: number | null } = {},
+) {
+  await env.DB.prepare(
+    "INSERT INTO entitlements (owner_type, owner_id, feature, source, starts_at, ends_at) VALUES (?, ?, 'pro', 'grant', ?, ?)",
+  )
+    .bind(ownerType, ownerId, o.startsAt ?? 1, o.endsAt ?? null)
+    .run();
+}
+
+/** A signed-in account with one paired device. It holds Pro (granted explicitly) unless `pro: false`. */
+export async function account(name = "laptop", o: { pro?: boolean } = {}) {
   const session = await signIn();
+  if (o.pro !== false) await grantPro("account", session.accountId);
   const device = await pairDevice(session, name);
   return { session, device };
 }
@@ -174,8 +188,18 @@ export async function pull(token: string, projectId: string, query = "") {
 
 export const db = () => env.DB;
 
-/** Creates a team through the API; the session's account becomes owner. */
-export async function createTeam(session: Session, name = `team-${unique()}`): Promise<string> {
+/**
+ * Creates a team through the API; the session's account becomes owner. Creating
+ * a team needs Pro, so the account is granted account Pro first (explicitly)
+ * unless it already has a row or `pro` is false (then the call fails with 402).
+ */
+export async function createTeam(session: Session, name = `team-${unique()}`, o: { pro?: boolean } = {}): Promise<string> {
+  if (o.pro !== false) {
+    const has = await env.DB.prepare("SELECT 1 AS y FROM entitlements WHERE owner_type = 'account' AND owner_id = ?")
+      .bind(session.accountId)
+      .first();
+    if (!has) await grantPro("account", session.accountId);
+  }
   const res = await call("/v1/dash/teams", { json: { name }, cookie: session.cookie });
   if (res.status !== 200) throw new Error(`team failed: ${res.status} ${JSON.stringify(res.body)}`);
   return res.body.team.id as string;

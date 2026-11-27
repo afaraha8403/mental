@@ -131,15 +131,15 @@ describe("removal", () => {
 describe("team entitlement", () => {
   it("is 402 on a team project without an active team Pro entitlement, for push and pull, but metadata stays readable", async () => {
     const { owner, a, teamId, project } = await crew();
-    await db().prepare("DELETE FROM entitlements WHERE owner_type = 'team' AND owner_id = ?").bind(teamId).run();
+    await db().prepare("DELETE FROM entitlements WHERE owner_id IN (?, ?)").bind(teamId, owner.session.accountId).run();
     for (const res of [await pull(a.device.token, project), await push(a.device.token, project, []), await pull(owner.device.token, project)]) {
       expect(res.status).toBe(402);
       expect(res.body.error.code).toBe("pro_required");
     }
     expect((await call(`/v1/projects/${project}`, { bearer: a.device.token })).status).toBe(200);
     // The member's own personal Pro never covers a team project.
-    expect((await call("/v1/me", { bearer: a.device.token })).body.pro).toBe(true);
-    await db().prepare("INSERT INTO entitlements (owner_type, owner_id, feature, source, starts_at, ends_at) VALUES ('team', ?, 'pro', 'grant', ?, ?)").bind(teamId, 1, Date.now() - 1000).run();
+    expect((await call("/v1/me", { bearer: a.device.token })).body.pro.active).toBe(true);
+    await db().prepare("INSERT INTO entitlements (owner_type, owner_id, feature, source, starts_at, ends_at) VALUES ('team', ?, 'pro', 'grant', ?, ?)").bind(teamId, 1, Date.now() - 15 * 86_400_000).run();
     expect((await pull(a.device.token, project)).status).toBe(402);
   });
 });

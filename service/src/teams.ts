@@ -1,6 +1,6 @@
 import { type Ctx, requireSession, shield } from "./auth";
 import { newId } from "./crypto";
-import { hasActivePro } from "./entitlements";
+import { accountPro, requireActivePro, teamPro } from "./entitlements";
 import { ApiError, ok, readJson, requireString } from "./http";
 import { type DeleteOptions, deleteProjectData, validOrigin } from "./projects";
 import { inviteRows } from "./invites";
@@ -113,6 +113,7 @@ export async function createTeam(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireSession(ctx);
   await shield(ctx.env, `team:${accountId}`);
   const name = readName((await readJson(ctx.request)).name);
+  requireActivePro(await accountPro(ctx.env, accountId), "Pro is required to create a team");
   const owned = await ctx.env.DB.prepare(
     "SELECT COUNT(*) AS n FROM team_members WHERE account_id = ? AND role = 'owner' AND status = 'active'",
   )
@@ -138,13 +139,6 @@ export async function createTeam(ctx: Ctx): Promise<Response> {
       ).bind(id, accountId, now),
       auditStatement(ctx.env, { actor: accountId, action: "team.create", target: `team:${id}`, teamId: id }),
     ];
-    if (ctx.env.PRO_DEFAULT_GRANT === "1") {
-      statements.push(
-        ctx.env.DB.prepare(
-          "INSERT INTO entitlements (owner_type, owner_id, feature, source, starts_at, ends_at) VALUES ('team', ?, 'pro', 'grant', ?, NULL)",
-        ).bind(id, now),
-      );
-    }
     try {
       await ctx.env.DB.batch(statements);
       return ok({ team: { id, name, slug, role: "owner" } });
@@ -205,7 +199,7 @@ export async function getTeam(ctx: Ctx): Promise<Response> {
     )
       .bind(teamId)
       .all<ProjectMemberRow>(),
-    hasActivePro(ctx.env, "team", teamId),
+    teamPro(ctx.env, teamId),
   ]);
   const handles = await teamHandles(ctx.env, teamId);
 
@@ -371,9 +365,7 @@ export async function createTeamProject(ctx: Ctx): Promise<Response> {
   const body = await readJson(ctx.request);
   const name = readName(body.name);
   const origin = body.origin === undefined || body.origin === null ? null : validOrigin(body.origin);
-  if (!(await hasActivePro(ctx.env, "team", actor.teamId))) {
-    throw new ApiError(402, "pro_required", "This team has no active Pro entitlement");
-  }
+  requireActivePro(await teamPro(ctx.env, actor.teamId), "This team has no active Pro entitlement");
   const id = newId("prj_");
   const now = Date.now();
   // Cap and insert in one statement, as for account projects; the member row

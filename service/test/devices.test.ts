@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { account, call, db, pairDevice, signIn } from "./helpers";
+import { account, call, db, grantPro, pairDevice, signIn } from "./helpers";
 
 describe("GET /v1/me", () => {
   it("returns account, device and Pro state", async () => {
@@ -10,16 +10,16 @@ describe("GET /v1/me", () => {
       ok: true,
       account: { id: session.accountId },
       device: { id: device.deviceId, name: "work mac" },
-      pro: true,
+      pro: { active: true, source: "account", ends_at: null, grace_until: null },
     });
   });
 
   it("reports pro: false without an active entitlement", async () => {
     const { session, device } = await account();
     await db().prepare("UPDATE entitlements SET ends_at = ? WHERE owner_id = ?").bind(Date.now() - 1, session.accountId).run();
-    expect((await call("/v1/me", { bearer: device.token })).body.pro).toBe(false);
+    expect((await call("/v1/me", { bearer: device.token })).body.pro.active).toBe(false);
     await db().prepare("UPDATE entitlements SET ends_at = NULL, starts_at = ? WHERE owner_id = ?").bind(Date.now() + 60_000, session.accountId).run();
-    expect((await call("/v1/me", { bearer: device.token })).body.pro).toBe(false);
+    expect((await call("/v1/me", { bearer: device.token })).body.pro.active).toBe(false);
   });
 
   it("rejects missing, malformed and unknown tokens", async () => {
@@ -47,7 +47,7 @@ describe("dashboard device management", () => {
     expect(Object.keys(byId).sort()).toEqual([a.deviceId, b.deviceId].sort());
     expect(byId[a.deviceId]).toMatchObject({ name: "alpha", platform: "linux", revoked_at: null });
     expect(byId[b.deviceId].revoked_at).toBeGreaterThan(0);
-    expect(Object.keys(byId[a.deviceId]).sort()).toEqual(["created_at", "id", "name", "platform", "revoked_at"]);
+    expect(Object.keys(byId[a.deviceId]).sort()).toEqual(["approved_by_device_id", "approved_by_name", "children", "created_at", "id", "name", "platform", "revoked_at"]);
   });
 
   it("renames within 1-64 characters and rejects the rest", async () => {
@@ -111,11 +111,13 @@ describe("dashboard device management", () => {
 
   it("returns /v1/dash/me with emails and entitlements", async () => {
     const s = await signIn();
+    await grantPro("account", s.accountId);
     const res = await call("/v1/dash/me", { cookie: s.cookie });
     expect(res.status).toBe(200);
     expect(res.body.account.id).toBe(s.accountId);
     expect(res.body.account).toHaveProperty("display_name", null);
     expect(res.body.account.emails).toEqual([{ email: s.email, verified_at: expect.any(Number), is_primary: 1 }]);
     expect(res.body.entitlements).toEqual([{ feature: "pro", source: "grant", starts_at: expect.any(Number), ends_at: null }]);
+    expect(res.body.pro).toEqual({ active: true, source: "account", ends_at: null, grace_until: null });
   });
 });

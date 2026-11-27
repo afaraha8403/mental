@@ -4,6 +4,8 @@ import { deleteProjectData } from "./projects";
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Matches the failed-lookup window in device.ts, plus the same day of grace. */
 const FAILED_LOOKUP_KEEP_MS = DAY_MS;
+/** A read notice is kept this long, then purged. */
+const NOTICE_KEEP_MS = 90 * DAY_MS;
 
 /**
  * Deletes rows that can no longer be used: login links, device codes and
@@ -18,6 +20,9 @@ export async function purgeExpired(env: Env, now = Date.now()): Promise<void> {
     env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(cutoff),
     env.DB.prepare("DELETE FROM join_tickets WHERE expires_at < ?").bind(cutoff),
     env.DB.prepare("DELETE FROM invites WHERE expires_at < ?").bind(now - 30 * DAY_MS),
+    // Verification links live 15 minutes, so a used or expired one has no use left: no day of grace.
+    env.DB.prepare("DELETE FROM login_links WHERE purpose = 'verify_email' AND (used_at IS NOT NULL OR expires_at < ?)").bind(now),
+    env.DB.prepare("DELETE FROM account_notices WHERE read_at IS NOT NULL AND read_at < ?").bind(now - NOTICE_KEEP_MS),
   ]);
 }
 
