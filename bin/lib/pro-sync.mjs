@@ -603,7 +603,7 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
     /** Keys of restored files the server deleted that this run must not push (Appendix F4). */
     const heldKeys = new Set();
     /**
-     * Settles a restored file that has no ledger row and meets a server tombstone. `--accept-deletes`
+     * Settles a restored file that meets a server tombstone, with no ledger row or a row of "-". `--accept-deletes`
      * moves it to conflicts/deleted/, `--keep-restored` lets it be re-created, otherwise it is held.
      * @returns {"accepted" | "kept" | "held"}
      */
@@ -677,6 +677,8 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
           const row = rows.get(f.key);
           if (row && row.baseHash === f.hash) continue;
           if (heldKeys.has(f.key)) continue;
+          // A file the ledger already calls deleted that reappears in reconcile mode came back from a restore.
+          if (reconcile && row?.baseHash === "-" && settleRestored(f.key, row.seq, row.visibility) !== "kept") continue;
           // The key is sent too, so it is scanned with the body.
           const scan = scanForUpload(`${f.key}\n${f.text}`, { envValues });
           if (scan.hit) {
@@ -737,8 +739,8 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
     /** @returns {object | null} A change to send again, when the conflict is only a recreate. */
     const resolvePushConflict = (change, server) => {
       if (server.deleted === true) {
-        // A file with no ledger row that meets a tombstone in reconcile mode came back from a backup.
-        if (reconcile && change.base === null && !change.deleted && settleRestored(change.key, server.seq, change.visibility) !== "kept") return null;
+        // A file that meets a tombstone in reconcile mode came back from a backup.
+        if (reconcile && !change.deleted && settleRestored(change.key, server.seq, change.visibility) !== "kept") return null;
         ledger.set(change.key, "-", server.seq, change.visibility);
         return change.deleted ? null : { ...change, base: "-" };
       }
@@ -1036,7 +1038,7 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
           return;
         }
         // A restored file the server deleted is never re-created on its own (Appendix F4).
-        if (reconcile && row === null && exists) {
+        if (reconcile && exists) {
           settleRestored(c.key, c.seq, vis);
           return;
         }

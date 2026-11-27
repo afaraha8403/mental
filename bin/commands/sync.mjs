@@ -12,7 +12,7 @@ import { publishPresence } from "../lib/team-presence.mjs";
 import { clearTeamIndex } from "../lib/team-related.mjs";
 import { ensureProjectInfo, projectCacheDir, purgeProjectCache } from "../lib/pro-team.mjs";
 import { chooseProfile, pinTarget } from "../lib/pro-profile.mjs";
-import { proEnabled, saveProSnapshot } from "../lib/pro.mjs";
+import { loadProCredentials, proEnabled, saveProSnapshot } from "../lib/pro.mjs";
 import { rotateIfDue } from "../lib/pro-rotate.mjs";
 import { adoptAccountChange, mergeNotice } from "../lib/pro-account.mjs";
 
@@ -182,7 +182,7 @@ export async function cmdSync(args, io = {}) {
     release();
     return fail({ code: err.code, message: err.message, ...(err.hint ? { hint: err.hint } : {}) });
   }
-  const client = createProClient({ server, token });
+  const client = createProClient({ server, token, reloadToken: () => loadProCredentials(home, profile)?.token ?? null });
   // A merged account (Appendix F9): this device's token now acts as the surviving account. Forget the
   // ledger and cursor of the profile's projects so this sync re-reads them. Best effort: a failing
   // `me` call fails the sync's own requests the same way.

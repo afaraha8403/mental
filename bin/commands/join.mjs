@@ -123,7 +123,7 @@ export async function cmdJoin(args, io = {}) {
     if (existing) {
       const stored = resolveStoredServer(env, existing);
       if (stored.warning) warnings.push(stored.warning);
-      client = createProClient({ server: stored.server, token: existing.token });
+      client = createProClient({ server: stored.server, token: existing.token, reloadToken: () => loadProCredentials(home, profile)?.token ?? null });
       project = (await client.joinRedeem(ticket)).project;
     } else {
       const server = resolveProServer(env, null);

@@ -45,7 +45,7 @@ export async function rotateIfDue({ home, profile, server, now = Date.now() }) {
       if (!rotationDue(creds, now)) return { creds, rotated: false, warning: null };
       let issued;
       try {
-        issued = await createProClient({ server, token: creds.token }).rotate();
+        issued = await createProClient({ server, token: creds.token, reloadToken: () => loadProCredentials(home, profile)?.token ?? null }).rotate();
       } catch (err) {
         if (!(err instanceof ProError)) throw err;
         if (err.code === "device_cloned") throw err;

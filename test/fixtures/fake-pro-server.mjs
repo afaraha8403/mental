@@ -52,7 +52,7 @@ export async function startFakeProServer(opts = {}) {
     /** Retired token hash → `{ dev, retiredAt }`, kept so a copy that presents one is caught (Appendix F7). */
     history: /** @type {Map<string, { dev: any, retiredAt: number }>} */ (new Map()),
     /** A retired token shown inside this window answers 401 `token_rotated` instead of revoking (matches the service's grace). */
-    retiredGraceMs: 120_000,
+    retiredGraceMs: 30 * 60_000,
     /** Dashboard notices the server wrote, e.g. `{ accountId, kind: 'device.cloned', deviceId }`. */
     notices: /** @type {Array<{ accountId: string, kind: string, deviceId: string }>} */ ([]),
     /** Rotations answered, for assertions. */

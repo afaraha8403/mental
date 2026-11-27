@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { projectSliceDir } from "../bin/lib/bindings.mjs";
 import { initRepo, tempDir, tempHome } from "./helpers.mjs";
 import { startFakeProServer } from "./fixtures/fake-pro-server.mjs";
-import { conceptDevice, pushedChanges, serverRecords } from "./pro-concept-helpers.mjs";
+import { conceptDevice, conceptText, pushedChanges, serverRecords } from "./pro-concept-helpers.mjs";
 import { NO_BG, envelope, loginHome, mentalAsync } from "./pro-helpers.mjs";
 
 /** A fresh machine on the same account that restores `backup` (the "wiped laptop" of Appendix F4). */
@@ -319,6 +319,93 @@ test("restore stamps restoredAt on restored bindings; an ambiguous restore keeps
     assert.equal(s.data.reconcile, true);
     assert.equal(s.data.records.pushed, 0);
     assert.equal((await a.sync()).data.reconcile, false);
+  } finally {
+    await fake.close();
+  }
+});
+
+/** Device A backs up, device B deletes the record, and A pulls the tombstone (ledger row "-"). */
+async function tombstonePulledOnSameHome(fake) {
+  const a = await conceptDevice(fake);
+  const b = await conceptDevice(fake);
+  const path = await a.decide("Use sqlite");
+  const first = await a.sync();
+  const prj = first.data.project.serverProjectId;
+  await b.sync();
+  const backup = tempDir("mental-restore-same-");
+  const bk = await a.run(["backup", "--out", backup, "--json"]);
+  assert.equal(bk.status, 0, bk.stderr);
+  b.rm(path);
+  await b.sync();
+  await a.sync();
+  assert.equal(a.read(path), null, "a pulled the tombstone");
+  return { a, b, path, prj, backup };
+}
+
+test("a restore on the SAME home after the tombstone was pulled never resurrects the record", async () => {
+  const fake = await startFakeProServer();
+  try {
+    const { a, b, path, prj, backup } = await tombstonePulledOnSameHome(fake);
+    const r = await a.run(["restore", "--from", backup, "--json"]);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    assert.ok(a.read(path), "restore put the old file back");
+    const s = await a.sync();
+    assert.equal(s.ok, true, JSON.stringify(s));
+    assert.equal(s.data.records.pushed, 0);
+    assert.deepEqual(heldPaths(s), [path]);
+    assert.equal(serverRecords(fake, prj).find((x) => x.key === path).deleted, true);
+    await b.sync();
+    assert.equal(b.read(path), null, "the deleting device never gets the record back");
+    const again = await a.sync();
+    assert.deepEqual(heldPaths(again), [path], "still held on the next sync");
+  } finally {
+    await fake.close();
+  }
+});
+
+test("a second restore after --accept-deletes is held again; --keep-restored re-creates it", async () => {
+  const fake = await startFakeProServer();
+  try {
+    const { a, b, path, prj, backup } = await tombstonePulledOnSameHome(fake);
+    await a.run(["restore", "--from", backup, "--json"]);
+    await a.sync();
+    const acc = await a.sync(["--accept-deletes"]);
+    assert.deepEqual(heldPaths(acc), []);
+    assert.equal(a.read(path), null);
+    await a.run(["restore", "--from", backup, "--json"]);
+    assert.ok(a.read(path));
+    const s = await a.sync();
+    assert.equal(s.data.records.pushed, 0);
+    assert.deepEqual(heldPaths(s), [path]);
+    assert.equal(serverRecords(fake, prj).find((x) => x.key === path).deleted, true);
+    const kept = await a.sync(["--keep-restored"]);
+    assert.deepEqual(heldPaths(kept), []);
+    assert.equal(serverRecords(fake, prj).find((x) => x.key === path).deleted, false);
+    await b.sync();
+    assert.ok(b.read(path));
+  } finally {
+    await fake.close();
+  }
+});
+
+test("a file the user re-creates after a delete, with no restore, still syncs as a recreate", async () => {
+  const fake = await startFakeProServer();
+  try {
+    const a = await conceptDevice(fake);
+    const b = await conceptDevice(fake);
+    const path = await a.decide("Use sqlite");
+    const first = await a.sync();
+    const prj = first.data.project.serverProjectId;
+    await b.sync();
+    b.rm(path);
+    await b.sync();
+    await a.sync();
+    assert.equal(a.read(path), null);
+    a.put(path, b.read(path) ?? conceptText({ type: "Decision", title: "Use sqlite again" }));
+    const s = await a.sync();
+    assert.equal(s.data.records.pushed, 1);
+    assert.deepEqual(heldPaths(s), []);
+    assert.equal(serverRecords(fake, prj).find((x) => x.key === path).deleted, false);
   } finally {
     await fake.close();
   }

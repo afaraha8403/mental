@@ -121,7 +121,7 @@ export async function cmdLogin(args, io = {}) {
       if (!existing) return fail({ code: "not-logged-in", message: wanted ? `The profile ${wanted} is not logged in here.` : "Log in on this machine first.", hint: wanted ? `Run \`mental login --profile ${wanted}\`.` : "Run `mental login`." });
       const stored = resolveStoredServer(env, existing);
       if (stored.warning) warnings.push(stored.warning);
-      await createProClient({ server: stored.server, token: existing.token }).approve(flags.approve);
+      await createProClient({ server: stored.server, token: existing.token, reloadToken: () => loadProCredentials(home, profile)?.token ?? null }).approve(flags.approve);
       printResult(stdout, { ...args, warnings, stderr }, true, { approved: true }, undefined, () => "approved the other device");
       return 0;
     }
@@ -194,7 +194,7 @@ export async function cmdLogout(args, io = {}) {
     try {
       const stored = resolveStoredServer(env, creds);
       if (stored.warning) warnings.push(stored.warning);
-      const client = createProClient({ server: stored.server, token: creds.token });
+      const client = createProClient({ server: stored.server, token: creds.token, reloadToken: () => loadProCredentials(home, profile)?.token ?? null });
       await (all ? client.revokeAll() : client.revokeSelf());
       revoked = true;
     } catch (err) {

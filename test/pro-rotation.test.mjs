@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { createProClient } from "../bin/lib/pro-client.mjs";
 import { proCredentialsPath } from "../bin/lib/pro.mjs";
 import { startFakeProServer } from "./fixtures/fake-pro-server.mjs";
 import { NO_BG, envelope, loginHome, makeHome, mentalAsync, startMental } from "./pro-helpers.mjs";
@@ -220,6 +221,35 @@ test("a laptop offline for 30 days still works with its latest token and rotates
     assert.notEqual(readPro(h.home).token, before.token);
     assert.deepEqual(fake.state.notices, []);
     assert.equal(envelope(await sync(h, fake)).ok, true);
+  } finally {
+    await fake.close();
+  }
+});
+
+test("a request that holds a retired token re-reads pro.json on token_rotated and retries once with the newer one", async () => {
+  const fake = await startFakeProServer();
+  try {
+    const h = await linked(fake);
+    const t0 = readPro(h.home).token;
+    age(h.home, 8 * DAY);
+    assert.equal(envelope(await sync(h, fake)).ok, true);
+    const t1 = readPro(h.home).token;
+    assert.notEqual(t0, t1);
+
+    // Another process holds t0 in memory while pro.json already says t1.
+    let reads = 0;
+    const client = createProClient({ server: fake.url, token: t0, reloadToken: () => (reads++, t1) });
+    assert.equal((await client.me()).ok, true);
+    assert.equal(reads, 1);
+    assert.equal((await client.me()).ok, true, "the client keeps the fresh token");
+    assert.equal(reads, 1, "no second reload once the token is fresh");
+
+    // Same token on disk: no retry loop, the existing message.
+    const same = createProClient({ server: fake.url, token: t0, reloadToken: () => t0 });
+    await assert.rejects(() => same.me(), (e) => e.code === "token_rotated" && /run the command again/.test(e.message));
+    const none = createProClient({ server: fake.url, token: t0 });
+    await assert.rejects(() => none.me(), (e) => e.code === "token_rotated");
+    assert.deepEqual(fake.state.notices, [], "a retired token inside the grace window never raises the clone alarm");
   } finally {
     await fake.close();
   }

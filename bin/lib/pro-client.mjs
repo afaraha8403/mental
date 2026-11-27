@@ -169,9 +169,11 @@ async function readCapped(res) {
 }
 
 /**
- * @param {{ server: string, token?: string | null }} opts
+ * @param {{ server: string, token?: string | null, reloadToken?: () => string | null }} opts
+ * `reloadToken` re-reads the stored token. A 401 `token_rotated` means another process renewed it
+ * while this one held the old one, so the request runs once more with the stored token when it differs.
  */
-export function createProClient({ server, token = null }) {
+export function createProClient({ server, token = null, reloadToken = undefined }) {
   /**
    * @param {string} method
    * @param {string} path
@@ -179,7 +181,25 @@ export function createProClient({ server, token = null }) {
    * @returns {Promise<any>} The success envelope's fields.
    * @throws {ProError}
    */
-  async function request(method, path, { body, auth = true } = {}) {
+  async function request(method, path, opts = {}) {
+    try {
+      return await requestOnce(method, path, opts);
+    } catch (err) {
+      if (!(err instanceof ProError) || err.code !== "token_rotated" || opts.auth === false || !reloadToken) throw err;
+      let fresh = null;
+      try {
+        fresh = reloadToken();
+      } catch {
+        fresh = null;
+      }
+      if (typeof fresh !== "string" || fresh === "" || fresh === token) throw err;
+      token = fresh;
+      return requestOnce(method, path, opts);
+    }
+  }
+
+  /** One attempt, without the token_rotated retry. */
+  async function requestOnce(method, path, { body, auth = true } = {}) {
     /** @type {Record<string, string>} */
     const headers = {
       "X-Mental-Protocol": PRO_PROTOCOL,

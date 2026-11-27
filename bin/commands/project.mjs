@@ -8,7 +8,7 @@ import { linkPersonal, linkRepoByOrigin, verifyProject } from "../lib/pro-link.m
 import { markBindingTeamLinked } from "../lib/bindings.mjs";
 import { clearSyncState, forgetLedger, resolveProTarget, setTargetLink } from "../lib/pro-sync.mjs";
 import { chooseProfile, pinTarget } from "../lib/pro-profile.mjs";
-import { defaultProfileName, validProfileName } from "../lib/pro.mjs";
+import { defaultProfileName, loadProCredentials, validProfileName } from "../lib/pro.mjs";
 
 const SERVER_PROJECT_RE = /^prj_[A-Za-z0-9]{20}$/;
 const MAX_NAME = 200;
@@ -85,7 +85,7 @@ export async function cmdProject(args, io = {}) {
     if (!(err instanceof ProError)) throw err;
     return fail({ code: err.code, message: err.message }, EXIT_USAGE);
   }
-  const client = createProClient({ server, token: creds.token });
+  const client = createProClient({ server, token: creds.token, reloadToken: () => loadProCredentials(home, profile)?.token ?? null });
   try {
     const name = typeof flagName === "string" ? flagName.trim() : target.name;
     let id;
