@@ -11,15 +11,19 @@ const MAX_TEAM_NAME = 100;
 
 export const isAdmin = (role: TeamRole | null) => role === 'owner' || role === 'admin';
 
+export const PRO_REQUIRED = 'Mental Pro is required to do this. Ask the maintainer for a preview grant.';
+
 /** Plain-language text for the codes the team calls return. */
 export function teamError(e: unknown, fallback: string): string {
   if (e instanceof ApiError) {
     if (e.status === 403 && e.code === 'forbidden') return 'You do not have permission to do that.';
+    if (e.code === 'pro_required') return PRO_REQUIRED;
+    if (e.code === 'pro_lapsed') return 'Pro has ended, so this is read-only until it is renewed. Ask the maintainer for a preview grant.';
   }
   return describeError(e, fallback);
 }
 
-function CreateTeam({ onCreated }: { onCreated: (name: string) => void }) {
+function CreateTeam({ onCreated, pro }: { onCreated: (name: string) => void; pro: boolean }) {
   const [name, setName] = useState('');
   const [invalid, setInvalid] = useState('');
   const { busy, error, run } = useAction();
@@ -55,7 +59,13 @@ function CreateTeam({ onCreated }: { onCreated: (name: string) => void }) {
           {message}
         </p>
       )}
-      <button type="submit" className="btn" disabled={busy}>
+      {!pro && (
+        <p id="create-team-pro" role="note" className="warning">
+          Creating a team needs Mental Pro, and Pro is not active on this account. Ask the maintainer for a preview
+          grant.
+        </p>
+      )}
+      <button type="submit" className="btn" disabled={busy || !pro} aria-describedby={pro ? undefined : 'create-team-pro'}>
         {busy ? 'Creating…' : 'Create team'}
       </button>
     </form>
@@ -67,12 +77,16 @@ export function TeamsPage() {
   const heading = usePageHeading('Teams');
   const [load, reload] = useLoad(() => api.teams(), 'We could not load your teams.');
   const [created, setCreated] = useState('');
+  const { state } = useSession();
+  // Grace is read-only: creating a team needs Pro that is active now.
+  const pro = state.status !== 'in' || state.me.pro.state === 'active';
   return (
     <section>
       <h1 ref={heading} tabIndex={-1}>
         Teams
       </h1>
       <CreateTeam
+        pro={pro}
         onCreated={(n) => {
           setCreated(n);
           reload();
@@ -102,6 +116,7 @@ export function TeamsPage() {
                     <Link to={`/teams/${t.id}`}>{t.name}</Link>
                   </h2>
                   <span className="badge">{t.role}</span>
+                  {t.pro !== undefined && <span className={t.pro ? 'badge' : 'badge off'}>{t.pro ? 'Team Pro' : 'No team Pro'}</span>}
                 </div>
               </li>
             ))}
@@ -367,7 +382,14 @@ export function TeamPage({ id }: { id: string }) {
           {detail.team.name}
         </h1>
         {detail.role && <span className="badge">{detail.role}</span>}
+        {detail.pro !== null && <span className={detail.pro ? 'badge' : 'badge off'}>{detail.pro ? 'Team Pro' : 'No team Pro'}</span>}
       </div>
+      {detail.pro === false && (
+        <p role="note" className="warning">
+          This team does not have Pro, so its projects cannot sync and new invites are off. Pro comes from the team
+          itself or from one of its owners. Ask the maintainer for a preview grant.
+        </p>
+      )}
       <p>
         <Link to="/teams">All teams</Link>
       </p>

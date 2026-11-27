@@ -468,3 +468,53 @@ tbody th {
 .item h3 {
   margin: 0 0 0.5rem;
 }
+
+.probanner {
+  border-bottom: 1px solid var(--border);
+  padding: 0.5rem 1rem;
+  font-size: 0.9rem;
+  color: var(--text-2);
+}
+.probanner.none,
+.probanner.grace {
+  background: var(--warn-wash);
+  border-color: var(--warn-border);
+  color: var(--text);
+}
+.prominent {
+  background: var(--danger-wash);
+  border: 1px solid var(--danger);
+  border-radius: 12px;
+  padding: 1rem 1.25rem;
+  margin-bottom: 1rem;
+}
+.prominent a {
+  font-weight: 600;
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+.check label {
+  margin: 0;
+}
+.item.security {
+  border-color: var(--danger);
+  background: var(--danger-wash);
+}
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: flex-end;
+}
+@media (max-width: 30rem) {
+  .inline-form .field {
+    flex: 1 1 100%;
+  }
+  .probanner {
+    padding: 0.5rem 1rem;
+  }
+}

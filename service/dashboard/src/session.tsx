@@ -30,8 +30,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      const { account, entitlements } = await api.me();
-      if (alive.current) setState({ status: 'in', me: { account, entitlements } });
+      const me = await api.me();
+      if (alive.current) setState({ status: 'in', me });
     } catch (e) {
       if (!alive.current) return;
       if (e instanceof ApiError && e.status === 401) setState({ status: 'out' });

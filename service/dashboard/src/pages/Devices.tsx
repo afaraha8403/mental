@@ -13,13 +13,15 @@ export function validateName(name: string): string | null {
   return null;
 }
 
-function DeviceItem({ device, onChanged }: { device: Device; onChanged: () => void }) {
+function DeviceItem({ device, all, onChanged }: { device: Device; all: Device[]; onChanged: () => void }) {
   const { expire } = useSession();
   const [mode, setMode] = useState<'view' | 'rename' | 'revoke'>('view');
   const [name, setName] = useState(device.name);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const revoked = device.revoked_at !== null;
+  const [also, setAlso] = useState<string[]>([]);
+  const children = all.filter((d) => device.children.includes(d.id) && d.revoked_at === null);
 
   async function run(action: () => Promise<unknown>) {
     setBusy(true);
@@ -98,6 +100,8 @@ function DeviceItem({ device, onChanged }: { device: Device; onChanged: () => vo
           <dl className="facts compact">
             <dt>Platform</dt>
             <dd>{device.platform}</dd>
+            <dt>Approved</dt>
+            <dd>{device.approved_by_name ? `Approved by ${device.approved_by_name}` : 'Approved in browser'}</dd>
             <dt>Created</dt>
             <dd>
               <time dateTime={new Date(device.created_at).toISOString()}>{formatTime(device.created_at)}</time>
@@ -121,7 +125,14 @@ function DeviceItem({ device, onChanged }: { device: Device; onChanged: () => vo
               <button type="button" className="btn secondary" onClick={() => setMode('rename')}>
                 Rename<span className="sr-only"> {device.name}</span>
               </button>
-              <button type="button" className="btn secondary" onClick={() => setMode('revoke')}>
+              <button
+                type="button"
+                className="btn secondary"
+                onClick={() => {
+                  setAlso([]);
+                  setMode('revoke');
+                }}
+              >
                 Revoke<span className="sr-only"> {device.name}</span>
               </button>
             </div>
@@ -132,12 +143,28 @@ function DeviceItem({ device, onChanged }: { device: Device; onChanged: () => vo
                 Revoke <strong>{device.name}</strong>? It stops syncing right away and must run <code>mental login</code>{' '}
                 again.
               </p>
+              {children.length > 0 && (
+                <fieldset className="field choice">
+                  <legend>This device approved these devices. Also revoke:</legend>
+                  {children.map((c) => (
+                    <label key={c.id} className="radio">
+                      <input
+                        type="checkbox"
+                        checked={also.includes(c.id)}
+                        onChange={(e) => setAlso(e.target.checked ? [...also, c.id] : also.filter((x) => x !== c.id))}
+                      />{' '}
+                      {c.name} <span className="muted">({c.platform})</span>
+                    </label>
+                  ))}
+                  <p className="muted">Devices you leave unchecked stay connected.</p>
+                </fieldset>
+              )}
               <div className="actions">
                 <button
                   type="button"
                   className="btn danger"
                   disabled={busy}
-                  onClick={() => run(() => api.revokeDevice(device.id))}
+                  onClick={() => run(() => api.revokeDevice(device.id, also))}
                 >
                   Yes, revoke
                 </button>
@@ -150,6 +177,96 @@ function DeviceItem({ device, onChanged }: { device: Device; onChanged: () => vo
         </>
       )}
     </li>
+  );
+}
+
+const REVOKE_ALL = 'REVOKE ALL';
+
+function RevokeAll({ onDone }: { onDone: () => void }) {
+  const { expire } = useSession();
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const [done, setDone] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (text !== REVOKE_ALL) return;
+    setBusy(true);
+    setError('');
+    try {
+      await api.revokeAllDevices();
+      setDone(true);
+      setOpen(false);
+      setText('');
+      onDone();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) expire();
+      else setError(describeError(err, 'We could not revoke your devices. Try again.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="item danger-zone">
+      <h2>Revoke all devices</h2>
+      <p>
+        Use this if you think a device or a copy of its credentials is no longer yours. Every device stops syncing at
+        once, and every machine must run <code>mental login</code> again. Browser sign-ins are not affected.
+      </p>
+      <p role="status" className={done ? 'notice' : 'sr-only'}>
+        {done ? 'All devices were revoked.' : ''}
+      </p>
+      {open ? (
+        <form onSubmit={submit} noValidate>
+          <div className="field">
+            <label htmlFor="confirm-revoke-all">Type {REVOKE_ALL} to confirm</label>
+            <input
+              id="confirm-revoke-all"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              autoComplete="off"
+              autoCapitalize="characters"
+              spellCheck={false}
+            />
+          </div>
+          {error && (
+            <p role="alert" className="error">
+              {error}
+            </p>
+          )}
+          <div className="actions">
+            <button type="submit" className="btn danger" disabled={busy || text !== REVOKE_ALL}>
+              {busy ? 'Revoking…' : 'Revoke all devices'}
+            </button>
+            <button
+              type="button"
+              className="btn secondary"
+              onClick={() => {
+                setOpen(false);
+                setText('');
+                setError('');
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : (
+        <button
+          type="button"
+          className="btn secondary"
+          onClick={() => {
+            setDone(false);
+            setOpen(true);
+          }}
+        >
+          Revoke all devices
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -177,11 +294,14 @@ export function DevicesPage() {
             No devices yet. Run <code>mental login</code> in a terminal to add one.
           </p>
         ) : (
+          <>
           <ul className="list">
             {load.data.devices.map((d) => (
-              <DeviceItem key={d.id} device={d} onChanged={reload} />
+              <DeviceItem key={d.id} device={d} all={load.data.devices} onChanged={reload} />
             ))}
           </ul>
+          <RevokeAll onDone={reload} />
+          </>
         ))}
     </section>
   );

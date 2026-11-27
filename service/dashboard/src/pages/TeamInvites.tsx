@@ -118,7 +118,18 @@ export function TeamInvites({ detail, reload }: { detail: TeamDetail; reload: ()
             {message}
           </p>
         )}
-        <button type="submit" className="btn" disabled={create.busy}>
+        {detail.pro === false && (
+          <p id="invite-pro" role="note" className="warning">
+            Invites need Pro on this team. Pro comes from the team or from one of its owners. Ask the maintainer for a
+            preview grant.
+          </p>
+        )}
+        <button
+          type="submit"
+          className="btn"
+          disabled={create.busy || detail.pro === false}
+          aria-describedby={detail.pro === false ? 'invite-pro' : undefined}
+        >
           {create.busy ? 'Creating…' : 'Create invite'}
         </button>
       </form>

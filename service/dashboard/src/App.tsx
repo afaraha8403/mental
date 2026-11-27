@@ -1,16 +1,18 @@
 import { useState, type ReactNode } from 'react';
 import { api } from './api';
 import { AccountPage } from './pages/Account';
-import { SignIn, Verify } from './pages/Auth';
+import { Recover, SignIn, Verify, VerifyEmail } from './pages/Auth';
 import { DevicePage } from './pages/Device';
 import { DevicesPage } from './pages/Devices';
 import { JoinPage } from './pages/Join';
+import { SecurityNoticeBanner } from './pages/Notices';
 import { ProjectMembersPage } from './pages/ProjectMembers';
 import { ProjectsPage } from './pages/Projects';
 import { TeamPage, TeamsPage } from './pages/Teams';
 import { usePageHeading } from './hooks';
 import { Link, Router, useRouter } from './router';
 import { SessionProvider, useSession } from './session';
+import { ProBanner } from './widgets';
 
 const NAV = [
   { to: '/', label: 'Devices' },
@@ -64,6 +66,12 @@ function Shell({ children }: { children: ReactNode }) {
           </nav>
         )}
       </header>
+      {state.status === 'in' && (
+        <>
+          <ProBanner pro={state.me.pro} />
+          <SecurityNoticeBanner notices={state.me.notices} />
+        </>
+      )}
       <main id="main">{children}</main>
     </>
   );
@@ -86,6 +94,8 @@ function Routes() {
   const { state, refresh } = useSession();
 
   if (path === '/auth/verify') return <Verify />;
+  if (path === '/auth/verify-email') return <VerifyEmail />;
+  if (path === '/recover') return <Recover />;
   if (path === '/join' || path.startsWith('/join/')) return <JoinPage code={decodeURIComponent(path.slice('/join/'.length))} />;
   if (state.status === 'loading')
     return (

@@ -12,6 +12,23 @@ export class ApiError extends Error {
   }
 }
 
+/** Account-level Pro state (Appendix F1). `grace`: ended, but pull still works until `grace_until`. */
+export interface ProState {
+  state: 'none' | 'active' | 'grace';
+  source: string | null;
+  ends_at: number | null;
+  grace_until: number | null;
+}
+
+/** An account notice (Appendix F3). `detail` is whatever the server stored for the kind. */
+export interface Notice {
+  id: string;
+  kind: string;
+  at: number;
+  detail: Record<string, unknown>;
+  read: boolean;
+}
+
 export interface Me {
   account: {
     id: string;
@@ -19,6 +36,9 @@ export interface Me {
     emails: { email: string; verified_at: number | null; is_primary: boolean }[];
   };
   entitlements: { feature: string; source: string; starts_at: number; ends_at: number | null }[];
+  pro: ProState;
+  has_recovery_code: boolean;
+  notices: Notice[];
 }
 
 export interface DeviceRequest {
@@ -52,6 +72,11 @@ export interface Device {
   platform: string;
   created_at: number;
   revoked_at: number | null;
+  /** Null when a browser approved the device (Appendix F3). */
+  approved_by_device_id: string | null;
+  approved_by_name: string | null;
+  /** Ids of the devices this one approved. */
+  children: string[];
 }
 
 export interface Project {
@@ -72,6 +97,8 @@ export interface TeamSummary {
   name: string;
   slug: string;
   role: TeamRole;
+  /** Present when the server reports it. */
+  pro?: boolean;
 }
 
 export interface TeamMember {
@@ -107,6 +134,8 @@ export interface TeamInvite {
 
 export interface TeamDetail {
   team: { id: string; name: string; slug: string };
+  /** Whether the team holds Pro (its own, or inherited from an owner). Null when the server did not say. */
+  pro: boolean | null;
   /** The viewer's own team role. */
   role: TeamRole | null;
   members: TeamMember[];
@@ -152,7 +181,7 @@ export interface AcceptResult {
   expires_at: number | null;
 }
 
-async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+async function request<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { accept: 'application/json' };
   if (body !== undefined) headers['content-type'] = 'application/json';
   let res: Response;
@@ -189,11 +218,63 @@ const enc = encodeURIComponent;
 /** A raw JSON envelope. Each mapper below narrows it into the typed shapes above. */
 type Raw = Record<string, any>;
 
+
+function recoveryCode(r: Raw): string | null {
+  const c = r.recovery_code ?? r.account?.recovery_code;
+  return typeof c === 'string' && c ? c : null;
+}
+
+function toNotice(n: Raw): Notice {
+  let detail: unknown = n.detail ?? n.detail_json ?? {};
+  if (typeof detail === 'string') {
+    try {
+      detail = JSON.parse(detail);
+    } catch {
+      detail = {};
+    }
+  }
+  return {
+    id: n.id,
+    kind: String(n.kind ?? ''),
+    at: n.at ?? n.created_at ?? 0,
+    detail: detail && typeof detail === 'object' ? (detail as Record<string, unknown>) : {},
+    read: n.read_at != null || n.read === true,
+  };
+}
+
+/** Maps `GET /v1/dash/me`. When the server sends no `pro`, derives it from the entitlements. */
+async function toMe(): Promise<Me> {
+  const r = await request<Raw>('GET', '/v1/dash/me');
+  const entitlements = (r.entitlements ?? []) as Me['entitlements'];
+  const now = Date.now();
+  const live = entitlements.find((e) => e.feature === 'pro' && e.starts_at <= now && (e.ends_at === null || e.ends_at > now));
+  const p = r.pro as Raw | boolean | null | undefined;
+  let pro: ProState;
+  if (p && typeof p === 'object') {
+    const state = p.state === 'active' || p.state === 'grace' ? p.state : p.state === 'none' || p.state === 'inactive' ? 'none' : p.active ? 'active' : p.grace_until ? 'grace' : 'none';
+    pro = { state, source: p.source ?? null, ends_at: p.ends_at ?? null, grace_until: p.grace_until ?? null };
+  } else if (p === true || (p === undefined && live)) {
+    pro = { state: 'active', source: live?.source ?? null, ends_at: live?.ends_at ?? null, grace_until: null };
+  } else {
+    pro = { state: 'none', source: null, ends_at: null, grace_until: null };
+  }
+  return {
+    account: r.account,
+    entitlements,
+    pro,
+    has_recovery_code: Boolean(r.has_recovery_code),
+    notices: ((r.notices ?? []) as Raw[]).map(toNotice),
+  };
+}
+
 const core = {
-  me: () => request<{ ok: true } & Me>('GET', '/v1/dash/me'),
+  me: toMe,
   login: (email: string) => post('/auth/login', { email }),
-  verify: (token: string) =>
-    request<{ ok: true; account: { id: string; email: string; created: boolean } }>('POST', '/auth/verify', { token }),
+  /** `recovery_code` is set once, when the sign-in created the account. */
+  verify: async (token: string) => {
+    const r = await request<Raw>('POST', '/auth/verify', { token });
+    return { account: r.account as { id: string; email: string; created: boolean }, recovery_code: recoveryCode(r) };
+  },
   /** `same_account`: null = this browser has no session, false = a different account, true = the same account. */
   linkInfo: (token: string) =>
     request<{ ok: true; email_masked: string; same_account: boolean | null }>(
@@ -213,8 +294,24 @@ const core = {
   },
   approveDevice: (userCode: string) => post('/v1/dash/device/approve', { user_code: userCode }),
   denyDevice: (userCode: string) => post('/v1/dash/device/deny', { user_code: userCode }),
-  devices: () => request<{ ok: true; devices: Device[] }>('GET', '/v1/dash/devices'),
-  revokeDevice: (id: string) => post(`/v1/dash/devices/${encodeURIComponent(id)}/revoke`),
+  devices: async (): Promise<{ devices: Device[] }> => {
+    const r = await request<Raw>('GET', '/v1/dash/devices');
+    return {
+      devices: ((r.devices ?? []) as Raw[]).map((d) => ({
+        id: d.id,
+        name: d.name,
+        platform: d.platform,
+        created_at: d.created_at,
+        revoked_at: d.revoked_at ?? null,
+        approved_by_device_id: d.approved_by_device_id ?? null,
+        approved_by_name: d.approved_by_name ?? null,
+        children: Array.isArray(d.children) ? (d.children as string[]) : [],
+      })),
+    };
+  },
+  /** Revokes the device plus each id in `also` (the chosen children). */
+  revokeDevice: (id: string, also: string[] = []) => post(`/v1/dash/devices/${encodeURIComponent(id)}/revoke`, { also }),
+  revokeAllDevices: () => post('/v1/dash/devices/revoke-all', {}),
   renameDevice: (id: string, name: string) => post(`/v1/dash/devices/${encodeURIComponent(id)}/rename`, { name }),
   projects: () => request<{ ok: true; projects: Project[] }>('GET', '/v1/dash/projects'),
   createProject: (name: string, kind: 'repo' | 'personal') =>
@@ -245,6 +342,7 @@ async function teamDetail(id: string): Promise<TeamDetail> {
   const projectNames = new Map<string, string>(((r.projects ?? []) as Raw[]).map((p) => [p.id, p.name]));
   return {
     team: { id: team.id, name: team.name, slug: team.slug },
+    pro: typeof team.pro === 'boolean' ? team.pro : null,
     role: (team.role ?? r.role ?? null) as TeamRole | null,
     members: (r.members ?? []) as TeamMember[],
     projects: ((r.projects ?? []) as Raw[]).map((p) => ({
@@ -299,7 +397,18 @@ async function plainMemberView(id: string, denied: ApiError): Promise<ProjectMem
 const teamApi = {
   setDisplayName: (display_name: string) => post('/v1/dash/account/name', { display_name }),
   loginLink,
-  teams: () => request<{ ok: true; teams: TeamSummary[] }>('GET', '/v1/dash/teams'),
+  teams: async (): Promise<{ teams: TeamSummary[] }> => {
+    const r = await request<Raw>('GET', '/v1/dash/teams');
+    return {
+      teams: ((r.teams ?? []) as Raw[]).map((t) => ({
+        id: t.id,
+        name: t.name,
+        slug: t.slug,
+        role: t.role,
+        ...(typeof t.pro === 'boolean' ? { pro: t.pro } : {}),
+      })),
+    };
+  },
   createTeam: (name: string) => post('/v1/dash/teams', { name }),
   team: teamDetail,
   setMemberRole: (team: string, account: string, role: TeamRole) =>
@@ -363,5 +472,27 @@ const teamApi = {
   },
 };
 
+// --- Appendix F: emails, recovery code, notices ---
+
+const identityApi = {
+  /** Same answer whether or not the address belongs to someone else, so the page never learns which. */
+  addEmail: (email: string) => post('/v1/dash/account/emails', { email }),
+  makePrimary: (email: string) => post('/v1/dash/account/emails/primary', { email }),
+  removeEmail: (email: string) => request<{ ok: true }>('DELETE', `/v1/dash/account/emails?email=${enc(email)}`),
+  verifyEmail: (token: string) => post('/auth/verify-email', { token }),
+  regenerateRecoveryCode: async (): Promise<string> => {
+    const code = recoveryCode(await request<Raw>('POST', '/v1/dash/account/recovery-code', {}));
+    if (!code) throw new ApiError(200, 'bad_response', 'The server did not return a recovery code.');
+    return code;
+  },
+  /** Signs in with the code and returns the replacement code, which the user must save. */
+  recover: async (code: string): Promise<string> => {
+    const next = recoveryCode(await request<Raw>('POST', '/auth/recover', { code }));
+    if (!next) throw new ApiError(200, 'bad_response', 'The server did not return a new recovery code.');
+    return next;
+  },
+  markNoticeRead: (id: string) => post(`/v1/dash/notices/${enc(id)}/read`, {}),
+};
+
 /** Every dashboard API call. */
-export const api = { ...core, ...teamApi };
+export const api = { ...core, ...teamApi, ...identityApi };

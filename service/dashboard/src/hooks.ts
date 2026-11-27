@@ -105,3 +105,20 @@ const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeSt
 export function formatTime(ms: number): string {
   return dateFmt.format(new Date(ms));
 }
+
+const dayFmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+
+/** A calendar date with no time of day. */
+export function formatDate(ms: number): string {
+  return dayFmt.format(new Date(ms));
+}
+
+/** Asks the browser to confirm before the tab closes or reloads. Used while a one-time secret is still on screen. */
+export function useLeaveWarning(active: boolean) {
+  useEffect(() => {
+    if (!active) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [active]);
+}

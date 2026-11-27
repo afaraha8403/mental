@@ -3,7 +3,9 @@ import { api, ApiError, type Me } from '../api';
 import { describeError, formatTime, useAction, usePageHeading } from '../hooks';
 import { useRouter } from '../router';
 import { useSession } from '../session';
-import { CopyBlock } from '../widgets';
+import { CopyBlock, proMessage } from '../widgets';
+import { Emails, RecoveryCode } from './AccountSecurity';
+import { NoticeList } from './Notices';
 
 function planLabel(e: Me['entitlements'][number]): string {
   if (e.feature !== 'pro') return e.feature;
@@ -161,21 +163,15 @@ export function AccountPage({ me }: { me: Me }) {
 
       <DisplayName current={me.account.display_name} />
 
-      <div className="item">
-        <h2>Email addresses</h2>
-        <ul className="plain">
-          {me.account.emails.map((m) => (
-            <li key={m.email}>
-              {m.email}{' '}
-              {m.is_primary && <span className="badge">Primary</span>}{' '}
-              {m.verified_at !== null && <span className="badge">Verified</span>}
-            </li>
-          ))}
-        </ul>
-      </div>
+      <Emails emails={me.account.emails} />
+
+      <RecoveryCode has={me.has_recovery_code} />
+
+      <NoticeList notices={me.notices} />
 
       <div className="item">
         <h2>Plan</h2>
+        <p>{proMessage(me.pro)}</p>
         {active.length === 0 ? (
           <p>No active plan.</p>
         ) : (

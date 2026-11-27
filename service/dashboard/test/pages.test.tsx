@@ -71,12 +71,12 @@ describe('devices', () => {
   it('asks for confirmation before revoking, and Keep it cancels', async () => {
     const api = mockApi({ ...signedIn, 'POST /v1/dash/devices/dev_aaaaaaaaaaaaaaaaaaaa/revoke': ok() });
     renderAt('/');
-    await userEvent.click(await screen.findByRole('button', { name: /^Revoke/ }));
+    await userEvent.click(await screen.findByRole('button', { name: /^Revoke(?! all)/ }));
     expect(api.count('POST', '/v1/dash/devices/dev_aaaaaaaaaaaaaaaaaaaa/revoke')).toBe(0);
     await userEvent.click(screen.getByRole('button', { name: 'Keep it' }));
     expect(screen.queryByRole('button', { name: 'Yes, revoke' })).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: /^Revoke/ }));
+    await userEvent.click(screen.getByRole('button', { name: /^Revoke(?! all)/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Yes, revoke' }));
     await waitFor(() => expect(api.count('POST', '/v1/dash/devices/dev_aaaaaaaaaaaaaaaaaaaa/revoke')).toBe(1));
   });
