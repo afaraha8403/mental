@@ -3,7 +3,8 @@
  * code lives here, and the file is never packed by backup or share.
  *
  * The file holds one or more identity profiles (Appendix F5):
- * `{ version: 2, default, profiles: { <name>: { server, accountId?, email?, deviceId, token, pro? } } }`.
+ * `{ version: 2, default, profiles: { <name>: { server, accountId?, email?, deviceId, token, rotatedAt?, pro? } } }`.
+ * `rotatedAt` (epoch ms) is when the profile's token was issued; the CLI renews a token after 7 days (Appendix F7).
  * A version 1 file (one bare credential set) is migrated to the profile `default` on first read.
  */
 import { spawnSync } from "node:child_process";
@@ -20,7 +21,7 @@ const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 export const DEFAULT_PROFILE = "default";
 
 /**
- * @typedef {{ server: string, deviceId: string, token: string, accountId?: string, email?: string }} ProCredentials
+ * @typedef {{ server: string, deviceId: string, token: string, accountId?: string, email?: string, rotatedAt?: number }} ProCredentials
  * @typedef {{ active: boolean, source: string | null, endsAt: number | null, graceUntil: number | null, at: string }} ProSnapshot
  */
 
@@ -33,6 +34,12 @@ export function proCredentialsPath(home) {
 }
 
 const lockPath = (home) => join(userMentalDir(home), "pro.lock");
+
+/**
+ * Path of `pro.lock`, which serializes every `pro.json` change and the whole token rotation.
+ * @param {string} home
+ */
+export const proLockPath = lockPath;
 
 /**
  * Whether `name` is a legal profile name: `[a-z0-9][a-z0-9-]{0,31}`.
@@ -67,6 +74,7 @@ function cleanProfile(raw) {
   const out = { server: raw.server, deviceId: raw.deviceId, token: raw.token };
   if (typeof raw.accountId === "string" && raw.accountId) out.accountId = raw.accountId.slice(0, 64);
   if (typeof raw.email === "string" && raw.email) out.email = raw.email.slice(0, 254);
+  if (Number.isSafeInteger(raw.rotatedAt) && raw.rotatedAt > 0) out.rotatedAt = raw.rotatedAt;
   if (raw.pro && typeof raw.pro === "object" && typeof raw.pro.active === "boolean") out.pro = raw.pro;
   return out;
 }
@@ -181,7 +189,9 @@ export function saveProCredentials(home, creds, { profile = null } = {}) {
   const written = mutate(home, (store) => {
     const name = profile ?? store.default ?? DEFAULT_PROFILE;
     const prior = store.profiles[name];
-    store.profiles[name] = cleanProfile({ ...creds, pro: prior && prior.token === creds.token ? prior.pro : undefined });
+    const same = prior && prior.token === creds.token;
+    // A new token starts its 7-day rotation clock now; re-saving the same token keeps the old clock.
+    store.profiles[name] = cleanProfile({ ...creds, rotatedAt: creds.rotatedAt ?? (same ? prior.rotatedAt : Date.now()), pro: same ? prior.pro : undefined });
     if (!store.default) store.default = name;
     return name;
   });

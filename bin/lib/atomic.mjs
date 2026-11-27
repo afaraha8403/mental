@@ -33,33 +33,16 @@ export function writeAtomic(file, contents, opts = {}) {
 }
 
 /**
- * Exclusive lock. Reentrant in this process. A lock older than 30s is treated
- * as abandoned (the holder crashed) and replaced.
- * @template T
+ * Takes the lock file and returns its descriptor. Waits up to 5 s; a lock older than 30 s is replaced.
  * @param {string} lockPath
- * @param {() => T} fn
- * @returns {T}
+ * @returns {number}
  */
-export function withFileLock(lockPath, fn) {
-  const depth = held.get(lockPath) || 0;
-  if (depth > 0) {
-    held.set(lockPath, depth + 1);
-    try {
-      return fn();
-    } finally {
-      const next = (held.get(lockPath) || 1) - 1;
-      if (next <= 0) held.delete(lockPath);
-      else held.set(lockPath, next);
-    }
-  }
+function acquire(lockPath) {
   mkdirSync(dirname(lockPath), { recursive: true });
   const start = Date.now();
-  /** @type {number | undefined} */
-  let fd;
   for (;;) {
     try {
-      fd = openSync(lockPath, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY);
-      break;
+      return openSync(lockPath, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY);
     } catch (err) {
       const code = err && typeof err === "object" && "code" in err ? String(err.code) : "";
       if (code !== "EEXIST") throw err;
@@ -79,21 +62,71 @@ export function withFileLock(lockPath, fn) {
       Atomics.wait(sab, 0, 0, 15);
     }
   }
+}
+
+/** @param {string} lockPath @param {number} fd */
+function release(lockPath, fd) {
+  held.delete(lockPath);
+  try {
+    closeSync(fd);
+  } catch {
+    // already closed
+  }
+  try {
+    unlinkSync(lockPath);
+  } catch {
+    // the next waiter treats a stale lock as abandoned
+  }
+}
+
+/**
+ * Exclusive lock. Reentrant in this process. A lock older than 30s is treated
+ * as abandoned (the holder crashed) and replaced.
+ * @template T
+ * @param {string} lockPath
+ * @param {() => T} fn
+ * @returns {T}
+ */
+export function withFileLock(lockPath, fn) {
+  const depth = held.get(lockPath) || 0;
+  if (depth > 0) {
+    held.set(lockPath, depth + 1);
+    try {
+      return fn();
+    } finally {
+      const next = (held.get(lockPath) || 1) - 1;
+      if (next <= 0) held.delete(lockPath);
+      else held.set(lockPath, next);
+    }
+  }
+  const fd = acquire(lockPath);
   held.set(lockPath, 1);
   try {
     writeFileSync(fd, String(process.pid));
     return fn();
   } finally {
-    held.delete(lockPath);
-    try {
-      closeSync(fd);
-    } catch {
-      // already closed
-    }
-    try {
-      unlinkSync(lockPath);
-    } catch {
-      // the next waiter treats a stale lock as abandoned
-    }
+    release(lockPath, fd);
+  }
+}
+
+/**
+ * Like {@link withFileLock}, but `fn` may await. Nested synchronous `withFileLock` calls on the same
+ * path in this process pass through, so `fn` can still save under the lock it holds. Do not run two
+ * of these on one path concurrently in one process; separate CLI processes are the intended callers.
+ * The 30 s stale limit must stay above the longest `fn`.
+ * @template T
+ * @param {string} lockPath
+ * @param {() => Promise<T>} fn
+ * @returns {Promise<T>}
+ * @throws {Error} With `code: "lock"` when the lock stays busy for 5 s.
+ */
+export async function withFileLockAsync(lockPath, fn) {
+  const fd = acquire(lockPath);
+  held.set(lockPath, 1);
+  try {
+    writeFileSync(fd, String(process.pid));
+    return await fn();
+  } finally {
+    release(lockPath, fd);
   }
 }

@@ -47,7 +47,20 @@ export async function startFakeProServer(opts = {}) {
     /** Optional email per account, returned by `GET /v1/me`. */
     emails: /** @type {Map<string, string>} */ (new Map()),
     accounts: new Set(["acc_default00000000000"]),
+    /** Live token hash (current, and the previous one of a pending rotation) → device. */
     devices: /** @type {Map<string, any>} */ (new Map()),
+    /** Retired token hash → `{ dev, retiredAt }`, kept so a copy that presents one is caught (Appendix F7). */
+    history: /** @type {Map<string, { dev: any, retiredAt: number }>} */ (new Map()),
+    /** A retired token shown inside this window answers 401 `token_rotated` instead of revoking (matches the service's grace). */
+    retiredGraceMs: 120_000,
+    /** Dashboard notices the server wrote, e.g. `{ accountId, kind: 'device.cloned', deviceId }`. */
+    notices: /** @type {Array<{ accountId: string, kind: string, deviceId: string }>} */ ([]),
+    /** Rotations answered, for assertions. */
+    rotations: 0,
+    /** Holds each rotate answer this long, so a test can overlap two processes. */
+    rotateDelayMs: 0,
+    /** Runs after the server rotated and before the response is sent (a test can sabotage the client's save). */
+    onRotate: /** @type {null | ((info: { deviceId: string, token: string }) => void)} */ (null),
     codes: /** @type {Map<string, any>} */ (new Map()),
     projects: /** @type {Map<string, any>} */ (new Map()),
     spaces: /** @type {Map<string, { lastSeq: number, records: Map<string, any> }>} */ (new Map()),
@@ -81,7 +94,8 @@ export async function startFakeProServer(opts = {}) {
   function issueDevice(accountId, name = "test device") {
     const token = `mtl_dev_${rand(32)}`;
     const id = `dev_${rand(20)}`;
-    state.devices.set(sha256(token), { id, accountId, name, revokedAt: null });
+    const dev = { id, accountId, name, revokedAt: null, clonedAt: null, tokenHash: sha256(token), prevHash: null };
+    state.devices.set(dev.tokenHash, dev);
     return { token, device_id: id, account_id: accountId };
   }
 
@@ -96,11 +110,28 @@ export async function startFakeProServer(opts = {}) {
       return null;
     }
     const m = /^Bearer (mtl_dev_[A-Za-z0-9]{32})$/.exec(req.headers.authorization || "");
-    const dev = m ? state.devices.get(sha256(m[1])) : null;
+    const hash = m ? sha256(m[1]) : null;
+    const dev = hash ? state.devices.get(hash) : null;
     if (!dev || dev.revokedAt) {
-      fail(res, 401, "unauthorized", "Invalid or revoked token.");
+      const retired = hash ? state.history.get(hash) : null;
+      if (dev?.clonedAt) fail(res, 401, "device_cloned", "This device's credentials were copied and it was signed out.");
+      else if (retired && !retired.dev.revokedAt && Date.now() - retired.retiredAt < state.retiredGraceMs) fail(res, 401, "token_rotated", "This token was just replaced.");
+      else if (retired && !retired.dev.revokedAt) {
+        const d = retired.dev;
+        d.clonedAt = d.revokedAt = Date.now();
+        state.notices.push({ accountId: d.accountId, kind: "device.cloned", deviceId: d.id });
+        fail(res, 401, "device_cloned", "This device's credentials were copied and it was signed out.");
+      } else if (retired?.dev.clonedAt) fail(res, 401, "device_cloned", "This device's credentials were copied and it was signed out.");
+      else fail(res, 401, "unauthorized", "Invalid or revoked token.");
       return null;
     }
+    // First use of the rotated token retires the previous one.
+    if (hash === dev.tokenHash && dev.prevHash) {
+      state.history.set(dev.prevHash, { dev, retiredAt: Date.now() });
+      state.devices.delete(dev.prevHash);
+      dev.prevHash = null;
+    }
+    dev.presentedHash = hash;
     return dev;
   }
 
@@ -285,6 +316,23 @@ export async function startFakeProServer(opts = {}) {
       const pro = { active, source: active ? "grant" : graceUntil ? "grant" : null, ends_at: graceUntil ? graceUntil - 14 * 86_400_000 : null, grace_until: !active && graceUntil && graceUntil > Date.now() ? graceUntil : null };
       const email = state.emails.get(dev.accountId);
       return respond(res, 200, { ok: true, account: { id: dev.accountId, ...(email ? { email } : {}) }, device: { id: dev.id, name: dev.name }, pro });
+    }
+    if (method === "POST" && path === "/v1/device/rotate") {
+      const token = `mtl_dev_${rand(32)}`;
+      const hash = sha256(token);
+      if (dev.presentedHash === dev.tokenHash) {
+        dev.prevHash = dev.tokenHash;
+      } else {
+        // Rotating with the still-valid previous token: the unused current token is retired, nobody is revoked.
+        state.history.set(dev.tokenHash, { dev, retiredAt: Date.now() });
+        state.devices.delete(dev.tokenHash);
+      }
+      dev.tokenHash = hash;
+      state.devices.set(hash, dev);
+      state.rotations += 1;
+      state.onRotate?.({ deviceId: dev.id, token });
+      if (state.rotateDelayMs) await new Promise((r) => setTimeout(r, state.rotateDelayMs));
+      return respond(res, 200, { ok: true, token, device_id: dev.id, rotated_at: Date.now() });
     }
     if (method === "POST" && path === "/v1/devices/revoke-all") {
       for (const d of state.devices.values()) if (d.accountId === dev.accountId) d.revokedAt = Date.now();

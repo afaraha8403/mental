@@ -13,6 +13,7 @@ import { clearTeamIndex } from "../lib/team-related.mjs";
 import { ensureProjectInfo, projectCacheDir, purgeProjectCache } from "../lib/pro-team.mjs";
 import { chooseProfile, pinTarget } from "../lib/pro-profile.mjs";
 import { proEnabled, saveProSnapshot } from "../lib/pro.mjs";
+import { rotateIfDue } from "../lib/pro-rotate.mjs";
 
 const SERVER_PROJECT_RE = /^prj_[A-Za-z0-9]{20}$/;
 
@@ -169,7 +170,18 @@ export async function cmdSync(args, io = {}) {
     return fail({ code: err.code, message: err.message }, EXIT_USAGE);
   }
   if (!choice.pinned) pinTarget(home, target, profile);
-  const client = createProClient({ server, token: creds.token });
+  // Renew the token when it is 7 days old, before the first request that uses it (Appendix F7).
+  let token = creds.token;
+  try {
+    const renewed = await rotateIfDue({ home, profile, server });
+    token = renewed.creds.token;
+    if (renewed.warning && !background) warnings.push(renewed.warning);
+  } catch (err) {
+    if (!(err instanceof ProError)) throw err;
+    release();
+    return fail({ code: err.code, message: err.message, ...(err.hint ? { hint: err.hint } : {}) });
+  }
+  const client = createProClient({ server, token });
   /** Refreshes the cached Pro state that `mental pro status` shows. Best effort, foreground only. */
   const refreshPro = async () => {
     if (background) return;

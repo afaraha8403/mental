@@ -10,6 +10,7 @@ import { addEmail, deleteEmail, dashRevokeAllDevices, deviceRevokeAll, markNotic
 import { linkInfo, login, logout, verify } from "./login";
 import { isDevMode, readOutbox } from "./mail";
 import * as projects from "./projects";
+import { rotate } from "./rotation";
 import * as spaces from "./spaces";
 import { SyncSpace } from "./sync-space";
 
@@ -83,6 +84,7 @@ const ROUTES: Route[] = [
   { method: "POST", pattern: "/v1/device/code", handler: device.issueCode },
   { method: "POST", pattern: "/v1/device/token", handler: device.pollToken },
   { method: "POST", pattern: "/v1/device/approve", handler: device.deviceApprove },
+  { method: "POST", pattern: "/v1/device/rotate", handler: rotate },
   { method: "DELETE", pattern: "/v1/device", handler: device.deleteSelf },
   { method: "POST", pattern: "/v1/devices/revoke-all", handler: deviceRevokeAll },
   { method: "GET", pattern: "/v1/me", handler: device.me },

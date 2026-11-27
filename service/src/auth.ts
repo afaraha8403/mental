@@ -1,5 +1,6 @@
 import { isToken, newToken, sha256Hex } from "./crypto";
 import { ApiError, clientIp, ipPrefix, ok } from "./http";
+import { rejectToken, retirePreviousToken } from "./rotation";
 
 /** Name of the dashboard session cookie. The `__Host-` prefix pins it to this host. */
 export const SESSION_COOKIE = "__Host-mtl_ses";
@@ -24,6 +25,12 @@ export interface DevicePrincipal {
   accountId: string;
   deviceId: string;
   deviceName: string;
+  /** Hash of the token this request presented. */
+  tokenHash: string;
+  /** True when the request used the previous token of a pending rotation. */
+  previous: boolean;
+  /** Hash of the device's current token (differs from `tokenHash` when `previous`). */
+  currentHash: string;
 }
 
 /** Reads the session token out of the Cookie header, if present. */
@@ -104,16 +111,24 @@ export function readBearer(request: Request): string {
   return match[1];
 }
 
-/** Resolves the Bearer device token. @throws 401 when missing, unknown or revoked. */
+/**
+ * Resolves the Bearer device token with one D1 read. The current token and the
+ * previous token of a pending rotation both match. The first use of a rotated
+ * token retires the previous one (one write, once per rotation).
+ *
+ * @throws 401 when missing, unknown or revoked; 401 `device_cloned` when a retired token is presented (see {@link rejectToken}).
+ */
 export async function requireDevice(ctx: Ctx): Promise<DevicePrincipal> {
   const hash = await sha256Hex(readBearer(ctx.request));
   const row = await ctx.env.DB.prepare(
-    "SELECT d.id, d.account_id, d.name FROM devices d JOIN accounts a ON a.id = d.account_id WHERE d.token_hash = ? AND d.revoked_at IS NULL AND a.deleted_at IS NULL",
+    "SELECT d.id, d.account_id, d.name, d.token_hash, d.prev_token_hash FROM devices d JOIN accounts a ON a.id = d.account_id WHERE (d.token_hash = ?1 OR d.prev_token_hash = ?1) AND d.revoked_at IS NULL AND a.deleted_at IS NULL",
   )
     .bind(hash)
-    .first<{ id: string; account_id: string; name: string }>();
-  if (!row) throw new ApiError(401, "unauthorized");
-  return { accountId: row.account_id, deviceId: row.id, deviceName: row.name };
+    .first<{ id: string; account_id: string; name: string; token_hash: string; prev_token_hash: string | null }>();
+  if (!row) return rejectToken(ctx.env, hash);
+  const previous = row.token_hash !== hash;
+  if (!previous && row.prev_token_hash) await retirePreviousToken(ctx.env, row.id, hash, row.prev_token_hash);
+  return { accountId: row.account_id, deviceId: row.id, deviceName: row.name, tokenHash: hash, previous, currentHash: row.token_hash };
 }
 
 /**

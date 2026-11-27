@@ -42,7 +42,9 @@ test("pro credentials round-trip, are owner-only, and clear", () => {
     assert.equal(saved.aclApplied, null);
     assert.equal(statSync(saved.path).mode & 0o777, 0o600);
   }
-  assert.deepEqual(loadProCredentials(home), good);
+  const loaded = loadProCredentials(home);
+  assert.ok(Date.now() - loaded.rotatedAt < 60_000, "a saved token starts its rotation clock");
+  assert.deepEqual({ ...loaded, rotatedAt: undefined }, { ...good, rotatedAt: undefined });
   assert.equal(proEnabled(home), true);
   assert.equal(clearProCredentials(home), true);
   assert.equal(clearProCredentials(home), false);

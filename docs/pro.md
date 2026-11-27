@@ -31,6 +31,12 @@ printf %s "$TOKEN" | mental login --token -
 
 Manage, rename and revoke devices in the dashboard. A revoked device gets a 401 on its next request. `mental logout` revokes this device (best effort) and removes one profile from `pro.json`. It works offline. `mental logout --all` first revokes every device of the account, this one included, and exits 1 without removing the profile when the server cannot be reached.
 
+### Token renewal and copy detection
+
+A device token is renewed every 7 days. `mental sync` (foreground or background) asks the server for a new token when the profile's `rotatedAt` is older than 7 days, or missing (a `pro.json` from before renewal existed is renewed on its first sync). The whole renewal runs under `pro.lock`: a second sync waits, finds the new token and skips. The new token is written atomically to `pro.json` before any request uses it. The old token stays valid until the new one is used once, so a crash or a failed write loses nothing: the next sync renews again. A laptop that was offline for weeks holds the latest token and keeps working.
+
+If a token that was already replaced is shown again, the server concludes that `pro.json` was copied. It revokes the device (the copy and the original both stop), writes a dashboard notice and emails every verified address. The email never contains a token. The next `mental sync` on either machine prints "This device's credentials were copied to another machine, so both were signed out." Run `mental login` to sign in again. A replaced token shown within 2 minutes of its replacement (a sync that was already running) gets "run the command again" and revokes nothing. The server remembers a replaced token for 30 days, so a copy used later than that is only refused, not flagged.
+
 ### Identity profiles
 
 One machine can hold several Pro identities, for example `personal` and `work`, each with its own account and server. `pro.json` stores them as profiles (`{ version: 2, default, profiles }`, mode `0600`). A file from an older Mental becomes the profile `default` on first use.

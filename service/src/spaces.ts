@@ -2,6 +2,7 @@ import { type Ctx, readBearer } from "./auth";
 import { sha256Hex } from "./crypto";
 import { ownerPro, requireSpacePro } from "./entitlements";
 import { ApiError, ok, readText } from "./http";
+import { rejectToken, retirePreviousToken } from "./rotation";
 import { RETIRED, type Principal, type SyncSpace } from "./sync-space";
 
 const MAX_PUSH_BYTES = 4 * 1024 * 1024;
@@ -52,7 +53,7 @@ export async function authorizeProject(
 ): Promise<ProjectGrant> {
   const tokenHash = await sha256Hex(readBearer(ctx.request));
   const row = await ctx.env.DB.prepare(
-    `SELECT d.id AS device_id, d.account_id, p.id AS project_id, p.owner_type, p.owner_id,
+    `SELECT d.id AS device_id, d.account_id, d.token_hash, d.prev_token_hash, p.id AS project_id, p.owner_type, p.owner_id,
        (p.owner_type = 'account' AND p.owner_id = d.account_id)
          OR (p.owner_type = 'team'
            AND EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.account_id = d.account_id AND m.status = 'active')
@@ -63,19 +64,25 @@ export async function authorizeProject(
      FROM devices d
      JOIN accounts a ON a.id = d.account_id AND a.deleted_at IS NULL
      LEFT JOIN projects p ON p.id = ?2 AND p.deleted_at IS NULL
-     WHERE d.token_hash = ?1 AND d.revoked_at IS NULL`,
+     WHERE (d.token_hash = ?1 OR d.prev_token_hash = ?1) AND d.revoked_at IS NULL`,
   )
     .bind(tokenHash, projectId)
     .first<{
       device_id: string;
       account_id: string;
+      token_hash: string;
+      prev_token_hash: string | null;
       project_id: string | null;
       owner_type: "account" | "team" | null;
       owner_id: string | null;
       allowed: number | null;
       removed: number | null;
     }>();
-  if (!row) throw new ApiError(401, "unauthorized");
+  if (!row) return rejectToken(ctx.env, tokenHash);
+  // First use of a rotated token: retire the previous one. A write, but only once per rotation.
+  if (row.token_hash === tokenHash && row.prev_token_hash) {
+    await retirePreviousToken(ctx.env, row.device_id, tokenHash, row.prev_token_hash);
+  }
   if (!row.project_id || !row.owner_type || !row.owner_id || !row.allowed) {
     throw new ApiError(403, "forbidden", "forbidden", row?.removed ? { purge: true } : {});
   }

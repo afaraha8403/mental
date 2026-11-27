@@ -30,6 +30,8 @@ const HTTP_CODES = {
 const HINTS = {
   upgrade_required: "Update the CLI: npm i -g @balacode/mental",
   unauthorized: "Run `mental login` again.",
+  device_cloned: "Run `mental login`.",
+  token_rotated: "Run the command again.",
   pro_required: "Pro is not active for this project's owner or team. Ask them to start Mental Pro. Local files are untouched.",
   pro_lapsed: "Pulls still work. Pushes resume when Pro is active again.",
   profile_missing: "Run `mental profile list`, then `mental login --profile <name>` or `mental project link --profile <name>`.",
@@ -220,6 +222,12 @@ export function createProClient({ server, token = null }) {
       }
       throw new ProError("pro_required", "Pro is not active for this project's owner. Nothing was synced.", { status: 402 });
     }
+    if (res.status === 401 && serverCode === "device_cloned") {
+      throw new ProError("device_cloned", "This device's credentials were copied to another machine, so both were signed out. Run `mental login` to sign in again.", { status: 401 });
+    }
+    if (res.status === 401 && serverCode === "token_rotated") {
+      throw new ProError("token_rotated", "Another Mental run just renewed this device's sign-in while this one was working. Nothing was lost; run the command again.", { status: 401 });
+    }
     const code = HTTP_CODES[res.status] ?? (serverCode || (res.ok ? "bad_response" : "server_error"));
     const message = serverMessage || `Mental Pro server answered ${res.status}.`;
     throw new ProError(code, message, { status: res.status, purge: res.status === 403 && json?.error?.purge === true });
@@ -235,6 +243,8 @@ export function createProClient({ server, token = null }) {
     /** @param {string} userCode */
     approve: (userCode) => request("POST", "/v1/device/approve", { body: { user_code: userCode } }),
     me: () => request("GET", "/v1/me"),
+    /** Issues a new device token (shown once). The old one stays valid until the new one is first used. */
+    rotate: () => request("POST", "/v1/device/rotate", { body: {} }),
     revokeSelf: () => request("DELETE", "/v1/device"),
     /** Revokes every device of the account, including this one (`mental logout --all`). */
     revokeAll: () => request("POST", "/v1/devices/revoke-all", { body: {} }),

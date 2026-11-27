@@ -12,7 +12,8 @@ export type NoticeKind =
   | "account.recovered"
   | "email.added"
   | "email.claim_attempt"
-  | "pro.lapsed";
+  | "pro.lapsed"
+  | "device.cloned";
 
 const LINK_TTL_MS = 15 * 60 * 1000;
 const MAX_LINKS_PER_WINDOW = 5;

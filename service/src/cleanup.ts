@@ -31,6 +31,14 @@ export async function purgeFailedLookups(env: Env, now = Date.now()): Promise<vo
   await env.DB.prepare("DELETE FROM failed_lookups WHERE at < ?").bind(now - FAILED_LOOKUP_KEEP_MS).run();
 }
 
+/** A retired device token stays recognizable this long, so a copy that shows up later is still caught. */
+const TOKEN_HISTORY_KEEP_MS = 30 * DAY_MS;
+
+/** Deletes retired device-token hashes older than 30 days. */
+export async function purgeTokenHistory(env: Env, now = Date.now()): Promise<void> {
+  await env.DB.prepare("DELETE FROM device_token_history WHERE retired_at < ?").bind(now - TOKEN_HISTORY_KEEP_MS).run();
+}
+
 /**
  * The hourly job. Every step runs in its own try/catch, so one failing step
  * (a locked table, a broken Durable Object) never skips the others. Failures
@@ -40,6 +48,7 @@ export async function runCleanup(env: Env, now = Date.now()): Promise<void> {
   const steps: [string, () => Promise<void>][] = [
     ["purge expired rows", () => purgeExpired(env, now)],
     ["purge failed lookups", () => purgeFailedLookups(env, now)],
+    ["purge token history", () => purgeTokenHistory(env, now)],
     ["finish stuck project deletes", () => finishStuckDeletes(env, now)],
     ["finish stuck account deletes", () => finishStuckAccountDeletes(env, now)],
   ];
