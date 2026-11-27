@@ -120,3 +120,30 @@ export function requireSpacePro(state: ProState, write: boolean): void {
 export function requireActivePro(state: ProState, message = "Pro is required"): void {
   if (!state.active) throw new ApiError(402, "pro_required", message);
 }
+
+/**
+ * A prepared statement that gives a team its grace period when `accountId` stops
+ * being an active owner. Run it in the same batch as the change, before it.
+ *
+ * The team's Pro would otherwise vanish at once, because it was lent by that
+ * owner's account Pro. The statement writes a team `grant` row (note `owner
+ * lapse`) that started a millisecond ago and ends now, so the normal 14-day
+ * grace applies. It writes nothing unless the account is an active owner whose
+ * own Pro is active now, another active owner remains (the guard of every
+ * owner change), and the team has no other Pro source: no open team row and no
+ * other owner with active account Pro.
+ */
+export function ownerLapseStatement(env: Env, teamId: string, accountId: string, now = Date.now()): D1PreparedStatement {
+  const active = (alias: string) => `(${alias}.ends_at IS NULL OR ${alias}.ends_at > ?3) AND ${alias}.starts_at <= ?3`;
+  return env.DB.prepare(
+    `INSERT INTO entitlements (owner_type, owner_id, feature, source, starts_at, ends_at, note)
+     SELECT 'team', ?1, 'pro', 'grant', ?3 - 1, ?3, 'owner lapse'
+     WHERE EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = ?1 AND m.account_id = ?2 AND m.role = 'owner' AND m.status = 'active')
+       AND EXISTS (SELECT 1 FROM team_members o WHERE o.team_id = ?1 AND o.account_id != ?2 AND o.role = 'owner' AND o.status = 'active')
+       AND EXISTS (SELECT 1 FROM entitlements a WHERE a.owner_type = 'account' AND a.owner_id = ?2 AND a.feature = 'pro' AND ${active("a")})
+       AND NOT EXISTS (SELECT 1 FROM entitlements t WHERE t.owner_type = 'team' AND t.owner_id = ?1 AND t.feature = 'pro' AND ${active("t")})
+       AND NOT EXISTS (
+         SELECT 1 FROM team_members o JOIN entitlements e ON e.owner_type = 'account' AND e.owner_id = o.account_id AND e.feature = 'pro' AND ${active("e")}
+         WHERE o.team_id = ?1 AND o.account_id != ?2 AND o.role = 'owner' AND o.status = 'active')`,
+  ).bind(teamId, accountId, now);
+}

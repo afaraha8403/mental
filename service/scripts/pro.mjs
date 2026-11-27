@@ -72,10 +72,10 @@ export function validNote(value) {
 /** SQLite string literal. Only ever called with an already validated value. */
 const lit = (value) => `'${String(value).replaceAll("'", "''")}'`;
 
-/** Target of a statement: the owner type and the SQL that yields its `owner_id`. */
+/** Target of a statement: the owner type and the SQL that yields its `owner_id`. An address counts only once verified: an unverified claim is no proof of who holds it. */
 function owner(target) {
   return target.email
-    ? { type: "account", id: `(SELECT account_id FROM account_emails WHERE email_norm = ${lit(target.email)})`, exists: `SELECT COUNT(*) AS n FROM account_emails WHERE email_norm = ${lit(target.email)}` }
+    ? { type: "account", id: `(SELECT account_id FROM account_emails WHERE email_norm = ${lit(target.email)} AND verified_at IS NOT NULL)`, exists: `SELECT COUNT(*) AS n FROM account_emails WHERE email_norm = ${lit(target.email)} AND verified_at IS NOT NULL` }
     : { type: "team", id: `(SELECT id FROM teams WHERE slug = ${lit(target.slug)})`, exists: `SELECT COUNT(*) AS n FROM teams WHERE slug = ${lit(target.slug)}` };
 }
 
@@ -210,7 +210,7 @@ async function main() {
     const where = values.remote ? ["--remote"] : ["--local", "--persist-to", path.resolve(values["persist-to"])];
     const results = wrangler(["d1", "execute", "mental-pro", ...where, "--file", file, "--json"]);
     if (command === "list") return render(results.at(-1).results, now, values.json);
-    if (results[0].results[0].n === 0) fail(`no such ${target.email ? "account email" : "team slug"}; nothing changed`);
+    if (results[0].results[0].n === 0) fail(`no such ${target.email ? "verified account email" : "team slug"}; nothing changed`);
     render(results.at(-1).results, now, values.json);
   } finally {
     rmSync(dir, { recursive: true, force: true });

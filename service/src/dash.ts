@@ -1,6 +1,6 @@
 import { type Ctx, clearedSessionCookie, okWithCookie, requireSession, shield } from "./auth";
 import { newToken, sha256Hex } from "./crypto";
-import { accountPro } from "./entitlements";
+import { accountPro, ownerLapseStatement } from "./entitlements";
 import { ApiError, ok, readJson, readText, requireString } from "./http";
 import { identityMeFields, liveDevicesAmong, parseAlso, revokeDevices } from "./identity";
 import { RETIRED } from "./sync-space";
@@ -208,9 +208,16 @@ export async function dashDeleteAccount(ctx: Ctx): Promise<Response> {
  * cleanup, which keeps every lock and retries).
  */
 export async function deleteAccountData(env: Env, accountId: string, options: DeleteOptions = {}): Promise<void> {
-  await env.DB.prepare("UPDATE accounts SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ?")
-    .bind(Date.now(), accountId)
+  // One conditional UPDATE: it refuses while a merge involves the account, so a merge that locks
+  // the account between the route's check and this lock cannot be deleted under. A lock that is
+  // already set (the hourly retry) always passes. The merge lock refuses a deleting account too.
+  const locked = await env.DB.prepare(
+    `UPDATE accounts SET deleted_at = COALESCE(deleted_at, ?2) WHERE id = ?1
+       AND (deleted_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM account_merges WHERE from_account_id = ?1 OR into_account_id = ?1))`,
+  )
+    .bind(accountId, Date.now())
     .run();
+  if (locked.meta.changes !== 1) throw new ApiError(409, "conflict", "An account merge is in progress. Try again when it is done.");
   const owned = await env.DB.prepare(
     "SELECT id FROM projects WHERE owner_type = 'account' AND owner_id = ?",
   )
@@ -244,7 +251,12 @@ export async function deleteAccountData(env: Env, accountId: string, options: De
   const emails = await env.DB.prepare("SELECT email_norm FROM account_emails WHERE account_id = ?")
     .bind(accountId)
     .all<{ email_norm: string }>();
+  const ownedTeams = await env.DB.prepare("SELECT team_id FROM team_members WHERE account_id = ? AND role = 'owner' AND status = 'active'")
+    .bind(accountId)
+    .all<{ team_id: string }>();
   await env.DB.batch([
+    // A team that lived on this owner's Pro gets its grace period; the rows are written before the entitlements go.
+    ...ownedTeams.results.map((t) => ownerLapseStatement(env, t.team_id, accountId)),
     // Invites this account sent stop working, and its addresses leave the audit text of other people's invites.
     env.DB.prepare(
       "UPDATE invites SET revoked_at = ? WHERE invited_by = ? AND accepted_at IS NULL AND revoked_at IS NULL",

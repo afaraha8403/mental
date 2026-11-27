@@ -393,6 +393,21 @@ describe('notices', () => {
     expect(screen.getAllByRole('button', { name: /^Mark as read/ })).toHaveLength(2);
   });
 
+  it('treats a browser-approved device as a security notice and keeps the server order (security first)', async () => {
+    const list = [
+      { id: 'b1', kind: 'device.approved_in_browser', at: NOW - 3_600_000, detail: { device_name: 'unknown-box', platform: 'linux', network: '10.0.1.0/24', country: 'DE' } },
+      { id: 'b2', kind: 'email.added', at: NOW - 1000, detail: { email: 'x@example.com' } },
+    ];
+    mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ notices: list }) });
+    renderAt('/account');
+    expect(await screen.findByText(/The device “unknown-box” \(linux\) was approved from a signed-in browser on network 10\.0\.1\.0\/24 \(DE\)\./)).toBeInTheDocument();
+    expect(screen.getAllByText('Security')).toHaveLength(1);
+    expect(screen.getByRole('region', { name: 'Security notices' })).toHaveTextContent('A security notice needs your attention.');
+    const items = within(document.getElementById('notices')!).getAllByRole('listitem');
+    expect(items[0]).toHaveTextContent('unknown-box');
+    expect(items[1]).toHaveTextContent('x@example.com');
+  });
+
   it('marks a notice read, reloads the account and announces it', async () => {
     let list = notices;
     const api = mockApi({

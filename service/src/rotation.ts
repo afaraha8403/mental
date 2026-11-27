@@ -5,11 +5,12 @@ import { mailVerifiedEmails, noticeStatement } from "./identity";
 
 /**
  * How long a retired token is answered with a plain 401 `token_rotated` before
- * its reuse counts as a copy. A sync that started before a rotation may still
- * be sending the old token for a short time after the rotated token was first
- * used. Revoking the real owner for that would be a false alarm.
+ * its reuse counts as a copy. A long-running process (a large sync, a watcher)
+ * may hold the old token for many minutes after the rotated token was first
+ * used. Revoking the real owner for that would be a false alarm, so the window
+ * is 30 minutes; the CLI also re-reads its profile token on `token_rotated`.
  */
-export const RETIRED_GRACE_MS = 2 * 60 * 1000;
+export const RETIRED_GRACE_MS = 30 * 60 * 1000;
 
 function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);

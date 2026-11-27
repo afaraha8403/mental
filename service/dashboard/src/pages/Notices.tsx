@@ -5,7 +5,7 @@ import { Link } from '../router';
 import { useSession } from '../session';
 
 /** Kinds that may mean someone else got in. They stand out until read. */
-const SECURITY_KINDS = new Set(['device.approved_by_device', 'account.recovered', 'device.cloned', 'passkey.counter_regression', 'account.merge_requested', 'account.merged']);
+const SECURITY_KINDS = new Set(['device.approved_by_device', 'device.approved_in_browser', 'account.recovered', 'device.cloned', 'passkey.counter_regression', 'account.merge_requested', 'account.merged']);
 
 export const isSecurityNotice = (n: Notice) => SECURITY_KINDS.has(n.kind);
 
@@ -20,6 +20,10 @@ export function noticeText(n: Notice): string {
     case 'device.approved_by_device': {
       const by = str(d.approved_by_name) || str(d.approver_name);
       return `${device ? `The device “${device}”` : 'A new device'}${platform ? ` (${platform})` : ''} was approved${by ? ` by your device “${by}”` : ' from another of your devices'}.`;
+    }
+    case 'device.approved_in_browser': {
+      const network = str(d.network);
+      return `${device ? `The device “${device}”` : 'A new device'}${platform ? ` (${platform})` : ''} was approved from a signed-in browser${network ? ` on network ${network}${str(d.country) ? ` (${str(d.country)})` : ''}` : ''}.`;
     }
     case 'device.revoked_all':
       return 'Every device on your account was revoked. Each machine must run mental login again.';

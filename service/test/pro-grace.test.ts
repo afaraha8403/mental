@@ -179,7 +179,7 @@ describe("team Pro", () => {
     });
   });
 
-  it("stops when the owner is demoted by a co-owner", async () => {
+  it("enters grace when the owner is demoted by a co-owner", async () => {
     const { owner, member, teamId, project } = await teamOf();
     const co = await account("co", { pro: false });
     await addToTeam(teamId, co.session.accountId, "owner");
@@ -189,19 +189,22 @@ describe("team Pro", () => {
       cookie: co.session.cookie,
     });
     expect(demote.status).toBe(200);
-    expect((await pull(member.device.token, project)).status).toBe(402);
-    await addToTeam(teamId, owner.session.accountId, "owner");
+    // The team lived on the demoted owner's Pro: it gets the normal 14-day grace (read-only), not an instant stop.
     expect((await pull(member.device.token, project)).status).toBe(200);
+    expect((await push(member.device.token, project, [await change({ key: "x", body: "x" })])).body.error.code).toBe("pro_lapsed");
+    await addToTeam(teamId, owner.session.accountId, "owner");
+    expect((await push(member.device.token, project, [await change({ key: "y", body: "y" })])).status).toBe(200);
   });
 
-  it("stops when the owner is removed from the team", async () => {
+  it("enters grace when the owner is removed from the team", async () => {
     const { owner, member, teamId, project } = await teamOf();
     const co = await account("co", { pro: false });
     await addToTeam(teamId, co.session.accountId, "owner");
     expect((await pull(member.device.token, project)).status).toBe(200);
     const removed = await call(`/v1/dash/teams/${teamId}/members/${owner.session.accountId}/remove`, { json: {}, cookie: co.session.cookie });
     expect(removed.status).toBe(200);
-    expect((await pull(member.device.token, project)).status).toBe(402);
+    expect((await pull(member.device.token, project)).status).toBe(200);
+    expect((await push(member.device.token, project, [await change({ key: "x", body: "x" })])).body.error.code).toBe("pro_lapsed");
   });
 
   it("follows grace: a lapsed owner grant leaves the team read-only for its members", async () => {

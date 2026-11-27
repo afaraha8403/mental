@@ -1,11 +1,12 @@
 import { deleteAccountData } from "./dash";
+import { SECURITY_KINDS_SQL } from "./identity";
 import { finishStuckMerges } from "./merge";
 import { deleteProjectData } from "./projects";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Matches the failed-lookup window in device.ts, plus the same day of grace. */
 const FAILED_LOOKUP_KEEP_MS = DAY_MS;
-/** A read notice is kept this long, then purged. */
+/** A read notice is kept this long, then purged. An unread one is purged after the same time, unless it is a security notice. */
 const NOTICE_KEEP_MS = 90 * DAY_MS;
 
 /**
@@ -25,6 +26,7 @@ export async function purgeExpired(env: Env, now = Date.now()): Promise<void> {
     env.DB.prepare("DELETE FROM login_links WHERE purpose IN ('verify_email', 'merge') AND (used_at IS NOT NULL OR expires_at < ?)").bind(now),
     env.DB.prepare("DELETE FROM webauthn_challenges WHERE expires_at < ?").bind(now),
     env.DB.prepare("DELETE FROM account_notices WHERE read_at IS NOT NULL AND read_at < ?").bind(now - NOTICE_KEEP_MS),
+    env.DB.prepare(`DELETE FROM account_notices WHERE read_at IS NULL AND created_at < ? AND kind NOT IN (${SECURITY_KINDS_SQL})`).bind(now - NOTICE_KEEP_MS),
   ]);
 }
 

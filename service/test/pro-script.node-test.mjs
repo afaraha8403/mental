@@ -140,4 +140,19 @@ describe("scripts/pro.mjs", () => {
     assert.equal(ok.status, 0, ok.stderr);
     assert.match(ok.stdout, /email_norm = 'a@example\.com'/);
   });
+
+  it("refuses to grant to an unverified address, and grants once it is verified", () => {
+    sql("INSERT INTO account_emails (email_norm, account_id, verified_at, is_primary) VALUES ('pending@example.com', 'acc_b', NULL, 0)");
+    const before = sql("SELECT COUNT(*) AS n FROM entitlements")[0].n;
+    const refused = pro("grant", "--email", "pending@example.com", ...local());
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, /no such verified account email/);
+    assert.equal(sql("SELECT COUNT(*) AS n FROM entitlements")[0].n, before, "nothing was written");
+    assert.deepEqual(rows("--email", "pending@example.com"), []);
+
+    sql("UPDATE account_emails SET verified_at = 5 WHERE email_norm = 'pending@example.com'");
+    const granted = pro("grant", "--email", "pending@example.com", ...local());
+    assert.equal(granted.status, 0, granted.stderr);
+    assert.equal(rows("--email", "pending@example.com").length, 1);
+  });
 });

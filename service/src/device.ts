@@ -1,7 +1,7 @@
 import { type Ctx, requireDevice, requireSession, shield } from "./auth";
 import { accountPro } from "./entitlements";
 import { isToken, newId, newToken, newUserCode, normalizeUserCode, sha256Hex } from "./crypto";
-import { announceDeviceApproval, revokeDevices } from "./identity";
+import { announceNewDevice, revokeDevices } from "./identity";
 import { ApiError, clientIp, ipKey, ipKey48, ipPrefix, ok, readJson, requireString } from "./http";
 
 const CODE_TTL_MS = 10 * 60 * 1000;
@@ -97,7 +97,10 @@ export async function pollToken(ctx: Ctx): Promise<Response> {
 
   // Approved: the status flip is the single-use gate, so a parallel poll gets nothing.
   const claimed = await ctx.env.DB.prepare(
-    "UPDATE device_codes SET status = 'used' WHERE device_code_hash = ? AND status = 'approved' RETURNING account_id, join_ticket_id, approver_device_id",
+    // A locked account (being merged away or deleted) gets no new device from a code approved before the lock.
+    `UPDATE device_codes SET status = 'used' WHERE device_code_hash = ?1 AND status = 'approved'
+       AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = device_codes.account_id AND a.deleted_at IS NULL AND a.merging_at IS NULL)
+     RETURNING account_id, join_ticket_id, approver_device_id`,
   )
     .bind(hash)
     .first<{ account_id: string; join_ticket_id: string | null; approver_device_id: string | null }>();
@@ -256,9 +259,14 @@ async function decide(
   if (result.meta.changes !== 1) {
     throw new ApiError(409, "conflict", "This request was already handled");
   }
-  // A device vouching for another device is the path a stolen token would use to clone itself.
-  if (status === "approved" && approver) {
-    await announceDeviceApproval(ctx.env, accountId, approver, { name: request.name, platform: request.platform });
+  // Every new device is announced: a device vouching for another is the path a stolen token would
+  // use to clone itself, and a stolen browser session can approve one just as silently.
+  if (status === "approved") {
+    const country = typeof ctx.request.cf?.country === "string" ? ctx.request.cf.country : null;
+    await announceNewDevice(ctx.env, accountId, approver, { name: request.name, platform: request.platform }, {
+      network: approver ? null : ipPrefix(clientIp(ctx.request)),
+      country,
+    });
   }
   return ok();
 }

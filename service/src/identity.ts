@@ -8,6 +8,7 @@ import { auditStatement } from "./teams";
 /** Notice kinds an account can receive (Appendix F3). `detail_json` never holds a token. */
 export type NoticeKind =
   | "device.approved_by_device"
+  | "device.approved_in_browser"
   | "device.revoked_all"
   | "account.recovered"
   | "email.added"
@@ -19,6 +20,20 @@ export type NoticeKind =
   | "passkey.counter_regression"
   | "account.merge_requested"
   | "account.merged";
+
+/**
+ * Notice kinds that mean a credential may be in the wrong hands. The dashboard
+ * lists them first, and the hourly cleanup keeps them until they are read.
+ */
+export const SECURITY_NOTICE_KINDS: readonly NoticeKind[] = [
+  "device.cloned",
+  "account.recovered",
+  "device.approved_by_device",
+  "device.approved_in_browser",
+  "passkey.counter_regression",
+];
+/** The kinds above as a SQL list. Fixed literals, never user input. */
+export const SECURITY_KINDS_SQL = SECURITY_NOTICE_KINDS.map((k) => `'${k}'`).join(", ");
 
 const LINK_TTL_MS = 15 * 60 * 1000;
 const MAX_LINKS_PER_WINDOW = 5;
@@ -85,7 +100,7 @@ export async function identityMeFields(env: Env, accountId: string) {
   const [account, notices] = await env.DB.batch([
     env.DB.prepare("SELECT recovery_hash IS NOT NULL AS has FROM accounts WHERE id = ?").bind(accountId),
     env.DB.prepare(
-      "SELECT id, kind, created_at, detail_json FROM account_notices WHERE account_id = ? AND read_at IS NULL ORDER BY created_at DESC, id LIMIT ?",
+      `SELECT id, kind, created_at, detail_json FROM account_notices WHERE account_id = ? AND read_at IS NULL ORDER BY kind IN (${SECURITY_KINDS_SQL}) DESC, created_at DESC, id LIMIT ?`,
     ).bind(accountId, MAX_NOTICES_SHOWN),
   ]);
   return {
@@ -177,11 +192,11 @@ export async function addEmail(ctx: Ctx): Promise<Response> {
 
   const token = newToken("mtl_lnk_");
   const created = await ctx.env.DB.prepare(
-    `INSERT INTO login_links (token_hash, email_norm, purpose, expires_at, rate_key)
-     SELECT ?1, ?2, 'verify_email', ?3, ?6
+    `INSERT INTO login_links (token_hash, email_norm, purpose, expires_at, rate_key, account_id)
+     SELECT ?1, ?2, 'verify_email', ?3, ?6, ?7
      WHERE (SELECT COUNT(*) FROM login_links WHERE rate_key = ?6 AND purpose = 'verify_email' AND expires_at > ?4) < ?5`,
   )
-    .bind(await sha256Hex(token), email, now + LINK_TTL_MS, now, MAX_LINKS_PER_WINDOW, rateKey(email))
+    .bind(await sha256Hex(token), email, now + LINK_TTL_MS, now, MAX_LINKS_PER_WINDOW, rateKey(email), accountId)
     .run();
   if (created.meta.changes !== 1) return ok();
 
@@ -203,8 +218,11 @@ export async function addEmail(ctx: Ctx): Promise<Response> {
 
 /**
  * POST /auth/verify-email: spends a verification link and marks its address
- * verified on the account that holds the pending row. Needs no session. A GET
+ * verified on the account the link was made for. Needs no session. A GET
  * never gets here, so a mail scanner's prefetch cannot verify an address.
+ * When another account has since replaced the pending claim, the link fails
+ * and nothing is verified: a link never verifies an address for an account
+ * that did not ask for it.
  */
 export async function verifyEmail(ctx: Ctx): Promise<Response> {
   const body = await readJson(ctx.request);
@@ -214,18 +232,18 @@ export async function verifyEmail(ctx: Ctx): Promise<Response> {
 
   const now = Date.now();
   const spent = await ctx.env.DB.prepare(
-    "UPDATE login_links SET used_at = ? WHERE token_hash = ? AND purpose = 'verify_email' AND used_at IS NULL AND expires_at > ? RETURNING email_norm",
+    "UPDATE login_links SET used_at = ? WHERE token_hash = ? AND purpose = 'verify_email' AND used_at IS NULL AND expires_at > ? RETURNING email_norm, account_id",
   )
     .bind(now, await sha256Hex(body.token), now)
-    .first<{ email_norm: string }>();
+    .first<{ email_norm: string; account_id: string | null }>();
   if (!spent) throw new ApiError(401, "unauthorized");
 
   const row = await ctx.env.DB.prepare(
-    "UPDATE account_emails SET verified_at = ? WHERE email_norm = ? AND verified_at IS NULL RETURNING account_id",
+    "UPDATE account_emails SET verified_at = ? WHERE email_norm = ? AND account_id = ? AND verified_at IS NULL RETURNING account_id",
   )
-    .bind(now, spent.email_norm)
+    .bind(now, spent.email_norm, spent.account_id)
     .first<{ account_id: string }>();
-  // The pending row is gone (removed, or taken by an account that signed in with this address).
+  // The pending row is gone, or now belongs to another account (removed, replaced, or taken by an account that signed in with this address).
   if (!row) throw new ApiError(401, "unauthorized");
   await noticeStatement(ctx.env, row.account_id, "email.added", { email: spent.email_norm }).run();
   return ok({ email: spent.email_norm });
@@ -347,8 +365,8 @@ export async function recover(ctx: Ctx): Promise<Response> {
   const when = new Date(now).toISOString();
   await mailVerifiedEmails(ctx.env, row.id, {
     subject: "Your Mental account was signed in with the recovery code",
-    text: `Someone signed in to your Mental account with your recovery code at ${when} (network ${network}${country ? `, ${country}` : ""}).\n\nA new recovery code was issued, and the old one no longer works. If this was not you, sign in, sign out every browser, revoke your devices and make a new recovery code in the dashboard.`,
-    html: `<p>Someone signed in to your Mental account with your recovery code at ${when} (network ${escapeHtml(network)}${country ? `, ${escapeHtml(country)}` : ""}).</p><p>A new recovery code was issued, and the old one no longer works. If this was not you, sign in, sign out every browser, revoke your devices and make a new recovery code in the dashboard.</p>`,
+    text: `Someone signed in to your Mental account with your recovery code at ${when} (network ${network}${country ? `, ${country}` : ""}).\n\nA new recovery code was issued, and the old one no longer works. If this was not you, sign in, sign out every browser, review your devices and passkeys and revoke any you do not know, and make a new recovery code in the dashboard.`,
+    html: `<p>Someone signed in to your Mental account with your recovery code at ${when} (network ${escapeHtml(network)}${country ? `, ${escapeHtml(country)}` : ""}).</p><p>A new recovery code was issued, and the old one no longer works. If this was not you, sign in, sign out every browser, review your devices and passkeys and revoke any you do not know, and make a new recovery code in the dashboard.</p>`,
   });
   return okWithCookie(sessionCookie(session), {
     account: { id: row.id, email: await primaryEmail(ctx.env, row.id), created: false },
@@ -437,25 +455,55 @@ export async function deviceRevokeAll(ctx: Ctx): Promise<Response> {
   return ok({ revoked: await revokeAll(ctx.env, device.accountId, "device", device.deviceId) });
 }
 
-/** Records a device-to-device approval: a dashboard notice and a mail to every verified address. The mail never carries a token. */
-export async function announceDeviceApproval(
+/** The steps every "if this wasn't you" mail ends with. */
+const IF_NOT_YOU =
+  "If this was not you, open the dashboard now: revoke the device or passkey you do not know, sign out every browser, and make a new recovery code.";
+
+/**
+ * Records a new device: a dashboard notice and a mail to every verified
+ * address. `approver` is the device that vouched for it, or null when the
+ * person approved it in a browser session. The mail never carries a token.
+ */
+export async function announceNewDevice(
   env: Env,
   accountId: string,
-  approver: { deviceId: string; name: string },
+  approver: { deviceId: string; name: string } | null,
   requested: { name: string; platform: string | null },
+  where: { network: string | null; country: string | null } = { network: null, country: null },
 ): Promise<void> {
-  const now = Date.now();
-  await noticeStatement(env, accountId, "device.approved_by_device", {
-    device_name: requested.name,
-    platform: requested.platform,
-    approved_by_device_id: approver.deviceId,
-    approved_by_name: approver.name,
-  }).run();
+  const when = new Date().toISOString();
   const platform = requested.platform ? ` (${requested.platform})` : "";
-  const when = new Date(now).toISOString();
+  const via = approver
+    ? `Your device "${approver.name}" approved a new device, "${requested.name}"${platform}`
+    : `A browser signed in to your account approved a new device, "${requested.name}"${platform}`;
+  const from = !approver && where.network ? ` The browser was on network ${where.network}${where.country ? ` (${where.country})` : ""}.` : "";
+  await noticeStatement(
+    env,
+    accountId,
+    approver ? "device.approved_by_device" : "device.approved_in_browser",
+    approver
+      ? {
+          device_name: requested.name,
+          platform: requested.platform,
+          approved_by_device_id: approver.deviceId,
+          approved_by_name: approver.name,
+        }
+      : { device_name: requested.name, platform: requested.platform, network: where.network, country: where.country },
+  ).run();
   await mailVerifiedEmails(env, accountId, {
     subject: "A new device was approved for your Mental account",
-    text: `Your device "${approver.name}" approved a new device, "${requested.name}"${platform}, at ${when}.\n\nIf this was you, no action is needed. If not, open the dashboard, revoke "${approver.name}" and the devices it approved, and make a new recovery code.`,
-    html: `<p>Your device &quot;${escapeHtml(approver.name)}&quot; approved a new device, &quot;${escapeHtml(requested.name)}&quot;${escapeHtml(platform)}, at ${when}.</p><p>If this was you, no action is needed. If not, open the dashboard, revoke &quot;${escapeHtml(approver.name)}&quot; and the devices it approved, and make a new recovery code.</p>`,
+    text: `${via}, at ${when}.${from}\n\n${approver ? "If this was you, no action is needed. " : ""}${IF_NOT_YOU}`,
+    html: `<p>${escapeHtml(via)}, at ${when}.${escapeHtml(from)}</p><p>${approver ? "If this was you, no action is needed. " : ""}${escapeHtml(IF_NOT_YOU)}</p>`,
+  });
+}
+
+/** Mails every verified address that a passkey was added. The mail never carries a credential. */
+export async function announcePasskeyAdded(env: Env, accountId: string, name: string): Promise<void> {
+  const when = new Date().toISOString();
+  const line = `A passkey named "${name}" was added to your Mental account at ${when}. A passkey signs in to your account without an email.`;
+  await mailVerifiedEmails(env, accountId, {
+    subject: "A passkey was added to your Mental account",
+    text: `${line}\n\nIf this was you, no action is needed. ${IF_NOT_YOU}`,
+    html: `<p>${escapeHtml(line)}</p><p>If this was you, no action is needed. ${escapeHtml(IF_NOT_YOU)}</p>`,
   });
 }

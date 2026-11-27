@@ -44,7 +44,9 @@ async function addVerified(s: Pick<Session, "cookie">, email = `x-${unique()}@ex
   return email;
 }
 const emailsOf = async (s: Pick<Session, "cookie">) => (await me(s)).account.emails as { email: string; verified_at: number | null; is_primary: number }[];
-const noticesOf = async (s: Pick<Session, "cookie">) => (await me(s)).notices as { id: string; kind: string; at: number; detail: any }[];
+const allNoticesOf = async (s: Pick<Session, "cookie">) => (await me(s)).notices as { id: string; kind: string; at: number; detail: any }[];
+/** Notices without the browser-approval ones that every `pairDevice` writes; those have their own test. */
+const noticesOf = async (s: Pick<Session, "cookie">) => (await allNoticesOf(s)).filter((n) => n.kind !== "device.approved_in_browser");
 const count = async (sql: string, ...args: unknown[]) => (await db().prepare(sql).bind(...args).first<{ n: number }>())!.n;
 
 describe("extra emails", () => {
@@ -434,9 +436,9 @@ describe("device lineage", () => {
     expect(list).toEqual([
       expect.objectContaining({ id: d.deviceId, approved_by_device_id: null, approved_by_name: null, children: [] }),
     ]);
-    // No notice and no mail for a browser approval.
-    expect(await noticesOf(s)).toEqual([]);
-    expect((await outbox(s.email)).every((m) => !m.subject.includes("new device"))).toBe(true);
+    // A browser approval is announced too (audit item 4): a notice and a mail, so a stolen session cannot add a device silently.
+    expect((await allNoticesOf(s)).map((n) => [n.kind, n.detail.device_name])).toEqual([["device.approved_in_browser", "from-browser"]]);
+    expect((await outbox(s.email)).filter((m) => m.subject.includes("new device"))).toHaveLength(1);
   });
 
   it("records the approving device, lists children, and writes a notice", async () => {
@@ -651,7 +653,7 @@ describe("notices", () => {
   it("deletes notices and recovery data with the account", async () => {
     const s = await signUp();
     await approveByDevice(await pairDevice(s, "p"), "c");
-    expect(await count("SELECT COUNT(*) AS n FROM account_notices WHERE account_id = ?", s.accountId)).toBe(1);
+    expect(await count("SELECT COUNT(*) AS n FROM account_notices WHERE account_id = ?", s.accountId)).toBe(2);
     expect((await call("/v1/dash/account/delete", { json: { confirm: "DELETE" }, cookie: s.cookie })).status).toBe(200);
     expect(await count("SELECT COUNT(*) AS n FROM account_notices WHERE account_id = ?", s.accountId)).toBe(0);
     expect(await count("SELECT COUNT(*) AS n FROM devices WHERE account_id = ?", s.accountId)).toBe(0);
@@ -676,6 +678,7 @@ describe("hourly cleanup", () => {
     await insertNotice("ntc_oldread", now - 91 * DAY);
     await insertNotice("ntc_newread", now - 89 * DAY);
     await insertNotice("ntc_oldunread", null);
+    await db().prepare("INSERT INTO account_notices (id, account_id, kind, detail_json, created_at) VALUES ('ntc_oldsecurity', ?, 'device.cloned', '{}', ?)").bind(s.accountId, now - 200 * DAY).run();
 
     await runCleanup(env as Env, now);
     const links = async (email: string) => count("SELECT COUNT(*) AS n FROM login_links WHERE email_norm = ? AND purpose = 'verify_email'", email);
@@ -686,7 +689,9 @@ describe("hourly cleanup", () => {
     expect(await count("SELECT COUNT(*) AS n FROM login_links WHERE email_norm = ?", login)).toBe(1);
     const ids = (await db().prepare("SELECT id FROM account_notices WHERE id LIKE 'ntc\\_%' ESCAPE '\\' AND account_id = ?").bind(s.accountId).all<{ id: string }>()).results.map((r) => r.id);
     expect(ids).toContain("ntc_newread");
-    expect(ids).toContain("ntc_oldunread");
+    // An unread notice is purged after 90 days too, except a security kind, which stays until it is read.
+    expect(ids).not.toContain("ntc_oldunread");
+    expect(ids).toContain("ntc_oldsecurity");
     expect(ids).not.toContain("ntc_oldread");
 
     await runCleanup(env as Env, now + 10 * DAY);

@@ -9,6 +9,7 @@ import { auditStatement } from "./teams";
 
 const LINK_TTL_MS = 15 * 60 * 1000;
 const MAX_LINKS_PER_WINDOW = 5;
+const HOUR_MS = 60 * 60 * 1000;
 /** A merge idle this long is finished or unwound by the hourly cleanup. */
 export const STUCK_MERGE_MS = 15 * 60 * 1000;
 /** A request may take over a merge only when it made no progress for this long, so a double click never runs two copies. */
@@ -101,10 +102,15 @@ export async function startMerge(ctx: Ctx): Promise<Response> {
     .bind(accountId)
     .first<{ email_norm: string }>();
   const who = requester ? mask(requester.email_norm) : "another Mental account";
+  // One unread request notice per requesting account per hour; `requester_ref` tells requesters apart without naming an account id.
+  const requesterRef = (await sha256Hex(accountId)).slice(0, 16);
   await ctx.env.DB.prepare(
-    "INSERT INTO account_notices (id, account_id, kind, detail_json, created_at) VALUES (?, ?, 'account.merge_requested', ?, ?)",
+    `INSERT INTO account_notices (id, account_id, kind, detail_json, created_at)
+     SELECT ?1, ?2, 'account.merge_requested', ?3, ?4
+     WHERE NOT EXISTS (SELECT 1 FROM account_notices WHERE account_id = ?2 AND kind = 'account.merge_requested' AND read_at IS NULL
+       AND created_at > ?5 AND json_extract(detail_json, '$.requester_ref') = ?6)`,
   )
-    .bind(newId("ntc_"), target.account_id, JSON.stringify({ requested_by: who }), now)
+    .bind(newId("ntc_"), target.account_id, JSON.stringify({ requested_by: who, requester_ref: requesterRef }), now, now - HOUR_MS, requesterRef)
     .run();
 
   const link = `${ctx.url.origin}/merge?token=${token}`;
@@ -371,8 +377,8 @@ async function announceMerge(env: Env, merge: MergeRow): Promise<void> {
   const when = new Date().toISOString();
   await mailVerifiedEmails(env, merge.into, {
     subject: "Two Mental accounts were merged",
-    text: `At ${when} two Mental accounts became one. The account that used ${list} was merged into this account. Its devices, projects, teams and addresses now belong here, signing in with any of those addresses opens this account, and the recovery code of the merged-away account no longer works.\n\nIf this was not you, sign in, sign out every browser, revoke your devices and make a new recovery code in the dashboard.`,
-    html: `<p>At ${when} two Mental accounts became one. The account that used ${escapeHtml(list)} was merged into this account. Its devices, projects, teams and addresses now belong here, signing in with any of those addresses opens this account, and the recovery code of the merged-away account no longer works.</p><p>If this was not you, sign in, sign out every browser, revoke your devices and make a new recovery code in the dashboard.</p>`,
+    text: `At ${when} two Mental accounts became one. The account that used ${list} was merged into this account. Its devices, projects, teams and addresses now belong here, signing in with any of those addresses opens this account, and the recovery code of the merged-away account no longer works.\n\nIf this was not you, sign in, sign out every browser, review your devices and passkeys and revoke any you do not know, and make a new recovery code in the dashboard.`,
+    html: `<p>At ${when} two Mental accounts became one. The account that used ${escapeHtml(list)} was merged into this account. Its devices, projects, teams and addresses now belong here, signing in with any of those addresses opens this account, and the recovery code of the merged-away account no longer works.</p><p>If this was not you, sign in, sign out every browser, review your devices and passkeys and revoke any you do not know, and make a new recovery code in the dashboard.</p>`,
   });
 }
 

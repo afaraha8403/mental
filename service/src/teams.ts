@@ -1,6 +1,6 @@
 import { type Ctx, requireSession, shield } from "./auth";
 import { newId } from "./crypto";
-import { accountPro, requireActivePro, teamPro } from "./entitlements";
+import { accountPro, ownerLapseStatement, requireActivePro, teamPro } from "./entitlements";
 import { ApiError, ok, readJson, requireString } from "./http";
 import { type DeleteOptions, deleteProjectData, validOrigin } from "./projects";
 import { inviteRows } from "./invites";
@@ -264,7 +264,9 @@ export async function setMemberRole(ctx: Ctx): Promise<Response> {
   // The audit row and the invite revocation ride in the same batch: the row is written
   // only when the update matched, and a member who can no longer invite loses the
   // pending invites they sent (they carry authority their sender no longer has).
-  const [res] = await ctx.env.DB.batch([
+  const [, res] = await ctx.env.DB.batch([
+    // Demoting an owner whose Pro lent the team its Pro starts the team's grace period. Writes nothing for anyone else.
+    ownerLapseStatement(ctx.env, actor.teamId, ctx.params.acc),
     ctx.env.DB.prepare(
       `UPDATE team_members SET role = ?3 WHERE team_id = ?1 AND account_id = ?2 AND status = 'active'
          AND (role != 'owner' OR ?3 = 'owner' OR EXISTS (
@@ -301,13 +303,15 @@ async function dropMember(
   actorId: string,
   action: "team.member.remove" | "team.member.leave",
 ): Promise<void> {
-  const res = await env.DB.prepare(
-    `UPDATE team_members SET status = 'removed' WHERE team_id = ?1 AND account_id = ?2 AND status = 'active'
-       AND (role != 'owner' OR EXISTS (
-         SELECT 1 FROM team_members o WHERE o.team_id = ?1 AND o.role = 'owner' AND o.status = 'active' AND o.account_id != ?2))`,
-  )
-    .bind(teamId, targetId)
-    .run();
+  // An owner who leaves or is removed takes their Pro with them: the team gets its grace period.
+  const [, res] = await env.DB.batch([
+    ownerLapseStatement(env, teamId, targetId),
+    env.DB.prepare(
+      `UPDATE team_members SET status = 'removed' WHERE team_id = ?1 AND account_id = ?2 AND status = 'active'
+         AND (role != 'owner' OR EXISTS (
+           SELECT 1 FROM team_members o WHERE o.team_id = ?1 AND o.role = 'owner' AND o.status = 'active' AND o.account_id != ?2))`,
+    ).bind(teamId, targetId),
+  ]);
   const stillActive = await env.DB.prepare(
     "SELECT 1 AS yes FROM team_members WHERE team_id = ? AND account_id = ? AND status = 'active'",
   )

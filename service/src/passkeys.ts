@@ -8,7 +8,7 @@ import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simp
 import { type Ctx, createSession, okWithCookie, requireSession, sessionCookie, shield } from "./auth";
 import { newId } from "./crypto";
 import { ApiError, ipKey, ok, readJson, requireString } from "./http";
-import { noticeStatement } from "./identity";
+import { announcePasskeyAdded, noticeStatement } from "./identity";
 
 /** Challenges live this long. The hourly cleanup deletes the expired ones. */
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
@@ -176,6 +176,7 @@ export async function registerVerify(ctx: Ctx): Promise<Response> {
   }
   if (inserted.meta.changes !== 1) throw new ApiError(409, "conflict", `An account can hold at most ${MAX_PASSKEYS} passkeys`);
   await noticeStatement(ctx.env, accountId, "passkey.added", { name }).run();
+  await announcePasskeyAdded(ctx.env, accountId, name);
   return ok({ passkey: { id: credential.id, name, created_at: now, last_used_at: null } });
 }
 
@@ -255,7 +256,7 @@ export async function signInVerify(ctx: Ctx): Promise<Response> {
   const stored = await ctx.env.DB.prepare(
     `SELECT c.id, c.account_id, c.public_key, c.sign_count, c.transports, c.name
      FROM webauthn_credentials c JOIN accounts a ON a.id = c.account_id
-     WHERE c.id = ? AND a.deleted_at IS NULL`,
+     WHERE c.id = ? AND a.deleted_at IS NULL AND a.merging_at IS NULL`,
   )
     .bind(credentialId)
     .first<{ id: string; account_id: string; public_key: string; sign_count: number; transports: string | null; name: string }>();
