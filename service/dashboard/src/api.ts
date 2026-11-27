@@ -77,6 +77,8 @@ export interface Device {
   approved_by_name: string | null;
   /** Ids of the devices this one approved. */
   children: string[];
+  /** When a copy of this device's token was caught (Appendix F7); null otherwise. */
+  cloned_at: number | null;
 }
 
 export interface Project {
@@ -315,6 +317,7 @@ const core = {
         approved_by_device_id: d.approved_by_device_id ?? null,
         approved_by_name: d.approved_by_name ?? null,
         children: Array.isArray(d.children) ? (d.children as string[]) : [],
+        cloned_at: d.cloned_at ?? null,
       })),
     };
   },
@@ -503,5 +506,77 @@ const identityApi = {
   markNoticeRead: (id: string) => post(`/v1/dash/notices/${enc(id)}/read`, {}),
 };
 
+// --- Appendix F8: passkeys ---
+
+/** A registered passkey. The server never returns the public key. */
+export interface Passkey {
+  id: string;
+  name: string;
+  created_at: number;
+  last_used_at: number | null;
+}
+
+const passkeyApi = {
+  passkeys: async (): Promise<Passkey[]> => {
+    const r = await request<Raw>('GET', '/v1/dash/passkeys');
+    return ((r.passkeys ?? []) as Raw[]).map((p) => ({
+      id: p.id,
+      name: p.name,
+      created_at: p.created_at,
+      last_used_at: p.last_used_at ?? null,
+    }));
+  },
+  /** Registration options for `navigator.credentials.create`, as WebAuthn JSON. */
+  passkeyRegisterOptions: async (): Promise<unknown> => (await request<Raw>('POST', '/v1/dash/passkeys/register/options', {})).options,
+  passkeyRegisterVerify: (name: string, response: unknown) => post('/v1/dash/passkeys/register/verify', { name, response }),
+  renamePasskey: (id: string, name: string) => post(`/v1/dash/passkeys/${enc(id)}/rename`, { name }),
+  removePasskey: (id: string) => request<{ ok: true }>('DELETE', `/v1/dash/passkeys/${enc(id)}`),
+  /** Usernameless sign-in options plus the id of the challenge they carry. */
+  passkeySignInOptions: async (): Promise<{ challengeId: string; options: unknown }> => {
+    const r = await request<Raw>('POST', '/auth/passkey/options', {});
+    return { challengeId: String(r.challengeId), options: r.options };
+  },
+  passkeySignInVerify: (challengeId: string, response: unknown) => post('/auth/passkey/verify', { challengeId, response }),
+};
+
+// --- Appendix F9: account merge ---
+
+/** What a merge would move (`GET /v1/dash/account/merge/preview`). */
+export interface MergePreview {
+  from: {
+    emails: { email: string; verified_at: number | null }[];
+    devices: { id: string; name: string; platform: string | null; revoked: boolean }[];
+    projects: { id: string; name: string; kind: string }[];
+    /** `role` is the other account's role, `becomes` the role the merged account holds. */
+    teams: { id: string; name: string; role: TeamRole; becomes: TeamRole; already_member: boolean }[];
+    entitlements: number;
+    invites_revoked: number;
+    display_name: string | null;
+  };
+  into: { emails: string[] };
+}
+
+const mergeApi = {
+  /** Same answer whether or not the address belongs to another account, so the page never learns which. */
+  startMerge: (email: string) => post('/v1/dash/account/merge/start', { email }),
+  mergePreview: async (token: string): Promise<MergePreview> => {
+    const r = await request<Raw>('GET', `/v1/dash/account/merge/preview?token=${enc(token)}`);
+    return { from: r.from, into: r.into } as MergePreview;
+  },
+  confirmMerge: async (token: string) => {
+    const r = await request<Raw>('POST', '/auth/merge/confirm', { token });
+    const m = (r.merged ?? {}) as Raw;
+    return {
+      account: r.account as { id: string },
+      merged: {
+        emails: Array.isArray(m.emails) ? (m.emails as unknown[]).length : Number(m.emails ?? 0),
+        devices: Number(m.devices ?? 0),
+        projects: Number(m.projects ?? 0),
+        teams: Number(m.teams ?? 0),
+      },
+    };
+  },
+};
+
 /** Every dashboard API call. */
-export const api = { ...core, ...teamApi, ...identityApi };
+export const api = { ...core, ...teamApi, ...identityApi, ...passkeyApi, ...mergeApi };

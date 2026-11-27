@@ -9,8 +9,8 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium } from "playwright";
@@ -18,6 +18,7 @@ import { loadProCredentials, proCredentialsPath } from "../../bin/lib/pro.mjs";
 import { git, initRepo, tempDir, tempHome } from "../../test/helpers.mjs";
 import { projectSliceDir, resolveOrCreateBinding } from "../../bin/lib/bindings.mjs";
 import { envelope, makeHome, mentalAsync, readJournalBytes, sleep, startMental, waitFor, writeHopFile } from "../../test/pro-helpers.mjs";
+import { conceptText } from "../../test/pro-concept-helpers.mjs";
 import { startServer } from "./harness.mjs";
 
 const rid = randomBytes(4).toString("hex");
@@ -1674,5 +1675,214 @@ describe("Mental Pro identity end to end", { concurrency: false }, () => {
     const text = (await cli(s.TE, ["team", "show"])).stdout;
     assert.match(text, /device [^ ]+ — .*branch feature-b/);
     assert.match(text, /device [^ ]+ — .*branch main/);
+  });
+
+  test("32. passkeys: add one on the Account page, sign out, sign in with it (virtual authenticator), see the passkey.added notice, then rename and remove it", async () => {
+    const email = uniq("pk");
+    const acct = await signIn(email, undefined);
+    const accountId = acct.verify.account.id;
+
+    // A CDP virtual authenticator: ctap2, internal, discoverable credentials, user verified. No human touches anything.
+    const cdp = await acct.ctx.newCDPSession(acct.page);
+    await cdp.send("WebAuthn.enable");
+    const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
+      options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    });
+    try {
+      await acct.page.goto(`${base()}/account`);
+      const section = acct.page.locator("#passkeys");
+      await section.getByText("You have no passkeys yet.").waitFor();
+      await section.getByLabel("Name for the new passkey").fill("E2E key");
+      await section.getByRole("button", { name: "Add a passkey" }).click();
+      await section.getByRole("heading", { name: "E2E key" }).waitFor();
+      await section.getByText("Added the passkey E2E key.").waitFor();
+
+      const stored = (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials;
+      assert.equal(stored.length, 1);
+      assert.equal(stored[0].isResidentCredential, true, "the credential is discoverable");
+      assert.equal(stored[0].rpId, "localhost");
+      const listed = (await dash(acct.ctx, "GET", "/v1/dash/passkeys")).json.passkeys;
+      assert.equal(listed.length, 1);
+      assert.equal(listed[0].name, "E2E key");
+      assert.equal(listed[0].last_used_at, null);
+      assert.equal(JSON.stringify(listed).includes("public"), false, "the public key is never returned");
+
+      // Sign out through the UI; the session is gone.
+      await acct.page.getByRole("button", { name: "Sign out", exact: true }).click();
+      await acct.page.getByRole("heading", { name: "Sign in" }).waitFor();
+      assert.equal((await dash(acct.ctx, "GET", "/v1/dash/me")).status, 401);
+
+      // Sign in with the passkey: no email, no code.
+      const mailsBefore = (await server.outbox(email)).length;
+      await acct.page.getByRole("button", { name: "Sign in with a passkey" }).click();
+      await acct.page.getByRole("navigation", { name: "Main" }).waitFor();
+      const me = (await dash(acct.ctx, "GET", "/v1/dash/me")).json;
+      assert.equal(me.account.id, accountId, "the passkey signs in to the same account");
+      assert.equal((await server.outbox(email)).length, mailsBefore, "no mail was needed");
+      const added = me.notices.find((n) => n.kind === "passkey.added");
+      assert.ok(added, JSON.stringify(me.notices));
+      assert.deepEqual(added.detail, { name: "E2E key" });
+      assert.ok((await dash(acct.ctx, "GET", "/v1/dash/passkeys")).json.passkeys[0].last_used_at > 0, "last_used_at is set");
+      const used = (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials[0];
+      assert.ok(used.signCount >= 1, `the authenticator counted the sign-in: ${used.signCount}`);
+
+      // The notice reads in the account page.
+      await acct.page.goto(`${base()}/account`);
+      await acct.page.getByText("The passkey “E2E key” was added to your account.").waitFor();
+
+      // Rename in place, then remove with the confirm step.
+      const list = acct.page.locator("#passkeys");
+      await list.getByRole("button", { name: "Rename E2E key" }).click();
+      await list.getByLabel("Passkey name").fill("Work laptop");
+      await list.getByRole("button", { name: "Save" }).click();
+      await list.getByRole("heading", { name: "Work laptop" }).waitFor();
+      assert.equal((await dash(acct.ctx, "GET", "/v1/dash/passkeys")).json.passkeys[0].name, "Work laptop");
+
+      await list.getByRole("button", { name: "Remove Work laptop" }).click();
+      await list.getByRole("button", { name: "Yes, remove" }).click();
+      await list.getByText("You have no passkeys yet.").waitFor();
+      assert.equal((await dash(acct.ctx, "GET", "/v1/dash/passkeys")).json.passkeys.length, 0);
+      assert.ok((await dash(acct.ctx, "GET", "/v1/dash/me")).json.notices.some((n) => n.kind === "passkey.removed"), "passkey.removed notice");
+    } finally {
+      await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId }).catch(() => undefined);
+      await cdp.send("WebAuthn.disable").catch(() => undefined);
+    }
+    await acct.ctx.close();
+  });
+});
+
+describe("Mental Pro account merge end to end", { concurrency: false }, () => {
+  test("33. account merge: two accounts, a team project with a colliding decision; merge in the browser; both former devices converge and the collision survives as a .merged- file", async () => {
+    const emailA = uniq("mga");
+    const emailB = uniq("mgb");
+    const A = await signIn(emailA, undefined);
+    const B = await signIn(emailB, undefined, { pro: false });
+    const idA = A.verify.account.id;
+    const idB = B.verify.account.id;
+    await dash(A.ctx, "POST", "/v1/dash/account/name", { display_name: "Mia" });
+    await dash(B.ctx, "POST", "/v1/dash/account/name", { display_name: "Ben" });
+
+    // Team: Mia owns it; Ben is invited, accepts and is admitted to the project.
+    const team = await dash(A.ctx, "POST", "/v1/dash/teams", { name: "Merge Team" });
+    assert.equal(team.status, 200, JSON.stringify(team.json));
+    const teamId = team.json.team.id;
+    const o = origin();
+    const projectOrigin = o.replace(/^git@/, "").replace(":", "/").replace(/\.git$/, "");
+    const proj = await dash(A.ctx, "POST", `/v1/dash/teams/${teamId}/projects`, { name: "Merge App", origin: projectOrigin });
+    assert.equal(proj.status, 200, JSON.stringify(proj.json));
+    const projectId = proj.json.project.id;
+    const invite = await inviteVia(A.ctx, teamId, emailB, [projectId]);
+    assert.equal((await dash(B.ctx, "POST", `/v1/dash/invites/${invite.code}/accept`)).status, 200);
+    assert.equal((await dash(A.ctx, "POST", `/v1/dash/projects/${projectId}/members`, { account_id: idB, role: "member" })).status, 200);
+
+    // One device each, linked to the project.
+    s.MA = makeHome({ origin: o });
+    s.MB = makeHome({ origin: o });
+    await pair(s.MA, A.page, "e2e-merge-A");
+    await pair(s.MB, B.page, "e2e-merge-B");
+    for (const h of [s.MA, s.MB]) {
+      const link = await cliJson(h, ["project", "link", "--json"]);
+      assert.equal(link.r.status, 0, link.r.stderr + link.r.stdout);
+      assert.equal(link.env.data.project.serverProjectId, projectId);
+    }
+    assert.equal(loadProCredentials(s.MB.home).accountId, idB);
+
+    // Records: two different versions of one decision path, a note both wrote identically, and one record each.
+    const TEAM = "visibility: team\n";
+    const put = (h, rel, text) => {
+      const abs = join(h.bundle, ...rel.split("/"));
+      mkdirSync(dirname(abs), { recursive: true });
+      writeFileSync(abs, text);
+    };
+    const same = conceptText({ title: "Shared fact", extra: TEAM, body: "Written identically by both." });
+    put(s.MA, "decisions/shared-choice.md", conceptText({ type: "Decision", title: "Shared choice", extra: TEAM, body: "Mia's reasoning." }));
+    put(s.MB, "decisions/shared-choice.md", conceptText({ type: "Decision", title: "Shared choice", extra: TEAM, body: "Ben's reasoning." }));
+    put(s.MA, "notes/same.md", same);
+    put(s.MB, "notes/same.md", same);
+    put(s.MB, "notes/ben-only.md", conceptText({ title: "Ben only", extra: TEAM, body: "Only Ben wrote this." }));
+    put(s.MA, "notes/mia-only.md", conceptText({ title: "Mia only", extra: TEAM, body: "Only Mia wrote this." }));
+    await journal(s.MA, "mia hop");
+    await journal(s.MB, "ben hop");
+    for (let i = 0; i < 2; i++) for (const h of [s.MA, s.MB]) await sync(h);
+    const tokenA = loadProCredentials(s.MA.home).token;
+    const tokenB = loadProCredentials(s.MB.home).token;
+    const liveBy = async (token, who) =>
+      (await deviceChanges(token, projectId)).json.changes.filter((c) => c.author_id === who && !c.deleted && c.kind !== "presence");
+    assert.ok((await liveBy(tokenA, idB)).length >= 3, "Ben's records are on the server before the merge");
+
+    // Ask for the merge link in the browser: the same wording whatever the address is.
+    await A.page.goto(`${base()}/account`);
+    const form = A.page.locator("form", { has: A.page.getByRole("heading", { name: "Merge another account into this one" }) });
+    await form.getByLabel("Email address of the other account").fill(emailB);
+    await form.getByRole("button", { name: "Send the merge link" }).click();
+    await form.getByText("Check that inbox. If the address belongs to another Mental account").waitFor();
+    const mail = await waitFor(async () => (await server.outbox(emailB)).find((m) => m.subject === "Merge a Mental account"), { what: "merge mail" });
+    const link = /http:\/\/localhost:\d+\/merge\?token=mtl_lnk_[A-Za-z0-9]+/.exec(mail.text)?.[0];
+    assert.ok(link, mail.text);
+    const none = await dash(A.ctx, "POST", "/v1/dash/account/merge/start", { email: uniq("nobody") });
+    assert.deepEqual(none.json, { ok: true }, "an unknown address gets the identical answer");
+
+    // Ben, signed in as himself, cannot confirm Mia's link: it was requested by another account.
+    await B.page.goto(link);
+    await B.page.getByText(/requested by a different account/).waitFor();
+    assert.equal(await B.page.getByRole("button", { name: "Merge accounts" }).count(), 0, "no merge button for the wrong account");
+    assert.ok((await dash(B.ctx, "GET", "/v1/dash/me")).json.account.id === idB, "nothing moved");
+
+    // Mia opens it: the page lists what moves; the button waits for the typed word.
+    await A.page.goto(link);
+    await A.page.getByRole("heading", { name: "Merge accounts", level: 1 }).waitFor();
+    const moves = A.page.getByRole("list", { name: "What moves" });
+    await moves.getByText(emailB).waitFor();
+    assert.match(await moves.textContent(), /1 device: e2e-merge-B/);
+    assert.match(await moves.textContent(), /Merge Team \(member, you keep owner\)/);
+    const go = A.page.getByRole("button", { name: "Merge accounts" });
+    assert.equal(await go.isDisabled(), true);
+    await A.page.getByLabel("Type MERGE to confirm").fill("merge");
+    assert.equal(await go.isDisabled(), true, "lower case does not confirm");
+    await A.page.getByLabel("Type MERGE to confirm").fill("MERGE");
+    await go.click();
+    await A.page.getByRole("heading", { name: "Accounts merged" }).waitFor();
+    assert.equal((await dash(B.ctx, "GET", "/v1/dash/me")).status, 401, "the merged-away account's session is dead");
+    const meA = (await dash(A.ctx, "GET", "/v1/dash/me")).json;
+    assert.ok(meA.notices.some((n) => n.kind === "account.merged"), "the merged notice");
+    assert.deepEqual(meA.account.emails.map((e) => e.email).sort(), [emailA, emailB].sort());
+
+    // Both former devices sync. Ben's notices the change, re-pulls and keeps everything.
+    const mergedKey = `decisions/shared-choice.merged-${idB.replace(/^acc_/, "").slice(0, 6)}.md`;
+    const bSync = await cliJson(s.MB, ["sync", "--json"]);
+    assert.equal(bSync.r.status, 0, bSync.r.stderr + bSync.r.stdout);
+    assert.ok((bSync.env.warnings ?? []).some((w) => /merged/i.test(w)), `a one-line notice: ${JSON.stringify(bSync.env.warnings)}`);
+    assert.equal(loadProCredentials(s.MB.home).accountId, idA, "the profile now names the surviving account");
+    for (let i = 0; i < 2; i++) for (const h of [s.MA, s.MB]) await sync(h);
+    for (const h of [s.MA, s.MB]) {
+      assert.ok(existsSync(join(h.bundle, mergedKey)), `${h.home}: the .merged- file exists`);
+      assert.match(readFileSync(join(h.bundle, mergedKey), "utf8"), /Ben's reasoning/);
+      assert.match(readFileSync(join(h.bundle, "decisions/shared-choice.md"), "utf8"), /Mia's reasoning/);
+      assert.ok(existsSync(join(h.bundle, "notes/ben-only.md")) && existsSync(join(h.bundle, "notes/mia-only.md")));
+      assert.equal(titles(h).filter((t) => t === "mia hop").length, 1);
+      assert.equal(titles(h).filter((t) => t === "ben hop").length, 1);
+    }
+    // The union exists exactly once on the server, all of it Mia's now, nothing of Ben's live.
+    const mine = await liveBy(tokenB, idA);
+    const keys = mine.map((c) => c.key);
+    assert.equal(new Set(keys).size, keys.length, "no key twice");
+    for (const k of [mergedKey, "decisions/shared-choice.md", "notes/same.md", "notes/ben-only.md", "notes/mia-only.md"]) assert.ok(keys.includes(k), `server has ${k}`);
+    assert.equal(keys.filter((k) => k === "notes/same.md").length, 1, "the identical note exists once");
+    assert.equal((await liveBy(tokenB, idB)).length, 0);
+    assert.equal(mine.filter((c) => c.kind === "hop").length, 2, "both hops, once each");
+    // A further sync round changes nothing.
+    const quiet = await sync(s.MB);
+    assert.equal(quiet.pushed, 0);
+    assert.equal((await liveBy(tokenA, idA)).length, keys.length);
+
+    // Ben's old sign-in email now signs in to the merged account, which lists both devices.
+    const again = await signIn(emailB, undefined);
+    assert.equal(again.verify.account.id, idA);
+    assert.equal(again.verify.account.created, false);
+    const devices = (await dash(again.ctx, "GET", "/v1/dash/devices")).json.devices;
+    assert.deepEqual(devices.map((d) => d.name).sort(), ["e2e-merge-A", "e2e-merge-B"]);
+    await again.ctx.close();
+    await A.ctx.close();
+    await B.ctx.close();
   });
 });

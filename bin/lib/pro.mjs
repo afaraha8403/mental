@@ -227,6 +227,24 @@ export function loadProSnapshot(home, profile = null) {
 }
 
 /**
+ * Points a profile at another account after the server reported that the account was merged
+ * (Appendix F9). The token, device and rotation clock stay as they are: the device is the same, it
+ * now belongs to the surviving account.
+ * @param {string} home @param {string} profile
+ * @param {{ accountId: string, email?: string | null }} account
+ * @returns {boolean} False when the profile does not exist.
+ */
+export function updateProfileAccount(home, profile, { accountId, email = null }) {
+  return mutate(home, (store) => {
+    const p = store.profiles[profile];
+    if (!p) return false;
+    p.accountId = String(accountId).slice(0, 64);
+    if (email) p.email = String(email).slice(0, 254);
+    return true;
+  }).result;
+}
+
+/**
  * Makes `name` the default profile.
  * @param {string} home @param {string} name
  * @returns {boolean} False when the profile does not exist.

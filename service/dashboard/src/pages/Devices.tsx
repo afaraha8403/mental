@@ -96,6 +96,7 @@ function DeviceItem({ device, all, onChanged }: { device: Device; all: Device[];
           <div className="item-head">
             <h2>{device.name}</h2>
             {revoked && <span className="badge off">Revoked</span>}
+            {device.cloned_at !== null && <span className="badge off">Credentials copied</span>}
           </div>
           <dl className="facts compact">
             <dt>Platform</dt>
@@ -115,6 +116,13 @@ function DeviceItem({ device, all, onChanged }: { device: Device; all: Device[];
               </>
             )}
           </dl>
+          {device.cloned_at !== null && (
+            <p role="note" className="warning">
+              Its credentials were copied to another machine on{' '}
+              <time dateTime={new Date(device.cloned_at).toISOString()}>{formatTime(device.cloned_at)}</time>, so it was
+              signed out. Run <code>mental login</code> on this device.
+            </p>
+          )}
           {error && (
             <p role="alert" className="error">
               {error}

@@ -3,7 +3,49 @@ import { api, ApiError } from '../api';
 import { describeError, setReturnTo, takeReturnTo, useLeaveWarning, usePageHeading } from '../hooks';
 import { Link, useRouter } from '../router';
 import { useSession } from '../session';
+import { ceremonyCancelled, passkeysAvailable, signInWithPasskey } from '../passkeys';
 import { RecoveryCodeSave } from '../widgets';
+
+/** Passkey button under the email form. Renders nothing when this browser has no WebAuthn. */
+function PasskeySignIn() {
+  const { refresh } = useSession();
+  const { navigate } = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  if (!passkeysAvailable()) return null;
+
+  async function go() {
+    setBusy(true);
+    setError('');
+    try {
+      await signInWithPasskey();
+    } catch (err) {
+      // A 401 here means the passkey was refused, not that a session expired.
+      if (ceremonyCancelled(err)) setError('The passkey prompt was closed. Try again, or use the email link.');
+      else if (err instanceof ApiError && err.status === 401)
+        setError('That passkey was not accepted. It may have been removed. Use the email link instead.');
+      else setError(describeError(err, 'We could not sign you in with a passkey. Try again, or use the email link.'));
+      setBusy(false);
+      return;
+    }
+    await refresh();
+    navigate(takeReturnTo(), { replace: true });
+  }
+
+  return (
+    <div className="passkey-signin">
+      <p className="muted">Or sign in without email:</p>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <button type="button" className="btn secondary" disabled={busy} onClick={() => void go()}>
+        {busy ? 'Waiting for your passkey…' : 'Sign in with a passkey'}
+      </button>
+    </div>
+  );
+}
 
 /** Email form that requests a magic link. */
 export function SignIn({ returnToDevice }: { returnToDevice: boolean }) {
@@ -91,6 +133,7 @@ export function SignIn({ returnToDevice }: { returnToDevice: boolean }) {
           {busy ? 'Sending…' : 'Email me a link'}
         </button>
       </form>
+      <PasskeySignIn />
       <p className="muted">
         <Link to="/recover">Lost access to your email? Use a recovery code</Link>
       </p>

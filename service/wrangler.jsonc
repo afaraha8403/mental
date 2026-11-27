@@ -13,6 +13,14 @@
   "preview_urls": false,
   "observability": { "enabled": true },
 
+  // WebAuthn relying party. RP_ID is the registrable domain, so a passkey works
+  // on any subdomain. RP_ORIGIN is the only origin that may ask for one. Local
+  // runs override both in .dev.vars (see .dev.vars.example).
+  "vars": {
+    "RP_ID": "getmental.dev",
+    "RP_ORIGIN": "https://app.getmental.dev",
+  },
+
   // Hourly purge of expired login links, device codes and sessions.
   "triggers": { "crons": ["17 * * * *"] },
 
@@ -54,7 +62,7 @@
     "binding": "ASSETS",
     // Build output of dashboard/ (npm run build:dashboard); not in git.
     // Static assets are served before the Worker unless a pattern matches.
-    "run_worker_first": ["/v1/*", "/join/*", "/device", "/auth/*"],
+    "run_worker_first": ["/v1/*", "/join/*", "/device", "/merge", "/auth/*"],
     // Client-side routes such as /projects get index.html on refresh.
     "not_found_handling": "single-page-application",
   },

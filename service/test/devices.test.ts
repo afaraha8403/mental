@@ -47,7 +47,17 @@ describe("dashboard device management", () => {
     expect(Object.keys(byId).sort()).toEqual([a.deviceId, b.deviceId].sort());
     expect(byId[a.deviceId]).toMatchObject({ name: "alpha", platform: "linux", revoked_at: null });
     expect(byId[b.deviceId].revoked_at).toBeGreaterThan(0);
-    expect(Object.keys(byId[a.deviceId]).sort()).toEqual(["approved_by_device_id", "approved_by_name", "children", "created_at", "id", "name", "platform", "revoked_at"]);
+    expect(Object.keys(byId[a.deviceId]).sort()).toEqual(["approved_by_device_id", "approved_by_name", "children", "cloned_at", "created_at", "id", "name", "platform", "revoked_at"]);
+  });
+
+  it("reports cloned_at: null for a normal device and the time a copy of its token was caught", async () => {
+    const s = await signIn();
+    const normal = await pairDevice(s, "normal");
+    const copied = await pairDevice(s, "copied");
+    await db().prepare("UPDATE devices SET cloned_at = 1234, revoked_at = 1234 WHERE id = ?").bind(copied.deviceId).run();
+    const byId = Object.fromEntries((await call("/v1/dash/devices", { cookie: s.cookie })).body.devices.map((d: any) => [d.id, d]));
+    expect(byId[normal.deviceId].cloned_at).toBeNull();
+    expect(byId[copied.deviceId].cloned_at).toBe(1234);
   });
 
   it("renames within 1-64 characters and rejects the rest", async () => {

@@ -1,4 +1,5 @@
 import { deleteAccountData } from "./dash";
+import { finishStuckMerges } from "./merge";
 import { deleteProjectData } from "./projects";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -21,7 +22,8 @@ export async function purgeExpired(env: Env, now = Date.now()): Promise<void> {
     env.DB.prepare("DELETE FROM join_tickets WHERE expires_at < ?").bind(cutoff),
     env.DB.prepare("DELETE FROM invites WHERE expires_at < ?").bind(now - 30 * DAY_MS),
     // Verification links live 15 minutes, so a used or expired one has no use left: no day of grace.
-    env.DB.prepare("DELETE FROM login_links WHERE purpose = 'verify_email' AND (used_at IS NOT NULL OR expires_at < ?)").bind(now),
+    env.DB.prepare("DELETE FROM login_links WHERE purpose IN ('verify_email', 'merge') AND (used_at IS NOT NULL OR expires_at < ?)").bind(now),
+    env.DB.prepare("DELETE FROM webauthn_challenges WHERE expires_at < ?").bind(now),
     env.DB.prepare("DELETE FROM account_notices WHERE read_at IS NOT NULL AND read_at < ?").bind(now - NOTICE_KEEP_MS),
   ]);
 }
@@ -51,6 +53,7 @@ export async function runCleanup(env: Env, now = Date.now()): Promise<void> {
     ["purge token history", () => purgeTokenHistory(env, now)],
     ["finish stuck project deletes", () => finishStuckDeletes(env, now)],
     ["finish stuck account deletes", () => finishStuckAccountDeletes(env, now)],
+    ["finish stuck account merges", () => finishStuckMerges(env, now)],
   ];
   for (const [name, step] of steps) {
     try {

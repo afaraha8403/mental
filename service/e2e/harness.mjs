@@ -42,10 +42,15 @@ export async function startServer() {
   try {
     execFileSync("npm", ["run", "build:dashboard"], { cwd: SERVICE, stdio: "pipe" });
 
+    const port = await freePort();
+    const inspector = await freePort();
+    const base = `http://localhost:${port}`;
+
     const devVars = join(SERVICE, ".dev.vars");
     const backup = `${devVars}.e2e-backup`;
     if (existsSync(devVars)) renameSync(devVars, backup);
-    writeFileSync(devVars, "DEV_MODE=1\n");
+    // RP_ID and RP_ORIGIN override the production values in wrangler.jsonc: a passkey only works when they match the host and port the browser uses.
+    writeFileSync(devVars, `DEV_MODE=1\nRP_ID=localhost\nRP_ORIGIN=${base}\n`);
     cleanups.push(() => {
       rmSync(devVars, { force: true });
       if (existsSync(backup)) renameSync(backup, devVars);
@@ -69,9 +74,6 @@ export async function startServer() {
 
     execFileSync(WRANGLER, ["d1", "migrations", "apply", "mental-pro", "--local", "--persist-to", state], { cwd: SERVICE, env, stdio: "pipe" });
 
-    const port = await freePort();
-    const inspector = await freePort();
-    const base = `http://localhost:${port}`;
     let out = "";
     const child = spawn(
       WRANGLER,

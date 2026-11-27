@@ -83,12 +83,13 @@ export async function dashRevokeAllSessions(ctx: Ctx): Promise<Response> {
 /**
  * GET /v1/dash/devices: every device of the account, revoked ones included,
  * with the device that approved it (`approved_by_device_id`, `approved_by_name`;
- * null for a browser approval) and the ids of the devices it approved (`children`).
+ * null for a browser approval), the ids of the devices it approved (`children`)
+ * and `cloned_at` (set when a copy of its token was caught; null otherwise).
  */
 export async function dashDevices(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireSession(ctx);
   const { results } = await ctx.env.DB.prepare(
-    `SELECT d.id, d.name, d.platform, d.created_at, d.revoked_at, d.approved_by_device_id, p.name AS approved_by_name
+    `SELECT d.id, d.name, d.platform, d.created_at, d.revoked_at, d.cloned_at, d.approved_by_device_id, p.name AS approved_by_name
      FROM devices d LEFT JOIN devices p ON p.id = d.approved_by_device_id
      WHERE d.account_id = ? ORDER BY d.created_at DESC, d.id`,
   )
@@ -147,6 +148,11 @@ async function ownedDevice(ctx: Ctx, accountId: string): Promise<void> {
 export async function dashDeleteAccount(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireSession(ctx);
   const body = await readJson(ctx.request);
+  // A merge moves rows into this account (or out of it): deleting now would delete what the merge is moving.
+  const merging = await ctx.env.DB.prepare("SELECT 1 AS yes FROM account_merges WHERE from_account_id = ?1 OR into_account_id = ?1")
+    .bind(accountId)
+    .first();
+  if (merging) throw new ApiError(409, "conflict", "An account merge is in progress. Try again when it is done.");
   if (body.confirm !== "DELETE") {
     throw new ApiError(400, "bad_request", 'Send { "confirm": "DELETE" } to delete the account');
   }

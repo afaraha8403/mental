@@ -4,7 +4,7 @@ const USER_CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ";
 /** Token prefixes from the API contract. */
 export type TokenPrefix = "mtl_dev_" | "mtl_dvc_" | "mtl_lnk_" | "mtl_ses_" | "mtl_inv_" | "mtl_join_" | "mtl_rec_";
 /** Id prefixes from the API contract. */
-export type IdPrefix = "acc_" | "dev_" | "prj_" | "team_" | "inv_" | "jt_" | "aud_" | "clm_" | "ntc_";
+export type IdPrefix = "acc_" | "dev_" | "prj_" | "team_" | "inv_" | "jt_" | "aud_" | "clm_" | "ntc_" | "wch_" | "mrg_";
 
 /** Returns `length` uniformly random characters from `alphabet` using rejection sampling. */
 export function randomString(length: number, alphabet: string): string {

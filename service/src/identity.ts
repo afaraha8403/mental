@@ -13,7 +13,12 @@ export type NoticeKind =
   | "email.added"
   | "email.claim_attempt"
   | "pro.lapsed"
-  | "device.cloned";
+  | "device.cloned"
+  | "passkey.added"
+  | "passkey.removed"
+  | "passkey.counter_regression"
+  | "account.merge_requested"
+  | "account.merged";
 
 const LINK_TTL_MS = 15 * 60 * 1000;
 const MAX_LINKS_PER_WINDOW = 5;
@@ -326,7 +331,7 @@ export async function recover(ctx: Ctx): Promise<Response> {
 
   const next = newToken("mtl_rec_");
   const row = await ctx.env.DB.prepare(
-    "UPDATE accounts SET recovery_hash = ? WHERE recovery_hash = ? AND deleted_at IS NULL RETURNING id",
+    "UPDATE accounts SET recovery_hash = ? WHERE recovery_hash = ? AND deleted_at IS NULL AND merging_at IS NULL RETURNING id",
   )
     .bind(await sha256Hex(next), await sha256Hex(code))
     .first<{ id: string }>();

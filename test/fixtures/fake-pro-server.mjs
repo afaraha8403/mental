@@ -488,6 +488,75 @@ export async function startFakeProServer(opts = {}) {
       });
       return sp.lastSeq;
     },
+    /**
+     * Simulates the server's account merge (Appendix F9): `fromId`'s devices, projects and memberships
+     * become `intoId`'s (tokens stay valid), and every space rewrites `fromId`'s records as `intoId`'s
+     * with the service's key rules: a key `intoId` lacks moves; the same hash is dropped; a different
+     * hash moves to `<name>.merged-<6 of the id>.md` (status and presence are dropped); the old team
+     * rows become tombstones with new seqs and the private ones vanish.
+     */
+    merge(fromId, intoId) {
+      const suffix = fromId.replace(/^acc_/, "").slice(0, 6);
+      for (const d of state.devices.values()) if (d.accountId === fromId) d.accountId = intoId;
+      for (const p of state.projects.values()) {
+        if (p.ownerType === "account" && p.ownerId === fromId) {
+          const clash = p.kind === "personal" && [...state.projects.values()].some((q) => q !== p && q.ownerType === "account" && q.ownerId === intoId && q.kind === "personal");
+          if (clash) {
+            p.kind = "repo";
+            p.name = `${p.name.slice(0, 88)} (merged)`;
+          }
+          p.ownerId = intoId;
+        }
+      }
+      for (const set of state.members.values()) if (set.delete(fromId)) set.add(intoId);
+      for (const info of state.memberInfo.values()) {
+        const b = info.get(fromId);
+        if (!b) continue;
+        info.delete(fromId);
+        const a = info.get(intoId);
+        if (!a || (a.status !== "active" && b.status === "active")) info.set(intoId, b);
+        else if (a.status === "active" && b.status === "active" && b.role === "maintainer") a.role = "maintainer";
+      }
+      if (state.proAccounts.has(fromId)) state.proAccounts.add(intoId);
+      for (const [cookie, id] of state.sessions) if (id === fromId) state.sessions.delete(cookie);
+      const email = state.emails.get(fromId);
+      if (email) state.emails.delete(fromId);
+      for (const sp of state.spaces.values()) {
+        const mine = [...sp.records.values()].filter((r) => r.author_id === fromId && !r.deleted).sort((x, y) => x.seq - y.seq);
+        for (const r of mine) {
+          const held = sp.records.get(`${intoId}|${r.key}`);
+          let target = r.key;
+          if (held && !held.deleted) {
+            if (held.hash === r.hash || r.kind === "status" || r.kind === "presence") target = null;
+            else {
+              const base = r.key.replace(/\.md$/, "");
+              for (let n = 1; ; n += 1) {
+                const candidate = `${base}.merged-${suffix}${n > 1 ? `-${n}` : ""}.md`;
+                const there = sp.records.get(`${intoId}|${candidate}`);
+                if (there && !there.deleted && there.hash === r.hash) {
+                  target = null;
+                  break;
+                }
+                if (!there || there.deleted) {
+                  target = candidate;
+                  break;
+                }
+              }
+            }
+          }
+          if (target !== null) {
+            sp.lastSeq += 1;
+            sp.records.set(`${intoId}|${target}`, { ...r, author_id: intoId, key: target, seq: sp.lastSeq, deleted: false });
+            if (r.visibility === "team") sp.retractions.delete(`${intoId}|${target}`);
+          }
+          if (r.visibility === "team") {
+            sp.lastSeq += 1;
+            sp.records.set(`${fromId}|${r.key}`, { ...r, deleted: true, body: null, hash: "-", seq: sp.lastSeq });
+          } else sp.records.delete(`${fromId}|${r.key}`);
+        }
+      }
+      state.accounts.delete(fromId);
+    },
     /** Live record keys of one author in a project. */
     liveKeys: (projectId, accountId) => [...space(projectId).records.values()].filter((r) => r.author_id === accountId && !r.deleted).map((r) => r.key).sort(),
     /** Requests matching `method` and a path prefix. */

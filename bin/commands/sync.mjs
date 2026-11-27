@@ -14,6 +14,7 @@ import { ensureProjectInfo, projectCacheDir, purgeProjectCache } from "../lib/pr
 import { chooseProfile, pinTarget } from "../lib/pro-profile.mjs";
 import { proEnabled, saveProSnapshot } from "../lib/pro.mjs";
 import { rotateIfDue } from "../lib/pro-rotate.mjs";
+import { adoptAccountChange, mergeNotice } from "../lib/pro-account.mjs";
 
 const SERVER_PROJECT_RE = /^prj_[A-Za-z0-9]{20}$/;
 
@@ -182,6 +183,18 @@ export async function cmdSync(args, io = {}) {
     return fail({ code: err.code, message: err.message, ...(err.hint ? { hint: err.hint } : {}) });
   }
   const client = createProClient({ server, token });
+  // A merged account (Appendix F9): this device's token now acts as the surviving account. Forget the
+  // ledger and cursor of the profile's projects so this sync re-reads them. Best effort: a failing
+  // `me` call fails the sync's own requests the same way.
+  /** @type {any} */
+  let accountMerged = null;
+  try {
+    const me = await client.me();
+    accountMerged = adoptAccountChange({ home, env, profile, creds, me });
+    if (accountMerged && !background) warnings.push(mergeNotice(accountMerged));
+  } catch (err) {
+    if (!(err instanceof ProError)) throw err;
+  }
   /** Refreshes the cached Pro state that `mental pro status` shows. Best effort, foreground only. */
   const refreshPro = async () => {
     if (background) return;
@@ -192,7 +205,7 @@ export async function cmdSync(args, io = {}) {
     }
   };
   /** @type {import("../lib/pro-sync.mjs").SyncState} */
-  const state = { at: new Date().toISOString(), mode: background ? "background" : "foreground", ok: false, error: null, serverProjectId: target.serverProjectId, pushed: 0, pulled: 0, rejected: 0, held: [], heldRecords: [], deletesHeld: 0, pullDeletesHeld: 0, rejectedRecords: [], quotaExceeded: { count: 0, keys: [] }, partial: null };
+  const state = { at: new Date().toISOString(), mode: background ? "background" : "foreground", ok: false, error: null, serverProjectId: target.serverProjectId, pushed: 0, pulled: 0, rejected: 0, held: [], heldRecords: [], deletesHeld: 0, pullDeletesHeld: 0, rejectedRecords: [], quotaExceeded: { count: 0, keys: [] }, partial: null, ...(accountMerged ? { accountMerged: { ...accountMerged, at: new Date().toISOString() } } : {}) };
   try {
     // Same check as `project link --project`: the project must be visible here and of the right kind.
     if (flagProject) await verifyProject(client, flagProject, { personal: target.personal });

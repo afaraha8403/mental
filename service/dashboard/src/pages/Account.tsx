@@ -5,7 +5,9 @@ import { useRouter } from '../router';
 import { useSession } from '../session';
 import { CopyBlock, proMessage } from '../widgets';
 import { Emails, RecoveryCode } from './AccountSecurity';
+import { MergeAccount } from './Merge';
 import { NoticeList } from './Notices';
+import { Passkeys } from './Passkeys';
 
 const NAME_PATTERN = /^[A-Za-z0-9 ._-]{1,40}$/;
 
@@ -159,6 +161,8 @@ export function AccountPage({ me }: { me: Me }) {
 
       <RecoveryCode has={me.has_recovery_code} />
 
+      <Passkeys />
+
       <NoticeList notices={me.notices} />
 
       <div className="item">
@@ -176,6 +180,8 @@ export function AccountPage({ me }: { me: Me }) {
           Export my data
         </a>
       </div>
+
+      <MergeAccount />
 
       <LoginLink />
 

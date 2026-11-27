@@ -86,7 +86,7 @@ export async function requireSession(ctx: Ctx): Promise<SessionPrincipal> {
   if (!isToken(token, "mtl_ses_")) throw new ApiError(401, "unauthorized");
   const sessionHash = await sha256Hex(token);
   const row = await ctx.env.DB.prepare(
-    "SELECT s.account_id FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.id_hash = ? AND s.expires_at > ? AND a.deleted_at IS NULL",
+    "SELECT s.account_id FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.id_hash = ? AND s.expires_at > ? AND a.deleted_at IS NULL AND a.merging_at IS NULL",
   )
     .bind(sessionHash, Date.now())
     .first<{ account_id: string }>();
@@ -121,7 +121,7 @@ export function readBearer(request: Request): string {
 export async function requireDevice(ctx: Ctx): Promise<DevicePrincipal> {
   const hash = await sha256Hex(readBearer(ctx.request));
   const row = await ctx.env.DB.prepare(
-    "SELECT d.id, d.account_id, d.name, d.token_hash, d.prev_token_hash FROM devices d JOIN accounts a ON a.id = d.account_id WHERE (d.token_hash = ?1 OR d.prev_token_hash = ?1) AND d.revoked_at IS NULL AND a.deleted_at IS NULL",
+    "SELECT d.id, d.account_id, d.name, d.token_hash, d.prev_token_hash FROM devices d JOIN accounts a ON a.id = d.account_id WHERE (d.token_hash = ?1 OR d.prev_token_hash = ?1) AND d.revoked_at IS NULL AND a.deleted_at IS NULL AND a.merging_at IS NULL",
   )
     .bind(hash)
     .first<{ id: string; account_id: string; name: string; token_hash: string; prev_token_hash: string | null }>();

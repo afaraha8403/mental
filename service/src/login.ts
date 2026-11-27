@@ -95,7 +95,7 @@ export async function linkInfo(ctx: Ctx): Promise<Response> {
   const token = ctx.url.searchParams.get("token");
   if (!isToken(token, "mtl_lnk_")) throw new ApiError(401, "unauthorized");
   const row = await ctx.env.DB.prepare(
-    "SELECT email_norm FROM login_links WHERE token_hash = ? AND purpose != 'verify_email' AND used_at IS NULL AND expires_at > ?",
+    "SELECT email_norm FROM login_links WHERE token_hash = ? AND purpose IN ('login', 'invite') AND used_at IS NULL AND expires_at > ?",
   )
     .bind(await sha256Hex(token), Date.now())
     .first<{ email_norm: string }>();
@@ -122,7 +122,7 @@ export async function verify(ctx: Ctx): Promise<Response> {
 
   const now = Date.now();
   const spent = await ctx.env.DB.prepare(
-    "UPDATE login_links SET used_at = ? WHERE token_hash = ? AND purpose != 'verify_email' AND used_at IS NULL AND expires_at > ? RETURNING email_norm",
+    "UPDATE login_links SET used_at = ? WHERE token_hash = ? AND purpose IN ('login', 'invite') AND used_at IS NULL AND expires_at > ? RETURNING email_norm",
   )
     .bind(now, await sha256Hex(body.token), now)
     .first<{ email_norm: string }>();

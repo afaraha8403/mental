@@ -62,7 +62,7 @@ export async function authorizeProject(
          AND (EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.account_id = d.account_id AND (m.status = 'removed' OR (m.status = 'requested' AND m.had_access = 1)))
            OR EXISTS (SELECT 1 FROM team_members t WHERE t.team_id = p.owner_id AND t.account_id = d.account_id AND t.status = 'removed')) AS removed
      FROM devices d
-     JOIN accounts a ON a.id = d.account_id AND a.deleted_at IS NULL
+     JOIN accounts a ON a.id = d.account_id AND a.deleted_at IS NULL AND a.merging_at IS NULL
      LEFT JOIN projects p ON p.id = ?2 AND p.deleted_at IS NULL
      WHERE (d.token_hash = ?1 OR d.prev_token_hash = ?1) AND d.revoked_at IS NULL`,
   )

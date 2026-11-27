@@ -5,7 +5,7 @@ import { Link } from '../router';
 import { useSession } from '../session';
 
 /** Kinds that may mean someone else got in. They stand out until read. */
-const SECURITY_KINDS = new Set(['device.approved_by_device', 'account.recovered']);
+const SECURITY_KINDS = new Set(['device.approved_by_device', 'account.recovered', 'device.cloned', 'passkey.counter_regression', 'account.merge_requested', 'account.merged']);
 
 export const isSecurityNotice = (n: Notice) => SECURITY_KINDS.has(n.kind);
 
@@ -29,11 +29,49 @@ export function noticeText(n: Notice): string {
       return `${str(d.email) ? `The address ${str(d.email)} was` : 'An email address was'} added to your account.`;
     case 'email.claim_attempt':
       return `${str(d.email) ? `Someone tried to add ${str(d.email)}` : 'Someone tried to add an address'}, which already belongs to your account.`;
+    case 'device.cloned':
+      return `${device ? `“${device}”: ` : ''}This device's credentials were copied to another machine; both were signed out. Run mental login on your devices.`;
+    case 'passkey.added':
+      return `${str(d.name) ? `The passkey “${str(d.name)}” was` : 'A passkey was'} added to your account.`;
+    case 'passkey.removed':
+      return `${str(d.name) ? `The passkey “${str(d.name)}” was` : 'A passkey was'} removed from your account.`;
+    case 'passkey.counter_regression':
+      return `A sign-in with ${str(d.name) ? `your passkey “${str(d.name)}”` : 'one of your passkeys'} was refused because its counter went backwards. The passkey may have been copied.`;
+    case 'account.merge_requested':
+      return `${str(d.requested_by) ? `The account ${str(d.requested_by)}` : 'Another account'} asked to merge this account into it. Nothing changes unless someone confirms the link that was mailed to you.`;
+    case 'account.merged':
+      return `${str(d.merged_account_id) ? 'Another account was' : 'An account was'} merged into this one: ${Number(d.devices ?? 0)} device(s), ${Number(d.projects ?? 0)} project(s) and ${Array.isArray(d.emails) ? d.emails.length : 0} address(es) now belong here.`;
     case 'pro.lapsed':
       return 'Pro ended on your account. Syncing is read-only for a limited time.';
     default:
       return n.kind || 'Account notice';
   }
+}
+
+/** What to do about an unread security notice. */
+function securityAdvice(n: Notice) {
+  if (n.kind === 'device.cloned')
+    return (
+      <>
+        Run <code>mental login</code> on each of your devices. If you did not copy the credentials yourself, treat the
+        other machine as hostile and generate a new recovery code on this page.
+      </>
+    );
+  if (n.kind === 'account.merged')
+    return (
+      <>
+        If you did not merge these accounts, sign out of every browser, <Link to="/">revoke your devices</Link> and generate a new recovery code on this page.
+      </>
+    );
+  if (n.kind === 'account.merge_requested')
+    return <>If you did not expect this, ignore the mail: nothing changes unless its link is confirmed by someone signed in to the other account.</>;
+  if (n.kind === 'passkey.counter_regression')
+    return <>Remove that passkey below and add a new one. If you did not copy it, generate a new recovery code on this page too.</>;
+  return (
+    <>
+      If this wasn’t you, <Link to="/">revoke the device</Link> and generate a new recovery code on this page.
+    </>
+  );
 }
 
 /** Shown under the header on every page while an unread security notice exists. */
@@ -86,8 +124,7 @@ export function NoticeList({ notices }: { notices: Notice[] }) {
               </p>
               {isSecurityNotice(n) && !n.read && (
                 <p role="note" className="warning">
-                  If this wasn’t you, <Link to="/">revoke the device</Link> and generate a new recovery code on this
-                  page.
+                  {securityAdvice(n)}
                 </p>
               )}
               <p className="muted">

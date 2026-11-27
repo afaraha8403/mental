@@ -48,7 +48,7 @@ export async function rejectToken(env: Env, tokenHash: string): Promise<never> {
     `SELECT d.id, d.account_id, d.name, d.revoked_at, d.cloned_at, h.retired_at
      FROM device_token_history h
      JOIN devices d ON d.id = h.device_id
-     JOIN accounts a ON a.id = d.account_id AND a.deleted_at IS NULL
+     JOIN accounts a ON a.id = d.account_id AND a.deleted_at IS NULL AND a.merging_at IS NULL
      WHERE h.token_hash = ?`,
   )
     .bind(tokenHash)

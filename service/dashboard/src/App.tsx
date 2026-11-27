@@ -5,6 +5,7 @@ import { Recover, SignIn, Verify, VerifyEmail } from './pages/Auth';
 import { DevicePage } from './pages/Device';
 import { DevicesPage } from './pages/Devices';
 import { JoinPage } from './pages/Join';
+import { MergePage } from './pages/Merge';
 import { SecurityNoticeBanner } from './pages/Notices';
 import { ProjectMembersPage } from './pages/ProjectMembers';
 import { ProjectsPage } from './pages/Projects';
@@ -96,6 +97,7 @@ function Routes() {
   if (path === '/auth/verify') return <Verify />;
   if (path === '/auth/verify-email') return <VerifyEmail />;
   if (path === '/recover') return <Recover />;
+  if (path === '/merge') return <MergePage />;
   if (path === '/join' || path.startsWith('/join/')) return <JoinPage code={decodeURIComponent(path.slice('/join/'.length))} />;
   if (state.status === 'loading')
     return (

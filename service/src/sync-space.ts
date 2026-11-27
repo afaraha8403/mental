@@ -372,6 +372,127 @@ export class SyncSpace extends DurableObject<Env> {
     return erased;
   }
 
+  /**
+   * Account merge (Appendix F9): re-authors every live record of `fromId` as `toId`, then
+   * withdraws the old copies. Work is done in chunks, each one atomic, and a record leaves the
+   * live set as soon as its chunk commits, so a call that stops midway is finished by calling it
+   * again. It never refuses a record for quota: a merge must lose nothing, and the counters stay
+   * exact, so later pushes see the true totals.
+   *
+   * Per live record of `fromId` (oldest seq first):
+   * - `toId` holds no live row at the key: the record moves to `toId` under the same key.
+   * - `toId` holds the same hash: the copy of `fromId` is dropped (the content already exists).
+   * - `toId` holds a different hash: a `status` or `presence` record is dropped (disposable
+   *   snapshots; `toId`'s wins). Every other kind moves to `<name>.merged-<6 of the id>.md`, so
+   *   both versions survive.
+   * - Either way the old row ends: a `team` record becomes a tombstone with a new seq (peers drop
+   *   it); a `private` record is deleted, because no other account could ever see its tombstone.
+   *
+   * A moved record keeps its kind, visibility, device and timestamp and gets a new seq. A
+   * tombstone `toId` holds at the target key is replaced, because the content is worth more than
+   * the old delete. Tombstones of `fromId` are left to the normal 30-day purge.
+   *
+   * A retired (deleted) space holds no records, so there is nothing to do and no error to handle.
+   *
+   * @returns How many records moved, were dropped as duplicates, and moved under a `.merged-` key.
+   */
+  async rewriteAuthor(fromId: string, toId: string): Promise<{ moved: number; dropped: number; renamed: number }> {
+    this.ready();
+    const result = { moved: 0, dropped: 0, renamed: 0 };
+    if (fromId === toId) return result;
+    const sql = this.ctx.storage.sql;
+    const suffix = fromId.replace(/^acc_/, "").slice(0, 6);
+    const enc = new TextEncoder();
+    let armed = false;
+    for (;;) {
+      const finished = this.ctx.storage.transactionSync(() => {
+        const rows = sql
+          .exec<{ key: string; kind: string; visibility: string; hash: string; bytes: number }>(
+            `SELECT key, kind, visibility, hash, LENGTH(CAST(body AS BLOB)) AS bytes FROM records
+             WHERE author_id = ? AND deleted = 0 ORDER BY seq LIMIT 200`,
+            fromId,
+          )
+          .toArray();
+        if (rows.length === 0) return true;
+        const holder = (key: string) =>
+          sql.exec<{ hash: string; deleted: number }>("SELECT hash, deleted FROM records WHERE author_id = ? AND key = ?", toId, key).toArray()[0];
+        for (const r of rows) {
+          const bytes = r.bytes ?? 0;
+          let target: string | null = r.key;
+          const mine = holder(r.key);
+          if (mine && !mine.deleted) {
+            if (mine.hash === r.hash) target = null;
+            else if (r.kind === "status" || r.kind === "presence") target = null;
+            else {
+              const base = r.key.replace(/\.md$/, "");
+              for (let n = 1; ; n++) {
+                const tag = `.merged-${suffix}${n > 1 ? `-${n}` : ""}.md`;
+                const candidate = base.slice(0, MAX_KEY_LENGTH - tag.length) + tag;
+                const held = holder(candidate);
+                if (held && !held.deleted && held.hash === r.hash) {
+                  target = null;
+                  break;
+                }
+                if (!held || held.deleted) {
+                  target = candidate;
+                  break;
+                }
+              }
+            }
+          }
+          if (target !== null) {
+            const old = holder(target);
+            const targetKeyBytes = enc.encode(target).length;
+            sql.exec(
+              `INSERT INTO records (author_id, key, kind, visibility, hash, body, seq, deleted, device_id, updated_at)
+               SELECT ?1, ?2, kind, visibility, hash, body, ?3, 0, device_id, updated_at FROM records WHERE author_id = ?4 AND key = ?5
+               ON CONFLICT (author_id, key) DO UPDATE SET kind = excluded.kind, visibility = excluded.visibility,
+                 hash = excluded.hash, body = excluded.body, seq = excluded.seq, deleted = 0,
+                 device_id = excluded.device_id, updated_at = excluded.updated_at`,
+              toId,
+              target,
+              this.nextSeq(),
+              fromId,
+              r.key,
+            );
+            if (r.visibility === "team") sql.exec("DELETE FROM retractions WHERE author_id = ? AND key = ?", toId, target);
+            this.addToCounter("stored_bytes", bytes);
+            this.addToCounter("live_keys", 1);
+            if (!old) {
+              this.addToCounter("stored_bytes", targetKeyBytes + ROW_OVERHEAD_BYTES);
+              this.addToCounter("total_rows", 1);
+            }
+            result.moved += 1;
+            if (target !== r.key) result.renamed += 1;
+          } else {
+            result.dropped += 1;
+          }
+          const keyBytes = enc.encode(r.key).length;
+          if (r.visibility === "team") {
+            sql.exec(
+              "UPDATE records SET deleted = 1, body = NULL, hash = '-', seq = ?, updated_at = ? WHERE author_id = ? AND key = ?",
+              this.nextSeq(),
+              Date.now(),
+              fromId,
+              r.key,
+            );
+            this.addToCounter("stored_bytes", -bytes);
+            armed = true;
+          } else {
+            sql.exec("DELETE FROM records WHERE author_id = ? AND key = ?", fromId, r.key);
+            this.addToCounter("stored_bytes", -(bytes + keyBytes + ROW_OVERHEAD_BYTES));
+            this.addToCounter("total_rows", -1);
+          }
+          this.addToCounter("live_keys", -1);
+        }
+        return false;
+      });
+      if (finished) break;
+    }
+    if (armed) await this.armTombstoneAlarm();
+    return result;
+  }
+
   /** Schedules the purge for when the oldest tombstone or retraction turns 30 days old. No-op when one is already set. */
   private async armTombstoneAlarm(replace = false): Promise<void> {
     if (!replace && (await this.ctx.storage.getAlarm()) !== null) return;
