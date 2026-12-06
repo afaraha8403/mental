@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { gitEnv, git, tempDir } from "./helpers.mjs";
-import { enroll, startTeam } from "./pro-team-helpers.mjs";
+import { enrollAll, startTeam } from "./pro-team-helpers.mjs";
 import { serverRecords } from "./pro-concept-helpers.mjs";
 import { envelope } from "./pro-helpers.mjs";
 
@@ -11,7 +11,7 @@ import { envelope } from "./pro-helpers.mjs";
 export async function m4Team() {
   const team = await startTeam();
   const { ali, paul, sam } = team.devices;
-  for (const d of [ali, paul, sam]) await enroll(team, d);
+  await enrollAll(team, [ali, paul, sam]);
   for (const d of [ali, paul, sam]) {
     d.gitRun = (args) => git(d.root, args, d.home);
     /** Publishes this person's presence the way the CLI does after a command. */

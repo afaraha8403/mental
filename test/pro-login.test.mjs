@@ -200,6 +200,22 @@ test("client maps statuses to typed errors and sends the protocol headers", asyn
   }
 });
 
+test("client retries once on a reset socket, then reports the reset as a network error", async () => {
+  const fake = await startFakeProServer();
+  try {
+    const d = fake.issueDevice("acc_default00000000000");
+    const client = createProClient({ server: fake.url, token: d.token });
+    fake.state.resetRequests = 1;
+    assert.equal((await client.me()).device.id, d.device_id);
+    assert.equal(fake.requests("GET", "/v1/me").length, 2, "one reset, one retry");
+    fake.state.resetRequests = 2;
+    await assert.rejects(client.me(), (e) => e instanceof ProError && e.code === "network" && /ECONNRESET|UND_ERR_SOCKET|other side closed/i.test(e.message));
+    assert.equal(fake.requests("GET", "/v1/me").length, 4, "no second retry");
+  } finally {
+    await fake.close();
+  }
+});
+
 test("server resolution: MENTAL_PRO_SERVER, then credentials, then the default", () => {
   assert.equal(resolveProServer({ MENTAL_PRO_SERVER: "http://127.0.0.1:9/" }, { server: "https://x.example" }), "http://127.0.0.1:9");
   assert.equal(resolveProServer({}, { server: "https://x.example/" }), "https://x.example");

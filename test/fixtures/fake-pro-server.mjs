@@ -26,6 +26,8 @@ const sha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex")
 export async function startFakeProServer(opts = {}) {
   const cfg = { interval: 1, expiresIn: 600, approveAfterPolls: 2, slowDownOnPolls: [], denyAfterPolls: null, expireAfterPolls: null, ticketApproveAfterPolls: null, ...opts };
   const state = {
+    /** Destroys the socket of this many next requests without an answer (a dropped keep-alive). */
+    resetRequests: 0,
     /** @type {null | 401 | 402 | 426 | 429 | 500} Forces this status on every authenticated route. */
     forceStatus: null,
     /** `GET /v1/projects/:id` answers this status (for example 404) for every project. */
@@ -433,6 +435,11 @@ export async function startFakeProServer(opts = {}) {
       }
       const url = new URL(req.url, "http://127.0.0.1");
       state.log.push({ method: req.method, path: url.pathname, query: url.search, headers: { ...req.headers }, raw, body });
+      if (state.resetRequests > 0) {
+        state.resetRequests -= 1;
+        req.socket.destroy();
+        return;
+      }
       try {
         await route(req, res, url, body);
       } catch (err) {

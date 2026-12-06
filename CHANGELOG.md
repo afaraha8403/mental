@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixes
 - Mental Pro preview: a restore can no longer bring back a record another device deleted when this device had already pulled the delete (a restore on the same machine, or a second restore after `--accept-deletes`). The file is held as `restored_deleted` until you pass `--keep-restored` or `--accept-deletes`. A file you re-create yourself with no restore still syncs normally.
+- Mental Pro requests retry once when a server or proxy drops an idle connection, instead of failing the sync with ECONNRESET.
 - Mental Pro preview: when a run's device token was renewed by another `mental` process meanwhile, the CLI re-reads the stored token and retries the request once instead of asking you to run the command again.
 - Mental Pro preview: restoring an older backup no longer brings back a record that another device deleted. `mental restore` stamps the restored projects, and the next sync pulls first and holds such files (`restored_deleted`) instead of re-creating them on the server. A project with no sync history on this machine reconciles the same way.
 - Mental Pro team awareness: the session-start context and the human `heartbeat` Team row now carry only a teammate count, the age of the newest one and your own overlapping paths (`Team: 2 teammates active (newest 12m) · overlap: bin/lib/restore.mjs · run mental team show`). No teammate handle or branch name reaches an agent through them.

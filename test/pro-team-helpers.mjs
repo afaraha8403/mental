@@ -69,6 +69,19 @@ export async function enroll(team, dev, handle = dev.name) {
 }
 
 /**
+ * Enrolls every device in order. On a failure it closes the team's server before it rethrows,
+ * because the caller never receives the team to close it, and an open server keeps the test file alive.
+ */
+export async function enrollAll(team, devices) {
+  try {
+    for (const d of devices) await enroll(team, d);
+  } catch (err) {
+    await team.close();
+    throw err;
+  }
+}
+
+/**
  * Moves `teamLinkedAt` two minutes back. Hops carry a heading time with minute precision, and a hop
  * from the minute of linking counts as history, so tests that write a hop right after joining
  * need the cut-off to be in the past. Tests of the cut-off itself do not call this.

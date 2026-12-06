@@ -168,6 +168,9 @@ async function readCapped(res) {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+/** Socket errors that mean a reused connection was closed before the request was handled. */
+const RESET_CODES = new Set(["ECONNRESET", "EPIPE", "UND_ERR_SOCKET", "ECONNABORTED"]);
+
 /**
  * @param {{ server: string, token?: string | null, reloadToken?: () => string | null }} opts
  * `reloadToken` re-reads the stored token. A 401 `token_rotated` means another process renewed it
@@ -208,21 +211,29 @@ export function createProClient({ server, token = null, reloadToken = undefined 
     };
     if (auth && token) headers.Authorization = `Bearer ${token}`;
     if (body !== undefined) headers["Content-Type"] = "application/json";
+    const payload = body === undefined ? undefined : JSON.stringify(body);
     let res;
     let text;
-    try {
-      res = await fetch(`${server}${path}`, {
-        method,
-        headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(PRO_TIMEOUT_MS),
-        redirect: "error",
-      });
-      text = await readCapped(res);
-    } catch (err) {
-      if (err instanceof ProError) throw err;
-      const why = err?.name === "TimeoutError" ? "timed out" : (err?.cause?.code ?? err?.message ?? "failed");
-      throw new ProError("network", `Could not reach ${server} (${why}).`);
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        res = await fetch(`${server}${path}`, {
+          method,
+          headers,
+          body: payload,
+          signal: AbortSignal.timeout(PRO_TIMEOUT_MS),
+          redirect: "error",
+        });
+        text = await readCapped(res);
+        break;
+      } catch (err) {
+        if (err instanceof ProError) throw err;
+        const why = err?.name === "TimeoutError" ? "timed out" : (err?.cause?.code ?? err?.message ?? "failed");
+        // A server or proxy may close an idle keep-alive socket just as fetch reuses it. The
+        // request then never reached a handler, so one retry on a fresh socket is safe. Every
+        // write endpoint is idempotent or guarded by a base hash, so a rare double send is harmless.
+        if (attempt === 1 && RESET_CODES.has(err?.cause?.code)) continue;
+        throw new ProError("network", `Could not reach ${server} (${why}).`);
+      }
     }
     /** @type {any} */
     let json = null;

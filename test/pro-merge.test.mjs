@@ -6,7 +6,7 @@ import { listLocalHops, openLedger } from "../bin/lib/pro-sync.mjs";
 import { loadProCredentials, saveProCredentials } from "../bin/lib/pro.mjs";
 import { conceptDevice, conceptText, serverRecords } from "./pro-concept-helpers.mjs";
 import { startFakeProServer } from "./fixtures/fake-pro-server.mjs";
-import { accountId, enroll, startTeam } from "./pro-team-helpers.mjs";
+import { accountId, enrollAll, startTeam } from "./pro-team-helpers.mjs";
 
 const sync = async (d, flags = []) => {
   const r = await d.sync(flags);
@@ -24,7 +24,7 @@ const suffixOf = (id) => id.replace(/^acc_/, "").slice(0, 6);
 async function mergedWorld() {
   const t = await startTeam();
   const { ali, paul, sam } = t.devices;
-  for (const d of [ali, paul, sam]) await enroll(t, d);
+  await enrollAll(t, [ali, paul, sam]);
   ali.put("decisions/topic.md", conceptText({ type: "Decision", title: "Topic", extra: TEAM, body: "Ali's take" }));
   paul.put("decisions/topic.md", conceptText({ type: "Decision", title: "Topic", extra: TEAM, body: "Paul's take" }));
   const same = conceptText({ title: "Shared fact", extra: TEAM, body: "Identical on both." });

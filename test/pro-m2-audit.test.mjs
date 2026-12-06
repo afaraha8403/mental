@@ -192,6 +192,7 @@ test("M1→M2 upgrade resets the cursor once so records the M1 CLI skipped are f
 // ---------------------------------------------------------------- 5. one bad record never wedges the cursor
 
 test("a pulled record that cannot be applied is rejected by key and the cursor still advances", async (t) => {
+  if (process.platform === "win32") return t.skip("Windows ignores POSIX directory modes");
   if (process.getuid?.() === 0) return t.skip("root ignores directory permissions");
   const fake = await startFakeProServer();
   const a = await conceptDevice(fake);
@@ -440,7 +441,9 @@ test("a collision with a key the ledger already knows (file deleted locally) is 
     inject(fake, prj, "notes/TODO.md", note("Shouted twin"));
     const r = await a.sync();
     assert.deepEqual(r.data.rejectedRecords, [{ key: "notes/TODO.md", reason: "collision" }]);
-    assert.equal(a.read("notes/TODO.md"), null);
+    // Read the directory, not the path: on a case-insensitive disk (macOS, Windows) TODO.md opens Todo.md.
+    assert.deepEqual(readdirSync(a.abs("notes")).filter((n) => /^todo\.md$/i.test(n)), ["Todo.md"]);
+    assert.match(a.read("notes/Todo.md"), /title: Todo/);
   } finally {
     await fake.close();
   }

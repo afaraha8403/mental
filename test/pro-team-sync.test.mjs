@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadBindings } from "../bin/lib/bindings.mjs";
 import { readTree, pushedChanges, serverRecords, conceptText, visibilityByKey } from "./pro-concept-helpers.mjs";
-import { enroll, startTeam, walkFiles } from "./pro-team-helpers.mjs";
+import { enroll, enrollAll, startTeam, walkFiles } from "./pro-team-helpers.mjs";
 import { startFakeProServer } from "./fixtures/fake-pro-server.mjs";
 import { conceptDevice } from "./pro-concept-helpers.mjs";
 import { envelope } from "./pro-helpers.mjs";
@@ -13,7 +13,7 @@ import { envelope } from "./pro-helpers.mjs";
 async function enrolled() {
   const team = await startTeam();
   const { ali, paul, sam } = team.devices;
-  for (const d of [ali, paul, sam]) await enroll(team, d);
+  await enrollAll(team, [ali, paul, sam]);
   return { ...team, ali, paul, sam };
 }
 
