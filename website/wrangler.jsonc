@@ -16,6 +16,9 @@
     "binding": "ASSETS",
     "html_handling": "auto-trailing-slash",
     "not_found_handling": "404-page",
+    // Assets are served before the Worker by default, so worker.js would see
+    // only misses and the www 301 would never run for real pages.
+    "run_worker_first": true,
   },
   // Canonical host is the apex. www is attached so the Worker can 301 it.
   // Deploying with this file (when Ali is logged in) attaches both custom
