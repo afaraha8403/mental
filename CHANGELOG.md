@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-08
+
 ### Features
 - Inside a T3 Code thread, `park`, `journal`, and `handoff` record a `Ref:` link to that thread, and `mental brief` shows it under the last hop. `handoff --share` leaves these links out of the pack.
 - When T3 Code has run on this machine, `mental brief` adds a T3 resume link. The link opens a draft that tells the agent to run `mental brief --json`, and it carries no Mental text.
