@@ -5,6 +5,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, relative, isAbsolute, resolve } from "node:path";
 import { gitAnchor } from "./git.mjs";
 import { repoRelativePath } from "./okf.mjs";
+import { currentT3ThreadUrl } from "./t3.mjs";
 
 const TRANSCRIPT_DIRS = ["transcripts", ".transcripts"];
 
@@ -92,11 +93,12 @@ export function suggestTranscriptRef(gitRoot) {
 }
 
 /**
- * @param {{ flags?: Record<string, string | boolean | string[]>, env?: NodeJS.ProcessEnv }} args
+ * @param {{ flags?: Record<string, string | boolean | string[]>, env?: NodeJS.ProcessEnv, home?: string | null }} args
  * @param {{ gitRoot?: string | null }} where
+ * @param {{ t3Ref?: boolean }} [opts] `t3Ref` adds a link to the T3 Code thread that runs this command.
  * @returns {{ ok: true, noRedact: boolean, refs: string[], anchor: { head: string, paths: string[] } | null, refHint: string | null } | { ok: false, error: { code: string, message: string, hint: string } }}
  */
-export function writeExtras(args, where) {
+export function writeExtras(args, where, { t3Ref = false } = {}) {
   const gitRoot = where?.gitRoot || null;
   const env = args.env ?? process.env;
   /** @type {string[]} */
@@ -115,8 +117,13 @@ export function writeExtras(args, where) {
     }
     refs.push(parsed.ref);
   }
-  const anchor = gitAnchor(gitRoot, { env });
   const refHint = refs.length ? null : suggestTranscriptRef(gitRoot);
+  if (t3Ref) {
+    const home = args.home ?? env.HOME ?? env.USERPROFILE ?? null;
+    const thread = currentT3ThreadUrl(env, home);
+    if (thread && !refs.includes(thread)) refs.push(thread);
+  }
+  const anchor = gitAnchor(gitRoot, { env });
   return {
     ok: true,
     noRedact: args.flags?.["no-redact"] === true,

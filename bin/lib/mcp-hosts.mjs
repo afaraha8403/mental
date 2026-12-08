@@ -5,6 +5,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CMD } from "./pkg.mjs";
+import { t3UserData } from "./t3.mjs";
+import { writeAtomic } from "./atomic.mjs";
 
 /**
  * Cursor user-level MCP config (`mcpServers` at top level).
@@ -85,11 +87,60 @@ function codexToml(entry) {
 }
 
 /**
- * Register `mental serve` in user-level MCP configs (Cursor, Claude Code, and
- * Codex when `~/.codex` exists).
+ * T3 Code environment settings (`mcpServers` at top level). T3 Code reads the file as soon as it
+ * is saved and gives these servers to every agent it runs.
  * @param {string} home
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {string | null}
  */
-export function enableMcp(home) {
+export function t3SettingsPath(home, env = process.env) {
+  const dir = t3UserData(env, home);
+  return dir ? join(dir, "settings.json") : null;
+}
+
+/**
+ * T3 Code falls back to default settings while its file is invalid, so a write must never be partial.
+ * @param {string} file
+ * @param {unknown} data
+ */
+function writeJsonAtomic(file, data) {
+  writeAtomic(file, `${JSON.stringify(data, null, 2)}\n`);
+}
+
+/**
+ * Add or remove Mental's entry in T3 Code's settings. Mental only writes there when T3 Code has
+ * run on this machine. A file Mental cannot parse is left untouched and reported as skipped.
+ * @param {string} home
+ * @param {NodeJS.ProcessEnv} env
+ * @param {"on" | "off"} action
+ * @returns {{ written: string | null, skipped: { file: string, reason: string } | null }}
+ */
+function setT3Mcp(home, env, action) {
+  const file = t3SettingsPath(home, env);
+  if (!file || !existsSync(dirname(file))) return { written: null, skipped: null };
+  const cfg = readJson(file, {});
+  if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) {
+    return { written: null, skipped: { file, reason: "T3 Code settings.json is not a JSON object" } };
+  }
+  const servers = cfg.mcpServers && typeof cfg.mcpServers === "object" && !Array.isArray(cfg.mcpServers) ? cfg.mcpServers : null;
+  if (action === "on") {
+    cfg.mcpServers = { ...(servers || {}), [CMD]: mcpEntry() };
+  } else {
+    if (!servers || !isOwnEntry(servers[CMD])) return { written: null, skipped: null };
+    delete servers[CMD];
+    if (Object.keys(servers).length === 0) delete cfg.mcpServers;
+  }
+  writeJsonAtomic(file, cfg);
+  return { written: file, skipped: null };
+}
+
+/**
+ * Register `mental serve` in user-level MCP configs (Cursor, Claude Code,
+ * Codex when `~/.codex` exists, and T3 Code when it has run on this machine).
+ * @param {string} home
+ * @param {NodeJS.ProcessEnv} [env]
+ */
+export function enableMcp(home, env = process.env) {
   /** @type {string[]} */
   const written = [];
   const entry = mcpEntry();
@@ -109,14 +160,17 @@ export function enableMcp(home) {
     writeFileSync(codex, `${keep ? `${keep}\n\n` : ""}${codexToml(entry)}`);
     written.push(codex);
   }
-  return { ok: true, written, server: entry };
+  const t3 = setT3Mcp(home, env, "on");
+  if (t3.written) written.push(t3.written);
+  return { ok: true, written, server: entry, ...(t3.skipped ? { skipped: [t3.skipped] } : {}) };
 }
 
 /**
  * Remove only Mental's own MCP entry (`command: "mental"`, or `cmd /c mental` on Windows).
  * @param {string} home
+ * @param {NodeJS.ProcessEnv} [env]
  */
-export function disableMcp(home) {
+export function disableMcp(home, env = process.env) {
   /** @type {string[]} */
   const written = [];
   for (const file of [cursorMcpPath(home), claudeMcpPath(home)]) {
@@ -134,5 +188,7 @@ export function disableMcp(home) {
       written.push(codex);
     }
   }
-  return { ok: true, written };
+  const t3 = setT3Mcp(home, env, "off");
+  if (t3.written) written.push(t3.written);
+  return { ok: true, written, ...(t3.skipped ? { skipped: [t3.skipped] } : {}) };
 }

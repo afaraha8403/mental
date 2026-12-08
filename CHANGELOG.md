@@ -7,7 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Features
+- Inside a T3 Code thread, `park`, `journal`, and `handoff` record a `Ref:` link to that thread, and `mental brief` shows it under the last hop. `handoff --share` leaves these links out of the pack.
+- When T3 Code has run on this machine, `mental brief` adds a T3 resume link. The link opens a draft that tells the agent to run `mental brief --json`, and it carries no Mental text.
+- In a folder that holds git repositories but is not one, such as a multi-repo T3 Code project, `mental where` lists those repositories and says to run Mental from inside one.
+- `mental install --mcp` and `mental option mcp on` also register `mental serve` in T3 Code's settings when T3 Code has run on this machine. Off and uninstall remove only that entry, and an invalid settings file is left alone and reported as skipped.
+
 ### Changes
+- The skill tells agents in T3 Code to park before a thread moves to another machine, so the time clock stops on the old machine. After a move without a park, it points to `track stop --billable suggested` on the old machine.
 - The docs hub opens with the same sentence as the homepage, and the title sits closer to that lead.
 - The homepage hero uses a short lead and real space between the title, the lead, and the install card.
 - The homepage is a left-aligned editorial page: no glow, no scrolling host strip, and no giant wordmark. It opens in light unless a theme was already saved.

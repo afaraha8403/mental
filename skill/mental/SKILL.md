@@ -383,6 +383,25 @@ mental heartbeat --json
 Interrupted mid-hop (topic change, pause, switch) without a planned close:
 `mental park --resume "…" --json`. Skip trivial or read-only turns.
 
+### T3 Code threads
+
+T3 Code sets `T3CODE_THREAD_ID` in the agent shell. Inside T3 Code:
+
+- `park`, `journal`, and `handoff` add a `Ref:` link to the current thread
+  themselves. Do not pass that link with `--ref`.
+- If `mental where --json` returns `childRepos`, the thread runs in a
+  multi-repo project folder, which is not a repository. `cd` into the
+  repository you change before any write. Never write residue for a repository
+  into personal `~/.mental`.
+- Before **Continue on another machine** moves the thread, run
+  `mental park --resume "…" --json`. Park stops the focused time clock on this
+  machine; otherwise it keeps running after the thread leaves. Mental data
+  does not move with the thread. On the other machine, run `mental brief --json`
+  first. If the user moved the thread from the T3 menu without a park, tell
+  them the clock on the old machine may still run. There,
+  `mental track stop --billable suggested --json` bills only up to its last
+  activity.
+
 ## Orientation responses
 
 When asked where work stands, run `mental heartbeat --json` (add `status --json`

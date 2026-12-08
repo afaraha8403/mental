@@ -42,6 +42,26 @@ Cursor has no supported way for an extension to type into its chat. Paste the cl
 
 A status item shows how many items need you. Its tooltip has the resume line.
 
+## T3 Code
+
+T3 Code runs Claude, Codex, and other agents in one desktop app. Mental needs no T3 plugin. Agents run the CLI through the skill, and Mental reads what T3 Code publishes.
+
+**Thread links.** T3 Code sets `T3CODE_THREAD_ID` in the agent shell. `park`, `journal`, and `handoff` then add a `Ref:` line with the thread link, `https://app.t3.codes/threads/<environment>/<thread>`. The environment id comes from `~/.t3/userdata/environment-id` (or `$T3CODE_HOME/userdata`). If that file is missing, Mental writes no link. The link opens only for someone connected to that machine. `mental brief` shows it under the last hop. Your own copies keep the link: the journal and `mental backup`. `mental handoff --share` drops it from the pack, because a teammate cannot open it and it names your machine.
+
+**Resume link.** When T3 Code has run on this machine, `mental brief` adds a `T3` line (`t3.resumeLink` in JSON). The link opens a T3 Code draft in your newest project for that repository. The draft tells the agent to run `mental brief --json` first. The link never sends the draft, and it carries no Mental text, because the browser sends it to app.t3.codes.
+
+**Projects with several repositories.** A T3 Code project folder can hold several repositories without being one. In that folder, `mental where` lists them under `repos:` (`childRepos` in JSON) and names the personal store. Run Mental from inside the repository you change.
+
+**Moving a thread to another machine.** Mental data stays on the machine that ran the CLI. Before you choose **Continue on another machine**, ask the agent to park. Park stops the focused time clock, which otherwise keeps running on the old machine. To bring the history along, use `mental backup --out` and `mental restore --from`. On the new machine, start with `mental brief`. A move from the thread menu skips the agent, so nothing parks. The clock on the old machine then keeps running. After two hours without a heartbeat, `mental track` on that machine flags it stale. Stop it there with `mental track stop --billable suggested`, which bills only up to the last activity.
+
+**MCP.** `mental install --mcp` and `mental option mcp on` also add `mental serve` to `~/.t3/userdata/settings.json` when T3 Code has run on this machine. T3 Code then gives it to every agent it runs. Mental changes only its own `mcpServers.mental` entry and replaces the file in one step. If the file is not valid JSON, Mental leaves it alone and reports it as skipped. `option mcp off` and `mental uninstall` remove the entry. Agents that can run a shell do not need MCP.
+
+**A daily brief in T3 Code.** Scheduled tasks need no Mental change. In **Settings → Scheduled tasks**, add a task for the project with a fixed time, for example 09:00 on weekdays. Choose **One thread (fresh session each run)**. Use this prompt:
+
+```text
+Run `mental heartbeat --json` in this repository. List what needs me, what is aging, and the resume step. Do not change files.
+```
+
 ## Three different installs
 
 | You want | What you install |

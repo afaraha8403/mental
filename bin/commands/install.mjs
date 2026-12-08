@@ -64,7 +64,7 @@ export function cmdInstall(args, io = {}) {
       hookResult = enableHooks(home, { env });
     }
     if (mcp) {
-      mcpResult = enableMcp(home);
+      mcpResult = enableMcp(home, env);
       setFeature(home, "mcp", "on", { all: true });
     }
     resolved = resolveBundle({
@@ -110,7 +110,8 @@ export function cmdInstall(args, io = {}) {
   const mcpLine =
     mcp && !projectOnly
       ? mcpResult?.ok
-        ? `\nMCP: ${CMD} serve registered in ${mcpResult.written.join(", ")}`
+        ? `\nMCP: ${CMD} serve registered in ${mcpResult.written.join(", ")}` +
+          (mcpResult.skipped || []).map((x) => `\nMCP: skipped ${x.file} (${x.reason})`).join("")
         : `\nMCP: config write failed (${mcpResult?.error?.message ?? "unknown"}) — add \`${CMD} serve\` manually`
       : "";
   const legacyLine = legacy.removed.length

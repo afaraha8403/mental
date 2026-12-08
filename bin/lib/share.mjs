@@ -10,6 +10,7 @@ import { listOpenAttention, listOpenDecisions, listPackedOkfFiles, latestJournal
 import { assertExportOutPath } from "./time.mjs";
 import { STRONG_SECRET, redactText } from "./redact.mjs";
 import { writeAtomic } from "./atomic.mjs";
+import { T3_THREAD_REF_LINE } from "./t3.mjs";
 
 export { BACKUP_MANIFEST };
 
@@ -148,7 +149,8 @@ export function packProject({ home, id, out, cwd, env = process.env, since = nul
   for (const [rel, abs] of files) {
     const target = join(dest, "slices", id, ...rel.split("/"));
     mkdirSync(dirname(target), { recursive: true });
-    writeAtomic(target, readFileSync(abs));
+    const bytes = readFileSync(abs);
+    writeAtomic(target, rel.startsWith("journal/") ? bytes.toString("utf8").replace(T3_THREAD_REF_LINE, "") : bytes);
   }
   const name = binding.name || id;
   writeAtomic(join(dest, "HANDOFF.md"), coverMarkdown(root, name));

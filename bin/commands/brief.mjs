@@ -7,6 +7,8 @@ import { collectHeartbeat, catalogRoot, formatWhen } from "../lib/heartbeat.mjs"
 import { getJev } from "../lib/jev.mjs";
 import { buildBrief, formatBrief, DEFAULT_HOPS, MAX_HOPS } from "../lib/brief.mjs";
 import { printResult } from "../lib/output.mjs";
+import { getRemoteUrl } from "../lib/git.mjs";
+import { T3_RESUME_PROMPT, t3Installed, t3PromptUrl, t3RepoParam } from "../lib/t3.mjs";
 
 export async function cmdBrief(args, io = {}) {
   const stdout = io.stdout ?? process.stdout;
@@ -45,6 +47,10 @@ export async function cmdBrief(args, io = {}) {
   if (jev && resolved.data.mode === "personal" && !jev.personal) jev = null;
 
   const data = await buildBrief({ root, hb: hb.data, jev, hops, find, since });
-  printResult(stdout, args, true, { id: resolved.data.id ?? null, ...data }, undefined, (d) => formatBrief(d, (w) => formatWhen(w)));
+  const gitRoot = resolved.data.gitRoot;
+  const t3 = t3Installed(env, home)
+    ? { resumeLink: t3PromptUrl({ prompt: T3_RESUME_PROMPT, repo: gitRoot ? t3RepoParam(getRemoteUrl(gitRoot, "origin", { env })) : null }) }
+    : null;
+  printResult(stdout, args, true, { id: resolved.data.id ?? null, ...data, ...(t3 ? { t3 } : {}) }, undefined, (d) => formatBrief(d, (w) => formatWhen(w)));
   return 0;
 }

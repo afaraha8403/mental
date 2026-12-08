@@ -90,7 +90,7 @@ export function cmdHandoff(args, io = {}) {
     }
   }
 
-  const extra = writeExtras(args, resolved.data);
+  const extra = writeExtras(args, resolved.data, { t3Ref: true });
   if (!extra.ok) {
     printResult(stdout, args, false, undefined, extra.error);
     return EXIT_USAGE;
