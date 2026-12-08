@@ -314,6 +314,8 @@ export function cmdOption(args, io = {}) {
 
   /** @type {string[]} */
   const extra = [];
+  /** @type {Array<{ file: string, reason: string }>} */
+  const skipped = [];
   if (feature === "hooks") {
     const hook = action === "on" ? enableHooks(home) : disableHooks(home);
     if (!hook.ok) {
@@ -323,12 +325,13 @@ export function cmdOption(args, io = {}) {
     extra.push(...(hook.written || []));
   }
   if (feature === "mcp") {
-    const mcp = action === "on" ? enableMcp(home) : disableMcp(home);
+    const mcp = action === "on" ? enableMcp(home, args.env ?? process.env) : disableMcp(home, args.env ?? process.env);
     if (!mcp.ok) {
       printResult(stdout, args, false, undefined, mcp.error);
       return 1;
     }
     extra.push(...(mcp.written || []));
+    skipped.push(...(mcp.skipped || []));
   }
   if (feature === "track" && action === "on") {
     const copied = copyTrackSkills(home);
@@ -351,6 +354,7 @@ export function cmdOption(args, io = {}) {
     uuid: scopeThis ? uuid : null,
     enabled: result.enabled,
     written: extra,
+    ...(skipped.length ? { skipped } : {}),
   };
   printResult(
     stdout,
@@ -358,7 +362,9 @@ export function cmdOption(args, io = {}) {
     true,
     data,
     undefined,
-    () => `option ${feature} ${action}${scopeAll ? " (all)" : uuid ? ` (${uuid})` : ""}`,
+    () =>
+      `option ${feature} ${action}${scopeAll ? " (all)" : uuid ? ` (${uuid})` : ""}` +
+      skipped.map((x) => `\nskipped ${x.file}: ${x.reason}`).join(""),
   );
   return 0;
 }

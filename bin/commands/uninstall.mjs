@@ -41,7 +41,7 @@ export function cmdUninstall(args, io = {}) {
   const hooks = projectOnly ? { written: [] } : disableHooks(home);
   const gitRoot = findGitRoot(args.cwd ?? process.cwd(), { env: args.env ?? process.env });
   const trailer = gitRoot ? removeTrailerHook(gitRoot, args.env ?? process.env) : { ok: true, removed: false };
-  const mcp = projectOnly ? { written: [] } : disableMcp(home);
+  const mcp = projectOnly ? { written: [] } : disableMcp(home, args.env ?? process.env);
   let wiped = null;
   if (!projectOnly && deleteData && confirm === "DELETE") {
     const root = userMentalDir(home);

@@ -114,6 +114,8 @@ export function gitEnv(home) {
   };
   // A real Claude profile from the shell running the tests must never receive test installs.
   delete env.CLAUDE_CONFIG_DIR;
+  // Tests that run inside a T3 Code thread must not stamp that thread or read its home.
+  for (const key of Object.keys(env)) if (key.startsWith("T3CODE_")) delete env[key];
   delete env.NO_COLOR;
   if (env.TERM === "dumb") delete env.TERM;
   return env;

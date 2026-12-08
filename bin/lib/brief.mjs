@@ -197,7 +197,7 @@ export async function buildBrief({ root, hb, jev, hops = DEFAULT_HOPS, find = ""
   };
 }
 
-/** @param {Awaited<ReturnType<typeof buildBrief>>} d @param {(when: any) => string | null} when */
+/** @param {Awaited<ReturnType<typeof buildBrief>> & { t3?: { resumeLink: string } }} d @param {(when: any) => string | null} when */
 export function formatBrief(d, when) {
   const L = [];
   const stamp = (w, via) => [when(w), via ? `via ${via}` : null].filter(Boolean).join(", ");
@@ -208,6 +208,7 @@ export function formatBrief(d, when) {
   if (d.against) L.push(`Against  ${d.against}`);
   L.push(`Git      ${d.branch || "no repo"}${d.dirty ? `, uncommitted: ${d.changed.join(", ") || "yes"}` : ", clean"}`);
   for (const c of d.recentCommits) L.push(`         ${c}`);
+  if (d.t3?.resumeLink) L.push(`T3       ${d.t3.resumeLink}`);
   if (d.lastHop?.excerpt) L.push("", `Last ${d.lastHop.kind === "park" ? "park " : ""}hop "${d.lastHop.title}": ${d.lastHop.excerpt}`, `         (${d.lastHop.path})`);
   if (d.lastHop?.refs?.length) for (const ref of d.lastHop.refs) L.push(`         ref ${ref}`);
   const block = (label, v, fmt) => {

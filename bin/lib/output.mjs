@@ -179,5 +179,9 @@ export function formatWhere(data) {
   if (data.indexed?.ok) {
     lines.push(`index:    ${data.indexed.concepts} concept(s) → ${data.indexed.path}`);
   }
+  if (data.childRepos?.length) {
+    lines.push(`repos:   ${data.childRepos.join(", ")}`);
+    if (data.hint) lines.push(`hint:    ${data.hint}`);
+  }
   return lines.join("\n");
 }
