@@ -1,6 +1,6 @@
 export const SITE_URL = 'https://getmental.dev';
 export const SITE_NAME = 'Mental CLI';
-export const VERSION = '0.14.0';
+export const VERSION = '0.15.1';
 export const INSTALL_CMD = 'npm i -g @balacode/mental';
 /** One-line installers served by worker.js from public/. The npm line works everywhere. */
 export const INSTALL_OPTIONS = [

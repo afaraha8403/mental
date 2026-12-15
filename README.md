@@ -246,11 +246,11 @@ Mental is the cue that gets you back on track. Sources and what we do not claim:
 
 | | |
 | ---: | --- |
-| **0** | runtime dependencies |
+| **0** | runtime dependencies (Node.js `>=22.13` is all you need) |
 | **~50 ms** | `mental heartbeat --json`, fresh process (p50) |
 | **~11 ms** | the same pulse in-process, through MCP |
 | **~46 ms** | search over 2,000 notes |
-| **900+** | automated tests on Linux, macOS, and Windows |
+| **970+** | automated tests on Linux, macOS, and Windows |
 
 Method and hardware: [Benchmarks](docs/benchmarks.md). Run them yourself with `npm run bench`.
 
