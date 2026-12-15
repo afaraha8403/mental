@@ -1,6 +1,9 @@
+import pkg from '../../package.json' with {type: 'json'};
+
 export const SITE_URL = 'https://getmental.dev';
 export const SITE_NAME = 'Mental CLI';
-export const VERSION = '0.14.0';
+/** Product version from the repo root `package.json`, inlined at build time. */
+export const VERSION: string = pkg.version;
 export const INSTALL_CMD = 'npm i -g @balacode/mental';
 export const GITHUB_URL = 'https://github.com/afaraha8403/mental';
 export const NPM_URL = 'https://www.npmjs.com/package/@balacode/mental';

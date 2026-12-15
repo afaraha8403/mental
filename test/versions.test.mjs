@@ -39,6 +39,15 @@ test("repo product versions lockstep to package.json", () => {
   assert.equal(r.files[".claude-plugin/marketplace.json"], null);
 });
 
+test("website VERSION is imported from package.json, not hardcoded", () => {
+  const site = readFileSync(join(ROOT, "website/src/site.ts"), "utf8");
+  assert.match(site, /from ['"].*package\.json['"]/);
+  assert.doesNotMatch(site, /export const VERSION\s*=\s*['"]\d+/);
+  const pulse = readFileSync(join(ROOT, "website/src/components/PulseTerminal.tsx"), "utf8");
+  assert.match(pulse, /Release \$\{VERSION\}/);
+  assert.doesNotMatch(pulse, /Release 0\.\d+\.\d+/);
+});
+
 test("applyProductVersion rewrites json + skill metadata", () => {
   const dir = tempDir("mental-lockstep-");
   const skillDir = join(dir, "skill", "mental");

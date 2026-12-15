@@ -2,9 +2,14 @@
 /**
  * Prove the homepage order and the sample dashboard against a running preview.
  */
+import {readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 
 const origin = process.env.SITE_ORIGIN || 'http://127.0.0.1:4321';
+const {version} = JSON.parse(
+  readFileSync(fileURLToPath(new URL('../../package.json', import.meta.url)), 'utf8'),
+);
 const RESUME = 'Ship the pointer, not the dump';
 
 const browser = await chromium.launch();
@@ -62,6 +67,9 @@ try {
   }
   if (order.body.includes('your agents remember')) fail('page still says agents remember');
   if (order.body.includes('marketing-website-aac0')) fail('page still shows the leaked branch');
+  if (!order.body.includes(`v${version}`)) fail(`page missing v${version}`);
+  if (!order.body.includes(`Release ${version}`)) fail(`pulse missing Release ${version}`);
+  if (order.body.includes('0.14.0')) fail('page still shows 0.14.0');
   if (order.sessionFrames.length !== 2) {
     fail(`expected two #session iframes, found ${order.sessionFrames.length}`);
   }
