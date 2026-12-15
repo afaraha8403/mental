@@ -82,6 +82,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mental doctor` says in the Pro network row that team projects also share presence (branch, touched paths, focus).
 
 ### Changes
+- The public site reads the product version from `package.json` at build time, and the sample pulse shows the 0.15.0 release commit.
 - The privacy copy in the README, the docs and the website now separates free Mental (no account, no telemetry, no Mental server) from the optional Mental Pro preview, which sends Mental records of linked projects to `app.getmental.dev` only after `mental login`. A new Mental Pro guide covers pairing, sync, privacy rules, teams and invites.
 - Mental Pro: a push now sends deletes first, and keeps sending them after the server refuses new records for lack of space, so a full project can always be emptied.
 - Credential redaction now recognizes Mental Pro token shapes (`mtl_…`).
