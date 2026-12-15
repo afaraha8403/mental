@@ -1,6 +1,6 @@
 # Mental CLI flags
 
-Do not memorize flag tables. After `mental install`, run:
+Do not memorize flag tables. After install, run:
 
 ```text
 mental -h

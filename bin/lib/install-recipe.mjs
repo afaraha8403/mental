@@ -113,15 +113,15 @@ export function invokeArgv(cliArgs, opts = {}) {
 }
 
 /**
- * Three install lines for one OS/shell.
+ * Install lines for one OS/shell. The first `mental` command sets up the skill and
+ * rules, so `mental doctor` both finishes setup and checks it.
  *
  * @param {{ platform?: string, shell?: string }} [opts]
  */
 export function installLines(opts = {}) {
   const global = `npm i -g ${NAME}`;
-  const setup = invokeArgv(["install"], opts);
   const doctor = invokeArgv(["doctor"], opts);
-  return [global, setup.line, doctor.line];
+  return [global, doctor.line];
 }
 
 /** Agent paste / setup skill: one Windows block that works in PowerShell, cmd, and Windows Terminal. */
@@ -139,7 +139,6 @@ export function windowsUpgradeLines() {
   return [
     `npm i -g ${NAME}`,
     `${CMD}-repair.cmd`,
-    `${CMD} install`,
     `${CMD} doctor`,
   ];
 }

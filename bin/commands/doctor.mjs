@@ -36,7 +36,7 @@ import { detectSkillHosts } from "../lib/hosts.mjs";
 import { redactFileText, scanBundleSecrets } from "../lib/redact.mjs";
 import { writeAtomic } from "../lib/atomic.mjs";
 import { trailerHookInstalled } from "../lib/trailer.mjs";
-import { formatOptionalsTable } from "./option.mjs";
+import { formatDecideCallout, formatOptionalsTable } from "./option.mjs";
 import { TIME_DB, formatHmm, glanceTime, listOrphanTimeDbs, runningHealth } from "../lib/time.mjs";
 import { countParkHopsSinceMs, localDayStartMs } from "../lib/delta.mjs";
 import { skillMetadataVersion } from "../lib/lockstep.mjs";
@@ -545,7 +545,8 @@ export async function cmdDoctor(args, io = {}) {
     ),
   );
   const hosts = home ? detectSkillHosts(home, args.cwd ?? process.cwd()) : [];
-  const hostMissing = hosts.filter((h) => h.paths.some((p) => p.state === "missing"));
+  // A host reads the skill from any one of its paths, so warn only when none of them has it.
+  const hostMissing = hosts.filter((h) => !h.paths.some((p) => p.state === "ok"));
   if (hosts.length) {
     checks.push(
       check(
@@ -631,6 +632,7 @@ export async function cmdDoctor(args, io = {}) {
         },
     (d) => {
       const ascii = useAsciiBrand(args.env ?? process.env, args);
+      const callout = formatDecideCallout(home, { ascii });
       const fixLine =
         d.fix?.applied?.length
           ? `fixed: ${d.fix.applied.join(", ")}\n`
@@ -640,7 +642,8 @@ export async function cmdDoctor(args, io = {}) {
         d.checks.map((c) => `${checkGlyph(c, ascii)} ${c.id}: ${c.message}`).join("\n") +
         `\n${formatOptionalsTable(d.optionals)}` +
         (problems.length ? `\n${problems.length} problem(s)` : `\n${brandMark(args.env ?? process.env, args)} doctor clean`) +
-        formatDoctorNextLine(d.next)
+        formatDoctorNextLine(d.next) +
+        (callout ? `\n\n${callout}` : "")
       );
     },
   );

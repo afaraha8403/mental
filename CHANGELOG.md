@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-14
+
+### Features
+- One command installs Mental: `curl -fsSL https://getmental.dev/install.sh | sh` on macOS and Linux, or `irm https://getmental.dev/install.ps1 | iex` on Windows. The script checks for Node.js 22.13 or newer, runs npm, and runs `mental doctor`.
+- After `npm i -g @balacode/mental`, the first `mental` command copies the skill and rules, creates `~/.mental`, and tells git to ignore `.mental/`. A new version does it once more, so an upgrade needs no `mental install`. `mental uninstall` or `MENTAL_AUTO_SETUP=off` turns it off.
+- `mental install` and `mental doctor` show a box about the decision model while no key is set, with the commands for the free Cloudflare tier. JSON output never carries it, and `mental option decide off` hides it.
+
+### Fixes
+- `mental doctor` no longer warns about a host that already reads the skill from one of its paths, such as Codex and Copilot through `~/.agents/skills`.
+
+### Changes
+- The install recipe is `npm i -g @balacode/mental`, then `mental doctor`. `mental install` adds the git exclude too, so a fresh install does not need `mental doctor --fix`.
+- The README is rewritten around install, how Mental works, and privacy.
+
 ## [0.15.0] - 2026-12-08
 
 ### Features

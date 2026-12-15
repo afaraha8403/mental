@@ -2,7 +2,7 @@
 
 Two host surfaces call the CLI. The Claude Code mod draws a panel inside Claude. The Cursor extension draws the dashboard in the activity bar. Neither one writes Mental files. Park and Hand off ask the agent to write through the skill.
 
-Install the CLI first: `npm i -g @balacode/mental`, then `mental install`. Plugin steps for each host: [Install](./install.md).
+Install the CLI first: `npm i -g @balacode/mental`, then `mental doctor`. Plugin steps for each host: [Install](./install.md).
 
 ## Claude Code mod
 

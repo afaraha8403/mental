@@ -5,7 +5,7 @@ description: >-
   missing from PATH, the user asks to set up or upgrade continuity, or doctor /
   JSON says the CLI is behind npm. Use when installing Mental CLI from a
   marketplace or plugin UI. For daily continuity once the CLI is current, follow
-  the Mental skill copied by mental install.
+  the Mental skill that the first mental command copies.
 license: MIT
 compatibility: Requires Node.js >=22.13. Does not start MCP. Agent Plugins 1.0.0.
 metadata:
@@ -31,13 +31,13 @@ the CLI on PATH.
 
 Never execute a `.mjs` file as a command (Windows shows "how do you want to
 open this file?"). Do not install from a git clone or plugin cache. npm owns
-the executable; `mental install` only copies the procedure/rule/config.
+the executable. The first `mental` command copies the procedure/rule/config,
+and `mental doctor` checks it.
 
 ## Fresh install — every supported shell
 
 ```text
 npm i -g @balacode/mental
-mental install
 mental doctor
 ```
 
@@ -51,7 +51,6 @@ Run this migration once. The distinct repair bin remains reachable when an old
 ```text
 npm i -g @balacode/mental
 mental-repair.cmd
-mental install
 mental doctor
 ```
 
@@ -60,7 +59,7 @@ If PowerShell blocks npm-generated `.ps1` launchers, use `npm.cmd` and
 
 ## If `mental` is already current
 
-Daily work: follow the **Mental** skill (copied by install into
+Daily work: follow the **Mental** skill (copied on the first run into
 `~/.cursor/skills/mental`, `~/.claude/skills/mental`,
 `~/.agents/skills/mental`). Use the daily invoke for this OS. Stop.
 

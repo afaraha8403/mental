@@ -18,7 +18,7 @@ import {
   ShieldCheckIcon,
 } from '@heroicons/react/24/outline';
 import {useState, type ComponentType, type ReactNode, type SVGProps} from 'react';
-import {DOCS_URL, GITHUB_URL, INSTALL_CMD, VERSION} from '../site';
+import {DOCS_URL, GITHUB_URL, INSTALL_CMD, INSTALL_OPTIONS, VERSION} from '../site';
 import {AstryxRoot, useColorMode} from './AstryxRoot';
 import {DashboardDemo, demoSrc} from './DashboardDemo';
 import {PulseTerminal} from './PulseTerminal';
@@ -95,8 +95,8 @@ const SESSION_BEATS: readonly SessionBeatView[] = [
     step: 'Install',
     claim: (
       <>
-        <Code size="inherit">mental install</Code> copies the skill into the agents you already
-        use. Hooks, MCP, and time tracking stay off.
+        One command installs Mental and copies the skill into the agents you already use. Hooks,
+        MCP, and time tracking stay off.
       </>
     ),
   },
@@ -304,9 +304,8 @@ const FAQS: readonly Faq[] = [
     q: 'How do I upgrade?',
     a: (
       <>
-        <Code size="inherit">npm i -g @balacode/mental</Code>, then{' '}
-        <Code size="inherit">mental install</Code>, then <Code size="inherit">mental doctor</Code>.
-        Journals stay.
+        Run the install command again, or <Code size="inherit">npm i -g @balacode/mental</Code>. The
+        next <Code size="inherit">mental</Code> command refreshes the skill. Journals stay.
       </>
     ),
   },
@@ -321,8 +320,6 @@ const FAQS: readonly Faq[] = [
     ),
   },
 ];
-
-const NEXT_COMMANDS = ['mental install', 'mental doctor'] as const;
 
 function copyText(command: string) {
   void navigator.clipboard?.writeText(command);
@@ -441,34 +438,22 @@ export function Landing() {
                 </VStack>
 
                 <VStack id="install" className="install" gap={0} width="100%">
-                  <HStack className="install-row install-main" gap={3} vAlign="center" width="100%">
-                    <Text className="install-step">01</Text>
-                    <Text className="install-cmd">
-                      <Text className="install-prompt">$</Text> {INSTALL_CMD}
-                    </Text>
-                    <Button
-                      label={copied === INSTALL_CMD ? 'Copied' : 'Copy'}
-                      variant="primary"
-                      size="sm"
-                      onClick={() => copyCommand(INSTALL_CMD)}
-                      endContent={copyIcon(INSTALL_CMD)}
-                    />
-                  </HStack>
-                  {NEXT_COMMANDS.map((command, index) => (
+                  {INSTALL_OPTIONS.map(({label, command}, index) => (
                     <HStack
                       key={command}
-                      className="install-row"
+                      className={index === 0 ? 'install-row install-main' : 'install-row'}
                       gap={3}
                       vAlign="center"
                       width="100%"
                     >
-                      <Text className="install-step">0{index + 2}</Text>
+                      <Text className="install-step">{label}</Text>
                       <Text className="install-cmd">
-                        <Text className="install-prompt">$</Text> {command}
+                        <Text className="install-prompt">{label === 'Windows' ? '>' : '$'}</Text>{' '}
+                        {command}
                       </Text>
                       <Button
                         label={copied === command ? 'Copied' : 'Copy'}
-                        variant="ghost"
+                        variant={index === 0 ? 'primary' : 'ghost'}
                         size="sm"
                         onClick={() => copyCommand(command)}
                         endContent={copyIcon(command)}
@@ -690,7 +675,7 @@ export function Landing() {
               <Text className="finale-word" aria-hidden="true">
                 mental
               </Text>
-              <Text className="finale-lead">Three commands. Then the next session can pick up.</Text>
+              <Text className="finale-lead">One command. Then the next session can pick up.</Text>
               <HStack gap={4} hAlign="start" wrap="wrap">
                 <Button
                   label={copied === INSTALL_CMD ? 'Copied' : INSTALL_CMD}

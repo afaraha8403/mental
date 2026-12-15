@@ -26,6 +26,40 @@ function formatOptionalsTable(rows) {
   return lines.join("\n");
 }
 
+const DECIDE_CALLOUT_LINES = [
+  "Mental works without it. With a key, Mental also:",
+  "  * finds records when a search has no exact match",
+  "  * warns before an agent writes a near-duplicate",
+  "  * suggests links and tags, and flags stale decisions",
+  "  * ranks the brief so the most relevant work comes first",
+  "",
+  "Free tier: Cloudflare Clef. Get a key at dash.cloudflare.com, then run:",
+  "  mental option decide key <KEY> --provider cloudflare",
+  "  mental option decide account <ACCOUNT_ID> --provider cloudflare",
+  "",
+  "Other providers: typesafe (Jev), openai. See: mental option decide",
+  "Hide this box: mental option decide off",
+];
+
+/**
+ * Boxed call to action for the decision model, for human output only.
+ * Empty when a key is set or the user turned the decision model off.
+ * JSON output never carries it, because agents load that output every session.
+ * @param {string | null} home
+ * @param {{ ascii?: boolean }} [opts]
+ */
+function formatDecideCallout(home, { ascii = false } = {}) {
+  if (!home) return "";
+  const cfg = loadConfig(home);
+  if (cfg.corrupt || cfg.decide.enabled === false || resolveDecide(home).configured) return "";
+  const title = " Turn on the decision model ";
+  const width = Math.max(title.length + 2, ...DECIDE_CALLOUT_LINES.map((l) => l.length)) + 2;
+  const [tl, tr, bl, br, h, v] = ascii ? ["+", "+", "+", "+", "-", "|"] : ["╭", "╮", "╰", "╯", "─", "│"];
+  const top = `${tl}${h}${title}${h.repeat(width - title.length - 1)}${tr}`;
+  const body = DECIDE_CALLOUT_LINES.map((l) => `${v} ${l.padEnd(width - 2)} ${v}`);
+  return [top, ...body, `${bl}${h.repeat(width)}${br}`].join("\n");
+}
+
 /**
  * UUID for --this / default track scope. Do not mint identity.
  * @param {object} args
@@ -369,4 +403,4 @@ export function cmdOption(args, io = {}) {
   return 0;
 }
 
-export { formatOptionalsTable, uuidForThis };
+export { formatDecideCallout, formatOptionalsTable, uuidForThis };

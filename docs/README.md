@@ -4,7 +4,7 @@ Git records what changed. Mental records the resume. Your agents write it. You t
 
 ## Start here
 
-1. **Install.** [Install Mental CLI](./install.md). Run `npm i -g @balacode/mental`, then `mental install`, then `mental doctor`.
+1. **Install.** [Install Mental CLI](./install.md). Run `curl -fsSL https://getmental.dev/install.sh | sh` (macOS, Linux) or `irm https://getmental.dev/install.ps1 | iex` (Windows). With npm: `npm i -g @balacode/mental`, then `mental doctor`.
 2. **Open.** [Dashboard](./dashboard.md) in the browser. [Host UIs](./hosts.md) for the Claude panel or the Cursor sidebar.
 3. **Look up.** [CLI reference](./cli.md) for a flag. [Decision models](./decide.md) only if you want a model key.
 

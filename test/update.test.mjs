@@ -110,7 +110,7 @@ test("peekUpdateNotice returns a notice when pinned latest is ahead", () => {
   assert.ok(notice);
   assert.equal(notice.current, "0.4.0");
   assert.equal(notice.latest, "99.0.0");
-  assert.match(notice.hint, /mental install/);
+  assert.match(notice.hint, /then `mental doctor`/);
 });
 
 test("peekUpdateNotice is null when pinned latest matches this CLI", () => {
@@ -383,7 +383,7 @@ test("heartbeat --json includes envelope update when npm is ahead", () => {
   assert.equal(body.ok, true);
   assert.equal(body.update.latest, "99.0.0");
   assert.equal(body.update.current, VERSION);
-  assert.match(body.update.hint, /mental install/);
+  assert.match(body.update.hint, /then `mental doctor`/);
 });
 
 test("heartbeat --json omits update when this CLI matches npm", () => {
@@ -408,7 +408,7 @@ test("named TTY command prints the update hint when behind", () => {
   });
   assert.equal(r.status, 0, r.stderr || r.stdout);
   assert.match(r.stdout, /99\.0\.0/);
-  assert.match(r.stdout, /mental install/);
+  assert.match(r.stdout, /then `mental doctor`/);
 });
 
 test("TTY omits a second update hint the same day while JSON still includes it", () => {
@@ -420,10 +420,10 @@ test("TTY omits a second update hint the same day while JSON still includes it",
   };
   const first = mental(home, root, ["heartbeat"], env);
   assert.equal(first.status, 0, first.stderr || first.stdout);
-  assert.match(first.stdout, /mental install/);
+  assert.match(first.stdout, /then `mental doctor`/);
   const second = mental(home, root, ["heartbeat"], env);
   assert.equal(second.status, 0, second.stderr || second.stdout);
-  assert.doesNotMatch(second.stdout, /mental install/);
+  assert.doesNotMatch(second.stdout, /then `mental doctor`/);
   const json = mental(home, root, ["heartbeat", "--json"], env);
   assert.equal(json.status, 0, json.stderr || json.stdout);
   const body = JSON.parse(json.stdout);

@@ -114,7 +114,7 @@ html[data-theme='light'] .astryx-button[data-variant='primary'] {
 }
 
 .install {
-  max-width: 36rem;
+  max-width: 42rem;
   overflow: hidden;
   border: 1px solid var(--hairline);
   border-radius: var(--radius-md);
@@ -136,6 +136,8 @@ html[data-theme='light'] .astryx-button[data-variant='primary'] {
 }
 
 .install-step {
+  flex: none;
+  width: 6.5rem;
   font-family: var(--font-family-code);
   font-size: 0.6875rem;
   color: var(--color-text-tertiary);
@@ -144,8 +146,7 @@ html[data-theme='light'] .astryx-button[data-variant='primary'] {
 .install-cmd {
   flex: 1;
   min-width: 0;
-  overflow-x: auto;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font-family: var(--font-family-code);
   font-size: 0.875rem;
 }
@@ -1142,7 +1143,8 @@ html[data-theme='light'] .astryx-button[data-variant='primary'] {
   }
 
   .install-step {
-    display: none;
+    width: 4.5rem;
+    font-size: 0.625rem;
   }
 
   .install-main .install-cmd,

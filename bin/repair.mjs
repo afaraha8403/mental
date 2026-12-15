@@ -49,7 +49,7 @@ export function runRepair({
     for (const item of result.unknown) {
       stdout.write(`  preserved unknown path: ${item.path}\n`);
     }
-    stdout.write("mental-repair: npm launcher verified; run `mental install` then `mental doctor`\n");
+    stdout.write("mental-repair: npm launcher verified; run `mental doctor`\n");
   } else {
     stderr.write(`mental-repair: ${repairMessage(result)}\n`);
     for (const path of result.restored) stderr.write(`  restored ${path}\n`);

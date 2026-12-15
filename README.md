@@ -55,17 +55,32 @@ One shot. Then exit. Not a menu. Not a todo app. Optional `mental dashboard` ope
 
 ## Quick start
 
-PowerShell, cmd.exe, Windows Terminal, Git Bash, macOS, and Linux:
+One command. It needs Node.js 22.13 or newer.
+
+macOS and Linux:
+
+```text
+curl -fsSL https://getmental.dev/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```text
+irm https://getmental.dev/install.ps1 | iex
+```
+
+Or with npm on any platform (PowerShell, cmd.exe, Windows Terminal, Git Bash, macOS, Linux):
 
 ```text
 npm i -g @balacode/mental
-mental install
 mental doctor
 ```
 
 Then `cd your-repo` and type `mental`. npm owns the executable on every
-platform; `mental install` copies the agent skill/rule and creates the local data
-skeleton. Strict PowerShell policy: use `npm.cmd` / `mental.cmd`.
+platform. The first `mental` command copies the agent skill and rule, creates the
+local data skeleton, and tells git to ignore `.mental/`. After an upgrade, the
+first command refreshes them. `mental doctor` checks the result. Strict
+PowerShell policy: use `npm.cmd` / `mental.cmd`.
 
 Upgrading from Mental 0.8.1 or older on Windows? Run `mental-repair.cmd` once
 after `npm i -g`; it quarantines only fingerprinted Mental-owned launchers that
@@ -84,21 +99,19 @@ Install Mental CLI with npm. Do not clone the GitHub repo to install. Do not ins
 
 Fresh install (PowerShell, cmd, Windows Terminal, Git Bash, macOS, Linux):
   npm i -g @balacode/mental
-  mental install
   mental doctor
 
 Existing Windows install from Mental 0.8.1 or older (one-time migration):
   npm i -g @balacode/mental
   mental-repair.cmd
-  mental install
   mental doctor
   (If PowerShell blocks scripts, use npm.cmd and mental.cmd explicitly.)
 
 Mental CLI is a local-first continuity layer. Git records what changed; Mental records where we left off, why a decision was made, and what is still in the air. After install, you write it on my behalf — I do not journal by hand.
 
-The repo is an Agent Plugins 1.0.0 package (https://agent-plugins.org/specification): plugin.json at the repo root, skills-only. Hosts load skills/mental-setup (install the CLI). The full procedure lives in skill/mental and is copied by `mental install` — not plugin-discovered. Native plugin does not start MCP. Do not start a plugin MCP server.
+The repo is an Agent Plugins 1.0.0 package (https://agent-plugins.org/specification): plugin.json at the repo root, skills-only. Hosts load skills/mental-setup (install the CLI). The full procedure lives in skill/mental. The first `mental` command copies it — it is not plugin-discovered. Native plugin does not start MCP. Do not start a plugin MCP server.
 
-If this client has a native plugin install, use only that host's flow (do not run other hosts' `/plugin`, `copilot plugin`, or Command Palette steps from this session). npm owns the executable; `mental install` only refreshes the copied skill/rule/config. Run the fresh-install block, or the Windows migration block for an existing 0.8.1-or-older install.
+If this client has a native plugin install, use only that host's flow (do not run other hosts' `/plugin`, `copilot plugin`, or Command Palette steps from this session). npm owns the executable; the first `mental` command (or `mental install`) only refreshes the copied skill/rule/config. Run the fresh-install block, or the Windows migration block for an existing 0.8.1-or-older install.
 
 The plugin is discovery. npm is the source of truth for the executable; the install command is the source of truth for the copied procedure. After doctor, re-run `mental doctor --json`. If anything is not ok that `--fix` can repair, run `mental doctor --fix --json` once (home skills/rules + git excludes only — never `--project` or optionals). Then tell me remaining checks. Follow the Mental skill copied by install — not the plugin bootstrap.
 
@@ -197,7 +210,7 @@ No. Task boundaries, real decisions, residue in the air. Hooks stay **off** unti
 `park` encodes an interruption mid-hop. `handoff` is a planned close (journal + heartbeat). `pulse` is a compact cross-project overview. The cheap mid-chat reload is still `mental` / `heartbeat --json`.
 
 **How do I upgrade?**
-Run `npm i -g @balacode/mental`, `mental install`, then `mental doctor`. Existing Windows installs from Mental 0.8.1 or older run `mental-repair.cmd` once after npm updates. Journals stay. The search index rebuilds on the next search. Skill copies refresh; the host plugin is a second channel — update it if `doctor` says it is behind. From a git checkout: `npm run mental -- install`. [Upgrade](docs/install.md#upgrade-already-installed).
+Run `npm i -g @balacode/mental`, then `mental doctor`. The first command after the upgrade refreshes the skill and rule. Existing Windows installs from Mental 0.8.1 or older run `mental-repair.cmd` once after npm updates. Journals stay. The search index rebuilds on the next search. Skill copies refresh; the host plugin is a second channel — update it if `doctor` says it is behind. From a git checkout: `npm run mental -- install`. [Upgrade](docs/install.md#upgrade-already-installed).
 
 **What if `mental` is not installed?**
 Agents continue the coding task and mention the three-command install block. They never execute a `.mjs` file directly. Fail open.
