@@ -4,13 +4,11 @@
 
 <h1 align="center">Mental CLI</h1>
 
-<p align="center"><strong>I type mental</strong></p>
-
-<p align="center">Never reconstruct where you left off.</p>
+<p align="center"><strong>Never reconstruct where you left off.</strong></p>
 
 <p align="center">
-  Local-first continuity for you and your coding agents.<br>
-  CLI · MCP · Agent Skills — Cursor, Claude Code, Copilot, Codex, OpenCode.
+  Git remembers <em>what</em> changed. Mental remembers <em>where you stopped</em>, <em>why you decided</em>, and <em>what is still open</em>.<br>
+  Your coding agents write it. You type <code>mental</code> to read it.
 </p>
 
 <p align="center">
@@ -21,14 +19,22 @@
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick start</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#everyday-commands">Commands</a> ·
+  <a href="#privacy">Privacy</a> ·
+  <a href="#faq">FAQ</a> ·
   <a href="docs/README.md">Docs</a> ·
-  <a href="docs/research.md">Research</a> ·
-  <a href="skill/mental/SKILL.md">Skill</a> ·
-  <a href="#faq">FAQ</a>
+  <a href="https://getmental.dev">getmental.dev</a>
 </p>
 
-Git records **what** changed. Mental CLI records the rest: the resume, the decision git cannot explain, and what’s still in the air. **Your agents write it for you.** You type `mental` when you want the pulse.
+---
+
+## The problem
+
+You open a new chat, switch repos, or come back on Monday. Before you can work, you must find out where things stand: what the last agent did, what you decided, and what was left half done. Git history and old chats do not tell you.
+
+Mental keeps that answer in one place, on your machine. Your agents update it as they work. One command shows it:
 
 ```text
 $ mental
@@ -51,48 +57,39 @@ Settled
   UUID bindings survive a repo move
 ```
 
-One shot. Then exit. Not a menu. Not a todo app. Optional `mental dashboard` opens a localhost page over the same files.
+It prints, then exits. It is not a menu, a chat bot, or a to-do app.
 
-## Quick start
+## Install
 
-One command. It needs Node.js 22.13 or newer.
+You need [Node.js](https://nodejs.org) 22.13 or newer. Pick one line:
 
-macOS and Linux:
+| Platform | Command |
+| --- | --- |
+| macOS · Linux | `curl -fsSL https://getmental.dev/install.sh \| sh` |
+| Windows (PowerShell) | `irm https://getmental.dev/install.ps1 \| iex` |
+| Any platform, with npm | `npm i -g @balacode/mental` |
 
-```text
-curl -fsSL https://getmental.dev/install.sh | sh
-```
+That is all. The first `mental` command sets up your machine: it copies the skill and rule to your agents, creates `~/.mental`, and tells git to ignore `.mental/` folders. The install scripts also run `mental doctor`, which checks the result. On the npm route, run `mental doctor` yourself.
 
-Windows (PowerShell):
+Then open a repository and type `mental`.
 
-```text
-irm https://getmental.dev/install.ps1 | iex
-```
+> [!NOTE]
+> Install **`@balacode/mental`**. The unscoped npm package `mental` is a different project.
 
-Or with npm on any platform (PowerShell, cmd.exe, Windows Terminal, Git Bash, macOS, Linux):
+<details>
+<summary><strong>Windows notes</strong></summary>
 
-```text
-npm i -g @balacode/mental
-mental doctor
-```
+- If PowerShell blocks npm scripts, use `npm.cmd` and `mental.cmd`. Do not change the execution policy.
+- Upgrading from Mental 0.8.1 or older? Run `mental-repair.cmd` once after `npm i -g`. It removes old Mental launchers that hide the npm one. Your data stays.
 
-Then `cd your-repo` and type `mental`. npm owns the executable on every
-platform. The first `mental` command copies the agent skill and rule, creates the
-local data skeleton, and tells git to ignore `.mental/`. After an upgrade, the
-first command refreshes them. `mental doctor` checks the result. Strict
-PowerShell policy: use `npm.cmd` / `mental.cmd`.
-
-Upgrading from Mental 0.8.1 or older on Windows? Run `mental-repair.cmd` once
-after `npm i -g`; it quarantines only fingerprinted Mental-owned launchers that
-can shadow npm. Journals stay. [Upgrade](docs/install.md#upgrade-already-installed).
-
-After install, agents journal, decide, and record residue while you work. You do not keep a second journal.
-
-The unscoped npm package [`mental`](https://www.npmjs.com/package/mental) is a different project. Install **`@balacode/mental`**. The binary is `mental`.
+</details>
 
 ### Paste this into your agent
 
-Works in Cursor, Claude Code, Copilot, Codex, and anything that can install a plugin or run a shell:
+Your agent can install Mental for you. This prompt works in Cursor, Claude Code, Copilot, Codex, and any agent with a shell.
+
+<details>
+<summary><strong>Show the prompt</strong></summary>
 
 ```text
 Install Mental CLI with npm. Do not clone the GitHub repo to install. Do not install from a git clone or plugin cache. Never run a .mjs file — Windows will ask what to open it with.
@@ -124,183 +121,183 @@ After doctor, ask whether I want optional hooks or time tracking, and whether MC
 - time tracking: optional automated project record — wall/billable, private + customer-ready descriptions, dated client export (default off)
 ```
 
-Plugin install for each host (you, not the agent paste): [docs/install.md](docs/install.md#install-as-a-plugin-you-this-host).
+Each host also has a plugin route: [Install as a plugin](docs/install.md#install-as-a-plugin-you-this-host).
 
-### Releasing this repo
+</details>
 
-`package.json` `version` is source of truth. Bump with `node scripts/bump-version.mjs X.Y.Z`, then `--check`. Tag **only** `vX.Y.Z`. Watch the `Release` workflow. The release is not done until:
+**Upgrade** with the same command you used to install. The first `mental` command on the new version refreshes the skill and rule. Your data stays. [More on upgrades](docs/install.md#upgrade-already-installed).
 
-```bash
-npm view @balacode/mental version
+## How it works
+
+```mermaid
+flowchart LR
+  A["You work with your agent"] --> B["The agent records<br>a resume line, decisions,<br>and open items"]
+  B --> C["~/.mental<br>(Markdown on your machine)"]
+  C --> D["Next chat, next agent,<br>or you: mental"]
+  D --> A
 ```
 
-equals that `package.json` string (no `v`). Agent rule: [`.cursor/rules/release.mdc`](.cursor/rules/release.mdc).
+1. **Install once.** The skill and a small rule tell your agents when to use Mental.
+2. **Work as usual.** At real task boundaries, your agent writes a short journal entry with an exact resume line. It records decisions that git cannot explain, and items that are still open ("Tom said ship the pointer", "tests not reviewed"). It does not write on every chat turn.
+3. **Pick up anywhere.** A new chat, a different agent, or you on Monday: `mental` shows where things stand in about 50 ms.
 
-## Highlights
-
-- **Agents are the scribe.** After install, a skill + tiny always-on rule tell your coding agents to call `mental … --json`. Not every chat turn. Not a hidden hook. The plugin is discovery only (`skills/mental-setup`); the procedure is copied by `mental install`.
-- **A pulse, not a dump.** `mental` / `heartbeat --json` is resume + last outcome + git + residue + open decisions. [51 ms](docs/benchmarks.md) on a fresh process.
-- **Markdown is the source of truth.** OKF files in `~/.mental`. SQLite is a derived cache. Deleting the db loses nothing.
-- **Identity survives a move.** UUID in `bindings.json`, not the folder path. Two clones of the same origin share one brain until you `split`.
-- **Fail open. Private by default.** Missing Mental CLI must not block coding. Never commit the store. Never write secrets.
-- **Hours are optional.** Default off. Agents generate private + customer-ready descriptions, clock wall/billable, and refresh the record at task boundaries. Genuine ambiguity uses one renderer-safe single-select question; otherwise capture stays automatic. `--new` runs another clock; dated client exports omit private detail. [Track](docs/track.md).
-
-## Who writes
-
-| You | Your agents |
-| --- | --- |
-| Type `mental` for the pulse | Journal at a real task boundary |
-| Ask “where did we leave off?” | Record a decision that constrains the future |
-| Install once | Record residue the moment it surfaces |
-| Read the receipt | Re-pulse when another agent may have written |
-
-You will see this at the end of a turn that used Mental CLI:
+At the end of a turn that used Mental, your agent shows a receipt, so you always know what it wrote:
 
 ```text
-🧠 **Mental**
-- 📓 **Journal** › *recorded* › Resolver landed
-- 🚦 **Attention** › *recorded* › Tom said ship
+🧠 Mental
+- 📓 Journal › recorded › Resolver landed
+- 🚦 Attention › recorded › Tom said ship
 ```
 
-Same CLI if you ever type it yourself. Same files.
+### What Mental keeps
 
-## Why this exists
+| Record | What it holds | Example |
+| --- | --- | --- |
+| **Journal** | What got done and the exact next step | "Resolver landed. Resume: run the remap tests." |
+| **Decision** | A choice and the reason for it | "Bindings use a UUID, not the folder path, so a moved repo keeps its history." |
+| **Attention** | Something still open: a concern, a check, a "for later" | "[verify] Resolver tests not reviewed" |
+| **Note** | A durable fact about the repository | "The bench script never writes to the real `~/.mental`." |
 
-A new agent, another repo, Monday morning — someone reconstructs intent from chat and `git log`. That reconstruction is the tax. It is what developers feel as mental fry: verifying what the last agent did, deciding what the next one may touch, and holding residue across hops. Mental CLI removes it.
+Everything is plain Markdown in `~/.mental`. A SQLite index speeds up search, but you can delete it and lose nothing.
 
-| You already have | Mental CLI adds |
+### Works with your agents
+
+| Host | How Mental connects |
 | --- | --- |
-| Git history | Exact resume line |
-| `PLAN.md` / issues | Decisions git cannot explain |
-| Chat (gone next session) | Attention residue, written down (capped at 7) |
+| Claude Code | Skill + rule, optional plugin and [mod](docs/hosts.md) |
+| Cursor | Skill + rule, optional plugin and [sidebar](docs/hosts.md) |
+| GitHub Copilot | Skill + rule, optional plugin |
+| Codex | Skill + rule, optional plugin |
+| OpenCode | Skill + rule |
+| T3 Code | Reads thread links and projects, no plugin needed ([details](docs/hosts.md#t3-code)) |
+| Agents with no shell | `mental serve` (MCP over stdio, off by default) |
 
-The last two years measured the tax. Experienced developers using Cursor believed they were **20% faster** and were **19% slower** ([METR 2025](https://arxiv.org/abs/2507.09089)). Productivity ratings held while flow and cognitive load eroded ([Vella and Blincoe 2026](https://arxiv.org/abs/2605.23135)). AI users switched windows more over two years — **74% did not notice** ([ICSE 2026](https://doi.org/10.1145/3744916.3787811)). `mental` is the cue that hop needs.
+## Everyday commands
 
-Citations and what we do not claim: [docs/research.md](docs/research.md).
+Most of the time your agents run these for you. You only need the first one.
 
-## Numbers
-
-Measured. Reproducible. `npm test` · `npm run bench`
-
-| | | |
-| ---: | --- | --- |
-| **0** | runtime npm dependencies | Node `>=22.13` |
-| **532** | automated tests | identity, search, install, MCP, optional track |
-| **51 ms** | `mental heartbeat --json` | p50, fresh process |
-| **11 ms** | same pulse in-process | MCP after `mental serve` |
-| **46 ms** | search over **2,000** notes | **1.2 ms** in-process |
-
-Host and method: [docs/benchmarks.md](docs/benchmarks.md).
-
-## FAQ
-
-**Do I have to write the journal myself?**
-No. Agents write it on your behalf. **I type mental** — you type `mental` when you want the pulse. [Who writes](#who-writes).
-
-**Is this Mem0 / chat memory / a vector store?**
-No. Mental CLI is project continuity, not conversation memory. Markdown files are the source of truth. No embeddings as SoT. No cloud.
-
-**Does it replace git, issues, or PLAN.md?**
-No. Git still records what changed. `--against PLAN.md` points at the plan. Mental holds the small amount those systems cannot see.
-
-**Will it auto-journal every chat turn?**
-No. Task boundaries, real decisions, residue in the air. Hooks stay **off** until you run `mental hooks on`.
-
-**Park, handoff, pulse — when?**
-`park` encodes an interruption mid-hop. `handoff` is a planned close (journal + heartbeat). `pulse` is a compact cross-project overview. The cheap mid-chat reload is still `mental` / `heartbeat --json`.
-
-**How do I upgrade?**
-Run `npm i -g @balacode/mental`, then `mental doctor`. The first command after the upgrade refreshes the skill and rule. Existing Windows installs from Mental 0.8.1 or older run `mental-repair.cmd` once after npm updates. Journals stay. The search index rebuilds on the next search. Skill copies refresh; the host plugin is a second channel — update it if `doctor` says it is behind. From a git checkout: `npm run mental -- install`. [Upgrade](docs/install.md#upgrade-already-installed).
-
-**What if `mental` is not installed?**
-Agents continue the coding task and mention the three-command install block. They never execute a `.mjs` file directly. Fail open.
-
-**Where does data live?**
-`~/.mental` (never commit). Project `./.mental` only after `mental local`. Uninstall does not delete OKF unless you type `DELETE`. [Identity](docs/identity.md) · [Privacy](#privacy)
-
-**Laptop and desktop?**
-`mental backup --out ~/mental-backup` on one machine, copy the directory, then `mental restore --from ~/mental-backup` on the other. Add `--dry-run` first to see which projects would be adopted or merged, how many files would land and how many of yours are newer and stay; it writes nothing. Restore will not overwrite newer work already on this PC. Do not Syncthing or Dropbox `~/.mental`. `--replace --confirm REPLACE` is disaster-only.
-
-**Does Mental CLI track my hours?**
-Only if you turn it on (`mental option track on`). Agents automatically record private and customer-ready descriptions, wall time, and billable time (wall by default). If input is genuinely needed, they use a plain-text draft with short single-select choices that maps to native host question renderers and falls back to numbered text. Export produces dated customer rows with work descriptions and hours; it never reconstructs missing time from git. [Track](docs/track.md).
-
-## Docs
-
-| | |
+| Command | What it does |
 | --- | --- |
-| [Why Mental CLI](docs/why.md) | Contract, non-goals, architecture |
-| [The research](docs/research.md) | Verification load, supervisory work, 2024–2026 citations |
-| [Install Mental CLI](docs/install.md) | npm, plugins, clone, upgrade, doctor, uninstall |
-| [Dashboard](docs/dashboard.md) | Read-only localhost page over the same files |
-| [Host UIs](docs/hosts.md) | Claude Code mod and the Cursor sidebar |
-| [Decision models](docs/decide.md) | Optional model assist (`option decide`; `option jev` is an alias) |
-| [Optional time tracking](docs/track.md) | Sit-down clock; what hours can and cannot do |
-| [Mental CLI reference](docs/cli.md) | Commands, flags, exit codes |
-| [Mental CLI for agents](docs/agents.md) | `--json`, skill, MCP, receipts |
-| [Mental CLI identity](docs/identity.md) | UUID, remap / split / local |
-| [Mental CLI benchmarks](docs/benchmarks.md) | p50 / p95 and how to reproduce |
-| [Skill](skill/mental/SKILL.md) | The procedure agents load |
-| [Spec](PLAN.md) | Full product spec |
+| `mental` | Shows where this repository stands |
+| `mental brief` | One paste-ready summary for a new chat or a different agent |
+| `mental pulse` | One line per project, across all your repositories |
+| `mental search <words>` | Searches journals, decisions, open items and notes |
+| `mental why <path>` | Shows the decisions and journal entries behind a file or commit |
+| `mental doctor` | Checks the install; `--fix` repairs what it safely can |
+| `mental dashboard` | Opens a read-only page on `localhost` over the same files |
+| `mental backup --out <dir>` | Copies your data to move it to another computer (`mental restore --from <dir>`) |
+
+Full list: [CLI reference](docs/cli.md). Agent contract (`--json`, MCP, receipts): [Mental for agents](docs/agents.md).
+
+## Optional extras
+
+Every extra is **off** until you turn it on.
+
+| Extra | What you get | Turn it on |
+| --- | --- | --- |
+| [Decision model](docs/decide.md) | Better search when nothing matches, warnings about near-duplicates, link and tag suggestions, stale-item checks in `doctor` | `mental option decide key <KEY>` (Cloudflare Clef has a free tier) |
+| [Time tracking](docs/track.md) | Wall and billable hours with private and client-ready descriptions, and a dated client export | `mental option track on` |
+| Session hooks | A new chat loads the Mental status by itself | `mental option hooks on` |
+| MCP server | Mental as tools, for agents that cannot run a shell | `mental option mcp on` |
+
+While no decision-model key is set, `mental install` and `mental doctor` show a box with the setup commands. `mental option decide off` hides it.
 
 ## Privacy
 
-### What leaves your machine
+Free Mental has **no account, no telemetry, and no Mental server**. Your data stays on your machine unless you turn on one of the rows below.
 
-| Surface | Leaves? | What is sent | How to turn it off |
-| --- | --- | --- | --- |
-| Core CLI (journal, search, why, heartbeat without a model) | No | Nothing | — |
-| Skill and rule | No | Nothing | — |
-| Update check | Package name only | `npm view` of `@balacode/mental` when the cache is stale, including on `--json` | `MENTAL_SKIP_UPDATE_CHECK=1` |
-| MCP | No | stdio on this machine | `mental option mcp off` |
-| Dashboard | No | Loopback `127.0.0.1`, GET and HEAD only | Stop `mental dashboard` |
-| Decision models | Redacted text, only with a key | The configured provider | `mental option decide off` |
-| Hooks | No | Nothing | `mental option hooks off` |
-| Time tracking | No | Local sqlite, never git | `mental option track off` |
+| Feature | What leaves your machine | Turn it off |
+| --- | --- | --- |
+| Core CLI, skill, rule, hooks, dashboard, MCP | Nothing | — |
+| Time tracking | Nothing (local SQLite, never git) | `mental option track off` |
+| Update check | The package name, to `npm view` | `MENTAL_SKIP_UPDATE_CHECK=1` |
+| Decision model | Redacted text, only after you set a key | `mental option decide off` |
 
-There is no account, no telemetry, and no Mental server. API keys live in `~/.mental/config.json`. On macOS and Linux that file is mode `0600`. On Windows that mode is a no-op, so Mental also asks `icacls` for an owner-only ACL when it can. `mental doctor --json` includes a `network` list of these rows.
+- Never commit `~/.mental`. A project-level `.mental/` folder is opt-in and git ignores it.
+- Mental redacts credential-like text before it writes to disk (`[REDACTED:kind]`).
+- API keys live only in `~/.mental/config.json` (owner-only permissions). Mental never reads them from environment variables and never prints them.
+- `mental uninstall` removes the skill and rule. It deletes your data only if you type `DELETE`.
 
-- Default store: `~/.mental/` (never commit)
-- Project `.mental/` is opt-in and must be gitignored (`mental doctor --fix-ignore`). Agents must not edit `.gitignore`
-- Writes redact obvious credentials locally before they hit disk (`[REDACTED:kind]`). `--no-redact` stores the text and says so. `mental doctor --fix` rewrites files that still match
-- `mental uninstall` does not delete OKF unless you type `DELETE`
+`mental doctor --json` lists these rows as `network`.
 
-Optional: `mental install --mcp` · `mental hooks on` · `mental option track on` · `mental option decide key <KEY>` — default **off**. Skill + rule are the contract. Hours never go in git. [Track](docs/track.md).
+## Why this exists
 
-### Decision models (optional)
+Reconstructing intent from chat logs and `git log` is a hidden tax, and it grows with every agent you add. Research shows it:
 
-Mental can use a fast, cheap decision model as a typed judge: yes/no (probability), choice and score, each with confidence. It never needs one. Pick a provider:
+- Experienced developers using AI tools believed they were **20% faster** and were **19% slower** ([METR 2025](https://arxiv.org/abs/2507.09089)).
+- Productivity ratings held while flow and cognitive load got worse ([Vella and Blincoe 2026](https://arxiv.org/abs/2605.23135)).
+- AI users switched windows more over two years, and **74% did not notice** ([ICSE 2026](https://doi.org/10.1145/3744916.3787811)).
 
-| Provider | Id | Notes |
-|---|---|---|
-| [TypeSafe Jev](https://typesafe.ai) | `typesafe` (default) | System One API |
-| OpenAI Decisions | `openai` | `POST /v1/decisions`, model `gpt-6-luna` (beta) |
-| Cloudflare Clef | `cloudflare` | needs your account id; model `clef` or `clef-flash` |
-| Your own endpoint | `custom` | TypeSafe-shaped API, needs a URL |
+Mental is the cue that gets you back on track. Sources and what we do not claim: [The research](docs/research.md).
 
-With a key it can recover a zero-hit `mental search`, hint "similar to existing" before a write, suggest links on `mental show`, and propose them with `mental relink` (typed: supports, supersedes, contradicts, depends_on). `mental retag` proposes topics for untagged files, `mental brief` orders residue by relevance, `mental search --rank` re-orders hits, and `mental extract` turns meeting notes into proposed actions and decisions. Writes also get advisory guards (`data.guard`: credential-looking text, a vague resume line, a decision that belongs in `decide`), and `show` flags text that instructs an agent. It fails open and only `relink --apply`, `retag --apply` and `extract --apply` write, high-confidence results only. Notes and decisions that get overwritten can be retired with `mental supersede <path> --by <newer>` or `mental obsolete <path>` (no model needed): the file is kept, only its status changes, and it drops out of the heartbeat and ranks last in search.
+## By the numbers
 
-Keys are read **only** from `~/.mental/config.json` (mode 0600), never from environment variables, and are never printed or sent over MCP:
+| | |
+| ---: | --- |
+| **0** | runtime dependencies |
+| **~50 ms** | `mental heartbeat --json`, fresh process (p50) |
+| **~11 ms** | the same pulse in-process, through MCP |
+| **~46 ms** | search over 2,000 notes |
+| **900+** | automated tests on Linux, macOS, and Windows |
+
+Method and hardware: [Benchmarks](docs/benchmarks.md). Run them yourself with `npm run bench`.
+
+## FAQ
+
+**Do I have to write anything myself?**
+No. Your agents write the records. You type `mental` when you want to see them.
+
+**Is this chat memory or a vector store?**
+No. Mental is project continuity, not conversation memory. Markdown files are the source of truth. There are no embeddings.
+
+**Does it replace git, issues, or `PLAN.md`?**
+No. Git still records what changed. A journal entry can point at your plan with `--against PLAN.md`. Mental keeps only what those tools cannot see.
+
+**What if Mental is not installed?**
+Agents continue the coding task and tell you how to install it. Mental never blocks work.
+
+**Where is my data?**
+In `~/.mental`. Each repository is tied to a UUID, not to its folder path, so moving a repository keeps its history. [Identity](docs/identity.md).
+
+**How do I move to another computer?**
+Run `mental backup --out ~/mental-backup`, copy the folder, then run `mental restore --from ~/mental-backup` on the other computer. Add `--dry-run` to see what would change first. Do not sync `~/.mental` with Dropbox or Syncthing.
+
+**How do I turn off the first-run setup?**
+Set `MENTAL_AUTO_SETUP=off`, for example in a CI image. `mental uninstall` also turns it off until you run `mental install` again.
+
+## Documentation
+
+| Guide | Topic |
+| --- | --- |
+| [Install](docs/install.md) | Install scripts, npm, plugins, upgrade, doctor, uninstall |
+| [Why Mental](docs/why.md) | The contract, non-goals, and architecture |
+| [CLI reference](docs/cli.md) | Every command, flag, and exit code |
+| [Mental for agents](docs/agents.md) | `--json`, the skill, MCP, and receipts |
+| [Host UIs](docs/hosts.md) | Claude Code mod, Cursor sidebar, T3 Code |
+| [Dashboard](docs/dashboard.md) | The read-only localhost page |
+| [Decision models](docs/decide.md) | Providers, keys, budget, and doctor checks |
+| [Time tracking](docs/track.md) | The optional clock and client export |
+| [Identity](docs/identity.md) | UUIDs, remap, split, and local stores |
+| [Benchmarks](docs/benchmarks.md) | p50 and p95, and how to reproduce them |
+| [The research](docs/research.md) | The studies behind the product |
+| [Skill](skill/mental/SKILL.md) | The procedure your agents follow |
+
+## Contributing
 
 ```bash
-mental option decide key <KEY>                         # key for the active provider
-mental option decide key <KEY> --provider openai       # store another provider's key
-mental option decide provider openai                   # choose the active provider
-mental option decide account <ID> --provider cloudflare
-mental option decide model clef-flash --provider cloudflare
-mental option decide fallback cloudflare               # used when the active one fails (off to clear)
-mental option decide personal off                      # never send personal-slice notes (default: allowed, secrets redacted)
-mental option decide off                               # mute (also silences the reminder)
-mental option decide budget 200000                     # optional cap on input tokens per day (budget off to clear)
+git clone https://github.com/afaraha8403/mental
+cd mental
+npm test                    # the full test suite, no network
+npm run mental -- doctor    # run the CLI from this checkout
 ```
 
-`mental option jev …` still works as an alias, and an older `jev` config key migrates to the TypeSafe provider automatically. Status (`mental option decide`) shows the provider, which providers are configured, and today's requests and tokens.
-
-**In `mental doctor`.** With a key, plain `mental doctor` also runs content checks, all warn-only (exit code unchanged): `jev-stale` (open residue that looks resolved or obsolete), `jev-decisions` (decisions that may contradict each other), `jev-handoff` (latest journal `Resume:` line missing or vague), `jev-untagged` (suggested topic per untagged file; never written), `jev-secrets` (files that may hold credentials; paths only, and values are redacted before anything is sent). Personal-slice notes are included unless you turn them off with `option decide personal off`. `mental doctor --offline` skips them; spend counts toward the daily budget.
-
-Spend is tracked locally in `jev-usage.json` (counts only, no content) and is shared across providers. Requests are split to stay under each provider's limits, and cached answers are dropped when the model version changes.
-
-Without a key, `heartbeat` and a zero-hit `search` occasionally (at most every 3 days) tell the agent a decision model is available so it can mention it. `MENTAL_NO_HINTS=1` silences that.
+Releases go through GitHub Actions. `package.json` holds the version. `node scripts/bump-version.mjs X.Y.Z` sets it, and the tag is `vX.Y.Z`. A release is done only when `npm view @balacode/mental version` shows the same string. Details: [`.cursor/rules/release.mdc`](.cursor/rules/release.mdc).
 
 ---
 
-**npm:** [@balacode/mental](https://www.npmjs.com/package/@balacode/mental) · **repo:** [afaraha8403/mental](https://github.com/afaraha8403/mental) · **license:** [MIT](./LICENSE)
+<p align="center">
+  <a href="https://www.npmjs.com/package/@balacode/mental">npm</a> ·
+  <a href="https://github.com/afaraha8403/mental">GitHub</a> ·
+  <a href="https://getmental.dev">getmental.dev</a> ·
+  <a href="./LICENSE">MIT license</a>
+</p>
