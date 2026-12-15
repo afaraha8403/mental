@@ -1,3 +1,4 @@
+import {VERSION} from '../site';
 import {TerminalWindow, type TermRow} from './TerminalWindow';
 
 /** The sample `mental` pulse. Same session as the hero dashboard. */
@@ -9,7 +10,7 @@ const PULSE: TermRow[] = [
   {kind: 'blank'},
   {kind: 'pair', label: 'Now', value: 'Resolver landed (17:27)'},
   {kind: 'pair', label: 'Git', value: 'main (dirty)'},
-  {kind: 'sub', text: '212b5b1 Release 0.14.0'},
+  {kind: 'sub', text: `ed460d4 Release ${VERSION}`},
   {kind: 'pair', label: 'Hops', value: '0'},
   {kind: 'blank'},
   {kind: 'pair', label: 'Needs eyes', value: '[verify] Resolver tests not reviewed'},

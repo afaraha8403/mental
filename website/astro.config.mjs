@@ -23,6 +23,12 @@ export default defineConfig({
     }),
   },
   vite: {
+    // Root package.json lives one directory up; the site version is imported from it.
+    server: {
+      fs: {
+        allow: ['..'],
+      },
+    },
     ssr: {
       noExternal: [
         '@astryxdesign/core',
