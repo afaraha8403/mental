@@ -60,6 +60,7 @@ import { cmdTeam } from "./commands/team.mjs";
 import { withTeam } from "./lib/team-surface.mjs";
 import { maybeStartBackgroundSync } from "./lib/pro-sync.mjs";
 import { homeFromEnv } from "./lib/install-cli.mjs";
+import { maybeAutoSetup } from "./lib/auto-setup.mjs";
 
 export { parseArgv } from "./lib/args.mjs";
 export { normalizeOrigin, findGitRoot } from "./lib/git.mjs";
@@ -232,7 +233,15 @@ export async function run(argv, ctx = {}) {
 }
 
 async function main() {
-  const code = await run(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  const args = parseArgv(argv);
+  if (!args.help && !args.version) {
+    const setup = maybeAutoSetup({ command: args.command, home: homeFromEnv(process.env), env: process.env });
+    if (setup?.written && process.stderr.isTTY && !args.json) {
+      process.stderr.write(`Mental ${setup.version} set up its skill and rules for your agents. Check with \`mental doctor\`.\n`);
+    }
+  }
+  const code = await run(argv);
   process.exit(code);
 }
 

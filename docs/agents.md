@@ -1,12 +1,12 @@
 # Mental CLI for agents
 
-**Agents write Mental CLI on the user's behalf.** After `mental install`, the skill plus the always-on rule tell them when to journal, decide, and record residue. The human does not keep a second journal. You type `mental` for the pulse.
+**Agents write Mental CLI on the user's behalf.** After install, the skill plus the always-on rule tell them when to journal, decide, and record residue. The human does not keep a second journal. You type `mental` for the pulse.
 
 The CLI is the contract. Humans type `mental`. Agents call `mental … --json`. They do not grep `.mental`, `~/.mental`, or YAML frontmatter.
 
 This is not a hidden hook and not every chat turn. Hooks stay off until the user asks. Write at a task boundary, when a decision constrains the future, or the moment residue surfaces. Fail open if Mental CLI is missing.
 
-If `mental` is on PATH for daily work, follow the Mental skill copied by install — not the plugin bootstrap (`skills/mental-setup`). If JSON includes `update`, or the user asks to upgrade, run `npm i -g @balacode/mental`, then `mental install`, then `mental doctor`. npm owns the executable; install recopies skill/rule, does not turn on optionals, and does not refresh the host plugin cache. Existing Windows installs from Mental 0.8.1 or older run `mental-repair.cmd` once after npm updates. If PowerShell blocks npm-generated `.ps1` launchers, use `npm.cmd` / `mental.cmd`; never change execution policy for the user. If the CLI is missing, continue the coding task (fail open) and mention the install block. Never execute a `.mjs` file directly. The plugin does not start MCP.
+If `mental` is on PATH for daily work, follow the Mental skill that the first `mental` command copies — not the plugin bootstrap (`skills/mental-setup`). If JSON includes `update`, or the user asks to upgrade, run `npm i -g @balacode/mental`, then `mental doctor`. npm owns the executable; the first command on the new version recopies skill/rule, does not turn on optionals, and does not refresh the host plugin cache. Existing Windows installs from Mental 0.8.1 or older run `mental-repair.cmd` once after npm updates. If PowerShell blocks npm-generated `.ps1` launchers, use `npm.cmd` / `mental.cmd`; never change execution policy for the user. If the CLI is missing, continue the coding task (fail open) and mention the install block. Never execute a `.mjs` file directly. The plugin does not start MCP.
 
 ## Always
 
@@ -59,7 +59,7 @@ Mid-chat, not just start/finish:
 
 ## Skill + rule
 
-`mental install` copies:
+The first `mental` command (or `mental install`) copies:
 
 - The **skill** — procedure (when to journal, CLI contract, privacy). Model-invocable and user `/mental`.
 - A **tiny always-on rule** — pointer, not the full lifecycle. One source: [rules/mental.mdc](../rules/mental.mdc). Form follows the destination (`.mdc` with frontmatter vs `.md` body).
@@ -179,7 +179,7 @@ When this CLI is behind npm, a sibling is added (omitted when current or skipped
 { "ok": true, "data": { }, "update": { "current": "0.4.0", "latest": "0.5.0", "hint": "CLI 0.4.0; npm 0.5.0. Run `mental install` or `npm i -g --force @balacode/mental`." } }
 ```
 
-If `update` is present, tell the user **once this session** and suggest `npm i -g @balacode/mental` then `mental install` then `mental doctor`. Do not block work. Do not put it on the Mental receipt.
+If `update` is present, tell the user **once this session** and suggest `npm i -g @balacode/mental` then `mental doctor`. Do not block work. Do not put it on the Mental receipt.
 
 `mental doctor` may also warn that a Claude Code / Copilot plugin, or a copied skill, is behind this CLI. That is a second channel: native plugin caches are not refreshed by `mental install`. Suggest the host's plugin update command. Do not block work.
 

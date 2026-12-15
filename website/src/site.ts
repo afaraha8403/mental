@@ -2,6 +2,12 @@ export const SITE_URL = 'https://getmental.dev';
 export const SITE_NAME = 'Mental CLI';
 export const VERSION = '0.14.0';
 export const INSTALL_CMD = 'npm i -g @balacode/mental';
+/** One-line installers served by worker.js from public/. The npm line works everywhere. */
+export const INSTALL_OPTIONS = [
+  {label: 'macOS · Linux', command: 'curl -fsSL https://getmental.dev/install.sh | sh'},
+  {label: 'Windows', command: 'irm https://getmental.dev/install.ps1 | iex'},
+  {label: 'npm', command: INSTALL_CMD},
+] as const;
 export const GITHUB_URL = 'https://github.com/afaraha8403/mental';
 export const NPM_URL = 'https://www.npmjs.com/package/@balacode/mental';
 export const DOCS_URL = '/docs';

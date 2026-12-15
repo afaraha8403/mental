@@ -10,6 +10,7 @@ import { findGitRoot } from "../lib/git.mjs";
 import { removeTrailerHook } from "../lib/trailer.mjs";
 import { disableMcp } from "../lib/mcp-hosts.mjs";
 import { printResult, EXIT_USAGE } from "../lib/output.mjs";
+import { writeSetupStamp } from "../lib/auto-setup.mjs";
 
 export function cmdUninstall(args, io = {}) {
   const stdout = io.stdout ?? process.stdout;
@@ -42,6 +43,8 @@ export function cmdUninstall(args, io = {}) {
   const gitRoot = findGitRoot(args.cwd ?? process.cwd(), { env: args.env ?? process.env });
   const trailer = gitRoot ? removeTrailerHook(gitRoot, args.env ?? process.env) : { ok: true, removed: false };
   const mcp = projectOnly ? { written: [] } : disableMcp(home, args.env ?? process.env);
+  // Without this stamp, the next `mental` command would set the skill up again.
+  if (!projectOnly) writeSetupStamp(home, args.env ?? process.env, { off: true });
   let wiped = null;
   if (!projectOnly && deleteData && confirm === "DELETE") {
     const root = userMentalDir(home);

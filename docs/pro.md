@@ -166,7 +166,7 @@ An owner or admin invites someone by email, picks a role and the projects. The i
 The person opens the link, signs in as the invited address, and accepts. The page then shows a join ticket (`mtl_join_…`, valid 30 minutes) and three ways to connect:
 
 1. **I have Mental.** In the project's repository, run `mental join mtl_join_…`.
-2. **I don't have Mental.** Check `node -v` (22.13 or newer). Run `npx -y @balacode/mental@latest join mtl_join_…`, or install with `npm i -g @balacode/mental`, then `mental install`, then `mental join mtl_join_…`.
+2. **I don't have Mental.** Check `node -v` (22.13 or newer). Run `npx -y @balacode/mental@latest join mtl_join_…`, or install with `npm i -g @balacode/mental`, then `mental join mtl_join_…`. The first command sets up the skill and rule.
 3. **Let my agent do it.** Copy the prompt from the page.
 
 `mental join` pairs this machine if needed, binds the repo when its git origin matches the project, and runs the first sync. If the repo does not match, `mental join` prints the clone URL and exits 3. Use `--yes` to bind without asking and `--binding <uuid>` when several local projects match. Pass `-` to read the ticket from stdin.

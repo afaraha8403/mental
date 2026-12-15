@@ -9,11 +9,19 @@ import { installSkills } from "../lib/install-skills.mjs";
 import { enableHooks, hooksNeedRewrite } from "../lib/hooks.mjs";
 import { enableMcp } from "../lib/mcp-hosts.mjs";
 import { CMD } from "../lib/pkg.mjs";
-import { printResult, brandLine, EXIT_IO } from "../lib/output.mjs";
+import { printResult, brandLine, EXIT_IO, useAsciiBrand } from "../lib/output.mjs";
 import { FEATURES, featureOn, listOptionals, loadConfig, markOptionalSeen, setFeature } from "../lib/config.mjs";
-import { formatOptionalsTable } from "./option.mjs";
+import { formatDecideCallout, formatOptionalsTable } from "./option.mjs";
 import { copyTrackSkills } from "../lib/install-skills.mjs";
 import { purgeBalakitMental } from "../lib/legacy-balakit.mjs";
+import { ensureMentalExcluded } from "../lib/ignore.mjs";
+import { writeSetupStamp } from "../lib/auto-setup.mjs";
+import { VERSION } from "../lib/pkg.mjs";
+
+/** @param {string} box */
+function calloutBlock(box) {
+  return box ? `\n\n${box}` : "";
+}
 
 export function cmdInstall(args, io = {}) {
   const stdout = io.stdout ?? process.stdout;
@@ -47,6 +55,7 @@ export function cmdInstall(args, io = {}) {
   });
   const personal = userMentalDir(home);
   if (!projectOnly) ensureSkeleton(personal, { name: "personal" });
+  const ignore = projectOnly ? null : ensureMentalExcluded({ home, env });
 
   let hookResult = null;
   let mcpResult = null;
@@ -81,6 +90,7 @@ export function cmdInstall(args, io = {}) {
     }
     optionals = listOptionals(home, resolved.ok ? resolved.data.id : null);
     for (const id of FEATURES) markOptionalSeen(home, id);
+    writeSetupStamp(home, env, { version: VERSION });
   }
 
   const data = {
@@ -98,6 +108,7 @@ export function cmdInstall(args, io = {}) {
     optionals: optionals.optionals,
     where: resolved.ok ? resolved.data : null,
     imported: imported || null,
+    ignore,
     legacyRemoved: legacy.removed,
     legacyLeftover: legacy.leftover,
   };
@@ -121,6 +132,7 @@ export function cmdInstall(args, io = {}) {
     legacy.leftover.length
       ? `\nstill mixed Balakit block(s) (Mental text inside a kit block): ${legacy.leftover.join(", ")}`
       : "";
+  const ignoreLine = ignore?.ok && ignore.appended ? `\ngit ignores .mental/ everywhere (${ignore.file})` : "";
   const failLine = installed.failed.length
     ? `\nfailed ${installed.failed.length} dest(s)`
     : "";
@@ -138,7 +150,7 @@ export function cmdInstall(args, io = {}) {
           hint: "target not writable — if you are a sandboxed agent, widen file permissions or rerun unsandboxed",
         },
     () =>
-      `${brandLine(`installed skill + rule (${installed.written.length} paths)`)}\n${projectOnly ? "project dests only" : `~/.mental skeleton: ${personal}`}${hookLine}${mcpLine}${importLine}${legacyLine}${leftoverLine}${failLine}${projectOnly ? "" : `\n${formatOptionalsTable(optionals.optionals)}`}`,
+      `${brandLine(`installed skill + rule (${installed.written.length} paths)`)}\n${projectOnly ? "project dests only" : `~/.mental skeleton: ${personal}`}${hookLine}${mcpLine}${importLine}${ignoreLine}${legacyLine}${leftoverLine}${failLine}${projectOnly ? "" : `\n${formatOptionalsTable(optionals.optionals)}${calloutBlock(formatDecideCallout(home, { ascii: useAsciiBrand(env, args) }))}`}`,
   );
   if (!ok) return EXIT_IO;
   return 0;

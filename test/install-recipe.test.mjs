@@ -42,11 +42,7 @@ test("every fresh-install recipe is identical across powershell, cmd, bash, and 
   assert.ok(ids.includes("linux-bash"));
   assert.ok(ids.includes("linux-sh"));
   for (const r of allRecipes()) {
-    assert.deepEqual(r.lines, [
-      `npm i -g ${NAME}`,
-      "mental install",
-      "mental doctor",
-    ]);
+    assert.deepEqual(r.lines, [`npm i -g ${NAME}`, "mental doctor"]);
     assert.doesNotMatch(r.lines.join("\n"), /\.mjs/);
   }
 });
@@ -64,8 +60,7 @@ test("PowerShell fresh install uses the same bare mental command as Unix", () =>
   const lines = installLines({ platform: "win32", shell: "powershell" });
   assert.deepEqual(lines, windowsAgentLines());
   assert.deepEqual(lines, unixAgentLines());
-  assert.equal(lines[1], "mental install");
-  assert.equal(lines[2], "mental doctor");
+  assert.equal(lines[1], "mental doctor");
   for (const line of lines) {
     assert.equal(isUnsafeWindowsLine(line), false, line);
   }
@@ -76,18 +71,14 @@ test("PowerShell fresh install uses the same bare mental command as Unix", () =>
 
 test("cmd.exe fresh install also uses bare mental", () => {
   const lines = installLines({ platform: "win32", shell: "cmd" });
-  assert.equal(lines[1], "mental install");
+  assert.equal(lines[1], "mental doctor");
   assert.equal(isUnsafeWindowsLine(lines[1]), false);
   const inv = invokeArgv(["doctor"], { platform: "win32", shell: "cmd" });
   assert.equal(inv.command, "mental");
 });
 
 test("Unix and Git Bash recipes use mental", () => {
-  assert.deepEqual(unixAgentLines(), [
-    `npm i -g ${NAME}`,
-    "mental install",
-    "mental doctor",
-  ]);
+  assert.deepEqual(unixAgentLines(), [`npm i -g ${NAME}`, "mental doctor"]);
   for (const opts of [
     { platform: "darwin", shell: "bash" },
     { platform: "linux", shell: "sh" },
@@ -110,7 +101,6 @@ test("existing Windows users get one explicit repair step", () => {
   assert.deepEqual(windowsUpgradeLines(), [
     `npm i -g ${NAME}`,
     "mental-repair.cmd",
-    "mental install",
     "mental doctor",
   ]);
 });

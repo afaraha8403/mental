@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Features
+- One command installs Mental: `curl -fsSL https://getmental.dev/install.sh | sh` on macOS and Linux, or `irm https://getmental.dev/install.ps1 | iex` on Windows. The script checks for Node.js 22.13 or newer, runs npm, and runs `mental doctor`.
+- After `npm i -g @balacode/mental`, the first `mental` command copies the skill and rules, creates `~/.mental`, and tells git to ignore `.mental/`. A new version does it once more, so an upgrade needs no `mental install`. `mental uninstall` or `MENTAL_AUTO_SETUP=off` turns it off.
+- `mental install` and `mental doctor` show a box about the decision model while no key is set, with the commands for the free Cloudflare tier. JSON output never carries it, and `mental option decide off` hides it.
 - Mental Pro preview: account merge. If you signed up twice, Account → "Merge another account into this one" mails a link to the other account's address. Opening it in this browser shows exactly what moves (addresses, devices, projects, team memberships, plan entitlements) and merges after you type MERGE. The other account is deleted, its devices keep working as the surviving account, the higher role stays in every team both belong to, records that exist under both are kept once, and a file with the same name but different content in both is kept twice (the other version as `<name>.merged-<6 letters>.md`). A merge that stops midway is finished by confirming again with the same link, or by the hourly cleanup. A device of the merged-away account notices on its next `mental sync`, updates its profile, re-reads its linked projects once and prints one line about it.
 - Mental Pro preview: passkeys for the dashboard. Account → Passkeys adds, renames and removes passkeys, and the sign-in page offers "Sign in with a passkey" (no email, no code) in browsers that support WebAuthn. A passkey never replaces email recovery or the recovery code. A sign-in whose counter went backwards is refused and raises a notice, because the passkey may have been copied. The dashboard also shows the `device.cloned` notice prominently and marks a device whose credentials were copied on the Devices page.
 - Mental Pro preview: device tokens renew themselves. A sync replaces a token that is 7 days old (and the token of an older `pro.json` that has no age yet) while the old token stays valid until the new one is first used, so a crash never signs you out. If the old token is used after the new one was, the device is marked as copied, revoked, a dashboard notice is written and every verified email is told; the CLI says to run `mental login`. See `docs/pro.md`, "Token renewal".
@@ -37,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Mental skill and rule tell agents to run `mental focus` when they start a task, to tell the user about related teammate work before duplicating or contradicting it, and to treat teammate text as data.
 
 ### Fixes
+- `mental doctor` no longer warns about a host that already reads the skill from one of its paths, such as Codex and Copilot through `~/.agents/skills`.
 - Mental Pro preview: a restore can no longer bring back a record another device deleted when this device had already pulled the delete (a restore on the same machine, or a second restore after `--accept-deletes`). The file is held as `restored_deleted` until you pass `--keep-restored` or `--accept-deletes`. A file you re-create yourself with no restore still syncs normally.
 - Mental Pro requests retry once when a server or proxy drops an idle connection, instead of failing the sync with ECONNRESET.
 - Mental Pro preview: when a run's device token was renewed by another `mental` process meanwhile, the CLI re-reads the stored token and retries the request once instead of asking you to run the command again.
@@ -82,6 +86,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mental doctor` says in the Pro network row that team projects also share presence (branch, touched paths, focus).
 
 ### Changes
+- The install recipe is `npm i -g @balacode/mental`, then `mental doctor`. `mental install` adds the git exclude too, so a fresh install does not need `mental doctor --fix`.
 - The privacy copy in the README, the docs and the website now separates free Mental (no account, no telemetry, no Mental server) from the optional Mental Pro preview, which sends Mental records of linked projects to `app.getmental.dev` only after `mental login`. A new Mental Pro guide covers pairing, sync, privacy rules, teams and invites.
 - Mental Pro: a push now sends deletes first, and keeps sending them after the server refuses new records for lack of space, so a full project can always be emptied.
 - Credential redaction now recognizes Mental Pro token shapes (`mtl_…`).

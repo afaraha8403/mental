@@ -8,16 +8,31 @@ Node.js **>= 22.13**. Zero runtime npm dependencies.
 
 ## Fast path
 
-PowerShell, cmd.exe, Windows Terminal, Git Bash, macOS, and Linux:
+One command. The script checks for Node.js 22.13 or newer, runs `npm i -g @balacode/mental`, and then runs `mental doctor`.
+
+macOS and Linux:
+
+```text
+curl -fsSL https://getmental.dev/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```text
+irm https://getmental.dev/install.ps1 | iex
+```
+
+Read a script before you pipe it to a shell: [install.sh](https://getmental.dev/install.sh), [install.ps1](https://getmental.dev/install.ps1). They run npm and `mental` only. Set `MENTAL_PACKAGE` to install another npm spec, for example `@balacode/mental@0.15.0`. On Windows, the script also runs `mental-repair.cmd`, which is safe to repeat.
+
+Or with npm (PowerShell, cmd.exe, Windows Terminal, Git Bash, macOS, and Linux):
 
 ```text
 npm i -g @balacode/mental
-mental install
 mental doctor
 ```
 
-npm puts `mental` on PATH. `mental install` does not reinstall or rewrite the
-CLI; it copies the skill and a tiny always-on rule into each host's documented
+npm puts `mental` on PATH. The first `mental` command sets up this machine, and a new CLI version does it once more. The setup does not reinstall or rewrite the
+CLI. It tells git to ignore `.mental/` and `.mental-id` everywhere, and it copies the skill and a tiny always-on rule into each host's documented
 path (`~/.claude/rules`, `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`,
 `~/.cursor/rules`, `~/.agents`, and OpenCode `AGENTS.md` when it already
 exists), and creates a `~/.mental` skeleton. Each copy names that host's
@@ -27,13 +42,17 @@ plugin is installed it already ships the rule, so `install` skips (and removes)
 `~/.cursor/rules/mental.mdc` rather than load it twice. `install` never creates
 OpenCode's `~/.config/opencode/AGENTS.md`: while it is absent OpenCode reads
 `~/.claude/CLAUDE.md`, and creating it would hide whatever else lives there.
-Create it yourself and re-run `mental install` if you want OpenCode's own block. `mental install --project` writes
+Create it yourself and run `mental install` if you want OpenCode's own block. `mental install --project` writes
 only the repo dests (`.github/skills/mental` and `.cursor/rules/mental.mdc`).
 Under a PowerShell policy that
 blocks npm-generated `.ps1` launchers, use `npm.cmd` and `mental.cmd`
 explicitly.
 
 That skill is what makes agents journal, decide, and record residue **for you**. You do not keep the log by hand. It does **not** turn on hooks or MCP, and it does not delete journals.
+
+`mental install` runs the same setup on demand, with `--force`, `--project`, and the optional flags below. After `mental uninstall`, the first-run setup stays off until you run `mental install` again. Set `MENTAL_AUTO_SETUP=off` to turn it off for a shell, for example in a shared CI image. The setup stamp is `${XDG_CACHE_HOME:-~/.cache}/mental/setup.json`. It sits outside `~/.mental` so a restored backup does not mark a new machine as set up.
+
+`mental install` and `mental doctor` show a box about the decision model while no key is set: what it adds, and the commands for the free Cloudflare tier. JSON output never carries the box. `mental option decide off` hides it. See [Decision model](./decide.md).
 
 ## Upgrade (already installed)
 
@@ -44,7 +63,6 @@ Journals, decisions, notes, identity, and time data stay.
 ```bat
 npm i -g @balacode/mental
 mental-repair.cmd
-mental install
 mental doctor
 ```
 
@@ -58,7 +76,6 @@ If PowerShell blocks `.ps1`, use `npm.cmd` and `mental.cmd` for the other lines.
 
 ```bash
 npm i -g @balacode/mental
-mental install
 mental doctor
 mental --version
 ```
@@ -69,7 +86,7 @@ What that does:
 
 1. `npm i -g` updates the npm-owned executable and launchers.
 2. Existing Windows users run `mental-repair.cmd` once to remove Mental 0.7/0.8's second launcher source.
-3. `mental install` recopies the skill and always-on rule so agents match this CLI. It does **not** self-update the executable, turn on hooks/MCP/time tracking, or refresh the host plugin cache.
+3. The first `mental` command on the new version recopies the skill and always-on rule so agents match this CLI. It does **not** self-update the executable, turn on hooks/MCP/time tracking, or refresh the host plugin cache. `mental install` does the same on demand.
 4. The derived search index (`${XDG_CACHE_HOME:-~/.cache}/mental/<uuid>.sqlite`) rebuilds on the next search or write when the index version changes. `mental reindex` is optional.
 5. `mental doctor` reports PATH, npm lag, copied-skill lag, and host-plugin lag.
 
@@ -97,21 +114,19 @@ Install Mental CLI with npm. Do not clone the GitHub repo to install. Do not ins
 
 Fresh install (PowerShell, cmd, Windows Terminal, Git Bash, macOS, Linux):
   npm i -g @balacode/mental
-  mental install
   mental doctor
 
 Existing Windows install from Mental 0.8.1 or older (one-time migration):
   npm i -g @balacode/mental
   mental-repair.cmd
-  mental install
   mental doctor
   (If PowerShell blocks scripts, use npm.cmd and mental.cmd explicitly.)
 
 Mental CLI is a local-first continuity layer. Git records what changed; Mental records where we left off, why a decision was made, and what is still in the air. After install, you write it on my behalf — I do not journal by hand.
 
-The repo is an Agent Plugins 1.0.0 package (https://agent-plugins.org/specification): plugin.json at the repo root, skills-only. Hosts load skills/mental-setup (install the CLI). The full procedure lives in skill/mental and is copied by `mental install` — not plugin-discovered. Native plugin does not start MCP. Do not start a plugin MCP server.
+The repo is an Agent Plugins 1.0.0 package (https://agent-plugins.org/specification): plugin.json at the repo root, skills-only. Hosts load skills/mental-setup (install the CLI). The full procedure lives in skill/mental. The first `mental` command copies it — it is not plugin-discovered. Native plugin does not start MCP. Do not start a plugin MCP server.
 
-If this client has a native plugin install, use only that host's flow (do not run other hosts' `/plugin`, `copilot plugin`, or Command Palette steps from this session). npm owns the executable; `mental install` only refreshes the copied skill/rule/config. Run the fresh-install block, or the Windows migration block for an existing 0.8.1-or-older install.
+If this client has a native plugin install, use only that host's flow (do not run other hosts' `/plugin`, `copilot plugin`, or Command Palette steps from this session). npm owns the executable; the first `mental` command (or `mental install`) only refreshes the copied skill/rule/config. Run the fresh-install block, or the Windows migration block for an existing 0.8.1-or-older install.
 
 The plugin is discovery. npm is the source of truth for the executable; the install command is the source of truth for the copied procedure. After doctor, re-run `mental doctor --json`. If anything is not ok that `--fix` can repair, run `mental doctor --fix --json` once (home skills/rules + git excludes only — never `--project` or optionals). Then tell me remaining checks. Follow the Mental skill copied by install — not the plugin bootstrap.
 
@@ -126,9 +141,9 @@ After doctor, ask whether I want optional hooks or time tracking, and whether MC
 
 ## Install as a plugin (you, this host)
 
-These steps are for a **human in that client**. Do not paste this whole list into an agent — it will run the wrong host's commands. The agent paste above stays gated: this client only, then `mental install`.
+These steps are for a **human in that client**. Do not paste this whole list into an agent — it will run the wrong host's commands. The agent paste above stays gated: this client only, then `mental doctor`.
 
-Plugin install loads the setup skill from a git clone the host caches. It does **not** start MCP. Install the CLI with npm, then run `mental install` so the full procedure and tiny always-on rule land on this machine. Upgrading the CLI does **not** refresh that cache — after a release, update the plugin in the host. `mental doctor` warns when a host plugin or a copied skill is behind the CLI.
+Plugin install loads the setup skill from a git clone the host caches. It does **not** start MCP. Install the CLI with npm, then run `mental doctor`. Its first run puts the full procedure and tiny always-on rule on this machine. Upgrading the CLI does **not** refresh that cache — after a release, update the plugin in the host. `mental doctor` warns when a host plugin or a copied skill is behind the CLI.
 
 **Cursor** — [Customize](https://cursor.com/docs/plugins) → Plugins → install. From GitHub today: **+ Add** / install from source with `https://github.com/afaraha8403/mental`, or symlink for local load:
 
@@ -182,7 +197,7 @@ Mental CLI is packaged as a portable [Agent Plugins 1.0.0](https://agent-plugins
 | --- | --- | --- |
 | `plugin.json` | repo root | Manifest (`$schema` + `name`). The portable schema has no icon field. |
 | `skills/mental-setup/` | Agent Skills | Bootstrap: install the CLI |
-| `skill/mental/` | `mental install` | Full procedure (not plugin-discovered) |
+| `skill/mental/` | first `mental` command, or `mental install` | Full procedure (not plugin-discovered) |
 
 Cursor extras live in `.cursor-plugin/plugin.json` (logo). Claude Code extras live in `.claude-plugin/plugin.json` (`displayName: Mental`) and `.claude-plugin/marketplace.json`. Rules and hooks are **not** portable v1 components — they still come from `mental install` / `mental hooks on`.
 
@@ -210,7 +225,7 @@ mental install --mcp    # register `mental serve` in ~/.cursor/mcp.json + ~/.cla
 mental hooks on         # session-start hooks (Cursor + Claude Code); default off
 mental option track on  # per-UUID sit-down clock; never from install paste unless the user asked
 mental doctor           # PATH, bindings, ignore, skills, npm update, host plugin lag, optionals[]
-mental doctor --fix     # safe repairs: home install + git excludes (never --project)
+mental doctor --fix     # safe repairs: home install + git excludes, and redacts credential shapes in your notes (never --project)
 mental doctor --fix-ignore   # add .mental/ and .mental-id to your global git excludes
 ```
 

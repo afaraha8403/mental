@@ -71,7 +71,11 @@ try {
   if (!order.sessionFrames.some((src) => src.includes('embed=1') && src.includes('#/decisions'))) {
     fail(`decisions embed missing: ${JSON.stringify(order.sessionFrames)}`);
   }
-  for (const command of ['npm i -g @balacode/mental', 'mental install', 'mental doctor']) {
+  for (const command of [
+    'curl -fsSL https://getmental.dev/install.sh | sh',
+    'irm https://getmental.dev/install.ps1 | iex',
+    'npm i -g @balacode/mental',
+  ]) {
     if (!order.installText.includes(command)) fail(`#install missing ${command}`);
   }
 
@@ -111,7 +115,7 @@ try {
   const finale = (await page.locator('.finale-word').innerText()).trim();
   if (finale !== 'mental') fail(`finale was ${JSON.stringify(finale)}`);
   const finaleLead = (await page.locator('.finale-lead').innerText()).trim();
-  if (finaleLead !== 'Three commands. Then the next session can pick up.') {
+  if (finaleLead !== 'One command. Then the next session can pick up.') {
     fail(`finale lead was ${JSON.stringify(finaleLead)}`);
   }
 
