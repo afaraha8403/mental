@@ -14,13 +14,15 @@ compatibility: Extensions need Node, the VS Code extension toolchain (yo code or
 metadata:
   author: Ali Farahat
   tags: cursor,extensions,open-vsx,plugins,marketplace,skills,canvas
-  verified-against: cursor.com/help/customization/extensions, cursor.com/docs/agent/tools/canvas, /docs/plugins, /docs/reference/plugins, /docs/skills
+  verified-against: docs.grok.com/build/agents-window/ help/customization/extensions, agent/tools/canvas, plugins, reference/plugins, skills, hooks, reference/third-party-hooks (cursor.com/docs paths 308-redirect there; checked 2026-12-16)
 when_to_use: |
   USE WHEN:
   - The user asks for Cursor "UI", "mods", panels, custom views, or whether
     Cursor needs MCP for them.
   - They want to build, test, publish or share a Cursor extension, or a Cursor
     plugin (.cursor-plugin/plugin.json, marketplace.json, rules, hooks).
+  - They write or debug Cursor hooks (.cursor/hooks.json, ~/.cursor/hooks.json),
+    or Claude Code hooks that Cursor also runs.
 
   DO NOT USE WHEN:
   - The task is Mental's own release: use publishing-mental-to-stores.
@@ -28,6 +30,8 @@ when_to_use: |
 ---
 
 # Cursor: extensions, plugins and skills (no MCP required)
+
+**Docs moved.** `cursor.com/docs/...` and `cursor.com/help/...` now redirect (308) to `docs.grok.com/build/agents-window/...`. Those pages use the "Grok Build" brand. File paths, payload fields and env vars keep the Cursor names: `~/.cursor/`, `.cursor-plugin/`, `cursor_version`, `CURSOR_*`. Cite the `docs.grok.com` URL.
 
 ## Which mechanism matches a "mod"?
 
@@ -56,9 +60,18 @@ Full workflow, testing and publishing: [references/vscode-extensions.md](referen
 
 ## Skills (packaging for agent behavior)
 
-- Loaded from `.agents/skills/`, `.cursor/skills/`, `~/.agents/skills/`, `~/.cursor/skills/`, and for compatibility `.claude/skills/`, `.codex/skills/` and their `~/` forms.
+- Loaded from `.agents/skills/`, `.cursor/skills/`, `~/.agents/skills/`, `~/.cursor/skills/`, and for compatibility `.claude/skills/`, `.codex/skills/` and their `~/` forms (`https://docs.grok.com/build/agents-window/skills`).
 - `name` and `description` are required; `name` must equal the folder name.
 - Built-in helpers: `/canvas`, `/create-skill`, `/create-rule`, `/create-hook`, `/create-subagent`.
+
+## Hooks
+
+Source: `https://docs.grok.com/build/agents-window/hooks`. Details: [references/plugins.md](references/plugins.md#hooks).
+
+- One `hooks.json` with `"version": 1` per scope: project `.cursor/hooks.json` (runs from the project root), user `~/.cursor/hooks.json` (runs from `~/.cursor/`), plus team, enterprise and plugin `hooks/hooks.json`. All sources run; `deny` beats `ask` beats `allow`.
+- Cursor **imports Claude Code hooks by default** from `.claude/settings.local.json`, `.claude/settings.json` and `~/.claude/settings.json` (Settings, Agents, Third-Party Imports, "Include Third-Party Plugins, Skills, and Other Configs"; on by default). Source: `https://docs.grok.com/build/agents-window/reference/third-party-hooks`.
+- A hook that is in both `~/.claude/settings.json` and `~/.cursor/hooks.json` runs twice in Cursor. Install it in one place, or make it idempotent.
+- Hook processes get `CURSOR_PROJECT_DIR`, `CURSOR_VERSION` and `CLAUDE_PROJECT_DIR` (always), `CURSOR_PLUGIN_ROOT` for plugin hooks.
 
 ## Plugins
 
@@ -94,6 +107,7 @@ A path in the manifest **replaces** the default folder; it does not add to it.
 - [ ] Extension tested in Cursor itself, not only VS Code.
 - [ ] Plugin `name` lowercase kebab-case; manifest paths start with `./` and stay inside the plugin.
 - [ ] `${CURSOR_PLUGIN_ROOT}` used in `mcp.json`, not `${PLUGIN_ROOT}`.
+- [ ] Each hook installed once: not in both Claude Code settings and `hooks.json`.
 
 ## Anti-patterns
 
@@ -108,4 +122,5 @@ A path in the manifest **replaces** the default folder; it does not add to it.
 | --- | --- |
 | VS Code extension build, test, Open VSX publish | [references/vscode-extensions.md](references/vscode-extensions.md) |
 | Plugin manifest, discovery, hooks, variables, marketplaces | [references/plugins.md](references/plugins.md) |
+| Hook events, payload, env vars, Claude Code import | [references/plugins.md](references/plugins.md#hooks) |
 | Canvas workflows packaged as skills | [references/canvas.md](references/canvas.md) |
