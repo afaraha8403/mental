@@ -5,7 +5,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { resolveBundle } from "../lib/resolve.mjs";
-import { TRACK_OFF_USAGE, isFeatureOn, loadConfig } from "../lib/config.mjs";
+import { TRACK_OFF_USAGE, isFeatureOn, loadConfig, trackBillableBasis } from "../lib/config.mjs";
 import { assertLocalIgnorable } from "../lib/ignore.mjs";
 import { bundleName, repoRelativePath } from "../lib/okf.mjs";
 import { VIA_USAGE, VIA_HINT, viaFromFlags } from "../lib/via.mjs";
@@ -144,6 +144,7 @@ export function cmdTrack(args, io = {}) {
     }
     const defaultName = (where.gitRoot && basename(where.gitRoot)) || bundleName(where.root, where.id || "project");
     const result = startInterval(where.root, {
+      billableBasis: trackBillableBasis(home, uuid),
       titleInternal: flagString(args.flags, "title-internal") || "",
       titleExternal: flagString(args.flags, "title-external") || undefined,
       bodyInternal: flagString(args.flags, "body-internal") || undefined,
@@ -191,6 +192,7 @@ export function cmdTrack(args, io = {}) {
       return EXIT_USAGE;
     }
     const result = stopIntervals(where.root, {
+      billableBasis: trackBillableBasis(home, uuid),
       id: flagString(args.flags, "id") || undefined,
       all: Boolean(args.flags?.all),
       userHmm: hours.hmm,

@@ -19,7 +19,7 @@ import { writeWatermark } from "../lib/watermark.mjs";
 import { printResult, kindLine, EXIT_USAGE } from "../lib/output.mjs";
 import { VIA_USAGE, VIA_HINT, viaFromFlags } from "../lib/via.mjs";
 import { writeExtras } from "../lib/write-meta.mjs";
-import { isFeatureOn } from "../lib/config.mjs";
+import { isFeatureOn, trackBillableBasis } from "../lib/config.mjs";
 import { isBundleRoot } from "../lib/heartbeat.mjs";
 import { stopFocusedForPark } from "../lib/time.mjs";
 
@@ -114,6 +114,7 @@ export function cmdPark(args, io = {}) {
   let review = null;
   if (home && isBundleRoot(resolved.data) && isFeatureOn(home, "track", resolved.data.id || null)) {
     const stopped = stopFocusedForPark(resolved.data.root, {
+      billableBasis: trackBillableBasis(home, resolved.data.id || null),
       titleInternal: flagString(args.flags, "title-internal") || undefined,
       bodyInternal: flagString(args.flags, "body-internal") || flagString(args.flags, "body") || undefined,
       titleExternal: flagString(args.flags, "title-external") || undefined,
