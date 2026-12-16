@@ -78,7 +78,7 @@ The first `mental` command (or `mental install`) copies:
 
 ### Hosts that read `.agents/skills`
 
-`mental doctor --json` lists detected hosts under `hosts` (`path` and `ok` / `missing`). CI checks the skill frontmatter. It does not launch Cursor, Claude, Codex, Copilot, OpenCode, Windsurf, or Cline.
+`mental doctor --json` lists detected hosts under `hosts` (`path` and `ok` / `missing`). CI checks the skill frontmatter. It does not launch Cursor, Claude, Codex, Copilot, OpenCode, Antigravity, Windsurf, or Cline.
 
 | Host | User-level | Project-level | `/mental` | Rule |
 | --- | --- | --- | --- | --- |
@@ -89,6 +89,7 @@ The first `mental` command (or `mental install`) copies:
 | OpenCode | `~/.agents/skills/mental` | `<repo>/.agents/skills/mental` | yes | AGENTS.md block if the file exists |
 | Windsurf | `~/.agents/skills/mental` | `<repo>/.agents/skills/mental` | yes | host rule from install |
 | Cline | `~/.agents/skills/mental` | `<repo>/.agents/skills/mental` | yes | host rule from install |
+| Antigravity | `~/.gemini/config/skills/mental` (legacy `~/.gemini/antigravity/skills/mental` is also read) | `<repo>/.agents/skills/mental` | yes | none (skill only; Mental does not edit `~/.gemini/GEMINI.md`) |
 
 `node scripts/sync-project-skills.mjs --emit <project>` copies `skill/mental` to `<project>/.agents/skills/mental` and prints gitignore guidance. It does not edit `.gitignore`. Before a manual host check, confirm `name: mental`, a description of at most 1024 characters, and `compatibility` naming Node `>=22.13`. Record the CLI version and the date. Layout is what CI verifies. Host UI is not launched in CI.
 

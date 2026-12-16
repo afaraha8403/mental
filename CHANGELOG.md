@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-16
+
+### Features
+- Mental Track records each clock in exact seconds: `active_seconds`, `wall_seconds` and `agent_busy_seconds`, with `HH:MM:SS` forms in `--json`. Active time merges activity events and drops idle gaps longer than 300 seconds; agent-busy time is the union of agent turns, tool runs and subagent runs. Billable stays wall time by default; `mental option track-billable active` makes one project bill measured active time instead (`--all` sets the default for every project). `time.sqlite` moves to schema 3 in place: rows stopped earlier keep their minutes and report `precision: "minute"`.
+- Antigravity is a Mental host. `mental install` copies the skill (and the Track skill when Track is on) to `~/.gemini/config/skills/`, where the Antigravity IDE, app and CLI read global skills, with `--via antigravity` in every example. `mental doctor` detects Antigravity and also accepts the legacy `~/.gemini/antigravity/skills/mental`. Mental does not edit `~/.gemini/GEMINI.md`.
+
+### Fixes
+- `mental hooks session-start claude-code` prints nothing when Cursor runs it. Cursor imports Claude Code hooks from `~/.claude/settings.json` by default, so with hooks on, every Cursor session received the Mental brief twice. Claude Code started from Cursor's terminal still gets its brief.
+
+### Changes
+- Mental Track: stopping a stale clock (2 hours without activity, or 12 hours since it started) now ends its wall at the last activity instead of the close time. The new `closed_at` field keeps the real close time. This replaces the earlier rule that kept the full wall on an explicit stale stop.
+- The dashboard, the Claude Desktop panel, the Cursor extension and the README now use the two-tone brain mark from getmental.dev, drawn as vector art that follows light and dark themes. The dashboard accent changes from teal to the site blue. Chat and terminal output keep the 🧠 emoji.
+- The public site shows the latest npm release, read at build time (with `package.json` as the fallback), and rebuilds from `main` after each release, so a release needs no site edit.
+
 ## [0.15.1] - 2026-12-14
 
 ### Features

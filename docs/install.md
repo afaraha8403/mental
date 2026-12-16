@@ -34,9 +34,10 @@ mental doctor
 npm puts `mental` on PATH. The first `mental` command sets up this machine, and a new CLI version does it once more. The setup does not reinstall or rewrite the
 CLI. It tells git to ignore `.mental/` and `.mental-id` everywhere, and it copies the skill and a tiny always-on rule into each host's documented
 path (`~/.claude/rules`, `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`,
-`~/.cursor/rules`, `~/.agents`, and OpenCode `AGENTS.md` when it already
-exists), and creates a `~/.mental` skeleton. Each copy names that host's
-`--via` token (`claude-code`, `cursor`, `codex`, `opencode`); copies shared by
+`~/.cursor/rules`, `~/.agents`, Antigravity's `~/.gemini/config/skills`, and
+OpenCode `AGENTS.md` when it already exists), and creates a `~/.mental`
+skeleton. Each copy names that host's `--via` token (`claude-code`, `cursor`,
+`codex`, `opencode`, `antigravity`); copies shared by
 several hosts (`~/.agents`, `.github/skills`) say `--via <host>`. When the Cursor
 plugin is installed it already ships the rule, so `install` skips (and removes)
 `~/.cursor/rules/mental.mdc` rather than load it twice. `install` never creates

@@ -50,6 +50,7 @@ Non-TTY (pipes, agents) with no args prints help and exits 2. `mental --json` wi
 | `mental park --resume` | Encode at an interruption (default title `"Parked"`). Optional `--attention` + `--kind` (and `--from`, `--against`, `--via`, `--ref`). Requires `--resume`. Then heartbeat; writes watermark |
 | `mental handoff --share <dir>` | After the journal entry, pack this one project (never personal files or hours) into a directory outside the worktree, with `HANDOFF.md`. `--since YYYY-MM-DD` limits journal days. `--no-journal` packs decisions and residue only. `--allow-secrets` writes the pack even if a credential shape is present |
 | `mental import <dir>` | Merge a share into the binding with the same git origin. A second import does not duplicate hops. `--allow-secrets` merges even if a credential shape is present |
+| `mental option track-billable active\|wall` | What one project bills when a clock stops: wall time (default) or measured active time. `--all` sets the default for every project |
 | `mental option trailer on` | Install `prepare-commit-msg` (chains an existing hook). It appends `Mental-Decision: <id>/<path>` and never fails the commit. Default off |
 | `mental trailer` | Read-only list of those trailers. The hook calls it |
 | `mental handoff --title --resume` | Planned boundary: journal then heartbeat. Both flags required. JSON `{ path, heartbeat }`. Writes watermark. `--via` optional |
