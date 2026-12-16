@@ -8,27 +8,25 @@ import {HStack} from '@astryxdesign/core/HStack';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Link} from '@astryxdesign/core/Link';
 import {Text} from '@astryxdesign/core/Text';
+import {Tooltip} from '@astryxdesign/core/Tooltip';
 import {VStack} from '@astryxdesign/core/VStack';
 import {
   ArrowPathIcon,
-  ArrowRightIcon,
   CheckIcon,
   ClipboardDocumentIcon,
   LightBulbIcon,
   ShieldCheckIcon,
 } from '@heroicons/react/24/outline';
-import {useState, type ComponentType, type ReactNode, type SVGProps} from 'react';
-import {DOCS_URL, GITHUB_URL, INSTALL_CMD, INSTALL_OPTIONS, VERSION} from '../site';
+import {useLayoutEffect, useState, type ComponentType, type ReactNode, type SVGProps} from 'react';
+import {DOCS_URL, INSTALL_CMD, INSTALL_OPTIONS, VERSION} from '../site';
 import {AstryxRoot, useColorMode} from './AstryxRoot';
 import {DashboardDemo, demoSrc} from './DashboardDemo';
 import {PulseTerminal} from './PulseTerminal';
 import {SiteFooter} from './SiteFooter';
 import {SiteHeader} from './SiteHeader';
-import {WorkCycle, type SessionBeatView} from './WorkCycle';
+import {WorkCycle} from './WorkCycle';
 
 type HeroIcon = ComponentType<SVGProps<SVGSVGElement>>;
-
-type Fit = {title: string};
 
 type SurfaceCard = {title: string; text: string};
 
@@ -37,13 +35,14 @@ type GlanceRow = {label: string; value: ReactNode};
 type Faq = {q: string; a: ReactNode};
 
 const HOSTS = [
-  'Claude Code',
-  'Cursor',
-  'GitHub Copilot',
-  'Codex',
-  'OpenCode',
-  'VS Code',
-  'Kiro',
+  ['Claude Code', 'claudecode'],
+  ['Cursor', 'cursor'],
+  ['GitHub Copilot', 'githubcopilot'],
+  ['Codex', 'codex'],
+  ['OpenCode', 'opencode'],
+  ['VS Code', 'vscode'],
+  ['Kiro', 'kiro'],
+  ['Antigravity', 'antigravity'],
 ] as const;
 
 /** Figures quoted in the README and `docs/research.md`. */
@@ -70,94 +69,35 @@ const STATS = [
 
 const PULSE_PARTS = [
   {label: 'Resume', text: 'The exact next action, written by the last agent.'},
-  {label: 'Git', text: 'Branch, dirty state, and the last commit, read live.'},
+  {label: 'Git', text: 'The current branch, changes you haven’t committed and the latest commit.'},
   {label: 'Needs eyes', text: 'Work an agent finished that nobody has reviewed.'},
-  {label: 'In the air', text: 'Directions and concerns that live nowhere else.'},
-  {label: 'Settled', text: 'Decisions in force, so nobody argues them again.'},
+  {label: 'In the air', text: 'Questions and concerns that still need an answer.'},
+  {label: 'Settled', text: 'Decisions you already made.'},
 ] as const;
-
-const FITS: readonly Fit[] = [
-  {title: 'A repo you left on Friday'},
-  {title: 'The next agent on the same project'},
-  {title: 'A decision git cannot explain'},
-  {title: 'Whatever is still in the air'},
-];
-
-const WRITE_NOTES = [
-  {label: 'Resume', value: 'Ship the pointer, not the dump.'},
-  {label: 'Needs eyes', value: 'Resolver tests not reviewed'},
-  {label: 'In the air', value: 'Tom said ship the pointer'},
-] as const;
-
-const SESSION_BEATS: readonly SessionBeatView[] = [
-  {
-    id: 'install',
-    step: 'Install',
-    claim: (
-      <>
-        One command installs Mental and copies the skill into the agents you already use. Hooks,
-        MCP, and time tracking stay off.
-      </>
-    ),
-  },
-  {
-    id: 'write',
-    step: 'The agent writes',
-    claim:
-      'You stay in the task. The agent writes the resume, the decision, and what is still in the air.',
-    notes: WRITE_NOTES,
-  },
-  {
-    id: 'pulse',
-    step: 'You type mental',
-    claim: (
-      <>
-        <Code size="inherit">mental</Code> prints the pulse and exits. On the sample, git reads{' '}
-        <Code size="inherit">main (dirty)</Code>.
-      </>
-    ),
-  },
-  {
-    id: 'look',
-    step: 'You look',
-    claim: 'Attention is what is still in the air. Decisions are why it stayed that way.',
-  },
-  {
-    id: 'next',
-    step: 'The next chat',
-    claim: (
-      <>
-        The next agent reads that resume. If <Code size="inherit">mental</Code> is not installed,
-        it continues the task and shows the install block. It does not run a{' '}
-        <Code size="inherit">.mjs</Code> file.
-      </>
-    ),
-  },
-];
 
 const SURFACE_CARDS: readonly SurfaceCard[] = [
   {
     title: 'Claude Code',
-    text: 'Resume, pulse, and open counts. Open it with /mental. On Claude Desktop it is the Code tab for local sessions, not WSL or cloud. It steps aside for a survey.',
+    text: 'With the optional panel installed, type /mental to see your next step and what still needs review.',
   },
   {
     title: 'Cursor',
-    text: 'The sidebar extension draws this session. It does not type into Cursor chat. You paste the prompt it copies. The extension does not write the journal.',
+    text: 'The optional sidebar shows your session. Copy a prompt from the sidebar and paste it into your next chat.',
   },
   {
-    title: 'Every other host',
-    text: 'GitHub Copilot, Codex, OpenCode, VS Code, and Kiro get the skill and the rule. Hooks, MCP, and time tracking stay off until you turn them on.',
+    title: 'Other coding tools',
+    text: 'Your agent can read and write the same notes with Mental commands. It does not need a separate panel.',
   },
 ];
 
 const LEDGER: {icon: HeroIcon; item: ReactNode; detail: ReactNode; state: string}[] = [
   {
     icon: ShieldCheckIcon,
-    item: 'Journals, decisions, residue',
+    item: 'Your notes',
     detail: (
       <>
-        Markdown in <Code size="inherit">~/.mental/</Code>. Free Mental needs no account. Uninstall keeps the files
-        unless you type DELETE.
+        Mental saves plain text files in <Code size="inherit">~/.mental/</Code>.
+        Removing Mental keeps the files unless you type DELETE.
       </>
     ),
     state: 'Stays here',
@@ -167,18 +107,19 @@ const LEDGER: {icon: HeroIcon; item: ReactNode; detail: ReactNode; state: string
     item: 'Version check',
     detail: (
       <>
-        The package name, sent to npm. <Code size="inherit">MENTAL_SKIP_UPDATE_CHECK=1</Code> turns
-        it off.
+        Mental sends the package name to npm to check for updates.
+        Set <Code size="inherit">MENTAL_SKIP_UPDATE_CHECK=1</Code> to turn this off.
       </>
     ),
     state: 'Optional',
   },
   {
     icon: LightBulbIcon,
-    item: 'Decision model',
+    item: 'AI help with decisions',
     detail: (
       <>
-        Redacted text, only after you store a key in <Code size="inherit">~/.mental/config.json</Code>.
+        Mental can send text with sensitive details removed to an AI service.
+        This starts only after you add a key to <Code size="inherit">~/.mental/config.json</Code>.
       </>
     ),
     state: 'Opt-in',
@@ -190,91 +131,88 @@ const GLANCE: readonly GlanceRow[] = [
     label: 'You type',
     value: (
       <>
-        <Code size="inherit">mental</Code>. It prints a pulse, then exits.
+        <Code size="inherit">mental</Code> prints a project summary and exits.
       </>
     ),
   },
   {
     label: 'Agents',
-    value: 'After install, they write the journal. You do not keep a second one.',
+    value: 'Your coding assistants write the journal for you.',
   },
   {
-    label: 'Store',
+    label: 'Files',
     value: (
       <>
-        Markdown in <Code size="inherit">~/.mental</Code>. Free Mental needs no account.
+        Plain text in <Code size="inherit">~/.mental</Code>. No account needed for free Mental.
       </>
     ),
   },
-  {label: 'Engine', value: 'Node.js 22.13 or newer.'},
+  {label: 'Requires', value: 'Node.js 22.13 or newer.'},
   {
-    label: 'Hosts',
-    value: 'Claude Code, Cursor, GitHub Copilot, Codex, OpenCode, VS Code, Kiro.',
+    label: 'Tools',
+    value: <Link href="#hosts">See supported agents</Link>,
   },
   {
     label: 'Also',
-    value: 'Optional localhost dashboard. Optional MCP. Time tracking is off until you turn it on.',
+    value: 'Open a dashboard on your computer. Time tracking stays off unless you turn it on.',
   },
   {label: 'License', value: 'MIT.'},
   {label: 'Version', value: `v${VERSION}`},
 ];
 
+/** Hover text for Mental's own words. Each key is an anchor in the docs glossary (docs/why.md). */
+const GLOSSARY = {
+  hop: 'One stretch of work on a task, from start to the next stopping point.',
+  journal: 'A dated Markdown file. Each hop adds one section with what changed and the next step.',
+  resume: 'The exact next step, written so the next chat can start on it at once.',
+  park: 'Save your place when something interrupts you.',
+  handoff: 'A planned stop: write the journal entry, then show where things stand.',
+  heartbeat: 'A quick read of where this repo stands: next step, last outcome, git, open items.',
+  residue: 'Loose ends that are not finished, such as a concern or a result nobody has checked.',
+  pulse: 'One short row per project, so you see all your repos at once.',
+  'source-of-truth': 'The Markdown files are the record; Mental can rebuild everything else from them.',
+  'fail-open': 'If Mental is missing or breaks, your coding work still continues.',
+  'decision-model': 'An optional AI model, with your own key, that improves search and suggestions.',
+} as const;
+
+/** A Mental word with its glossary text on hover, focus or tap. The link opens the full entry. */
+function Term({id, children}: {id: keyof typeof GLOSSARY; children: ReactNode}) {
+  return (
+    <Tooltip content={GLOSSARY[id]}>
+      <Link href={`${DOCS_URL}/why#${id}`}>{children}</Link>
+    </Tooltip>
+  );
+}
+
 const FAQS: readonly Faq[] = [
   {
     q: 'What is Mental?',
-    a: 'Local-first continuity for you and your coding agents. Git records what changed. Mental records the resume, the decision git cannot explain, and what is still in the air.',
+    a: (
+      <>
+        AI coding agents forget where you left off when a chat ends. Mental writes it down, so the
+        next chat starts at the next step. Git records what changed. Mental records the{' '}
+        <Term id="resume">resume</Term>, the decisions git cannot explain, and the{' '}
+        <Term id="residue">residue</Term> that is still in the air.
+      </>
+    ),
   },
   {
     q: 'Do I have to write the journal myself?',
     a: (
       <>
-        No. After install, agents write it. You type <Code size="inherit">mental</Code> when you
-        want the pulse.
+        No. After you install Mental, your agents write the <Term id="journal">journal</Term>. To
+        see where you stand, type <Code size="inherit">mental</Code>. It prints the{' '}
+        <Term id="heartbeat">heartbeat</Term>.
       </>
     ),
   },
   {
-    q: 'Is this chat memory, a vector database, or a hosted brain?',
-    a: 'No. Markdown files are the source of truth. Free Mental has no cloud store and no account. Mental Pro, an optional preview, syncs only after you run mental login. It is not a transcript of the chat.',
-  },
-  {
-    q: 'Does it replace git, issues, or PLAN.md?',
+    q: 'Will it write something after every message?',
     a: (
       <>
-        No. Git still records what changed. <Code size="inherit">--against PLAN.md</Code> points at
-        the plan. Mental holds the small amount those systems cannot see.
-      </>
-    ),
-  },
-  {
-    q: 'Where does the data live?',
-    a: (
-      <>
-        Default store is <Code size="inherit">~/.mental</Code>. Never commit it. A project{' '}
-        <Code size="inherit">./.mental</Code> exists only after{' '}
-        <Code size="inherit">mental local</Code>. Uninstall keeps the files unless you type DELETE.
-      </>
-    ),
-  },
-  {
-    q: 'What leaves this machine?',
-    a: (
-      <>
-        Journals stay here. A version check can send the package name to npm.{' '}
-        <Code size="inherit">MENTAL_SKIP_UPDATE_CHECK=1</Code> turns that off. A decision model
-        sends redacted text only after you store a key in{' '}
-        <Code size="inherit">~/.mental/config.json</Code>. The optional Mental Pro preview sends
-        Mental records of linked projects to <Code size="inherit">app.getmental.dev</Code>, only
-        after <Code size="inherit">mental login</Code>.
-      </>
-    ),
-  },
-  {
-    q: 'Will it journal every chat turn?',
-    a: (
-      <>
-        No. Agents journal at task boundaries, real decisions, and what is still in the air. Session
-        hooks stay off until you run <Code size="inherit">mental hooks on</Code>.
+        No. Agents write at the end of a <Term id="hop">hop</Term>, when you make a real decision,
+        and when a loose end comes up. Session hooks stay off until you run{' '}
+        <Code size="inherit">mental hooks on</Code>.
       </>
     ),
   },
@@ -282,10 +220,54 @@ const FAQS: readonly Faq[] = [
     q: 'When do I use park, handoff, or pulse?',
     a: (
       <>
-        <Code size="inherit">park</Code> is an interruption mid-hop.{' '}
-        <Code size="inherit">handoff</Code> is a planned close. <Code size="inherit">pulse</Code> is
-        the compact cross-project overview. The cheap mid-chat reload is still{' '}
-        <Code size="inherit">mental / heartbeat --json</Code>.
+        Use <Term id="park">park</Term> when something interrupts you in the middle of a task. Use{' '}
+        <Term id="handoff">handoff</Term> when you stop on purpose. Use{' '}
+        <Term id="pulse">pulse</Term> to see all your projects, one row each. For one repo, type{' '}
+        <Code size="inherit">mental</Code>. Agents use <Code size="inherit">mental heartbeat --json</Code>.
+      </>
+    ),
+  },
+  {
+    q: 'Is this chat memory, a vector database, or a hosted brain?',
+    a: (
+      <>
+        No. Plain Markdown files are the <Term id="source-of-truth">source of truth</Term>, and they
+        are not a copy of the chat. Free Mental has no cloud store and no account. Mental Pro is an
+        optional preview. It syncs only after you run <Code size="inherit">mental login</Code>.
+      </>
+    ),
+  },
+  {
+    q: 'Does it replace git, issues, or PLAN.md?',
+    a: (
+      <>
+        No. Git still records what changed, and your issues and plans stay where they are.{' '}
+        <Code size="inherit">--against PLAN.md</Code> points a journal entry at your plan. Mental
+        keeps only the small part that those tools cannot see.
+      </>
+    ),
+  },
+  {
+    q: 'Where does the data live?',
+    a: (
+      <>
+        In <Code size="inherit">~/.mental</Code> in your home folder. Never commit it. A project
+        folder <Code size="inherit">./.mental</Code> exists only after you run{' '}
+        <Code size="inherit">mental local</Code>. Uninstall keeps your files unless you type DELETE.
+      </>
+    ),
+  },
+  {
+    q: 'What leaves my computer?',
+    a: (
+      <>
+        Your journals stay on your computer. A version check can send the package name to npm. Set{' '}
+        <Code size="inherit">MENTAL_SKIP_UPDATE_CHECK=1</Code> to turn it off. A{' '}
+        <Term id="decision-model">decision model</Term> sends redacted text only after you store a
+        key in <Code size="inherit">~/.mental/config.json</Code>. The optional Mental Pro preview
+        sends the Mental records of linked projects to{' '}
+        <Code size="inherit">app.getmental.dev</Code>, and only after{' '}
+        <Code size="inherit">mental login</Code>.
       </>
     ),
   },
@@ -293,38 +275,128 @@ const FAQS: readonly Faq[] = [
     q: 'Does Mental track my hours?',
     a: (
       <>
-        Only after <Code size="inherit">mental option track on</Code>. Default off. Hours never go
-        in git.
+        Only if you turn it on with <Code size="inherit">mental option track on</Code>. It is off by
+        default. Hours never go in git.
       </>
     ),
   },
   {
-    q: 'What if mental is not installed?',
-    a: 'Agents continue the coding task and mention the install block. They never execute a .mjs file directly.',
+    q: 'What if Mental is not installed?',
+    a: (
+      <>
+        Mental is built to <Term id="fail-open">fail open</Term>. Your agent finishes the coding
+        task, then shows you the install command. Agents never run a .mjs file directly.
+      </>
+    ),
   },
   {
     q: 'How do I upgrade?',
     a: (
       <>
-        Run the install command again, or <Code size="inherit">npm i -g @balacode/mental</Code>. The
-        next <Code size="inherit">mental</Code> command refreshes the skill. Journals stay.
+        Run the install command again, or <Code size="inherit">{INSTALL_CMD}</Code>. The next{' '}
+        <Code size="inherit">mental</Code> command refreshes the skill. Your journals stay.
       </>
     ),
   },
   {
-    q: 'Which package on npm?',
+    q: 'Which package is it on npm?',
     a: (
       <>
-        <Code size="inherit">@balacode/mental</Code>. The unscoped package named{' '}
-        <Code size="inherit">mental</Code> is a different project. The binary is{' '}
-        <Code size="inherit">mental</Code>.
+        <Code size="inherit">@balacode/mental</Code>. The package named{' '}
+        <Code size="inherit">mental</Code> with no scope is a different project. The command you run
+        is <Code size="inherit">mental</Code>.
       </>
     ),
   },
 ];
 
-function copyText(command: string) {
-  void navigator.clipboard?.writeText(command);
+function InstallRow({option}: {option: (typeof INSTALL_OPTIONS)[number]}) {
+  const [status, setStatus] = useState<'Copy' | 'Copied' | 'Failed'>('Copy');
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(option.command);
+      setStatus('Copied');
+      window.setTimeout(() => setStatus('Copy'), 1800);
+    } catch {
+      setStatus('Failed');
+    }
+  }
+  return (
+    <VStack className="install-option" gap={2} width="100%" hAlign="start">
+      <Text className="install-step">Install · {option.label}</Text>
+      <HStack className="install-row" gap={2} vAlign="center" width="100%">
+        <Text className="install-cmd">{option.command}</Text>
+        <Button
+          label={status === 'Copied' ? status : 'Copy'}
+          variant="primary"
+          onClick={copy}
+          icon={
+            <Icon key={status} icon={status === 'Copied' ? CheckIcon : ClipboardDocumentIcon}
+              size="sm" color="inherit" />
+          }
+        />
+      </HStack>
+      <Text role="status" className={status === 'Failed' ? undefined : 'copy-status'} color="secondary">
+        {status === 'Failed' ? 'Copy failed. Select and copy the command manually.' : null}
+        {status === 'Copied' ? 'Copied' : null}
+      </Text>
+    </VStack>
+  );
+}
+
+function Installer() {
+  const [primary, setPrimary] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const {userAgentData} = navigator as Navigator & {userAgentData?: {platform?: string}};
+    setPrimary(/windows/i.test(userAgentData?.platform || navigator.userAgent) ? 1 : 0);
+  }, []);
+  const rows = INSTALL_OPTIONS.map((option) => <InstallRow key={option.label} option={option} />);
+  return (
+    <VStack id="install" gap={0} width="100%">
+      {rows[primary ?? 0]}
+      {primary === null ? (
+        <VStack className="static-options" gap={4}>{rows.slice(1)}</VStack>
+      ) : (
+        <Collapsible defaultIsOpen={false} trigger="Other install options" className="install-switch">
+          <VStack gap={4}>{rows.filter((_, index) => index !== primary)}</VStack>
+        </Collapsible>
+      )}
+    </VStack>
+  );
+}
+
+function Continuity() {
+  return (
+    <svg className="thread" viewBox="0 0 600 480" fill="none" aria-hidden="true">
+      <defs>
+        <pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse">
+          <circle cx="10" cy="10" r="1" fill="currentColor" opacity=".25" />
+        </pattern>
+      </defs>
+      <rect width="600" height="480" fill="url(#dots)" />
+      <path d="M10 4v12M4 10h12M590 4v12m-6-6h12M10 464v12m-6-6h12M590 464v12m-6-6h12" stroke="currentColor" />
+      <g stroke="currentColor" strokeWidth="1.4">
+        {Array.from({length: 36}, (_, i) => (
+          <path
+            key={i}
+            pathLength="1"
+            d={`M70 350
+              C${205 + i * 6} ${350 + i * 5} ${140 + i * 3} ${85 + i * 3} 330 ${90 + i * 3}
+              S${520 + i * 3} ${465 - i * 2} 300 ${385 - i * 3}
+              S${235 - i * 5} ${80 + i * 4} 115 ${130 + i * 3}
+              S${110 + i * 8} ${570 - i * 3} 530 130`}
+          />
+        ))}
+      </g>
+      {[[70, 350, 'park'], [530, 130, 'resume']].map(([x, y, label]) => (
+        <g key={label} transform={`translate(${x} ${y})`}>
+          <circle r="12" stroke="currentColor" fill="var(--color-background-surface)" />
+          <circle r="6" fill="currentColor" />
+          <text textAnchor="middle" y={label === 'park' ? 38 : -26} fill="currentColor">{label}</text>
+        </g>
+      ))}
+    </svg>
+  );
 }
 
 function ViewWindow({src, title}: {src: string; title: string}) {
@@ -387,24 +459,6 @@ function Chapter({
  * Marketing homepage: definition, sample session, and install.
  */
 export function Landing() {
-  const [copied, setCopied] = useState<string | null>(null);
-
-  function copyCommand(command: string) {
-    copyText(command);
-    setCopied(command);
-    window.setTimeout(() => {
-      setCopied((current) => (current === command ? null : current));
-    }, 1600);
-  }
-
-  const copyIcon = (command: string) => (
-    <Icon
-      icon={copied === command ? CheckIcon : ClipboardDocumentIcon}
-      size="sm"
-      color="inherit"
-    />
-  );
-
   return (
     <AstryxRoot>
       <AppShell
@@ -415,112 +469,64 @@ export function Landing() {
       >
         <VStack width="100%" hAlign="center">
           <VStack className="page" gap={0} width="100%">
-            <VStack id="top" className="hero" gap={10} width="100%">
-              <VStack className="hero-copy" gap={6} hAlign="start" width="100%">
-                <VStack gap={4} hAlign="start" width="100%">
-                  <HStack className="hero-pill" gap={2} vAlign="center">
-                    <Text className="hero-pill-dot" aria-hidden="true">
-                      {' '}
-                    </Text>
-                    <Text className="hero-pill-text">
-                      v{VERSION} · local-first · no account for free Mental
-                    </Text>
-                  </HStack>
+            <VStack id="top" gap={0} width="100%">
+              <Grid className="hero" columns={{minWidth: 460, max: 2}} gap={8} align="center" width="100%">
+                <VStack className="hero-copy" gap={5} hAlign="start" width="100%">
+                  <Text className="eyebrow">Mental CLI / v{VERSION}</Text>
                   <Heading level={1} className="hero-title">
-                    Never reconstruct where you left off
+                    Pick up where <em>you left off.</em>
                   </Heading>
-                </VStack>
-                <VStack gap={2} hAlign="start" width="100%">
-                  <Text className="hero-lead">
-                    Git records what changed. Mental records the resume.
-                  </Text>
-                  <Text className="hero-next">
-                    Your agents write it. You type <Code size="inherit">mental</Code>.
-                  </Text>
-                </VStack>
-
-                <VStack id="install" className="install" gap={0} width="100%">
-                  {INSTALL_OPTIONS.map(({label, command}, index) => (
-                    <HStack
-                      key={command}
-                      className={index === 0 ? 'install-row install-main' : 'install-row'}
-                      gap={3}
-                      vAlign="center"
-                      width="100%"
-                    >
-                      <Text className="install-step">{label}</Text>
-                      <Text className="install-cmd">
-                        <Text className="install-prompt">{label === 'Windows' ? '>' : '$'}</Text>{' '}
-                        {command}
-                      </Text>
-                      <Button
-                        label={copied === command ? 'Copied' : 'Copy'}
-                        variant={index === 0 ? 'primary' : 'ghost'}
-                        size="sm"
-                        onClick={() => copyCommand(command)}
-                        endContent={copyIcon(command)}
-                      />
-                    </HStack>
-                  ))}
-                </VStack>
-
-                <VStack gap={3} hAlign="start" width="100%">
-                  <HStack gap={5} vAlign="center" hAlign="start" wrap="wrap">
-                    <Button
-                      label="Read the docs"
-                      variant="secondary"
-                      href={DOCS_URL}
-                      endContent={<Icon icon={ArrowRightIcon} size="sm" color="inherit" />}
-                    />
-                    <Link href={GITHUB_URL} isExternalLink isStandalone>
-                      GitHub
-                    </Link>
-                  </HStack>
-                  <Text className="hero-fine">
-                    Node.js 22.13 or newer. The unscoped package named{' '}
-                    <Code size="inherit">mental</Code> is a different project.
-                  </Text>
-                </VStack>
-              </VStack>
-              <VStack className="hero-stage" width="100%">
-                <DashboardDemo />
-              </VStack>
-            </VStack>
-
-            <VStack className="hosts" gap={4} width="100%">
-              <Text className="hosts-label">Works in the agents you already use</Text>
-              <VStack className="marquee" width="100%">
-                <HStack className="marquee-track" gap={0}>
-                  {HOSTS.map((host) => (
-                    <Text key={host} className="marquee-item">
-                      {host}
+                  <VStack gap={3} hAlign="start">
+                    <Text className="hero-lead">
+                      Start a new chat or switch tools and your AI coding assistant can lose the thread.
+                      You end up explaining the project again.
                     </Text>
+                    <Text className="hero-how">
+                      With Mental, your assistant keeps a short journal in plain files on your computer.
+                      Type <Code size="inherit">mental</Code> in your terminal to see decisions, open questions and what to do next.
+                    </Text>
+                  </VStack>
+                  <Installer />
+                  <HStack gap={4} vAlign="center" wrap="wrap">
+                    <Link href={DOCS_URL} isStandalone>Read the docs</Link>
+                    <Text color="secondary">Node.js 22.13 or newer</Text>
+                  </HStack>
+                </VStack>
+                <Continuity />
+              </Grid>
+              <VStack id="hosts" className="hosts" gap={3} width="100%">
+                <Text className="eyebrow">Works with</Text>
+                <HStack className="host-list" gap={4} vAlign="center" wrap="wrap" width="100%">
+                  {HOSTS.map(([name, slug]) => (
+                    <HStack key={slug} gap={2} vAlign="center">
+                      <img
+                        className={['vscode', 'kiro', 'antigravity'].includes(slug) ? undefined : 'mono'}
+                        src={`/logos/${slug}.svg`}
+                        alt={name}
+                        width={slug === 'codex' ? 92 : 24}
+                      />
+                      {slug !== 'codex' && <Text aria-hidden="true">{name}</Text>}
+                    </HStack>
                   ))}
                 </HStack>
               </VStack>
-            </VStack>
-
-            <VStack id="fits" className="fits" gap={6} width="100%">
-              <Text className="fits-label">Mental is how you pick up</Text>
-              <Grid columns={{minWidth: 200, max: 4}} gap={4} width="100%">
-                {FITS.map((fit) => (
-                  <VStack key={fit.title} className="fits-item" gap={2} hAlign="start">
-                    <Text>{fit.title}</Text>
-                  </VStack>
-                ))}
-              </Grid>
+              <WorkCycle />
+              <VStack id="demo" className="hero-stage" gap={6} width="100%">
+                <Heading level={2} className="chapter-title">Explore a sample session</Heading>
+                <DashboardDemo />
+              </VStack>
             </VStack>
 
             <Chapter
               id="pulse"
               index="01"
-              label="The pulse"
+              label="Terminal"
               title={
                 <>
-                  You type <Code size="inherit">mental</Code>
+                  Type <Code size="inherit">mental</Code> to catch up
                 </>
               }
-              lead="One screen, then it exits. Not a dashboard you leave open, and not a dump of the chat."
+              lead="One command prints a short project summary and exits. Here’s how to read it."
             >
               <Grid columns={{minWidth: 300, max: 2}} gap={10} align="center" width="100%">
                 <VStack gap={6} width="100%">
@@ -530,7 +536,7 @@ export function Landing() {
                         key={part.label}
                         className="pulse-part"
                         gap={4}
-                        vAlign="baseline"
+                        vAlign="start"
                         width="100%"
                       >
                         <Text className="pulse-part-label">{part.label}</Text>
@@ -538,7 +544,7 @@ export function Landing() {
                       </HStack>
                     ))}
                   </VStack>
-                  <Notice text="The resume is one line. The chat transcript is not on this screen." />
+                  <Notice text="The first line tells you what to do next. You don’t have to search through old chats." />
                 </VStack>
                 <VStack className="glow-frame" width="100%">
                   <PulseTerminal />
@@ -550,36 +556,31 @@ export function Landing() {
               id="session"
               index="02"
               label="One session"
-              title="The same sample, start to finish"
-              lead="The dashboard above is this session. Five beats. Nothing here is a second product."
+              title="What’s open? What’s decided?"
+              lead="These two views show the same project. One lists work to check. The other explains past choices."
             >
-              <WorkCycle
-                beats={SESSION_BEATS}
-                look={
-                  <Grid columns={{minWidth: 320, max: 2}} gap={6} width="100%">
-                    <VStack className="view-card" gap={4} hAlign="start">
-                      <ViewWindow
-                        src="/demo/index.html?embed=1#/attention"
-                        title="Attention view from the sample session"
-                      />
-                      <VStack gap={1} hAlign="start">
-                        <Text className="view-card-title">Attention</Text>
-                        <Text className="view-card-text">What is still in the air.</Text>
-                      </VStack>
-                    </VStack>
-                    <VStack className="view-card" gap={4} hAlign="start">
-                      <ViewWindow
-                        src="/demo/index.html?embed=1#/decisions"
-                        title="Decisions view from the sample session"
-                      />
-                      <VStack gap={1} hAlign="start">
-                        <Text className="view-card-title">Decisions</Text>
-                        <Text className="view-card-text">Why it stayed that way.</Text>
-                      </VStack>
-                    </VStack>
-                  </Grid>
-                }
-              />
+              <Grid columns={{minWidth: 320, max: 2}} gap={6} width="100%">
+                <VStack className="view-card" gap={4} hAlign="start">
+                  <ViewWindow
+                    src="/demo/index.html?embed=1#/attention"
+                    title="Attention view from the sample session"
+                  />
+                  <VStack gap={1} hAlign="start">
+                    <Text className="view-card-title">Attention</Text>
+                    <Text className="view-card-text">What still needs your attention.</Text>
+                  </VStack>
+                </VStack>
+                <VStack className="view-card" gap={4} hAlign="start">
+                  <ViewWindow
+                    src="/demo/index.html?embed=1#/decisions"
+                    title="Decisions view from the sample session"
+                  />
+                  <VStack gap={1} hAlign="start">
+                    <Text className="view-card-title">Decisions</Text>
+                    <Text className="view-card-text">What you chose and why.</Text>
+                  </VStack>
+                </VStack>
+              </Grid>
             </Chapter>
 
             <Chapter
@@ -587,7 +588,7 @@ export function Landing() {
               index="03"
               label="In the tools"
               title="Inside the tools you already use"
-              lead="The skill is how agents write. Two hosts also draw a panel. Neither panel writes files."
+              lead="Mental gives your coding assistant instructions for keeping notes. You can also see those notes inside Claude Code and Cursor."
             >
               <Grid columns={{minWidth: 220, max: 3}} gap={4} width="100%">
                 {SURFACE_CARDS.map((card) => (
@@ -600,7 +601,7 @@ export function Landing() {
                 ))}
               </Grid>
               <Link href="/docs/hosts" isStandalone>
-                Host UIs in the docs
+                How to set up the panels
               </Link>
             </Chapter>
 
@@ -608,8 +609,8 @@ export function Landing() {
               id="privacy"
               index="04"
               label="Privacy"
-              title="What leaves this machine"
-              lead="Journals stay in ~/.mental. Everything else is off until you turn it on."
+              title="What leaves your computer?"
+              lead="Your journal stays on your computer by default. Free Mental needs no account."
             >
               <VStack className="ledger" gap={0} width="100%">
                 {LEDGER.map((row) => (
@@ -633,7 +634,7 @@ export function Landing() {
             <Chapter id="glance" index="05" label="At a glance" title="At a glance">
               <VStack className="glance" gap={0} width="100%">
                 {GLANCE.map((row) => (
-                  <HStack key={row.label} className="glance-row" gap={5} vAlign="baseline" width="100%">
+                  <HStack key={row.label} className="glance-row" gap={5} vAlign="start" width="100%">
                     <Text className="glance-label">{row.label}</Text>
                     <Text className="glance-value">{row.value}</Text>
                   </HStack>
@@ -645,8 +646,8 @@ export function Landing() {
               id="why"
               index="06"
               label="The measurement"
-              title="Feeling faster is not the same as picking up"
-              lead="People felt faster. The measurements did not agree. Mental does not make the model faster. It keeps the resume the next session would otherwise rebuild."
+              title="What gets lost when you switch tasks?"
+              lead="It’s hard to notice how often you switch windows or how long work takes. These studies looked at AI coding tools. They did not test Mental."
             >
               <Grid columns={{minWidth: 240, max: 3}} gap={4} width="100%">
                 {STATS.map((stat) => (
@@ -677,15 +678,9 @@ export function Landing() {
               <Text className="finale-word" aria-hidden="true">
                 mental
               </Text>
-              <Text className="finale-lead">One command. Then the next session can pick up.</Text>
+              <Text className="finale-lead">Start your next chat without explaining it all again.</Text>
               <HStack gap={4} hAlign="start" wrap="wrap">
-                <Button
-                  label={copied === INSTALL_CMD ? 'Copied' : INSTALL_CMD}
-                  variant="primary"
-                  size="lg"
-                  onClick={() => copyCommand(INSTALL_CMD)}
-                  endContent={copyIcon(INSTALL_CMD)}
-                />
+                <Button label="Install Mental" variant="primary" size="lg" href="#install" />
                 <Button label="Read the docs" variant="ghost" size="lg" href={DOCS_URL} />
               </HStack>
             </VStack>

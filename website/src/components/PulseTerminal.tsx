@@ -26,5 +26,5 @@ const PULSE: TermRow[] = [
  * The pulse as a terminal, not a screenshot of one.
  */
 export function PulseTerminal() {
-  return <TerminalWindow title="mental" rows={PULSE} caret />;
+  return <TerminalWindow title="~/mental — zsh" rows={PULSE} caret />;
 }

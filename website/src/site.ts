@@ -1,9 +1,8 @@
-import pkg from '../../package.json' with {type: 'json'};
-
 export const SITE_URL = 'https://getmental.dev';
 export const SITE_NAME = 'Mental CLI';
-/** Product version from the repo root `package.json`, inlined at build time. */
-export const VERSION: string = pkg.version;
+/** Latest released version (npm `latest`, else the repo `package.json`), inlined at build time. */
+// Scripts that import this file in plain Node (no Vite define) see an empty string.
+export const VERSION: string = typeof __MENTAL_VERSION__ === 'string' ? __MENTAL_VERSION__ : '';
 export const INSTALL_CMD = 'npm i -g @balacode/mental';
 /** One-line installers served by worker.js from public/. The npm line works everywhere. */
 export const INSTALL_OPTIONS = [
@@ -39,8 +38,8 @@ export const README_URL = 'https://github.com/afaraha8403/mental#readme';
 export const LICENSE_URL = 'https://github.com/afaraha8403/mental/blob/main/LICENSE';
 
 export const DESCRIPTION =
-  'Local-first continuity for you and your coding agents. Git records what changed. Mental records the resume, the decision, and what is still in the air.';
+  'Stop explaining your project every time you start a new chat. Your AI coding assistant saves decisions and next steps in plain files on your computer.';
 
-export const TITLE = 'Mental CLI, never reconstruct where you left off';
+export const TITLE = 'Mental CLI — Pick up where you left off';
 
-export const OG_IMAGE = `${SITE_URL}/screenshots/dashboard-today.png`;
+export const OG_IMAGE = `${SITE_URL}/mental-social.png`;

@@ -39,7 +39,7 @@ export function TerminalWindow({
             {' '}
           </Text>
         </HStack>
-        <Text className="term-title" type="supporting" color="secondary">
+        <Text className="term-title" type="supporting">
           {title}
         </Text>
       </HStack>
@@ -77,8 +77,8 @@ function TermLine({row}: {row: TermRow}) {
   }
   if (row.kind === 'pair') {
     return (
-      <HStack className="term-pair" gap={4} vAlign="baseline" width="100%">
-        <Text className="term-line term-label" color="secondary">
+      <HStack className="term-pair" gap={4} vAlign="start" width="100%">
+        <Text className="term-line term-label">
           {row.label}
         </Text>
         <Text className="term-line">{row.value}</Text>
@@ -87,14 +87,14 @@ function TermLine({row}: {row: TermRow}) {
   }
   if (row.kind === 'sub') {
     return (
-      <Text className="term-line term-sub" display="block" color="secondary">
+      <Text className="term-line term-sub" display="block">
         {row.text}
       </Text>
     );
   }
   if (row.kind === 'foot') {
     return (
-      <Text className="term-line term-foot" display="block" color="secondary">
+      <Text className="term-line term-foot" display="block">
         {row.text}
       </Text>
     );

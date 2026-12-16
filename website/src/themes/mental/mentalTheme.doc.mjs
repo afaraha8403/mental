@@ -4,6 +4,6 @@ export default {
   name: 'mental',
   displayName: 'Mental',
   description:
-    'Dashboard tokens from Mental CLI: zinc surfaces, teal accent, Inter, JetBrains Mono.',
+    'Dashboard tokens from Mental CLI: zinc surfaces, blue accent, Inter, JetBrains Mono.',
   maintained: false,
 };

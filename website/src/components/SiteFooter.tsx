@@ -12,16 +12,17 @@ import {
   VERSION,
 } from '../site';
 
+/** Product information and project links shared across the site. */
 export function SiteFooter() {
   return (
       <VStack className="site-footer" gap={4} paddingBlock={8}>
         <Divider />
-        <HStack gap={4} wrap>
+        <HStack gap={4} wrap="wrap">
           <Link href={README_URL} isExternalLink>
             README
           </Link>
           <Link href={DOCS_URL}>Docs</Link>
-          <Link href={GITHUB_URL} isExternalLink>
+          <Link href={GITHUB_URL} isStandalone>
             GitHub
           </Link>
           <Link href={NPM_URL} isExternalLink>
@@ -34,7 +35,7 @@ export function SiteFooter() {
           <Link href="/terms">Terms</Link>
         </HStack>
         <Text type="supporting" color="secondary">
-          Mental CLI v{VERSION}. Local-first. Free Mental needs no account. MIT.
+          Mental CLI v{VERSION}. Your notes stay on your computer by default. MIT license.
         </Text>
       </VStack>
   );
