@@ -131,9 +131,11 @@ export function userInstallTargets(home, env = process.env) {
     cursor: join(home, ".cursor", "skills", "mental"),
     agents: join(home, ".agents", "skills", "mental"),
     opencode: join(home, ".config", "opencode", "skills", "mental"),
+    // Antigravity (IDE, app and CLI) reads global skills here; ~/.gemini/antigravity/skills is its legacy path.
+    antigravity: join(home, ".gemini", "config", "skills", "mental"),
   };
   return {
-    skills: [skills.claude, ...profileSkills, skills.cursor, skills.agents, skills.opencode],
+    skills: [skills.claude, ...profileSkills, skills.cursor, skills.agents, skills.opencode, skills.antigravity],
     cursorRule,
     claudeRule,
     claudeProfiles,
@@ -155,6 +157,7 @@ export function userInstallTargets(home, env = process.env) {
       [skills.cursor]: HOST_VIA.cursor,
       [skills.agents]: null,
       [skills.opencode]: HOST_VIA.opencode,
+      [skills.antigravity]: HOST_VIA.antigravity,
       [cursorRule]: HOST_VIA.cursor,
       [claudeRule]: HOST_VIA.claudeCode,
       [agentsRule]: null,
@@ -310,6 +313,7 @@ export function userTrackTargets(home, env = process.env) {
       join(home, ".cursor", "skills", "mental-track"),
       join(home, ".agents", "skills", "mental-track"),
       join(home, ".config", "opencode", "skills", "mental-track"),
+      join(home, ".gemini", "config", "skills", "mental-track"),
     ],
     cursorRule: join(home, ".cursor", "rules", "mental-track.mdc"),
     claudeRule: join(home, ".claude", "rules", "mental-track.md"),

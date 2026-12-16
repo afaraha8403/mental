@@ -40,6 +40,7 @@ test("mental install --json copies skill + rule and creates ~/.mental skeleton",
   assert.equal(existsSync(join(home, ".cursor", "skills", "mental", "SKILL.md")), true);
   assert.equal(existsSync(join(home, ".agents", "skills", "mental", "SKILL.md")), true);
   assert.equal(existsSync(join(home, ".config", "opencode", "skills", "mental", "SKILL.md")), true);
+  assert.equal(existsSync(join(home, ".gemini", "config", "skills", "mental", "SKILL.md")), true);
   assert.equal(existsSync(join(home, ".cursor", "rules", "mental.mdc")), true);
   assert.equal(existsSync(join(home, ".claude", "rules", "mental.md")), true);
   assert.equal(existsSync(join(home, ".agents", "rules", "mental.md")), true);
@@ -433,6 +434,7 @@ test("install writes each host's --via token; shared copies get a placeholder", 
     [[".cursor", "skills", "mental", "SKILL.md"], "cursor"],
     [[".config", "opencode", "AGENTS.md"], "opencode"],
     [[".config", "opencode", "skills", "mental", "SKILL.md"], "opencode"],
+    [[".gemini", "config", "skills", "mental", "SKILL.md"], "antigravity"],
     [[".agents", "AGENTS.md"], "<host>"],
     [[".agents", "rules", "mental.md"], "<host>"],
     [[".agents", "skills", "mental", "SKILL.md"], "<host>"],
@@ -545,4 +547,24 @@ test("a CLAUDE_CONFIG_DIR equal to ~/.claude is not installed twice", () => {
   const written = JSON.parse(r.stdout).data.written;
   const claudeSkills = written.filter((p) => /[\\/]\.claude[\\/]+skills[\\/]mental$/.test(p));
   assert.equal(claudeSkills.length, 1, JSON.stringify(written));
+});
+
+test("Antigravity gets the skill and track skill with its own --via token, doctor sees it, and uninstall removes them", async () => {
+  const { detectSkillHosts } = await import("../bin/lib/hosts.mjs");
+  const home = tempHome();
+  const { root } = initRepo(home);
+  assert.equal(mental(home, root, ["install", "--json"]).status, 0);
+  const skill = join(home, ".gemini", "config", "skills", "mental", "SKILL.md");
+  assert.match(readFileSync(skill, "utf8"), /--via antigravity/);
+  assert.equal(mental(home, root, ["journal", "--json", "--title", "Seed", "--resume", "Next"]).status, 0);
+  assert.equal(mental(home, root, ["option", "track", "on", "--json"]).status, 0);
+  const track = join(home, ".gemini", "config", "skills", "mental-track", "SKILL.md");
+  assert.match(readFileSync(track, "utf8"), /--via antigravity/);
+  const host = detectSkillHosts(home, root).find((h) => h.id === "antigravity");
+  assert.ok(host, "antigravity is detected once ~/.gemini/config exists");
+  assert.equal(host.paths.find((p) => p.path === "~/.gemini/config/skills/mental")?.state, "ok", JSON.stringify(host));
+  const gone = mental(home, root, ["uninstall", "--json"]);
+  assert.equal(gone.status, 0, gone.stderr || gone.stdout);
+  assert.equal(existsSync(skill), false);
+  assert.equal(existsSync(track), false);
 });

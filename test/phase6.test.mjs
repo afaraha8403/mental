@@ -120,6 +120,31 @@ test("hooks session-start prints each host's documented JSON shape", () => {
   assert.equal(compact.stdout, "");
 });
 
+test("a Claude Code session-start hook that Cursor imports prints nothing; Cursor's own hook injects once", () => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  const run = (args, extraEnv, payload) =>
+    spawnSync(process.execPath, [CLI, "hooks", "session-start", ...args], {
+      encoding: "utf8",
+      cwd: root,
+      env: { ...gitEnv(home), ...extraEnv },
+      input: JSON.stringify(payload),
+    });
+  const inCursor = { CURSOR_VERSION: "3.1.0", CURSOR_PROJECT_DIR: root };
+  const cursorPayload = { hook_event_name: "sessionStart", cursor_version: "3.1.0", conversation_id: "c1" };
+  const claudePayload = { hook_event_name: "SessionStart", session_id: "s1", transcript_path: "/tmp/t.jsonl" };
+  const imported = run(["claude-code"], inCursor, cursorPayload);
+  assert.equal(imported.status, 0, imported.stderr);
+  assert.equal(imported.stdout, "");
+  const native = run(["cursor"], inCursor, cursorPayload);
+  assert.equal(typeof JSON.parse(native.stdout).additional_context, "string");
+  // Claude Code launched from Cursor's terminal inherits CURSOR_* but sends its own payload.
+  const claudeInCursorTerminal = run(["claude-code"], inCursor, claudePayload);
+  assert.equal(typeof JSON.parse(claudeInCursorTerminal.stdout).hookSpecificOutput.additionalContext, "string");
+  const claude = run(["claude-code"], {}, claudePayload);
+  assert.equal(typeof JSON.parse(claude.stdout).hookSpecificOutput.additionalContext, "string");
+});
+
 test("session-start context stays valid JSON within the budget", () => {
   const big = {
     ok: true,

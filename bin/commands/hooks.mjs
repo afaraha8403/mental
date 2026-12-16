@@ -2,7 +2,15 @@
  * `mental hooks on|off` — optional session-start snippets. Default off.
  * `mental hooks session-start [claude-code|cursor]` — what those hooks run.
  */
-import { disableHooks, enableHooks, detectHookHost, HOOK_HOSTS, sessionStartOutput } from "../lib/hooks.mjs";
+import {
+  disableHooks,
+  enableHooks,
+  detectHookHost,
+  HOOK_HOSTS,
+  isCursorHookProcess,
+  sessionStartOutput,
+} from "../lib/hooks.mjs";
+import { HOST_VIA } from "../lib/via.mjs";
 import { setFeature } from "../lib/config.mjs";
 import { printResult, EXIT_USAGE } from "../lib/output.mjs";
 import { cmdStatus } from "./status.mjs";
@@ -58,7 +66,13 @@ async function runSessionStart(args, io) {
   const named = (args.rest[1] || "").toLowerCase();
   let host = HOOK_HOSTS.includes(named) ? named : null;
   let event = null;
-  if (!named) ({ host, event } = detectHookHost(await readStdin(io.stdin, STDIN_WAIT_MS)));
+  const env = args.env ?? process.env;
+  // Read the payload only when it can change the answer: no host named, or a Claude hook under Cursor's env.
+  const needsPayload = !named || (host === HOST_VIA.claudeCode && (env.CURSOR_VERSION || env.CURSOR_PROJECT_DIR));
+  const stdinText = needsPayload ? await readStdin(io.stdin, STDIN_WAIT_MS) : "";
+  if (!named) ({ host, event } = detectHookHost(stdinText));
+  // Cursor's own sessionStart entry already injects the brief; the imported Claude copy stays silent.
+  if (host === HOST_VIA.claudeCode && isCursorHookProcess(env, stdinText)) return 0;
 
   let statusText = "";
   try {
