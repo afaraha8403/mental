@@ -20,11 +20,25 @@
     <script type="module" src="./app.js"></script>
   </head>
   <body>
+    <svg class="sprite" aria-hidden="true" focusable="false">
+      <defs>
+        <mask id="mental-folds" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+          <rect width="64" height="64" fill="#fff" />
+          <path fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round" d="M15 16c0 5 3 8 8 8m-12 7c6 0 10 4 10 10v2m-8 4c0-3 2-6 8-6" />
+        </mask>
+        <symbol id="mental-logo" viewBox="0 0 64 64">
+          <path fill="currentColor" mask="url(#mental-folds)" d="M30 12a9 9 0 0 0-17.8-1.7A12 12 0 0 0 5 27a13 13 0 0 0 2.5 21.5A12 12 0 0 0 30 51Z" />
+          <g transform="translate(64) scale(-1 1)">
+            <path style="fill: var(--logo-b, currentColor)" mask="url(#mental-folds)" d="M30 12a9 9 0 0 0-17.8-1.7A12 12 0 0 0 5 27a13 13 0 0 0 2.5 21.5A12 12 0 0 0 30 51Z" />
+          </g>
+        </symbol>
+      </defs>
+    </svg>
     <a class="skip" href="#main">Skip to content</a>
     <div class="app" id="app">
       <nav class="rail" id="rail" aria-label="Views">
         <a class="rail-brand" href="#/today" aria-label="Mental — Today">
-          <img src="/favicon.svg" alt="" width="22" height="22" />
+          <svg class="logo" width="22" height="22" aria-hidden="true" focusable="false"><use href="#mental-logo" /></svg>
           <span class="rail-label">Mental</span>
         </a>
         <ul class="rail-nav" id="rail-nav" role="list"></ul>
@@ -77,7 +91,7 @@
             <div id="map-wrap">
               <div id="map" role="img" aria-label="Map of decisions, attention, notes, and journals"></div>
               <div id="map-empty" class="map-overlay-empty" hidden>
-                <span class="empty-icon" aria-hidden="true">🧠</span>
+                <svg class="empty-icon logo" width="34" height="34" aria-hidden="true" focusable="false"><use href="#mental-logo" /></svg>
                 <p>Nothing to map yet</p>
                 <code class="empty-cmd">mental decide --title "…"</code>
               </div>

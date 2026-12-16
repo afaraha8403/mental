@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Mental CLI</title>
+  <style>.a{fill:#121932}.b{fill:#244bea}@media (prefers-color-scheme:dark){.a{fill:#f3f5ff}.b{fill:#9bb5ff}}</style>
+  <defs>
+    <mask id="folds" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64">
+      <rect width="64" height="64" fill="#fff"/>
+      <path fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round" d="M15 16c0 5 3 8 8 8m-12 7c6 0 10 4 10 10v2m-8 4c0-3 2-6 8-6"/>
+    </mask>
+  </defs>
+  <path class="a" mask="url(#folds)" d="M30 12a9 9 0 0 0-17.8-1.7A12 12 0 0 0 5 27a13 13 0 0 0 2.5 21.5A12 12 0 0 0 30 51Z"/>
+  <g transform="translate(64) scale(-1 1)">
+    <path class="b" mask="url(#folds)" d="M30 12a9 9 0 0 0-17.8-1.7A12 12 0 0 0 5 27a13 13 0 0 0 2.5 21.5A12 12 0 0 0 30 51Z"/>
+  </g>
+</svg>
