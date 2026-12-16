@@ -601,6 +601,7 @@ function customerCopyReview(rows) {
  *   started?: string,
  *   forceNew?: boolean,
  *   now?: Date,
+ *   billableBasis?: "wall" | "active",
  * }} opts
  */
 export function startInterval(root, opts) {
@@ -631,7 +632,7 @@ export function startInterval(root, opts) {
       }
       for (const prior of runningRows(db)) {
         if (!canContinueRunner(prior, now)) {
-          applyStopRow(db, prior, { now, autoClose: true, userMinutes: null });
+          applyStopRow(db, prior, { now, autoClose: true, userMinutes: null, billableBasis: opts.billableBasis });
         }
       }
       const live = runningRows(db);
@@ -684,7 +685,7 @@ export function startInterval(root, opts) {
         for (const extra of live) {
           if (extra.id === continuable.id) continue;
           if (extra.task_id === continuable.task_id) {
-            applyStopRow(db, extra, { now, autoClose: true, userMinutes: null });
+            applyStopRow(db, extra, { now, autoClose: true, userMinutes: null, billableBasis: opts.billableBasis });
           }
         }
         const ts = isoWithOffset(now);
@@ -771,6 +772,7 @@ function applyStopRow(
     autoClose = false,
     userMinutes,
     useSuggested = false,
+    billableBasis = "wall",
     acceptStale: _acceptStale,
     titleInternal,
     bodyInternal,
@@ -793,7 +795,9 @@ function applyStopRow(
     [row.last_seen_at, row.started].find((iso) => Date.parse(iso) === d.last_active_ms) ||
     isoWithOffset(new Date(d.last_active_ms));
   const wallMin = Math.floor(d.wall_seconds / 60);
-  let userMin = d.active_seconds == null ? wallMin : Math.floor(d.active_seconds / 60);
+  // Wall time is the default billable. A project that set `option track-billable active` bills
+  // measured active time; with no hook events, active time is unknown and wall time is used.
+  let userMin = billableBasis === "active" && d.active_seconds != null ? Math.floor(d.active_seconds / 60) : wallMin;
   const needsUser = 0;
   const staleStop = stale ? 1 : 0;
   if (useSuggested) {
@@ -866,6 +870,7 @@ function applyStopRow(
  *   bodyExternal?: string,
  *   projectName?: string,
  *   now?: Date,
+ *   billableBasis?: "wall" | "active",
  * }} opts
  */
 export function stopIntervals(root, opts = {}) {
@@ -916,6 +921,7 @@ export function stopIntervals(root, opts = {}) {
             titleExternal: opts.titleExternal,
             bodyExternal: opts.bodyExternal,
             projectName: proj.name,
+            billableBasis: opts.billableBasis,
           }),
           now,
         ),
@@ -945,6 +951,7 @@ export function stopIntervals(root, opts = {}) {
  *   bodyExternal?: string,
  *   projectName?: string,
  *   billableHmm?: string,
+ *   billableBasis?: "wall" | "active",
  * }} [opts]
  */
 export function stopFocusedForPark(root, opts = {}) {
@@ -975,6 +982,7 @@ export function stopFocusedForPark(root, opts = {}) {
         titleExternal: opts.titleExternal,
         bodyExternal: opts.bodyExternal,
         projectName: project.name,
+        billableBasis: opts.billableBasis,
       };
       const focused = mapRow(
         db.prepare("SELECT * FROM intervals WHERE focused = 1 AND discarded = 0 AND status = 'running'").get(),

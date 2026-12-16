@@ -69,7 +69,7 @@ const SCOPE_FLAGS = [
 ];
 
 const WRITE_PROJECT = v("project", { summary: "File into another project's bundle instead of the active one (id, id prefix, or name from bindings)" });
-const VIA = v("via", { summary: "Short client token (cursor, claude-code, copilot, codex, opencode, mcp, cli). Not a session id." });
+const VIA = v("via", { summary: "Short client token (cursor, claude-code, copilot, codex, opencode, antigravity, mcp, cli). Not a session id." });
 const REF = v("ref", { repeat: true, summary: "Link to the full session (https URL or repo-relative path). Repeatable. Never fetched." });
 const NO_REDACT = b("no-redact", { mcpName: "no_redact", summary: "Store text as given. Logged on the result. Default redacts obvious credentials locally." });
 const PRIVATE = b("private", { summary: "Write visibility: private, so this record never goes to teammates through Mental Pro" });
@@ -539,7 +539,7 @@ export const CATALOG = {
     name: "option",
     group: "Setup",
     summary: "List or set optional features (track per-UUID; mcp/hooks user-global). Consent required. `option decide` manages the optional decision model (TypeSafe Jev, OpenAI Decisions, Cloudflare Clef); keys are stored in config and never printed. `option jev` is an alias.",
-    usage: `${CMD} option [track|mcp|hooks|trailer] on|off  |  ${CMD} option decide [key <KEY> [--provider P]|key -|key clear|provider <P>|url <U>|model <M>|account <ID>|on|off|budget <tokens/day>|personal on|off|fallback <P|off>]`,
+    usage: `${CMD} option [track|mcp|hooks|trailer] on|off  |  ${CMD} option track-billable active|wall  |  ${CMD} option decide [key <KEY> [--provider P]|key -|key clear|provider <P>|url <U>|model <M>|account <ID>|on|off|budget <tokens/day>|personal on|off|fallback <P|off>]`,
     examples: [
       `${CMD} option`,
       `${CMD} option track on --json`,
@@ -554,7 +554,7 @@ export const CATALOG = {
   track: {
     name: "track",
     group: "Setup",
-    summary: "Optional wall/billable clock (off until option track on). Start is ensure-running (machine-wide); --new starts another. Stop sets billable=wall. --billable suggested uses last_seen. Report includes running clocks. Default glance is running + today (not full history).",
+    summary: "Optional wall/billable clock (off until option track on). Start is ensure-running (machine-wide); --new starts another. Stop sets billable to wall time, or to measured active time after option track-billable active. --billable suggested uses last_seen. Report includes running clocks. Default glance is running + today (not full history).",
     usage: `${CMD} track [glance|start|stop|focus|discard|amend|report|export]`,
     examples: [`${CMD} track`, `${CMD} track start --via cursor --json`, `${CMD} track start --new --title-external "Auth work" --json`],
     flags: [

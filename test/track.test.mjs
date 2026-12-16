@@ -832,10 +832,38 @@ function addActivity(root, id, rows) {
   opened.db.close();
 }
 
-test("hook activity makes active time measured; billable defaults to active; wall excludes the idle tail", () => {
+test("hook activity makes active time measured; billable defaults to wall; wall excludes the idle tail", () => {
   const home = tempHome();
   const { root } = initRepo(home);
   enableTrack(home, root);
+  const row = measuredStop(home, root);
+  assert.equal(row.billable, "1:35");
+  assert.equal(row.wall, "1:35");
+  assert.equal(row.precision, "second");
+  assert.ok(Date.parse(row.closed_at) >= Date.parse(row.stopped));
+});
+
+test("option track-billable active bills measured active time for that project only", () => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  enableTrack(home, root);
+  const set = parseOk(mental(home, root, ["option", "track-billable", "active", "--json"]), "billable active");
+  assert.equal(set.data.action, "active");
+  assert.equal(set.data.enabled, true);
+  assert.equal(measuredStop(home, root).billable, "0:20");
+  parseOk(mental(home, root, ["option", "track-billable", "wall", "--json"]), "billable wall");
+  assert.equal(measuredStop(home, root).billable, "1:35");
+  const bad = JSON.parse(mental(home, root, ["option", "track-billable", "on", "--json"]).stdout);
+  assert.equal(bad.ok, false);
+  assert.match(bad.error.message, /active\|wall/);
+});
+
+/**
+ * Start a clock 110 minutes ago, add two measured turns (20 active minutes, 95 wall minutes), and stop it.
+ * @param {string} home
+ * @param {string} root
+ */
+function measuredStop(home, root) {
   const started = parseOk(mental(home, root, ["track", "start", "--json", "--title-internal", "Measured"]), "start");
   const slice = parseOk(mental(home, root, ["where", "--json"]), "where").data.root;
   const t0 = Date.now() - 110 * 60 * 1000; // close lands 15 minutes after the last stop, past the idle gap
@@ -859,13 +887,10 @@ test("hook activity makes active time measured; billable defaults to active; wal
   assert.equal(row.wall_seconds, 95 * 60);
   assert.equal(row.wall_hms, "01:35:00");
   assert.equal(row.active_hms, "00:20:00");
-  assert.equal(row.billable, "0:20");
-  assert.equal(row.wall, "1:35");
-  assert.equal(row.precision, "second");
   // Stored ISO strings carry whole seconds.
   assert.ok(Math.abs(Date.parse(row.stopped) - (t0 + 95 * min)) < 1000, row.stopped);
-  assert.ok(Date.parse(row.closed_at) >= Date.parse(row.stopped));
-});
+  return row;
+}
 
 test("schema 2 database migrates in place; old stopped rows report minute precision", () => {
   const home = tempHome();

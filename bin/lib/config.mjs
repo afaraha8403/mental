@@ -11,7 +11,10 @@ import { userMentalDir } from "./bindings.mjs";
 
 export const CONFIG_VERSION = 1;
 
-export const FEATURES = ["hooks", "mcp", "track", "trailer"];
+export const FEATURES = ["hooks", "mcp", "track", "trailer", "track-billable"];
+
+/** Per-project features: each project can turn them on or off on its own. */
+export const PER_BUNDLE_FEATURES = ["track", "trailer", "track-billable"];
 
 const EMPTY_FEATURE = () => ({ default: "off", on: [], off: [] });
 
@@ -30,6 +33,7 @@ function blankConfig() {
       mcp: EMPTY_FEATURE(),
       track: EMPTY_FEATURE(),
       trailer: EMPTY_FEATURE(),
+      "track-billable": EMPTY_FEATURE(),
     },
     seenOptionals: [],
     decide: blankDecide(),
@@ -258,7 +262,7 @@ export function setFeature(home, id, action, { all = false, uuid = null } = {}) 
     return { ok: false, error: { code: "config", message: "config.json is corrupt; doctor will warn. Tracking stays off." } };
   }
   const feat = cfg.features[id] || EMPTY_FEATURE();
-  if (id === "track" || id === "trailer") {
+  if (PER_BUNDLE_FEATURES.includes(id)) {
     if (all) {
       feat.default = action;
       if (action === "on") feat.off = [];
@@ -387,6 +391,16 @@ export function listOptionals(home, uuid) {
       needsConsent: true,
     },
     {
+      id: "track-billable",
+      enabled: featureOn(cfg.features["track-billable"], uuid),
+      value: trackBillableBasis(home, uuid),
+      scope: "bundle",
+      command: "mental option track-billable active|wall",
+      summary: "billable time at stop: wall (default) or active time when hooks measured it",
+      isNew: false,
+      needsConsent: true,
+    },
+    {
       id: "decide",
       enabled: Boolean(decide.key),
       scope: "user",
@@ -397,6 +411,18 @@ export function listOptionals(home, uuid) {
     },
   ];
   return { optionals: rows, corrupt: cfg.corrupt };
+}
+
+/**
+ * Billable basis for a project when a Track clock stops.
+ * Wall time is the default. A project that turns on `track-billable` bills active time instead.
+ * @param {string | null} home
+ * @param {string | null} uuid
+ * @returns {"wall" | "active"}
+ */
+export function trackBillableBasis(home, uuid) {
+  if (!home) return "wall";
+  return isFeatureOn(home, "track-billable", uuid) ? "active" : "wall";
 }
 
 export const TRACK_OFF_USAGE = "Time tracking is off for this project.";

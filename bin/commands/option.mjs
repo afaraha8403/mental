@@ -4,7 +4,7 @@
  */
 import { resolveBundle } from "../lib/resolve.mjs";
 import { readFileSync } from "node:fs";
-import { DECIDE_PROVIDERS, FEATURES, listOptionals, loadConfig, maskKey, resolveDecide, setDecideConfig, setFeature } from "../lib/config.mjs";
+import { DECIDE_PROVIDERS, FEATURES, PER_BUNDLE_FEATURES, listOptionals, loadConfig, maskKey, resolveDecide, setDecideConfig, setFeature } from "../lib/config.mjs";
 import { usageToday } from "../lib/jev.mjs";
 import { PROVIDER_INFO } from "../lib/decide-providers.mjs";
 import { enableHooks, disableHooks } from "../lib/hooks.mjs";
@@ -20,7 +20,7 @@ function formatOptionalsTable(rows) {
   const lines = ["optionals (consent required — do not enable unless the user named the feature this turn):"];
   for (const r of rows) {
     const neu = r.isNew ? "  [new]" : "";
-    lines.push(`  ${r.id.padEnd(8)} ${r.enabled ? "on " : "off"}  ${r.scope.padEnd(6)}  ${r.command}${neu}`);
+    lines.push(`  ${r.id.padEnd(8)} ${r.value ?? (r.enabled ? "on " : "off")}  ${r.scope.padEnd(6)}  ${r.command}${neu}`);
     if (r.summary) lines.push(`         ${r.summary}`);
   }
   return lines.join("\n");
@@ -280,7 +280,10 @@ export function cmdOption(args, io = {}) {
   }
 
   const feature = (args.rest[0] || "").toLowerCase();
-  const action = (args.rest[1] || "").toLowerCase();
+  const word = (args.rest[1] || "").toLowerCase();
+  // track-billable takes active|wall; it is stored as an on/off feature (on = active).
+  const BILLABLE_WORDS = { active: "on", wall: "off" };
+  const action = feature === "track-billable" ? BILLABLE_WORDS[word] || "" : word;
   const all = Boolean(args.flags?.all);
   const thisFlag = Boolean(args.flags?.this);
 
@@ -303,12 +306,12 @@ export function cmdOption(args, io = {}) {
   if (action !== "on" && action !== "off") {
     printResult(stdout, args, false, undefined, {
       code: "usage",
-      message: `mental option ${feature} on|off`,
+      message: feature === "track-billable" ? "mental option track-billable active|wall" : `mental option ${feature} on|off`,
     });
     return EXIT_USAGE;
   }
 
-  const perBundle = feature === "track" || feature === "trailer";
+  const perBundle = PER_BUNDLE_FEATURES.includes(feature);
   if (!perBundle && thisFlag) {
     printResult(stdout, args, false, undefined, {
       code: "usage",
@@ -383,7 +386,7 @@ export function cmdOption(args, io = {}) {
 
   const data = {
     feature,
-    action,
+    action: feature === "track-billable" ? word : action,
     all: scopeAll,
     uuid: scopeThis ? uuid : null,
     enabled: result.enabled,
@@ -397,7 +400,7 @@ export function cmdOption(args, io = {}) {
     data,
     undefined,
     () =>
-      `option ${feature} ${action}${scopeAll ? " (all)" : uuid ? ` (${uuid})` : ""}` +
+      `option ${feature} ${feature === "track-billable" ? word : action}${scopeAll ? " (all)" : uuid ? ` (${uuid})` : ""}` +
       skipped.map((x) => `\nskipped ${x.file}: ${x.reason}`).join(""),
   );
   return 0;
