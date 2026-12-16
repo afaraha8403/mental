@@ -96,16 +96,20 @@ mental handoff --title "…" --body "…" --title-external "…" --body-external
 - Heartbeat `--json` refreshes `last_seen` on the **focused** timer only when it
   can still continue (same day, under 12h). Glance/report/TTY heartbeat are not
   a ping and do not start a clock.
-- Stop (including park, handoff, and journal) sets **billable = wall** at **now**.
-  This is the automatic default, so do not ask about minutes on every hop.
+- Stop (including park, handoff, and journal) sets billable automatically: to
+  **active** time when hook activity measured it, otherwise to **wall**.
+  Do not ask about minutes on every hop.
   Use `--billable` only when the user supplied a smaller amount or the conversation
   clearly says some time is non-billable. `billable` must be `<= wall`.
   `--billable suggested` uses `last_seen - started` (glance `suggested_billable`)
   so a reaper does not have to read glance first. `--accept-stale` is a no-op;
   JSON and non-TTY stop may pass it. Stop works without the flag.
 - **Stale** (glance) = running and (`now - last_seen` > 2h or `now - started` > 12h).
-  Explicit stop still uses now; `stale_stop` is a flag, not a prompt. Do not clip
-  billable to last_seen on park/stop.
+  Stop on a stale clock ends wall at the **last activity**, not at now.
+  `stale_stop` is a flag, not a prompt. `closed_at` keeps the real close time.
+- Stop JSON carries exact seconds: `active_seconds`, `wall_seconds`,
+  `agent_busy_seconds` and `HH:MM:SS` forms (`active_hms`, `wall_hms`).
+  `active_seconds` is null when no hook activity measured it.
 - When `start` cannot continue, it closes the leftover at **`last_seen`**, then
   starts a new interval. Extra running rows on the ensured task also close at
   `last_seen`. Other continuable clocks stay.

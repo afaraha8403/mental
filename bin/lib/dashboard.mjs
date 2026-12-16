@@ -243,13 +243,16 @@ function hopInstant(day, heading) {
 
 /**
  * Files and journal hops whose time falls inside the sit-down.
- * Two minutes after stop still count, so the closing hop is on the timeline.
+ * Two minutes after the close still count, so the closing hop is on the timeline.
+ * The window ends at `closed_at`, not `stopped`: a stale clock's wall ends at its
+ * last activity, but the hop that closed it was written at close time.
  * @param {ReturnType<typeof listConcepts>} concepts
- * @param {{ started: string, stopped: string | null }} session
+ * @param {{ started: string, stopped: string | null, closed_at?: string | null }} session
  */
 function sessionEvents(concepts, session) {
   const start = Date.parse(session.started);
-  let end = session.stopped ? Date.parse(session.stopped) : Date.now();
+  const close = session.closed_at || session.stopped;
+  let end = close ? Date.parse(close) : Date.now();
   if (!Number.isFinite(end)) end = Date.now();
   end += 2 * 60 * 1000;
   /** @type {Array<{ at: string, path: string, type: string, title: string }>} */
