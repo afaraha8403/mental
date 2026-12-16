@@ -298,6 +298,11 @@ test("track glance is 404 when tracking is off", async (t) => {
   assert.match(icon.headers.get("content-type") || "", /image\/png/);
   const bytes = Buffer.from(await icon.arrayBuffer());
   assert.equal(bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), true);
+  assert.match(page, /href="\/favicon\.svg"/);
+  const vector = await fetch(`${dash.url}favicon.svg`);
+  assert.equal(vector.status, 200);
+  assert.match(vector.headers.get("content-type") || "", /image\/svg\+xml/);
+  assert.match(await vector.text(), /<svg[^>]*viewBox="0 0 64 64"/);
 });
 
 test("session timeline lists the hop written during that sit-down", async (t) => {

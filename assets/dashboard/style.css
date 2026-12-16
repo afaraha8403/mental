@@ -21,20 +21,20 @@
   --border-default: light-dark(#e4e4e7, #232329);
   --border-subtle: light-dark(#ececef, #1b1b20);
   --border-strong: light-dark(#d4d4d8, #2e2e36);
-  --border-focus: light-dark(#5eead4, #14b8a6);
+  --border-focus: light-dark(#9bb5ff, #4a6ff0);
   --ink-primary: light-dark(#18181b, #ededf0);
   --ink-secondary: light-dark(#52525b, #a1a1aa);
   --ink-muted: light-dark(#8b8b94, #6e6e78);
   --text: var(--ink-primary);
   --muted: var(--ink-muted);
 
-  --accent: light-dark(#0d9488, #2dd4bf);
-  --accent-ink: light-dark(#0f766e, #5eead4);
-  --accent-soft: light-dark(rgba(13, 148, 136, 0.1), rgba(45, 212, 191, 0.14));
-  --accent-ring: light-dark(rgba(13, 148, 136, 0.35), rgba(45, 212, 191, 0.45));
-  --on-accent: light-dark(#ffffff, #042f2e);
-  --accent-grad: linear-gradient(180deg, light-dark(#14b8a6, #5eead4), light-dark(#0d9488, #2dd4bf));
-  --accent-grad-hover: linear-gradient(180deg, light-dark(#2dd4bf, #99f6e4), light-dark(#0f9e90, #5eead4));
+  --accent: light-dark(#244bea, #9bb5ff);
+  --accent-ink: light-dark(#2044d8, #aac1ff);
+  --accent-soft: light-dark(rgba(36, 75, 234, 0.1), rgba(155, 181, 255, 0.14));
+  --accent-ring: light-dark(rgba(36, 75, 234, 0.35), rgba(155, 181, 255, 0.45));
+  --on-accent: light-dark(#ffffff, #0b1533);
+  --accent-grad: linear-gradient(180deg, light-dark(#3b63f0, #b4c8ff), light-dark(#244bea, #9bb5ff));
+  --accent-grad-hover: linear-gradient(180deg, light-dark(#5679f3, #c7d5ff), light-dark(#2f55ec, #aac1ff));
 
   --k-decision: light-dark(#0284c7, #38bdf8);
   --k-attention: light-dark(#d97706, #f59e0b);
@@ -76,7 +76,7 @@
   --hero-warn: light-dark(#b45309, #f59e0b);
   --hero-bad: light-dark(#e11d48, #fb7185);
   --hero-idle: light-dark(#71717a, #a1a1aa);
-  --hero-title-grad: linear-gradient(180deg, var(--ink-primary) 30%, light-dark(#115e59, #99f6e4));
+  --hero-title-grad: linear-gradient(180deg, var(--ink-primary) 30%, light-dark(#1a35a8, #c7d5ff));
   --hero-dots: light-dark(rgba(24, 24, 27, 0.06), rgba(255, 255, 255, 0.07));
   --toast-bg: #18181b;
   --toast-ink: #fafafa;
@@ -427,7 +427,7 @@ button.chip-tag[aria-pressed="true"] {
 .btn-primary {
   background: var(--accent-grad);
   color: var(--on-accent);
-  box-shadow: 0 0 0 1px light-dark(rgba(13, 148, 136, 0.6), rgba(45, 212, 191, 0.6)), 0 6px 20px -6px light-dark(rgba(13, 148, 136, 0.55), rgba(45, 212, 191, 0.5)), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  box-shadow: 0 0 0 1px light-dark(rgba(36, 75, 234, 0.6), rgba(155, 181, 255, 0.6)), 0 6px 20px -6px light-dark(rgba(36, 75, 234, 0.55), rgba(155, 181, 255, 0.5)), inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 .btn-primary:hover {
   background: var(--accent-grad-hover);
@@ -649,6 +649,10 @@ button.chip-tag[aria-pressed="true"] {
   border-radius: var(--radius-lg);
   background: radial-gradient(60% 80% at 50% 0%, var(--accent-soft), transparent 70%);
 }
+svg.empty-icon {
+  display: block;
+  margin-inline: auto;
+}
 .empty-icon {
   font-size: 30px;
   line-height: 1;
@@ -732,9 +736,19 @@ body.rail-open .rail {
   font-weight: 650;
   letter-spacing: -0.01em;
 }
-.rail-brand img {
+.rail-brand .logo {
   flex: none;
-  border-radius: 6px;
+}
+/* The brand mark: an ink lobe and an accent lobe. It follows the dashboard theme, not only the OS. */
+.sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+.logo {
+  color: light-dark(#121932, #f3f5ff);
+  --logo-b: var(--accent);
 }
 .rail-nav {
   display: flex;
@@ -1280,8 +1294,8 @@ body.rail-open .main-col {
   border-radius: var(--radius-xl);
   background: var(--hero-bg);
   color: var(--hero-ink);
-  border: 1px solid light-dark(rgba(13, 148, 136, 0.28), rgba(45, 212, 191, 0.22));
-  box-shadow: 0 30px 80px -40px light-dark(rgba(13, 148, 136, 0.3), rgba(45, 212, 191, 0.35));
+  border: 1px solid light-dark(rgba(36, 75, 234, 0.28), rgba(155, 181, 255, 0.22));
+  box-shadow: 0 30px 80px -40px light-dark(rgba(36, 75, 234, 0.3), rgba(155, 181, 255, 0.35));
 }
 .hero::after {
   content: "";
@@ -1300,7 +1314,7 @@ body.rail-open .main-col {
   right: -12%;
   width: 70%;
   height: 160%;
-  background: radial-gradient(closest-side, light-dark(rgba(45, 212, 191, 0.22), rgba(45, 212, 191, 0.3)), rgba(56, 189, 248, 0.1) 55%, transparent 75%);
+  background: radial-gradient(closest-side, light-dark(rgba(36, 75, 234, 0.18), rgba(155, 181, 255, 0.26)), rgba(56, 189, 248, 0.1) 55%, transparent 75%);
   filter: blur(10px);
   animation: drift 18s ease-in-out infinite alternate;
   pointer-events: none;

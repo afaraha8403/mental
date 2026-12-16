@@ -47,6 +47,7 @@ const STATIC_FILES = {
   "/vendor/mind-map.js": { file: "vendor/mind-map.js", type: "application/javascript; charset=utf-8" },
   "/style.css": { file: "style.css", type: "text/css; charset=utf-8" },
   "/favicon.png": { file: "favicon.png", type: "image/png" },
+  "/favicon.svg": { file: "favicon.svg", type: "image/svg+xml" },
 };
 
 const SECURITY_HEADERS = {

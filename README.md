@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="assets/logo.png" alt="Mental CLI" width="160" height="160">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png">
+    <img src="assets/logo.png" alt="Mental CLI" width="160" height="160">
+  </picture>
 </p>
 
 <h1 align="center">Mental CLI</h1>

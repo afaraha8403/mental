@@ -1024,10 +1024,20 @@ export function startMap(container, onPick) {
           .attr("height", h)
           .attr("rx", h / 2);
 
-        g.append("text")
+        const label = g
+          .append("text")
           .attr("text-anchor", "middle")
+          .attr("x", 10)
           .attr("dy", 5)
-          .text(`🧠 ${shortText(d.title, 16)}`);
+          .text(shortText(d.title, 16));
+        const textW = label.node().getComputedTextLength?.() || 0;
+        g.append("use")
+          .attr("class", "logo")
+          .attr("href", "#mental-logo")
+          .attr("width", 16)
+          .attr("height", 16)
+          .attr("x", 10 - textW / 2 - 21)
+          .attr("y", -8);
       } else if (d.isHub) {
         const w = d.w || 180;
         const h = d.h || 36;
