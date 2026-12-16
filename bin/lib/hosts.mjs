@@ -38,6 +38,12 @@ export const SKILL_HOSTS = [
     invocable: "/mental",
   },
   {
+    id: "antigravity",
+    homeDir: ".gemini/config",
+    reads: ["~/.gemini/config/skills/mental", "~/.gemini/antigravity/skills/mental", "<repo>/.agents/skills/mental"],
+    invocable: "/mental",
+  },
+  {
     id: "windsurf",
     homeDir: ".codeium/windsurf",
     reads: ["~/.agents/skills/mental", "<repo>/.agents/skills/mental"],

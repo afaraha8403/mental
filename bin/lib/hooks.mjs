@@ -20,6 +20,29 @@ export const HOOK_MARKER = "mental status --json";
 /** Pre-0.12.2 hook script; still shipped so existing hook entries keep working. */
 export const HOOK_SCRIPT = join(PKG_ROOT, "hooks", "session-start.sh");
 
+/**
+ * True when Cursor runs this hook process. Cursor imports hooks from Claude Code's
+ * `settings.json` by default (Settings → Agents → Third-Party Imports), so a
+ * Claude-format Mental hook would otherwise run a second time inside Cursor.
+ * Both signals must agree: Cursor sets `CURSOR_VERSION` / `CURSOR_PROJECT_DIR`, and its
+ * payload carries `cursor_version` or `conversation_id`. The env alone is not enough:
+ * Claude Code started from Cursor's terminal may inherit those variables, and its own
+ * payload (`session_id`, no `cursor_version`) must still get the brief.
+ * @param {NodeJS.ProcessEnv} env
+ * @param {string} stdinText hook payload; empty when none arrived
+ */
+export function isCursorHookProcess(env, stdinText) {
+  if (!env?.CURSOR_VERSION && !env?.CURSOR_PROJECT_DIR) return false;
+  let payload = null;
+  try {
+    payload = JSON.parse(stdinText || "null");
+  } catch {
+    payload = null;
+  }
+  if (!payload || typeof payload !== "object") return true;
+  return Boolean(payload.cursor_version || payload.conversation_id);
+}
+
 /** Hosts `mental hooks session-start` can emit for. */
 export const HOOK_HOSTS = [HOST_VIA.claudeCode, HOST_VIA.cursor];
 
