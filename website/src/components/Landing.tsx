@@ -23,7 +23,7 @@ import {DashboardDemo, demoSrc} from './DashboardDemo';
 import {PulseTerminal} from './PulseTerminal';
 import {SiteFooter} from './SiteFooter';
 import {SiteHeader} from './SiteHeader';
-import {WorkCycle, type SessionBeatView} from './WorkCycle';
+import {WorkCycle} from './WorkCycle';
 
 type HeroIcon = ComponentType<SVGProps<SVGSVGElement>>;
 
@@ -68,87 +68,35 @@ const STATS = [
 
 const PULSE_PARTS = [
   {label: 'Resume', text: 'The exact next action, written by the last agent.'},
-  {label: 'Git', text: 'Branch, dirty state, and the last commit, read live.'},
+  {label: 'Git', text: 'The current branch, changes you haven’t committed and the latest commit.'},
   {label: 'Needs eyes', text: 'Work an agent finished that nobody has reviewed.'},
-  {label: 'In the air', text: 'Directions and concerns that live nowhere else.'},
-  {label: 'Settled', text: 'Decisions in force, so nobody argues them again.'},
+  {label: 'In the air', text: 'Questions and concerns that still need an answer.'},
+  {label: 'Settled', text: 'Decisions you already made.'},
 ] as const;
-
-const WRITE_NOTES = [
-  {label: 'Resume', value: 'Ship the pointer, not the dump.'},
-  {label: 'Needs eyes', value: 'Resolver tests not reviewed'},
-  {label: 'In the air', value: 'Tom said ship the pointer'},
-] as const;
-
-const SESSION_BEATS: readonly SessionBeatView[] = [
-  {
-    id: 'install',
-    step: 'Install',
-    claim: (
-      <>
-        One command installs Mental and copies the skill into the agents you already use. Hooks,
-        MCP, and time tracking stay off.
-      </>
-    ),
-  },
-  {
-    id: 'write',
-    step: 'The agent writes',
-    claim:
-      'You stay in the task. The agent writes the resume, the decision, and what is still in the air.',
-    notes: WRITE_NOTES,
-  },
-  {
-    id: 'pulse',
-    step: 'You type mental',
-    claim: (
-      <>
-        <Code size="inherit">mental</Code> prints the pulse and exits. On the sample, git reads{' '}
-        <Code size="inherit">main (dirty)</Code>.
-      </>
-    ),
-  },
-  {
-    id: 'look',
-    step: 'You look',
-    claim: 'Attention is what is still in the air. Decisions are why it stayed that way.',
-  },
-  {
-    id: 'next',
-    step: 'The next chat',
-    claim: (
-      <>
-        The next agent reads that resume. If <Code size="inherit">mental</Code> is not installed,
-        it continues the task and shows the install block. It does not run a{' '}
-        <Code size="inherit">.mjs</Code> file.
-      </>
-    ),
-  },
-];
 
 const SURFACE_CARDS: readonly SurfaceCard[] = [
   {
     title: 'Claude Code',
-    text: 'Resume, pulse, and open counts. Open it with /mental. On Claude Desktop it is the Code tab for local sessions, not WSL or cloud. It steps aside for a survey.',
+    text: 'With the optional panel installed, type /mental to see your next step and what still needs review.',
   },
   {
     title: 'Cursor',
-    text: 'The sidebar extension draws this session. It does not type into Cursor chat. You paste the prompt it copies. The extension does not write the journal.',
+    text: 'The optional sidebar shows your session. Copy a prompt from the sidebar and paste it into your next chat.',
   },
   {
-    title: 'Every other host',
-    text: 'The agent reads the project handoff through the CLI. Hooks, MCP, and time tracking stay off until you turn them on.',
+    title: 'Other coding tools',
+    text: 'Your agent can read and write the same notes with Mental commands. It does not need a separate panel.',
   },
 ];
 
 const LEDGER: {icon: HeroIcon; item: ReactNode; detail: ReactNode; state: string}[] = [
   {
     icon: ShieldCheckIcon,
-    item: 'Journals, decisions, residue',
+    item: 'Your notes',
     detail: (
       <>
-        Markdown in <Code size="inherit">~/.mental/</Code>. Free Mental needs no account. Uninstall keeps the files
-        unless you type DELETE.
+        Mental saves plain text files in <Code size="inherit">~/.mental/</Code>.
+        Removing Mental keeps the files unless you type DELETE.
       </>
     ),
     state: 'Stays here',
@@ -158,18 +106,19 @@ const LEDGER: {icon: HeroIcon; item: ReactNode; detail: ReactNode; state: string
     item: 'Version check',
     detail: (
       <>
-        The package name, sent to npm. <Code size="inherit">MENTAL_SKIP_UPDATE_CHECK=1</Code> turns
-        it off.
+        Mental sends the package name to npm to check for updates.
+        Set <Code size="inherit">MENTAL_SKIP_UPDATE_CHECK=1</Code> to turn this off.
       </>
     ),
     state: 'Optional',
   },
   {
     icon: LightBulbIcon,
-    item: 'Decision model',
+    item: 'AI help with decisions',
     detail: (
       <>
-        Redacted text, only after you store a key in <Code size="inherit">~/.mental/config.json</Code>.
+        Mental can send text with sensitive details removed to an AI service.
+        This starts only after you add a key to <Code size="inherit">~/.mental/config.json</Code>.
       </>
     ),
     state: 'Opt-in',
@@ -181,30 +130,30 @@ const GLANCE: readonly GlanceRow[] = [
     label: 'You type',
     value: (
       <>
-        <Code size="inherit">mental</Code>. It prints a pulse, then exits.
+        <Code size="inherit">mental</Code> prints a project summary and exits.
       </>
     ),
   },
   {
     label: 'Agents',
-    value: 'After install, they write the journal. You do not keep a second one.',
+    value: 'Your coding assistants write the journal for you.',
   },
   {
-    label: 'Store',
+    label: 'Files',
     value: (
       <>
-        Markdown in <Code size="inherit">~/.mental</Code>. Free Mental needs no account.
+        Plain text in <Code size="inherit">~/.mental</Code>. No account needed for free Mental.
       </>
     ),
   },
-  {label: 'Engine', value: 'Node.js 22.13 or newer.'},
+  {label: 'Requires', value: 'Node.js 22.13 or newer.'},
   {
-    label: 'Hosts',
+    label: 'Tools',
     value: <Link href="#hosts">See supported agents</Link>,
   },
   {
     label: 'Also',
-    value: 'Optional localhost dashboard. Optional MCP. Time tracking is off until you turn it on.',
+    value: 'Open a dashboard on your computer. Time tracking stays off unless you turn it on.',
   },
   {label: 'License', value: 'MIT.'},
   {label: 'Version', value: `v${VERSION}`},
@@ -480,10 +429,16 @@ export function Landing() {
                   <Heading level={1} className="hero-title">
                     Pick up where <em>you left off.</em>
                   </Heading>
-                  <Text className="hero-lead">
-                    A local-first CLI for coding agents. Your agents record decisions, open questions
-                    and the next step. You type <Code size="inherit">mental</Code> to catch up.
-                  </Text>
+                  <VStack gap={3} hAlign="start">
+                    <Text className="hero-lead">
+                      Start a new chat or switch tools and your AI coding assistant can lose the thread.
+                      You end up explaining the project again.
+                    </Text>
+                    <Text className="hero-how">
+                      With Mental, your assistant keeps a short journal in plain files on your computer.
+                      Type <Code size="inherit">mental</Code> in your terminal to see decisions, open questions and what to do next.
+                    </Text>
+                  </VStack>
                   <Installer />
                   <HStack gap={4} vAlign="center" wrap="wrap">
                     <Link href={DOCS_URL} isStandalone>Read the docs</Link>
@@ -492,7 +447,7 @@ export function Landing() {
                 </VStack>
                 <Continuity />
               </Grid>
-              <VStack id="hosts" className="hosts" gap={5} width="100%">
+              <VStack id="hosts" className="hosts" gap={3} width="100%">
                 <Text className="eyebrow">Works with</Text>
                 <HStack className="host-list" gap={4} vAlign="center" wrap="wrap" width="100%">
                   {HOSTS.map(([name, slug]) => (
@@ -508,6 +463,7 @@ export function Landing() {
                   ))}
                 </HStack>
               </VStack>
+              <WorkCycle />
               <VStack id="demo" className="hero-stage" gap={6} width="100%">
                 <Heading level={2} className="chapter-title">Explore a sample session</Heading>
                 <DashboardDemo />
@@ -517,13 +473,13 @@ export function Landing() {
             <Chapter
               id="pulse"
               index="01"
-              label="The pulse"
+              label="Terminal"
               title={
                 <>
-                  You type <Code size="inherit">mental</Code>
+                  Type <Code size="inherit">mental</Code> to catch up
                 </>
               }
-              lead="One screen, then it exits. Not a dashboard you leave open, and not a dump of the chat."
+              lead="One command prints a short project summary and exits. Here’s how to read it."
             >
               <Grid columns={{minWidth: 300, max: 2}} gap={10} align="center" width="100%">
                 <VStack gap={6} width="100%">
@@ -541,7 +497,7 @@ export function Landing() {
                       </HStack>
                     ))}
                   </VStack>
-                  <Notice text="The resume is one line. The chat transcript is not on this screen." />
+                  <Notice text="The first line tells you what to do next. You don’t have to search through old chats." />
                 </VStack>
                 <VStack className="glow-frame" width="100%">
                   <PulseTerminal />
@@ -553,36 +509,31 @@ export function Landing() {
               id="session"
               index="02"
               label="One session"
-              title="The same sample, start to finish"
-              lead="From the first install to the next chat, follow the handoff in the sample dashboard."
+              title="What’s open? What’s decided?"
+              lead="These two views show the same project. One lists work to check. The other explains past choices."
             >
-              <WorkCycle
-                beats={SESSION_BEATS}
-                look={
-                  <Grid columns={{minWidth: 320, max: 2}} gap={6} width="100%">
-                    <VStack className="view-card" gap={4} hAlign="start">
-                      <ViewWindow
-                        src="/demo/index.html?embed=1#/attention"
-                        title="Attention view from the sample session"
-                      />
-                      <VStack gap={1} hAlign="start">
-                        <Text className="view-card-title">Attention</Text>
-                        <Text className="view-card-text">What is still in the air.</Text>
-                      </VStack>
-                    </VStack>
-                    <VStack className="view-card" gap={4} hAlign="start">
-                      <ViewWindow
-                        src="/demo/index.html?embed=1#/decisions"
-                        title="Decisions view from the sample session"
-                      />
-                      <VStack gap={1} hAlign="start">
-                        <Text className="view-card-title">Decisions</Text>
-                        <Text className="view-card-text">Why it stayed that way.</Text>
-                      </VStack>
-                    </VStack>
-                  </Grid>
-                }
-              />
+              <Grid columns={{minWidth: 320, max: 2}} gap={6} width="100%">
+                <VStack className="view-card" gap={4} hAlign="start">
+                  <ViewWindow
+                    src="/demo/index.html?embed=1#/attention"
+                    title="Attention view from the sample session"
+                  />
+                  <VStack gap={1} hAlign="start">
+                    <Text className="view-card-title">Attention</Text>
+                    <Text className="view-card-text">What still needs your attention.</Text>
+                  </VStack>
+                </VStack>
+                <VStack className="view-card" gap={4} hAlign="start">
+                  <ViewWindow
+                    src="/demo/index.html?embed=1#/decisions"
+                    title="Decisions view from the sample session"
+                  />
+                  <VStack gap={1} hAlign="start">
+                    <Text className="view-card-title">Decisions</Text>
+                    <Text className="view-card-text">What you chose and why.</Text>
+                  </VStack>
+                </VStack>
+              </Grid>
             </Chapter>
 
             <Chapter
@@ -590,7 +541,7 @@ export function Landing() {
               index="03"
               label="In the tools"
               title="Inside the tools you already use"
-              lead="The skill is how agents write. Two hosts also draw a panel. Neither panel writes files."
+              lead="Mental gives your coding assistant instructions for keeping notes. You can also see those notes inside Claude Code and Cursor."
             >
               <Grid columns={{minWidth: 220, max: 3}} gap={4} width="100%">
                 {SURFACE_CARDS.map((card) => (
@@ -603,7 +554,7 @@ export function Landing() {
                 ))}
               </Grid>
               <Link href="/docs/hosts" isStandalone>
-                Host UIs in the docs
+                How to set up the panels
               </Link>
             </Chapter>
 
@@ -611,8 +562,8 @@ export function Landing() {
               id="privacy"
               index="04"
               label="Privacy"
-              title="What leaves this machine"
-              lead="Your journal lives in ~/.mental by default. Free Mental needs no account."
+              title="What leaves your computer?"
+              lead="Your journal stays on your computer by default. Free Mental needs no account."
             >
               <VStack className="ledger" gap={0} width="100%">
                 {LEDGER.map((row) => (
@@ -648,8 +599,8 @@ export function Landing() {
               id="why"
               index="06"
               label="The measurement"
-              title="Feeling faster is not the same as picking up"
-              lead="People felt faster. The measurements did not agree. Mental does not make the model faster. It keeps the resume the next session would otherwise rebuild."
+              title="What gets lost when you switch tasks?"
+              lead="It’s hard to notice how often you switch windows or how long work takes. These studies looked at AI coding tools. They did not test Mental."
             >
               <Grid columns={{minWidth: 240, max: 3}} gap={4} width="100%">
                 {STATS.map((stat) => (
@@ -680,7 +631,7 @@ export function Landing() {
               <Text className="finale-word" aria-hidden="true">
                 mental
               </Text>
-              <Text className="finale-lead">One command. Then the next session can pick up.</Text>
+              <Text className="finale-lead">Start your next chat without explaining it all again.</Text>
               <HStack gap={4} hAlign="start" wrap="wrap">
                 <Button label="Install Mental" variant="primary" size="lg" href="#install" />
                 <Button label="Read the docs" variant="ghost" size="lg" href={DOCS_URL} />

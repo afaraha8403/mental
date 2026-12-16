@@ -39,8 +39,8 @@ export const README_URL = 'https://github.com/afaraha8403/mental#readme';
 export const LICENSE_URL = 'https://github.com/afaraha8403/mental/blob/main/LICENSE';
 
 export const DESCRIPTION =
-  'Local-first continuity for you and your coding agents. Git records what changed. Mental records the resume, the decision, and what is still in the air.';
+  'Stop explaining your project every time you start a new chat. Your AI coding assistant saves decisions and next steps in plain files on your computer.';
 
-export const TITLE = 'Mental CLI, never reconstruct where you left off';
+export const TITLE = 'Mental CLI — Pick up where you left off';
 
-export const OG_IMAGE = `${SITE_URL}/screenshots/dashboard-today.png`;
+export const OG_IMAGE = `${SITE_URL}/mental-social.png`;

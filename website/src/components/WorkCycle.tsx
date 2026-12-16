@@ -1,60 +1,58 @@
+import {Code} from '@astryxdesign/core/Code';
+import {Grid} from '@astryxdesign/core/Grid';
+import {Heading} from '@astryxdesign/core/Heading';
 import {HStack} from '@astryxdesign/core/HStack';
+import {Icon} from '@astryxdesign/core/Icon';
 import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
-import type {ReactNode} from 'react';
+import {
+  ArrowPathIcon,
+  ChatBubbleLeftRightIcon,
+  DocumentTextIcon,
+  WindowIcon,
+} from '@heroicons/react/24/outline';
 
-/** One beat of the sample session, shown with the others. */
-export type SessionBeatView = {
-  id: string;
-  step: string;
-  claim: ReactNode;
-  notes?: readonly {label: string; value: string}[];
-};
+const STEPS = [
+  {
+    icon: ChatBubbleLeftRightIcon,
+    title: 'Work as usual',
+    text: 'Ask your AI coding assistant, also called an agent, to help with a task.',
+  },
+  {
+    icon: DocumentTextIcon,
+    title: 'Your agent writes',
+    text: 'When you finish a task, your agent writes down the next step, key decisions and open questions.',
+  },
+  {
+    icon: WindowIcon,
+    title: 'Switch tools',
+    text: 'Close the chat or take the weekend off. The notes stay on your computer.',
+  },
+  {
+    icon: ArrowPathIcon,
+    title: 'Pick up again',
+    text: <>Type <Code size="inherit">mental</Code> to see where you stopped. Your next agent can read the same notes.</>,
+  },
+];
 
-/**
- * Five beats of the sample session, all visible at once.
- */
-export function WorkCycle({
-  beats,
-  look,
-}: {
-  beats: readonly SessionBeatView[];
-  look: ReactNode;
-}) {
+/** Follow a project from one chat to the next. */
+export function WorkCycle() {
   return (
-    <VStack gap={0} width="100%">
-      {beats.map((beat, beatIndex) => (
-        <VStack
-          key={beat.id}
-          className="beat"
-          gap={3}
-          hAlign="start"
-          width="100%"
-        >
-          <HStack gap={4} vAlign="start">
-            <Text className="beat-index">0{beatIndex + 1}</Text>
-            <Text>{beat.step}</Text>
-          </HStack>
-          <Text className="beat-claim">{beat.claim}</Text>
-          {beat.notes ? (
-            <VStack className="pulse-parts" gap={0} width="100%">
-              {beat.notes.map((note) => (
-                <HStack
-                  key={note.label}
-                  className="pulse-part"
-                  gap={4}
-                  vAlign="start"
-                  width="100%"
-                >
-                  <Text className="pulse-part-label">{note.label}</Text>
-                  <Text className="pulse-part-text">{note.value}</Text>
-                </HStack>
-              ))}
-            </VStack>
-          ) : null}
-          {beat.id === 'look' ? look : null}
-        </VStack>
-      ))}
+    <VStack id="workflow" className="workflow" gap={8} width="100%">
+      <Heading level={2} className="chapter-title">How it works</Heading>
+      <Grid className="workflow-steps" columns={4} gap={6} width="100%">
+        {STEPS.map(({icon, title, text}, index) => (
+          <VStack className="beat" key={title} gap={3} hAlign="start">
+            <HStack className="beat-icon" hAlign="center" vAlign="center">
+              <Icon icon={icon} size="lg" color="inherit" />
+            </HStack>
+            <Heading level={3} className="beat-title">
+              <Text className="beat-index">0{index + 1}</Text> {title}
+            </Heading>
+            <Text className="beat-claim">{text}</Text>
+          </VStack>
+        ))}
+      </Grid>
     </VStack>
   );
 }

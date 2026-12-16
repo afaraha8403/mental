@@ -5,7 +5,7 @@
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
-import {INSTALL_OPTIONS} from '../src/site.ts';
+import {GITHUB_URL, INSTALL_OPTIONS} from '../src/site.ts';
 
 const origin = process.env.SITE_ORIGIN || 'http://127.0.0.1:4321';
 const {version} = JSON.parse(
@@ -52,7 +52,7 @@ try {
   if (order.h1 !== 'Pick up where you left off.') {
     fail(`h1 was ${JSON.stringify(order.h1)}`);
   }
-  if (order.leadCount !== 1 || !order.lead.startsWith('A local-first CLI for coding agents.')) {
+  if (order.leadCount !== 1 || !order.lead.startsWith('Start a new chat or switch tools')) {
     fail(`hero lead was ${JSON.stringify(order.lead)} (count ${order.leadCount})`);
   }
   if (order.heroGap === 'normal' || parseFloat(order.heroGap) < 16) {
@@ -132,7 +132,7 @@ try {
     })),
   );
   const expectedChapters = [
-    ['pulse', '01', 'The pulse'],
+    ['pulse', '01', 'Terminal'],
     ['session', '02', 'One session'],
     ['surfaces', '03', 'In the tools'],
     ['privacy', '04', 'Privacy'],
@@ -162,7 +162,7 @@ try {
   const finale = (await page.locator('.finale-word').innerText()).trim();
   if (finale !== 'mental') fail(`finale was ${JSON.stringify(finale)}`);
   const finaleLead = (await page.locator('.finale-lead').innerText()).trim();
-  if (finaleLead !== 'One command. Then the next session can pick up.') {
+  if (finaleLead !== 'Start your next chat without explaining it all again.') {
     fail(`finale lead was ${JSON.stringify(finaleLead)}`);
   }
 
@@ -225,8 +225,23 @@ try {
   }
   if ((await iframe.count()) !== 1) fail('expected one demo iframe');
 
+  if (await page.locator('#workflow .beat').count() !== 4) fail('expected four workflow steps');
+  for (const area of ['[role="banner"]', '.site-footer']) {
+    const github = page.locator(area).getByRole('link', {name: 'GitHub', exact: true});
+    if (await github.getAttribute('href') !== GITHUB_URL) fail(`incorrect GitHub URL in ${area}`);
+    await github.click({trial: true});
+  }
+
   await page.setViewportSize({width: 390, height: 844});
   await page.goto(origin, {waitUntil: 'networkidle'});
+  await page.getByRole('button', {name: 'Open navigation'}).click();
+  await page.getByRole('link', {name: 'How it works'}).click();
+  await page.waitForURL('**/#workflow');
+  await page.getByRole('dialog').waitFor({state: 'hidden'});
+  await page.waitForFunction(() => {
+    const top = document.querySelector('#workflow').getBoundingClientRect().top;
+    return top >= document.querySelector('[role="banner"]').getBoundingClientRect().bottom && top < 110;
+  }, null, {timeout: 3000});
   const mobileBox = await page.locator('#top iframe').boundingBox();
   if (!mobileBox || mobileBox.height < 400) {
     fail(`mobile iframe height ${mobileBox ? mobileBox.height : 'missing'}`);

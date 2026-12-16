@@ -5,6 +5,7 @@ Each owner retains its trademark rights. [Simple Icons](https://github.com/simpl
 
 | File | Source | Terms |
 | --- | --- | --- |
+| `github.svg` | [Simple Icons](https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/github.svg) | CC0 collection; [GitHub logo guidelines](https://github.com/logos). Links to the project repository. |
 | `claudecode.svg` | [Simple Icons](https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/claudecode.svg) | CC0 collection; [Anthropic brand](https://www.anthropic.com/brand) |
 | `cursor.svg` | [Simple Icons](https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/cursor.svg) | CC0 collection; [Cursor brand](https://cursor.com/brand) |
 | `githubcopilot.svg` | [Simple Icons](https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/githubcopilot.svg) | [Octicons MIT license](https://github.com/primer/octicons/blob/main/LICENSE), reproduced below; [GitHub brand](https://brand.github.com/) |

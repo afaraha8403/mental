@@ -22,7 +22,7 @@ export function SiteFooter() {
             README
           </Link>
           <Link href={DOCS_URL}>Docs</Link>
-          <Link href={GITHUB_URL} isExternalLink>
+          <Link href={GITHUB_URL} isStandalone>
             GitHub
           </Link>
           <Link href={NPM_URL} isExternalLink>
@@ -35,7 +35,7 @@ export function SiteFooter() {
           <Link href="/terms">Terms</Link>
         </HStack>
         <Text type="supporting" color="secondary">
-          Mental CLI v{VERSION}. Local-first. Free Mental needs no account. MIT.
+          Mental CLI v{VERSION}. Your notes stay on your computer by default. MIT license.
         </Text>
       </VStack>
   );

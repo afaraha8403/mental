@@ -274,6 +274,15 @@
     --astryx-theme-neutral-color-on-tint-overlay-pressed: light-dark(#fafafa33, #0a0a0a33);
     --astryx-theme-neutral-color-destructive-overlay-hover: light-dark(#ff7f770D, #ee736c0D);
     --astryx-theme-neutral-color-destructive-overlay-pressed: light-dark(#ff7f771A, #ee736c1A);
+    --terminal-bg: #0d1120;
+    --terminal-bar: #1a2138;
+    --terminal-ink: #f3f5ff;
+    --terminal-muted: #bec6df;
+    --terminal-label: #aac1ff;
+    --terminal-prompt: #72ebbd;
+    --terminal-red: #ff685e;
+    --terminal-yellow: #ffc047;
+    --terminal-green: #42ce64;
     --color-categorical-teal-text: light-dark(#244bea, #9bb5ff);
     --color-categorical-pink-text: light-dark(#a31a60, #f472b6);
     --color-categorical-blue-text: light-dark(#1757a2, #38bdf8);
