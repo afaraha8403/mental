@@ -39,10 +39,16 @@ test("repo product versions lockstep to package.json", () => {
   assert.equal(r.files[".claude-plugin/marketplace.json"], null);
 });
 
-test("website VERSION is imported from package.json, not hardcoded", () => {
+test("website VERSION comes from the npm latest lookup at build time, not hardcoded", () => {
   const site = readFileSync(join(ROOT, "website/src/site.ts"), "utf8");
-  assert.match(site, /from ['"].*package\.json['"]/);
-  assert.doesNotMatch(site, /export const VERSION\s*=\s*['"]\d+/);
+  assert.match(site, /export const VERSION: string = .*__MENTAL_VERSION__/);
+  assert.doesNotMatch(site, /export const VERSION[^=]*=\s*['"]\d+/);
+  const config = readFileSync(join(ROOT, "website/astro.config.mjs"), "utf8");
+  assert.match(config, /await latestVersion\(\)/);
+  assert.match(config, /__MENTAL_VERSION__: JSON\.stringify\(MENTAL_VERSION\)/);
+  const lookup = readFileSync(join(ROOT, "website/scripts/latest-version.mjs"), "utf8");
+  assert.match(lookup, /registry\.npmjs\.org\/@balacode%2fmental\/latest/);
+  assert.match(lookup, /package\.json/);
   const pulse = readFileSync(join(ROOT, "website/src/components/PulseTerminal.tsx"), "utf8");
   assert.match(pulse, /Release \$\{VERSION\}/);
   assert.doesNotMatch(pulse, /Release 0\.\d+\.\d+/);

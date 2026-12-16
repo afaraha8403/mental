@@ -49,7 +49,10 @@ try {
     await page.waitForURL((url) => url.pathname.replace(/\/$/, '') === path);
     const body = await page.locator('article').innerText();
     if (!body.includes(needle)) fail(`${path} missing ${JSON.stringify(needle)}`);
-    const workflow = await page.getByRole('link', {name: 'How it works', exact: true}).getAttribute('href');
+    const workflow = await page
+      .locator('[role="banner"]')
+      .getByRole('link', {name: 'How it works', exact: true})
+      .getAttribute('href');
     if (workflow !== '/#workflow') fail(`${path} workflow href was ${JSON.stringify(workflow)}`);
     const install = await page.locator('[role="banner"] a[href="/#install"]').count();
     if (install !== 1) fail(`${path} missing header link to the installer`);
