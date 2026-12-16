@@ -8,6 +8,7 @@ import {HStack} from '@astryxdesign/core/HStack';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Link} from '@astryxdesign/core/Link';
 import {Text} from '@astryxdesign/core/Text';
+import {Tooltip} from '@astryxdesign/core/Tooltip';
 import {VStack} from '@astryxdesign/core/VStack';
 import {
   ArrowPathIcon,
@@ -159,62 +160,59 @@ const GLANCE: readonly GlanceRow[] = [
   {label: 'Version', value: `v${VERSION}`},
 ];
 
+/** Hover text for Mental's own words. Each key is an anchor in the docs glossary (docs/why.md). */
+const GLOSSARY = {
+  hop: 'One stretch of work on a task, from start to the next stopping point.',
+  journal: 'A dated Markdown file. Each hop adds one section with what changed and the next step.',
+  resume: 'The exact next step, written so the next chat can start on it at once.',
+  park: 'Save your place when something interrupts you.',
+  handoff: 'A planned stop: write the journal entry, then show where things stand.',
+  heartbeat: 'A quick read of where this repo stands: next step, last outcome, git, open items.',
+  residue: 'Loose ends that are not finished, such as a concern or a result nobody has checked.',
+  pulse: 'One short row per project, so you see all your repos at once.',
+  'source-of-truth': 'The Markdown files are the record; Mental can rebuild everything else from them.',
+  'fail-open': 'If Mental is missing or breaks, your coding work still continues.',
+  'decision-model': 'An optional AI model, with your own key, that improves search and suggestions.',
+} as const;
+
+/** A Mental word with its glossary text on hover, focus or tap. The link opens the full entry. */
+function Term({id, children}: {id: keyof typeof GLOSSARY; children: ReactNode}) {
+  return (
+    <Tooltip content={GLOSSARY[id]}>
+      <Link href={`${DOCS_URL}/why#${id}`}>{children}</Link>
+    </Tooltip>
+  );
+}
+
 const FAQS: readonly Faq[] = [
   {
     q: 'What is Mental?',
-    a: 'Local-first continuity for you and your coding agents. Git records what changed. Mental records the resume, the decision git cannot explain, and what is still in the air.',
+    a: (
+      <>
+        AI coding agents forget where you left off when a chat ends. Mental writes it down, so the
+        next chat starts at the next step. Git records what changed. Mental records the{' '}
+        <Term id="resume">resume</Term>, the decisions git cannot explain, and the{' '}
+        <Term id="residue">residue</Term> that is still in the air.
+      </>
+    ),
   },
   {
     q: 'Do I have to write the journal myself?',
     a: (
       <>
-        No. After install, agents write it. You type <Code size="inherit">mental</Code> when you
-        want the pulse.
+        No. After you install Mental, your agents write the <Term id="journal">journal</Term>. To
+        see where you stand, type <Code size="inherit">mental</Code>. It prints the{' '}
+        <Term id="heartbeat">heartbeat</Term>.
       </>
     ),
   },
   {
-    q: 'Is this chat memory, a vector database, or a hosted brain?',
-    a: 'No. Markdown files are the source of truth. Free Mental has no cloud store and no account. Mental Pro, an optional preview, syncs only after you run mental login. It is not a transcript of the chat.',
-  },
-  {
-    q: 'Does it replace git, issues, or PLAN.md?',
+    q: 'Will it write something after every message?',
     a: (
       <>
-        No. Git still records what changed. <Code size="inherit">--against PLAN.md</Code> points at
-        the plan. Mental holds the small amount those systems cannot see.
-      </>
-    ),
-  },
-  {
-    q: 'Where does the data live?',
-    a: (
-      <>
-        Default store is <Code size="inherit">~/.mental</Code>. Never commit it. A project{' '}
-        <Code size="inherit">./.mental</Code> exists only after{' '}
-        <Code size="inherit">mental local</Code>. Uninstall keeps the files unless you type DELETE.
-      </>
-    ),
-  },
-  {
-    q: 'What leaves this machine?',
-    a: (
-      <>
-        Journals stay here. A version check can send the package name to npm.{' '}
-        <Code size="inherit">MENTAL_SKIP_UPDATE_CHECK=1</Code> turns that off. A decision model
-        sends redacted text only after you store a key in{' '}
-        <Code size="inherit">~/.mental/config.json</Code>. The optional Mental Pro preview sends
-        Mental records of linked projects to <Code size="inherit">app.getmental.dev</Code>, only
-        after <Code size="inherit">mental login</Code>.
-      </>
-    ),
-  },
-  {
-    q: 'Will it journal every chat turn?',
-    a: (
-      <>
-        No. Agents journal at task boundaries, real decisions, and what is still in the air. Session
-        hooks stay off until you run <Code size="inherit">mental hooks on</Code>.
+        No. Agents write at the end of a <Term id="hop">hop</Term>, when you make a real decision,
+        and when a loose end comes up. Session hooks stay off until you run{' '}
+        <Code size="inherit">mental hooks on</Code>.
       </>
     ),
   },
@@ -222,10 +220,54 @@ const FAQS: readonly Faq[] = [
     q: 'When do I use park, handoff, or pulse?',
     a: (
       <>
-        <Code size="inherit">park</Code> is an interruption mid-hop.{' '}
-        <Code size="inherit">handoff</Code> is a planned close. <Code size="inherit">pulse</Code> is
-        the compact cross-project overview. The cheap mid-chat reload is still{' '}
-        <Code size="inherit">mental / heartbeat --json</Code>.
+        Use <Term id="park">park</Term> when something interrupts you in the middle of a task. Use{' '}
+        <Term id="handoff">handoff</Term> when you stop on purpose. Use{' '}
+        <Term id="pulse">pulse</Term> to see all your projects, one row each. For one repo, type{' '}
+        <Code size="inherit">mental</Code>. Agents use <Code size="inherit">mental heartbeat --json</Code>.
+      </>
+    ),
+  },
+  {
+    q: 'Is this chat memory, a vector database, or a hosted brain?',
+    a: (
+      <>
+        No. Plain Markdown files are the <Term id="source-of-truth">source of truth</Term>, and they
+        are not a copy of the chat. Free Mental has no cloud store and no account. Mental Pro is an
+        optional preview. It syncs only after you run <Code size="inherit">mental login</Code>.
+      </>
+    ),
+  },
+  {
+    q: 'Does it replace git, issues, or PLAN.md?',
+    a: (
+      <>
+        No. Git still records what changed, and your issues and plans stay where they are.{' '}
+        <Code size="inherit">--against PLAN.md</Code> points a journal entry at your plan. Mental
+        keeps only the small part that those tools cannot see.
+      </>
+    ),
+  },
+  {
+    q: 'Where does the data live?',
+    a: (
+      <>
+        In <Code size="inherit">~/.mental</Code> in your home folder. Never commit it. A project
+        folder <Code size="inherit">./.mental</Code> exists only after you run{' '}
+        <Code size="inherit">mental local</Code>. Uninstall keeps your files unless you type DELETE.
+      </>
+    ),
+  },
+  {
+    q: 'What leaves my computer?',
+    a: (
+      <>
+        Your journals stay on your computer. A version check can send the package name to npm. Set{' '}
+        <Code size="inherit">MENTAL_SKIP_UPDATE_CHECK=1</Code> to turn it off. A{' '}
+        <Term id="decision-model">decision model</Term> sends redacted text only after you store a
+        key in <Code size="inherit">~/.mental/config.json</Code>. The optional Mental Pro preview
+        sends the Mental records of linked projects to{' '}
+        <Code size="inherit">app.getmental.dev</Code>, and only after{' '}
+        <Code size="inherit">mental login</Code>.
       </>
     ),
   },
@@ -233,31 +275,36 @@ const FAQS: readonly Faq[] = [
     q: 'Does Mental track my hours?',
     a: (
       <>
-        Only after <Code size="inherit">mental option track on</Code>. Default off. Hours never go
-        in git.
+        Only if you turn it on with <Code size="inherit">mental option track on</Code>. It is off by
+        default. Hours never go in git.
       </>
     ),
   },
   {
-    q: 'What if mental is not installed?',
-    a: 'Agents continue the coding task and mention the install block. They never execute a .mjs file directly.',
+    q: 'What if Mental is not installed?',
+    a: (
+      <>
+        Mental is built to <Term id="fail-open">fail open</Term>. Your agent finishes the coding
+        task, then shows you the install command. Agents never run a .mjs file directly.
+      </>
+    ),
   },
   {
     q: 'How do I upgrade?',
     a: (
       <>
-        Run the install command again, or <Code size="inherit">{INSTALL_CMD}</Code>. The
-        next <Code size="inherit">mental</Code> command refreshes the skill. Journals stay.
+        Run the install command again, or <Code size="inherit">{INSTALL_CMD}</Code>. The next{' '}
+        <Code size="inherit">mental</Code> command refreshes the skill. Your journals stay.
       </>
     ),
   },
   {
-    q: 'Which package on npm?',
+    q: 'Which package is it on npm?',
     a: (
       <>
-        <Code size="inherit">@balacode/mental</Code>. The unscoped package named{' '}
-        <Code size="inherit">mental</Code> is a different project. The binary is{' '}
-        <Code size="inherit">mental</Code>.
+        <Code size="inherit">@balacode/mental</Code>. The package named{' '}
+        <Code size="inherit">mental</Code> with no scope is a different project. The command you run
+        is <Code size="inherit">mental</Code>.
       </>
     ),
   },
