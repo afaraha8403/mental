@@ -75,6 +75,25 @@ jobs:
         with:
           node-version: 24
 
+      # npm answers with the old latest version for a few minutes after a publish.
+      # Wait for the released version, so the build does not show the previous one.
+      - name: Wait for npm to serve the released version
+        if: steps.gate.outputs.deploy == 'true' && github.event_name == 'workflow_run' && github.event.workflow_run.name == 'Release'
+        env:
+          TAG: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          want="${TAG#v}"
+          case "$want" in
+            *-*) echo "prerelease $want: npm latest does not change"; exit 0 ;;
+          esac
+          for _ in $(seq 1 40); do
+            got=$(curl -sf -H 'cache-control: no-cache' "https://registry.npmjs.org/@balacode%2fmental/latest?t=$(date +%s)" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).version)}catch{console.log("")}})')
+            echo "npm latest: ${got:-none}, want $want"
+            [ "$got" = "$want" ] && exit 0
+            sleep 15
+          done
+          echo "::warning::npm latest is still not $want; the site may show the previous version"
+
       - name: Install and build
         if: steps.gate.outputs.deploy == 'true'
         working-directory: website

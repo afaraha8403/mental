@@ -22,8 +22,9 @@ export function packageVersion() {
  */
 export async function latestVersion() {
   try {
-    const res = await fetch(REGISTRY_URL, {
-      headers: {accept: 'application/json'},
+    // The query string and no-cache skip a cached copy that can lag a fresh publish by minutes.
+    const res = await fetch(`${REGISTRY_URL}?t=${Date.now()}`, {
+      headers: {accept: 'application/json', 'cache-control': 'no-cache'},
       signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) throw new Error(`registry answered ${res.status}`);
