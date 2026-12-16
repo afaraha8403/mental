@@ -115,7 +115,7 @@ test("--new starts a second clock; ensure-running keeps both continuable", () =>
   assert.equal(getRow(slice, b.data.id).status, "running");
 });
 
-test("extra running row on the same task is closed at last_seen", () => {
+test("extra running row on the same task is closed at its last activity, never at now", () => {
   const home = tempHome();
   const { root } = initRepo(home);
   enableTrack(home, root);
@@ -142,7 +142,9 @@ test("extra running row on the same task is closed at last_seen", () => {
   assert.equal(ping.data.id, a.data.id);
   const extra = getRow(slice, extraId);
   assert.equal(extra.status, "stopped");
-  assert.equal(extra.stopped, lastSeen);
+  // last_seen predates started here, so the last activity is the start itself.
+  assert.equal(extra.stopped, a.data.started);
+  assert.equal(extra.wall_seconds, 0);
   const glance = parseOk(mental(home, root, ["track", "--json"]), "one runner");
   assert.equal(glance.data.running.length, 1);
 });
@@ -305,7 +307,7 @@ function ageInterval(slice, id, { startedAgoMs, lastSeenAgoMs }) {
   opened.db.close();
 }
 
-test("stale stop sets billable = wall and flags stale_stop; --accept-stale is a no-op on --json", () => {
+test("stale stop ends wall at the last activity and flags stale_stop; --accept-stale is a no-op on --json", () => {
   const home = tempHome();
   const { root } = initRepo(home);
   enableTrack(home, root);
@@ -323,7 +325,7 @@ test("stale stop sets billable = wall and flags stale_stop; --accept-stale is a 
     "accept-stale json",
   );
   assert.equal(accept.data.stopped[0].stale_stop, true);
-  assert.ok((accept.data.stopped[0].wall_minutes || 0) >= 239);
+  assert.equal(accept.data.stopped[0].wall_minutes, 60);
   assert.equal(accept.data.stopped[0].user, accept.data.stopped[0].wall);
 });
 
@@ -409,7 +411,7 @@ test("stop --billable suggested uses glance suggested_billable, not wall", () =>
     "start",
   );
   const slice = parseOk(mental(home, root, ["where", "--json"]), "where").data.root;
-  ageInterval(slice, started.data.id, { startedAgoMs: 7 * 3600 * 1000, lastSeenAgoMs: 3 * 3600 * 1000 });
+  ageInterval(slice, started.data.id, { startedAgoMs: 7 * 3600 * 1000, lastSeenAgoMs: 1 * 3600 * 1000 });
   const glance = parseOk(mental(home, root, ["track", "--json"]), "glance");
   const suggested = glance.data.running[0].suggested_billable;
   const stopped = parseOk(
@@ -419,8 +421,8 @@ test("stop --billable suggested uses glance suggested_billable, not wall", () =>
   assert.equal(stopped.data.stopped[0].billable, suggested);
   assert.notEqual(stopped.data.stopped[0].billable, stopped.data.stopped[0].wall);
   assert.ok((stopped.data.stopped[0].wall_minutes || 0) >= 7 * 60 - 1);
-  assert.ok((stopped.data.stopped[0].billable_minutes || 0) >= 4 * 60 - 1);
-  assert.ok((stopped.data.stopped[0].billable_minutes || 0) <= 4 * 60 + 1);
+  assert.ok((stopped.data.stopped[0].billable_minutes || 0) >= 6 * 60 - 1);
+  assert.ok((stopped.data.stopped[0].billable_minutes || 0) <= 6 * 60 + 1);
 });
 
 test("false start discard is excluded from report", () => {
@@ -818,4 +820,96 @@ test("doctor warns time-unclocked when track is on and today has a hop but no cl
 test("session-start hook never calls track start", () => {
   const hook = readFileSync(new URL("../hooks/session-start.sh", import.meta.url), "utf8");
   assert.doesNotMatch(hook, /track start/);
+});
+
+function addActivity(root, id, rows) {
+  const opened = openTimeDb(timeDbPath(root), { write: true });
+  assert.equal(opened.ok, true, opened.error?.message);
+  const insert = opened.db.prepare(
+    "INSERT INTO activity (interval_id, ts_ms, source, span_start_ms, agent_id) VALUES (?, ?, ?, ?, ?)",
+  );
+  for (const r of rows) insert.run(id, r.ts_ms, r.source, r.span_start_ms ?? null, r.agent_id ?? null);
+  opened.db.close();
+}
+
+test("hook activity makes active time measured; billable defaults to active; wall excludes the idle tail", () => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  enableTrack(home, root);
+  const started = parseOk(mental(home, root, ["track", "start", "--json", "--title-internal", "Measured"]), "start");
+  const slice = parseOk(mental(home, root, ["where", "--json"]), "where").data.root;
+  const t0 = Date.now() - 110 * 60 * 1000; // close lands 15 minutes after the last stop, past the idle gap
+  const startedAt = new Date(t0).toISOString();
+  const opened = openTimeDb(timeDbPath(slice), { write: true });
+  opened.db.prepare("UPDATE intervals SET started = ?, last_seen_at = ? WHERE id = ?").run(startedAt, startedAt, started.data.id);
+  opened.db.close();
+  const min = 60 * 1000;
+  addActivity(slice, started.data.id, [
+    { ts_ms: t0 + 1 * min, source: "prompt" },
+    { ts_ms: t0 + 10 * min, source: "stop" },
+    { ts_ms: t0 + 85 * min, source: "prompt" },
+    { ts_ms: t0 + 95 * min, source: "stop" },
+  ]);
+  const live = parseOk(mental(home, root, ["track", "--json"]), "glance live").data.running[0];
+  assert.equal(live.wall_seconds, 95 * 60);
+  assert.equal(live.active_seconds, 20 * 60);
+  const row = parseOk(mental(home, root, ["track", "stop", "--json"]), "stop").data.stopped[0];
+  assert.equal(row.active_seconds, 20 * 60);
+  assert.equal(row.agent_busy_seconds, 19 * 60);
+  assert.equal(row.wall_seconds, 95 * 60);
+  assert.equal(row.wall_hms, "01:35:00");
+  assert.equal(row.active_hms, "00:20:00");
+  assert.equal(row.billable, "0:20");
+  assert.equal(row.wall, "1:35");
+  assert.equal(row.precision, "second");
+  // Stored ISO strings carry whole seconds.
+  assert.ok(Math.abs(Date.parse(row.stopped) - (t0 + 95 * min)) < 1000, row.stopped);
+  assert.ok(Date.parse(row.closed_at) >= Date.parse(row.stopped));
+});
+
+test("schema 2 database migrates in place; old stopped rows report minute precision", () => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  enableTrack(home, root);
+  const started = parseOk(mental(home, root, ["track", "start", "--json", "--title-internal", "Old"]), "start");
+  parseOk(mental(home, root, ["track", "stop", "--json"]), "stop");
+  const slice = parseOk(mental(home, root, ["where", "--json"]), "where").data.root;
+  const opened = openTimeDb(timeDbPath(slice), { write: true });
+  for (const col of ["active_seconds", "wall_seconds", "agent_busy_seconds", "first_active_at", "last_active_at", "closed_at"]) {
+    opened.db.exec(`ALTER TABLE intervals DROP COLUMN ${col}`);
+  }
+  opened.db.exec("DROP TABLE activity");
+  opened.db.prepare("UPDATE meta SET value = '2' WHERE key = 'schema'").run();
+  opened.db.prepare("UPDATE intervals SET wall = '1:30', wall_minutes = 90 WHERE id = ?").run(started.data.id);
+  opened.db.close();
+
+  const before = parseOk(mental(home, root, ["track", "report", "--json"]), "read-only report before migration");
+  assert.equal(before.data.rows[0].wall_seconds, 5400);
+  assert.equal(before.data.rows[0].precision, "minute");
+
+  const reopened = openTimeDb(timeDbPath(slice), { write: true });
+  const cols = new Set(reopened.db.prepare("PRAGMA table_info(intervals)").all().map((c) => c.name));
+  const schema = reopened.db.prepare("SELECT value FROM meta WHERE key = 'schema'").get().value;
+  const activity = reopened.db.prepare("SELECT name FROM sqlite_master WHERE name = 'activity'").get();
+  reopened.db.close();
+  assert.ok(cols.has("active_seconds") && cols.has("closed_at"));
+  assert.equal(schema, "3");
+  assert.ok(activity);
+  const after = parseOk(mental(home, root, ["track", "report", "--json"]), "report after migration");
+  assert.equal(after.data.rows[0].wall_seconds, 5400);
+  assert.equal(after.data.rows[0].active_seconds, null);
+  assert.equal(after.data.rows[0].precision, "minute");
+});
+
+test("heartbeat records a heartbeat activity row on the focused clock", () => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  enableTrack(home, root);
+  const started = parseOk(mental(home, root, ["track", "start", "--json", "--title-internal", "Beat"]), "start");
+  parseOk(mental(home, root, ["heartbeat", "--json"]), "heartbeat");
+  const slice = parseOk(mental(home, root, ["where", "--json"]), "where").data.root;
+  const opened = openTimeDb(timeDbPath(slice), { write: false });
+  const rows = opened.db.prepare("SELECT source FROM activity WHERE interval_id = ?").all(started.data.id);
+  opened.db.close();
+  assert.ok(rows.some((r) => r.source === "heartbeat"), JSON.stringify(rows));
 });
