@@ -73,6 +73,57 @@ function DisplayName({ current }: { current: string | null }) {
   );
 }
 
+/** Opens an address outside the dashboard. A function so tests can replace it. */
+export const leaveFor = { assign: (url: string) => window.location.assign(url) };
+
+function GitHubLink({ login }: { login: string | null }) {
+  const { busy, error, run } = useAction();
+  const [stale, setStale] = useState(false);
+
+  async function link() {
+    setStale(false);
+    await run(
+      async () => leaveFor.assign((await api.githubLinkStart()).url),
+      (err) => {
+        if (err instanceof ApiError && err.code === 'reauth_required') {
+          setStale(true);
+          return '';
+        }
+        return describeError(err, 'We could not start linking GitHub. Try again.');
+      },
+    );
+  }
+
+  if (login)
+    return (
+      <Section title="GitHub" description="You can sign in with GitHub. Mental reads your repository names, your permission on them, and your email address. Never your code.">
+        <p>
+          Linked as <strong>@{login}</strong>.
+        </p>
+      </Section>
+    );
+  return (
+    <Section
+      title="GitHub"
+      description="Link GitHub to sign in with it from now on. Mental reads your repository names, your permission on them, and your email address. Never your code."
+    >
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {stale && (
+        <p role="alert" className="warning">
+          For your safety, linking needs a sign-in from the last 15 minutes. Sign out, sign in again, then link GitHub.
+        </p>
+      )}
+      <button type="button" className="btn" disabled={busy} onClick={() => void link()}>
+        {busy ? 'Opening GitHub…' : 'Link GitHub'}
+      </button>
+    </Section>
+  );
+}
+
 function LoginLink() {
   const [link, setLink] = useState('');
   const { busy, error, run } = useAction();
@@ -248,6 +299,7 @@ export function SettingsPage({ me, section }: { me: Me; section: SettingsSection
       label: 'Sign-in & security',
       content: (
         <>
+          <GitHubLink login={me.github?.login ?? null} />
           <Emails emails={me.account.emails} />
           <Passkeys />
           <RecoveryCode has={me.has_recovery_code} />

@@ -79,7 +79,7 @@ export async function login(ctx: Ctx): Promise<Response> {
 }
 
 /** Masks an address for display: first character, `***`, then the domain. */
-function maskEmail(email: string): string {
+export function maskEmail(email: string): string {
   const at = email.indexOf("@");
   return `${email.slice(0, 1)}***${email.slice(at)}`;
 }

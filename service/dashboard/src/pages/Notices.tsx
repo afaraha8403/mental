@@ -6,7 +6,7 @@ import { useSession } from '../session';
 import { Badge, LiveNotice, Section } from '../ui';
 
 /** Kinds that may mean someone else got in. They stand out until read. */
-const SECURITY_KINDS = new Set(['device.approved_by_device', 'device.approved_in_browser', 'account.recovered', 'device.cloned', 'passkey.counter_regression', 'account.merge_requested', 'account.merged']);
+const SECURITY_KINDS = new Set(['device.approved_by_device', 'device.approved_in_browser', 'account.recovered', 'device.cloned', 'passkey.counter_regression', 'account.merge_requested', 'account.merged', 'github.linked']);
 
 export const isSecurityNotice = (n: Notice) => SECURITY_KINDS.has(n.kind);
 
@@ -52,6 +52,8 @@ export function noticeText(n: Notice): string {
       return `${str(d.requested_by) ? `The account ${str(d.requested_by)}` : 'Another account'} asked to merge this account into it. Nothing changes unless someone confirms the link that was mailed to you.`;
     case 'account.merged':
       return `${str(d.merged_account_id) ? 'Another account was' : 'An account was'} merged into this one: ${Number(d.devices ?? 0)} device(s), ${Number(d.projects ?? 0)} project(s) and ${Array.isArray(d.emails) ? d.emails.length : 0} address(es) now belong here.`;
+    case 'github.linked':
+      return `${str(d.login) ? `The GitHub user @${str(d.login)} was` : 'A GitHub user was'} linked to your account. You can now sign in with GitHub.`;
     case 'pro.lapsed':
       return 'Pro ended on your account. Syncing is read-only for a limited time.';
     default:
@@ -76,6 +78,8 @@ function securityAdvice(n: Notice) {
     );
   if (n.kind === 'account.merge_requested')
     return <>If you did not expect this, ignore the mail: nothing changes unless its link is confirmed by someone signed in to the other account.</>;
+  if (n.kind === 'github.linked')
+    return <>If you did not link it, sign out of every browser in Settings → Sign-in & security and contact support to remove it.</>;
   if (n.kind === 'passkey.counter_regression')
     return <>Remove that passkey in Settings → Sign-in & security and add a new one. If you did not copy it, generate a new recovery code in Settings → Sign-in & security too.</>;
   return (

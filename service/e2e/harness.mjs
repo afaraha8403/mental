@@ -3,11 +3,13 @@
  * Everything is isolated: a temp state dir, a throwaway `.dev.vars`, a free port.
  */
 import { execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { FAKE_APP, startFakeGitHub } from "./fake-github.mjs";
 
 const SERVICE = join(dirname(fileURLToPath(import.meta.url)), "..");
 const WRANGLER = join(SERVICE, "node_modules", ".bin", "wrangler");
@@ -26,7 +28,8 @@ export function freePort() {
 
 /**
  * Builds the dashboard, applies migrations to a fresh state dir and starts wrangler.
- * @returns {Promise<{ base: string, port: number, outbox: (email: string) => Promise<any[]>, grantPro: (email: string) => void, revokePro: (email: string) => void, d1: (sql: string) => any[], stop: () => void, log: () => string }>}
+ * Also starts a fake GitHub on 127.0.0.1 and points the Worker's GitHub App settings at it.
+ * @returns {Promise<{ base: string, port: number, github: Awaited<ReturnType<typeof startFakeGitHub>>, outbox: (email: string) => Promise<any[]>, grantPro: (email: string) => void, revokePro: (email: string) => void, d1: (sql: string) => any[], stop: () => void, log: () => string }>}
  */
 export async function startServer() {
   const cleanups = [];
@@ -46,11 +49,29 @@ export async function startServer() {
     const inspector = await freePort();
     const base = `http://localhost:${port}`;
 
+    const github = await startFakeGitHub(`${base}/auth/github/callback`);
+    cleanups.push(() => void github.stop());
+
     const devVars = join(SERVICE, ".dev.vars");
     const backup = `${devVars}.e2e-backup`;
     if (existsSync(devVars)) renameSync(devVars, backup);
     // RP_ID and RP_ORIGIN override the production values in wrangler.jsonc: a passkey only works when they match the host and port the browser uses.
-    writeFileSync(devVars, `DEV_MODE=1\nRP_ID=localhost\nRP_ORIGIN=${base}\n`);
+    // The GitHub bases point at the fake; the Worker honours them only in DEV_MODE.
+    writeFileSync(
+      devVars,
+      [
+        "DEV_MODE=1",
+        "RP_ID=localhost",
+        `RP_ORIGIN=${base}`,
+        `GITHUB_APP_CLIENT_ID=${FAKE_APP.clientId}`,
+        `GITHUB_APP_CLIENT_SECRET=${FAKE_APP.clientSecret}`,
+        `GITHUB_TOKEN_KEY=${randomBytes(32).toString("base64")}`,
+        `GITHUB_WEBHOOK_SECRET=${randomBytes(16).toString("hex")}`,
+        `GITHUB_WEB_BASE=${github.webBase}`,
+        `GITHUB_API_BASE=${github.apiBase}`,
+        "",
+      ].join("\n"),
+    );
     cleanups.push(() => {
       rmSync(devVars, { force: true });
       if (existsSync(backup)) renameSync(backup, devVars);
@@ -123,7 +144,7 @@ export async function startServer() {
       const out = execFileSync(WRANGLER, ["d1", "execute", "mental-pro", "--local", "--persist-to", state, "--command", sql, "--json"], { cwd: SERVICE, env: { ...env, WRANGLER_LOG: "log" }, stdio: "pipe", encoding: "utf8" });
       return JSON.parse(out.slice(out.indexOf("[")))[0].results;
     };
-    return { base, port, outbox, grantPro, revokePro, d1, stop, log: () => out };
+    return { base, port, github, outbox, grantPro, revokePro, d1, stop, log: () => out };
   } catch (err) {
     stop();
     throw err;

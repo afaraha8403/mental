@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Recover, SignIn, Verify, VerifyEmail } from './pages/Auth';
+import { GitHubDone, Recover, SignIn, Verify, VerifyEmail } from './pages/Auth';
 import { DevicePage } from './pages/Device';
 import { DevicesPage } from './pages/Devices';
 import { HomePage } from './pages/Home';
@@ -29,6 +29,7 @@ function Routes() {
 
   if (path === '/auth/verify') return <Verify />;
   if (path === '/auth/verify-email') return <VerifyEmail />;
+  if (path === '/auth/github/done') return <GitHubDone />;
   if (path === '/recover') return <Recover />;
   if (path === '/merge') return <MergePage />;
   if (path === '/join' || path.startsWith('/join/')) return <JoinPage code={decodeURIComponent(path.slice('/join/'.length))} />;

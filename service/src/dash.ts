@@ -16,7 +16,7 @@ import { deleteTeamData } from "./teams";
 export async function dashMe(ctx: Ctx): Promise<Response> {
   const { accountId, sessionHash } = await requireSession(ctx);
   const [account, emails, entitlements] = await ctx.env.DB.batch([
-    ctx.env.DB.prepare("SELECT id, display_name FROM accounts WHERE id = ?").bind(accountId),
+    ctx.env.DB.prepare("SELECT id, display_name, github_login FROM accounts WHERE id = ?").bind(accountId),
     ctx.env.DB.prepare(
       "SELECT email_norm AS email, verified_at, is_primary FROM account_emails WHERE account_id = ? ORDER BY is_primary DESC, email_norm",
     ).bind(accountId),
@@ -24,7 +24,7 @@ export async function dashMe(ctx: Ctx): Promise<Response> {
       "SELECT feature, source, starts_at, ends_at FROM entitlements WHERE owner_type = 'account' AND owner_id = ? ORDER BY starts_at",
     ).bind(accountId),
   ]);
-  const row = account.results[0] as { id: string; display_name: string | null };
+  const { github_login: githubLogin, ...row } = account.results[0] as { id: string; display_name: string | null; github_login: string | null };
   const memberships = await ctx.env.DB.prepare(
     `SELECT t.id, t.name FROM team_members m JOIN teams t ON t.id = m.team_id
      WHERE m.account_id = ? AND m.status = 'active' ORDER BY t.created_at, t.id`,
@@ -35,6 +35,7 @@ export async function dashMe(ctx: Ctx): Promise<Response> {
   for (const t of memberships.results) if ((await teamPro(ctx.env, t.id)).active) teamsWithPro.push(t);
   return ok({
     account: { ...row, emails: emails.results },
+    github: githubLogin ? { login: githubLogin } : null,
     entitlements: entitlements.results,
     ...(await identityMeFields(ctx.env, accountId, sessionHash)),
     pro: await accountPro(ctx.env, accountId),

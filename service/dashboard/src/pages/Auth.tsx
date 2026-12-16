@@ -48,7 +48,26 @@ function PasskeySignIn() {
   );
 }
 
-/** Email form that requests a magic link. */
+/** Builds the server address that starts GitHub sign-in and returns to `returnTo` afterwards. */
+export function githubStartUrl(returnTo: string): string {
+  return `/auth/github/start?return_to=${encodeURIComponent(returnTo)}`;
+}
+
+/** "Continue with GitHub" link plus the one line that says what Mental reads from GitHub. */
+export function GitHubSignIn({ returnTo }: { returnTo: string }) {
+  return (
+    <div className="github-signin">
+      <div className="btn-group stretch">
+        <a className="btn" href={githubStartUrl(returnTo)}>
+          Continue with GitHub
+        </a>
+      </div>
+      <p className="muted">Mental reads your repository names, your permission on them, and your email address. Never your code.</p>
+    </div>
+  );
+}
+
+/** GitHub sign-in first, then the email form that requests a magic link. */
 export function SignIn({ returnToDevice }: { returnToDevice: boolean }) {
   const { search } = useRouter();
   const [email, setEmail] = useState('');
@@ -103,7 +122,9 @@ export function SignIn({ returnToDevice }: { returnToDevice: boolean }) {
       <PageHeader title="Sign in" />
       {deleted && <Notice tone="success">Your account and its data were deleted.</Notice>}
       {returnToDevice && <p className="muted">Sign in first, then approve your device.</p>}
-      <p className="muted">We email you a one-time link. No password.</p>
+      <GitHubSignIn returnTo={returnToDevice ? '/device' : '/'} />
+      <h2 className="subhead">Signed up with email before?</h2>
+      <p className="muted">Sign in with your email, then link GitHub in Settings. We email you a one-time link. No password.</p>
       <form onSubmit={submit} noValidate>
         <div className="field">
           <label htmlFor="email">Email address</label>
@@ -124,7 +145,7 @@ export function SignIn({ returnToDevice }: { returnToDevice: boolean }) {
           </p>
         )}
         <div className="btn-group stretch">
-          <button type="submit" className="btn" disabled={busy}>
+          <button type="submit" className="btn secondary" disabled={busy}>
             {busy ? 'Sending…' : 'Email me a link'}
           </button>
         </div>
@@ -393,6 +414,75 @@ export function Recover() {
       <p className="muted">
         <Link to="/">Back to email sign in</Link>
       </p>
+    </section>
+  );
+}
+
+const GITHUB_ERRORS: Record<string, { title: string; text: string }> = {
+  github_unavailable: {
+    title: 'GitHub did not answer',
+    text: 'We could not reach GitHub to finish signing you in. Wait a minute, then try again.',
+  },
+  state_invalid: {
+    title: 'This sign-in expired',
+    text: 'The sign-in started too long ago, in another browser, or was already used. Start again from this browser.',
+  },
+  denied: {
+    title: 'GitHub sign-in cancelled',
+    text: 'You did not authorize Mental on GitHub, so nothing changed. Start again when you are ready.',
+  },
+  github_email_unverified: {
+    title: 'GitHub has no verified email for you',
+    text: 'Mental needs a verified, primary email address on your GitHub account for security notices. Verify one in your GitHub email settings, then try again.',
+  },
+  email_in_use: {
+    title: 'You already have a Mental account',
+    text: 'Your GitHub email address belongs to an existing Mental account. Sign in with that email, then link GitHub in Settings → Sign-in & security. We emailed that address about this attempt.',
+  },
+  use_link: {
+    title: 'Link GitHub from Settings',
+    text: 'You are already signed in to Mental with another account. To add GitHub to it, use Link GitHub in Settings → Sign-in & security.',
+  },
+  account_unavailable: {
+    title: 'This account is not available',
+    text: 'The Mental account linked to this GitHub user was deleted or is being merged. Contact support if this is unexpected.',
+  },
+  link_session_changed: {
+    title: 'Your session changed',
+    text: 'You signed out or switched accounts while GitHub was open, so we did not link it. Sign in again and retry from Settings.',
+  },
+  github_in_use: {
+    title: 'This GitHub user belongs to another account',
+    text: 'The GitHub user you chose is already linked to a different Mental account. Sign in to that account instead, or choose another GitHub user.',
+  },
+  already_linked: {
+    title: 'GitHub is already linked',
+    text: 'This Mental account already has a GitHub user. One account links one GitHub user.',
+  },
+};
+
+const MASKED_EMAIL = /^.\*\*\*@[^\s<>]{1,253}$/;
+
+/** Landing page for a GitHub sign-in or link that did not finish. The server sends `?error=<code>`. */
+export function GitHubDone() {
+  const { search } = useRouter();
+  const params = new URLSearchParams(search);
+  const code = params.get('error') ?? '';
+  const other = params.get('other') ?? '';
+  const known = GITHUB_ERRORS[code] ?? {
+    title: 'GitHub sign-in did not finish',
+    text: 'Something went wrong. Start again from this browser.',
+  };
+  return (
+    <section className="card narrow">
+      <PageHeader title={known.title} />
+      <p role="alert">{known.text}</p>
+      {code === 'github_in_use' && MASKED_EMAIL.test(other) && <p className="muted">That account uses {other}.</p>}
+      <div className="actions">
+        <Link to="/" className="btn">
+          Back to Mental
+        </Link>
+      </div>
     </section>
   );
 }

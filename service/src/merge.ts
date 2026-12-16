@@ -62,6 +62,17 @@ function toRow(r: Record<string, unknown>): MergeRow {
 }
 
 /**
+ * A merge deletes the other account, and with it the GitHub sign-in it holds. Until GitHub sign-in
+ * replaces merge, an account linked to GitHub cannot be merged away.
+ *
+ * @throws 409 `merge_github_linked`.
+ */
+async function refuseGitHubLinked(env: Env, accountId: string): Promise<void> {
+  const row = await env.DB.prepare("SELECT 1 AS y FROM accounts WHERE id = ? AND github_user_id IS NOT NULL").bind(accountId).first();
+  if (row) throw new ApiError(409, "merge_github_linked", "That account signs in with GitHub, so it cannot be merged into this one");
+}
+
+/**
  * POST /v1/dash/account/merge/start: mails a merge link to an address that belongs to another
  * account. The answer is the same `{ ok: true }` whether the address is unknown, unverified,
  * the caller's own, held by an account that is being deleted or merged, or rate-limited, so the
@@ -82,6 +93,7 @@ export async function startMerge(ctx: Ctx): Promise<Response> {
     .bind(email, accountId)
     .first<{ account_id: string }>();
   if (!target) return ok();
+  await refuseGitHubLinked(ctx.env, target.account_id);
 
   const now = Date.now();
   const token = newToken("mtl_lnk_");
@@ -261,6 +273,7 @@ export async function confirmMerge(ctx: Ctx): Promise<Response> {
   if (merge) {
     if (now - merge.touchedAt < TAKEOVER_MS) throw new ApiError(409, "conflict", "This merge is already running. Wait a minute and check the dashboard.");
   } else {
+    await refuseGitHubLinked(ctx.env, from);
     merge = await lockMerge(ctx.env, from, into, linkHash, now);
   }
   try {

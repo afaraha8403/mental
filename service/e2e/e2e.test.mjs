@@ -2053,3 +2053,142 @@ describe("Mental Pro move to a team end to end", { concurrency: false }, () => {
     await ali.ctx.close();
   });
 });
+
+/** Clicks "Continue with GitHub" on the page that is open and authorizes as `login` on the fake GitHub consent page. */
+async function continueWithGitHub(page, login) {
+  await page.getByRole("link", { name: "Continue with GitHub" }).click();
+  await page.getByRole("heading", { name: "Authorize Mental" }).waitFor();
+  const [callback] = await Promise.all([
+    page.waitForRequest((r) => r.url().startsWith(`${base()}/auth/github/callback`)),
+    page.getByRole("button", { name: login === null ? "Cancel" : `Authorize as ${login}`, exact: true }).click(),
+  ]);
+  await page.waitForLoadState("networkidle");
+  return callback.url();
+}
+
+/** Fails when any GitHub token the fake issued appears in `text`. */
+function assertNoGitHubToken(text, where) {
+  for (const t of server.github.fake.tokens()) assert.ok(!text.includes(t), `a GitHub token leaked into ${where}`);
+}
+
+describe("Mental Pro GitHub sign-in end to end", { concurrency: false }, () => {
+  test("36. a new person signs in with GitHub from /device, approves mental login, syncs, and no GitHub token leaves the Worker", async () => {
+    const email = uniq("ghnew");
+    const gh = server.github.fake.addUser({ login: `octo-${rid}`, email });
+    const H = makeHome({ origin: `git@github.com:e2e/gh-${rid}.git` });
+    s.ghNew = H;
+    const { run, code } = await startLogin(H, "gh-laptop");
+
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    await page.goto(`${base()}/device`);
+    await page.getByText("Sign in first, then approve your device.").waitFor();
+    await continueWithGitHub(page, gh.login);
+    assert.equal(new URL(page.url()).pathname, "/device", "GitHub sign-in returns to /device");
+    const me = (await dash(ctx, "GET", "/v1/dash/me")).json;
+    assert.deepEqual(me.github, { login: gh.login });
+    assert.equal(me.account.emails[0].email, email, "the verified primary GitHub email becomes the account email");
+    server.grantPro(email);
+
+    await approveInBrowser(page, code, "gh-laptop");
+    const done = await run.done;
+    assert.equal(done.status, 0, done.stderr);
+    await journal(H, "Signed in through GitHub");
+    await sync(H);
+    assert.equal((await dash(ctx, "GET", "/v1/dash/projects")).json.projects.length, 1, "the sync created the project");
+
+    // The tokens stay encrypted in D1 and never reach the browser, the CLI or the logs.
+    assert.ok(server.github.fake.tokens().length >= 2, "the fake issued an access and a refresh token");
+    assertNoGitHubToken(JSON.stringify(server.d1("SELECT * FROM github_tokens")), "D1");
+    assertNoGitHubToken(JSON.stringify(await ctx.cookies()), "browser cookies");
+    assertNoGitHubToken(JSON.stringify(me), "/v1/dash/me");
+    assertNoGitHubToken(readFileSync(proCredentialsPath(H.home), "utf8"), "CLI credentials");
+    assertNoGitHubToken(server.log(), "the Worker log");
+    await ctx.close();
+  });
+
+  test("37. GitHub edge cases: cancel, callback replay, a fresh browser, a renamed GitHub user, and an email that already has an account", async () => {
+    // Cancel on GitHub: nothing changes, and the page says so.
+    const ctx1 = await browser.newContext();
+    const p1 = await ctx1.newPage();
+    await p1.goto(`${base()}/`);
+    await continueWithGitHub(p1, null);
+    await p1.getByRole("heading", { name: "GitHub sign-in cancelled" }).waitFor();
+    assert.equal((await dash(ctx1, "GET", "/v1/dash/me")).status, 401);
+
+    // A real sign-in, then the same callback URL again: the state works once.
+    const gh = server.github.fake.addUser({ login: `rename-${rid}`, email: uniq("ghrename") });
+    await p1.goto(`${base()}/`);
+    const callback = await continueWithGitHub(p1, gh.login);
+    const first = (await dash(ctx1, "GET", "/v1/dash/me")).json;
+    assert.deepEqual(first.github, { login: gh.login });
+    await p1.goto(callback);
+    await p1.getByRole("heading", { name: "This sign-in expired" }).waitFor();
+
+    // The callback opened in a fresh browser, with no state cookie, is refused too.
+    const ctx2 = await browser.newContext();
+    const p2 = await ctx2.newPage();
+    await p2.goto(callback);
+    await p2.getByRole("heading", { name: "This sign-in expired" }).waitFor();
+    assert.equal((await dash(ctx2, "GET", "/v1/dash/me")).status, 401);
+
+    // A renamed GitHub user signs in to the same account, and the new login is stored.
+    server.github.fake.renameUser(gh.id, `renamed-${rid}`);
+    await p2.goto(`${base()}/`);
+    await continueWithGitHub(p2, `renamed-${rid}`);
+    const renamed = (await dash(ctx2, "GET", "/v1/dash/me")).json;
+    assert.equal(renamed.account.id, first.account.id, "same account after the rename");
+    assert.deepEqual(renamed.github, { login: `renamed-${rid}` });
+
+    // A GitHub email that already belongs to an email account is never linked silently.
+    const owner = await signIn(uniq("ghowner"), undefined, { pro: false });
+    const taken = server.github.fake.addUser({ login: `taken-${rid}`, email: owner.verify.account.email });
+    const ctx3 = await browser.newContext();
+    const p3 = await ctx3.newPage();
+    await p3.goto(`${base()}/`);
+    await continueWithGitHub(p3, taken.login);
+    await p3.getByRole("heading", { name: "You already have a Mental account" }).waitFor();
+    assert.equal((await dash(ctx3, "GET", "/v1/dash/me")).status, 401);
+    const ownerMe = (await dash(owner.ctx, "GET", "/v1/dash/me")).json;
+    assert.equal(ownerMe.github, null, "the email account was not linked");
+    assert.ok(ownerMe.notices.some((n) => n.kind === "email.claim_attempt"), "the owner gets a notice");
+    for (const c of [ctx1, ctx2, ctx3, owner.ctx]) await c.close();
+  });
+
+  test("38. an email account links GitHub in Settings, then signs in with GitHub as the same account, and its device keeps syncing", async () => {
+    const email = uniq("ghlink");
+    const ali = await signIn(email, undefined);
+    const H = makeHome({ origin: `git@github.com:e2e/ghlink-${rid}.git` });
+    s.ghLink = H;
+    await pair(H, ali.page, "link-laptop");
+    await journal(H, "Before linking GitHub");
+    await sync(H);
+
+    const gh = server.github.fake.addUser({ login: `linker-${rid}`, email: uniq("ghlink-other") });
+    await ali.page.goto(`${base()}/settings/security`);
+    await ali.page.getByRole("button", { name: "Link GitHub" }).click();
+    await ali.page.getByRole("heading", { name: "Authorize Mental" }).waitFor();
+    await ali.page.getByRole("button", { name: `Authorize as ${gh.login}`, exact: true }).click();
+    await ali.page.waitForURL(/\/settings\/security\?github=linked/);
+    await ali.page.getByText(`@${gh.login}`, { exact: true }).waitFor();
+    await ali.page.getByText(`The GitHub user @${gh.login} was linked to your account.`).first().waitFor();
+    const mail = await waitFor(async () => (await server.outbox(email)).find((m) => m.text.includes(`@${gh.login}`)), { what: "the github.linked mail" });
+    assert.ok(mail, "the account's email gets a security mail");
+
+    // A fresh browser signs in with GitHub and lands in the same account, without a new email.
+    const ctx = await browser.newContext();
+    const page = await ctx.newPage();
+    await page.goto(`${base()}/`);
+    await continueWithGitHub(page, gh.login);
+    const me = (await dash(ctx, "GET", "/v1/dash/me")).json;
+    assert.equal(me.account.id, ali.verify.account.id, "GitHub signs in to the linked email account");
+    assert.deepEqual(me.account.emails.map((e) => e.email), [email], "GitHub's own email was not added");
+
+    // The device paired before the link is unaffected.
+    await journal(H, "After linking GitHub");
+    await sync(H);
+    assert.ok(titles(H).includes("Before linking GitHub"));
+    await ctx.close();
+    await ali.ctx.close();
+  });
+});

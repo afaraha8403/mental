@@ -4,4 +4,16 @@ interface Env {
   DEV_MODE?: string;
   /** Where Pro access requests are mailed. Unset: requests are stored only. */
   OPERATOR_EMAIL?: string;
+  /** Client id of the Mental GitHub App. Unset: Sign in with GitHub answers `github_unavailable`. */
+  GITHUB_APP_CLIENT_ID?: string;
+  /** Client secret of the Mental GitHub App (a Worker secret). */
+  GITHUB_APP_CLIENT_SECRET?: string;
+  /** Secret that signs GitHub webhook deliveries (a Worker secret). */
+  GITHUB_WEBHOOK_SECRET?: string;
+  /** Base64 of 32 random bytes: the AES-GCM key for stored GitHub tokens (a Worker secret). */
+  GITHUB_TOKEN_KEY?: string;
+  /** DEV_MODE only: base URL of a fake github.com, for tests. */
+  GITHUB_WEB_BASE?: string;
+  /** DEV_MODE only: base URL of a fake api.github.com, for tests. */
+  GITHUB_API_BASE?: string;
 }

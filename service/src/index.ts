@@ -1,4 +1,5 @@
 import { requestAccess } from "./access";
+import { githubCallback, githubLinkStart, githubStart } from "./github-auth";
 import { type Ctx, checkOrigin } from "./auth";
 import { runCleanup } from "./cleanup";
 import * as dash from "./dash";
@@ -39,8 +40,11 @@ const ROUTES: Route[] = [
   { method: "POST", pattern: "/auth/merge/confirm", handler: confirmMerge },
   { method: "POST", pattern: "/auth/passkey/options", handler: passkeys.signInOptions },
   { method: "POST", pattern: "/auth/passkey/verify", handler: passkeys.signInVerify },
+  { method: "GET", pattern: "/auth/github/start", handler: githubStart },
+  { method: "GET", pattern: "/auth/github/callback", handler: githubCallback },
 
   { method: "GET", pattern: "/v1/dash/me", handler: dash.dashMe },
+  { method: "POST", pattern: "/v1/dash/github/link", handler: githubLinkStart },
   { method: "POST", pattern: "/v1/pro/access-request", handler: requestAccess },
   { method: "GET", pattern: "/v1/dash/device", handler: device.dashDevice },
   { method: "POST", pattern: "/v1/dash/device/approve", handler: device.dashApprove },

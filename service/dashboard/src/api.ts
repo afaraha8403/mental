@@ -52,6 +52,8 @@ export interface Me {
   has_recovery_code: boolean;
   notices: Notice[];
   access_request: AccessRequest | null;
+  /** The GitHub user linked to this account, or null when none is linked. */
+  github: { login: string } | null;
 }
 
 export interface DeviceRequest {
@@ -321,6 +323,7 @@ async function toMe(): Promise<Me> {
     team_pro: Array.isArray(r.team_pro) ? (r.team_pro as Me['team_pro']) : [],
     notices: ((r.notices ?? []) as Raw[]).map(toNotice),
     access_request: r.access_request ?? null,
+    github: r.github && typeof r.github.login === 'string' ? { login: r.github.login as string } : null,
   };
 }
 
@@ -342,6 +345,8 @@ const core = {
   /** Asks the maintainer for Pro. A repeat returns the request that is already open. */
   requestAccess: async (): Promise<AccessRequest> => (await request<Raw>('POST', '/v1/pro/access-request', {})).request as AccessRequest,
   revokeAllSessions: () => post('/v1/dash/sessions/revoke-all'),
+  /** Starts linking GitHub to the signed-in account. Returns the GitHub address to open. Fails with `reauth_required` when the session is older than 15 minutes. */
+  githubLinkStart: async (): Promise<{ url: string }> => ({ url: (await request<Raw>('POST', '/v1/dash/github/link', {})).url as string }),
   deviceRequest: async (userCode: string): Promise<DeviceRequestResponse> => {
     const r = await request<Raw>('GET', `/v1/dash/device?user_code=${enc(userCode)}`);
     const { project: nested, ...request_ } = r.request as Raw;

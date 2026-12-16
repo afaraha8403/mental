@@ -25,6 +25,7 @@ export async function purgeExpired(env: Env, now = Date.now()): Promise<void> {
     // Verification links live 15 minutes, so a used or expired one has no use left: no day of grace.
     env.DB.prepare("DELETE FROM login_links WHERE purpose IN ('verify_email', 'merge') AND (used_at IS NOT NULL OR expires_at < ?)").bind(now),
     env.DB.prepare("DELETE FROM webauthn_challenges WHERE expires_at < ?").bind(now),
+    env.DB.prepare("DELETE FROM github_auth_states WHERE expires_at < ?").bind(now),
     env.DB.prepare("DELETE FROM account_notices WHERE read_at IS NOT NULL AND read_at < ?").bind(now - NOTICE_KEEP_MS),
     env.DB.prepare(`DELETE FROM account_notices WHERE read_at IS NULL AND created_at < ? AND kind NOT IN (${SECURITY_KINDS_SQL})`).bind(now - NOTICE_KEEP_MS),
   ]);

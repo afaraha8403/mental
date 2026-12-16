@@ -5,6 +5,7 @@ import { Link } from '../router';
 import { useSession } from '../session';
 import { CopyBlock, LoadError, Notice, PageHeader, Steps } from '../ui';
 import { Tabs } from '../widgets';
+import { GitHubSignIn } from './Auth';
 
 const TICKET_MINUTES = 30;
 
@@ -408,6 +409,8 @@ export function JoinPage({ code }: { code: string }) {
       <p className="muted">
         This invite works only for {inv.email_masked}. A different address cannot accept it.
       </p>
+      <GitHubSignIn returnTo={`/join/${code}`} />
+      <p className="or">or</p>
       <form onSubmit={sendLink} noValidate>
         <div className="field">
           <label htmlFor="join-email">Email address</label>

@@ -1,0 +1,30 @@
+/** Types for fake-github-core.mjs, so the TypeScript Worker tests can import it. */
+export interface FakeGitHubRepo {
+  id: number;
+  name: string;
+  full_name: string;
+  private: boolean;
+  owner: { id: number; login: string; type: "Organization" | "User" };
+}
+
+export interface FakeGitHub {
+  handle(req: Request): Promise<Response>;
+  requests: { method: string; path: string; api: boolean }[];
+  addUser(o: { login: string; email?: string; verified?: boolean; emails?: { email: string; primary: boolean; verified: boolean; visibility?: string }[] }): {
+    id: number;
+    login: string;
+  };
+  renameUser(id: number, login: string): void;
+  addRepo(o: { owner: string; name: string; ownerType?: "Organization" | "User"; private?: boolean }): FakeGitHubRepo;
+  install(owner: string): void;
+  uninstall(owner: string): void;
+  setPermission(fullName: string, login: string, level: "none" | "read" | "triage" | "write" | "maintain" | "admin"): void;
+  autoApprove(login: string | null): void;
+  approve(authorizeUrl: string, login: string): string;
+  failNext(path: string, status?: number): void;
+  setAccessTtl(seconds: number): void;
+  expireAccessTokens(): void;
+  tokens(): string[];
+}
+
+export function createFakeGitHub(o: { webBase: string; apiBase: string; clientId: string; clientSecret: string; callbackUrl: string }): FakeGitHub;

@@ -19,7 +19,8 @@ export type NoticeKind =
   | "passkey.removed"
   | "passkey.counter_regression"
   | "account.merge_requested"
-  | "account.merged";
+  | "account.merged"
+  | "github.linked";
 
 /**
  * Notice kinds that mean a credential may be in the wrong hands. The dashboard
@@ -31,6 +32,7 @@ export const SECURITY_NOTICE_KINDS: readonly NoticeKind[] = [
   "device.approved_by_device",
   "device.approved_in_browser",
   "passkey.counter_regression",
+  "github.linked",
 ];
 /** The kinds above as a SQL list. Fixed literals, never user input. */
 export const SECURITY_KINDS_SQL = SECURITY_NOTICE_KINDS.map((k) => `'${k}'`).join(", ");
@@ -52,7 +54,8 @@ const MAX_RECOVER_FAILED_PER_NETWORK = 10;
 const MAX_RECOVER_FAILED_GLOBAL = 300;
 const RECOVER_WINDOW_MS = 10 * 60 * 1000;
 
-function escapeHtml(text: string): string {
+/** Escapes text for an HTML mail body. */
+export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
