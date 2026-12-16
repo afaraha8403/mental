@@ -1,9 +1,8 @@
-import pkg from '../../package.json' with {type: 'json'};
-
 export const SITE_URL = 'https://getmental.dev';
 export const SITE_NAME = 'Mental CLI';
-/** Product version from the repo root `package.json`, inlined at build time. */
-export const VERSION: string = pkg.version;
+/** Latest released version (npm `latest`, else the repo `package.json`), inlined at build time. */
+// Scripts that import this file in plain Node (no Vite define) see an empty string.
+export const VERSION: string = typeof __MENTAL_VERSION__ === 'string' ? __MENTAL_VERSION__ : '';
 export const INSTALL_CMD = 'npm i -g @balacode/mental';
 /** One-line installers served by worker.js from public/. The npm line works everywhere. */
 export const INSTALL_OPTIONS = [

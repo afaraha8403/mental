@@ -2,15 +2,12 @@
 /**
  * Prove the homepage order and the sample dashboard against a running preview.
  */
-import {readFileSync} from 'node:fs';
-import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
+import {latestVersion} from './latest-version.mjs';
 import {GITHUB_URL, INSTALL_OPTIONS} from '../src/site.ts';
 
 const origin = process.env.SITE_ORIGIN || 'http://127.0.0.1:4321';
-const {version} = JSON.parse(
-  readFileSync(fileURLToPath(new URL('../../package.json', import.meta.url)), 'utf8'),
-);
+const {version} = await latestVersion();
 const RESUME = 'Ship the pointer, not the dump';
 
 const browser = await chromium.launch();
