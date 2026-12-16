@@ -29,7 +29,7 @@ try {
   const hub = await page.locator('h1').first().innerText();
   if (!hub.includes('Mental CLI docs')) fail(`hub h1 was ${JSON.stringify(hub)}`);
   const hubLead = (await page.locator('article > p').first().innerText()).trim();
-  if (hubLead !== 'Git records what changed. Mental records the resume. Your agents write it. You type mental.') {
+  if (hubLead !== 'Your AI coding agents forget where you left off. Mental writes it down, so the next chat starts at the next step.') {
     fail(`hub lead was ${JSON.stringify(hubLead)}`);
   }
   const groups = await page.locator('.docs-nav-group .docs-nav-heading').allTextContents();
