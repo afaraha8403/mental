@@ -23,7 +23,7 @@ That output **must** equal `package.json` (no `v`). If publish skipped or failed
 
 ## Site deploy (Cloudflare)
 
-https://getmental.dev is the Worker in `website/`. Production deploys go through GitHub, not a laptop. `.github/workflows/deploy-website.yml` runs `wrangler deploy` when `website/` changes on `main`, when a GitHub Release is published, or on `workflow_dispatch`. It uses `secrets.CLOUDFLARE_API_TOKEN` and `secrets.CLOUDFLARE_ACCOUNT_ID`. A release is not a site deploy until that workflow succeeds.
+https://getmental.dev is the Worker in `website/`. Production deploys go through GitHub, not a laptop. `.github/workflows/deploy-website.yml` runs `wrangler deploy` when `website/` changes on `main`, after the `Release` workflow succeeds (it rebuilds `main`, never the release tag), or on `workflow_dispatch`. The site shows the npm `latest` version, read at build time (`website/scripts/latest-version.mjs`), so a release needs no site edit. It uses `secrets.CLOUDFLARE_API_TOKEN` and `secrets.CLOUDFLARE_ACCOUNT_ID`. A release is not a site deploy until that workflow succeeds.
 
 ## Do not
 
