@@ -11,14 +11,13 @@ import {Text} from '@astryxdesign/core/Text';
 import {VStack} from '@astryxdesign/core/VStack';
 import {
   ArrowPathIcon,
-  ArrowRightIcon,
   CheckIcon,
   ClipboardDocumentIcon,
   LightBulbIcon,
   ShieldCheckIcon,
 } from '@heroicons/react/24/outline';
-import {useState, type ComponentType, type ReactNode, type SVGProps} from 'react';
-import {DOCS_URL, GITHUB_URL, INSTALL_CMD, INSTALL_OPTIONS, VERSION} from '../site';
+import {useLayoutEffect, useState, type ComponentType, type ReactNode, type SVGProps} from 'react';
+import {DOCS_URL, INSTALL_CMD, INSTALL_OPTIONS, VERSION} from '../site';
 import {AstryxRoot, useColorMode} from './AstryxRoot';
 import {DashboardDemo, demoSrc} from './DashboardDemo';
 import {PulseTerminal} from './PulseTerminal';
@@ -28,8 +27,6 @@ import {WorkCycle, type SessionBeatView} from './WorkCycle';
 
 type HeroIcon = ComponentType<SVGProps<SVGSVGElement>>;
 
-type Fit = {title: string};
-
 type SurfaceCard = {title: string; text: string};
 
 type GlanceRow = {label: string; value: ReactNode};
@@ -37,13 +34,14 @@ type GlanceRow = {label: string; value: ReactNode};
 type Faq = {q: string; a: ReactNode};
 
 const HOSTS = [
-  'Claude Code',
-  'Cursor',
-  'GitHub Copilot',
-  'Codex',
-  'OpenCode',
-  'VS Code',
-  'Kiro',
+  ['Claude Code', 'claudecode'],
+  ['Cursor', 'cursor'],
+  ['GitHub Copilot', 'githubcopilot'],
+  ['Codex', 'codex'],
+  ['OpenCode', 'opencode'],
+  ['VS Code', 'vscode'],
+  ['Kiro', 'kiro'],
+  ['Antigravity', 'antigravity'],
 ] as const;
 
 /** Figures quoted in the README and `docs/research.md`. */
@@ -75,13 +73,6 @@ const PULSE_PARTS = [
   {label: 'In the air', text: 'Directions and concerns that live nowhere else.'},
   {label: 'Settled', text: 'Decisions in force, so nobody argues them again.'},
 ] as const;
-
-const FITS: readonly Fit[] = [
-  {title: 'A repo you left on Friday'},
-  {title: 'The next agent on the same project'},
-  {title: 'A decision git cannot explain'},
-  {title: 'Whatever is still in the air'},
-];
 
 const WRITE_NOTES = [
   {label: 'Resume', value: 'Ship the pointer, not the dump.'},
@@ -146,7 +137,7 @@ const SURFACE_CARDS: readonly SurfaceCard[] = [
   },
   {
     title: 'Every other host',
-    text: 'GitHub Copilot, Codex, OpenCode, VS Code, and Kiro get the skill and the rule. Hooks, MCP, and time tracking stay off until you turn them on.',
+    text: 'The agent reads the project handoff through the CLI. Hooks, MCP, and time tracking stay off until you turn them on.',
   },
 ];
 
@@ -209,7 +200,7 @@ const GLANCE: readonly GlanceRow[] = [
   {label: 'Engine', value: 'Node.js 22.13 or newer.'},
   {
     label: 'Hosts',
-    value: 'Claude Code, Cursor, GitHub Copilot, Codex, OpenCode, VS Code, Kiro.',
+    value: <Link href="#hosts">See supported agents</Link>,
   },
   {
     label: 'Also',
@@ -306,7 +297,7 @@ const FAQS: readonly Faq[] = [
     q: 'How do I upgrade?',
     a: (
       <>
-        Run the install command again, or <Code size="inherit">npm i -g @balacode/mental</Code>. The
+        Run the install command again, or <Code size="inherit">{INSTALL_CMD}</Code>. The
         next <Code size="inherit">mental</Code> command refreshes the skill. Journals stay.
       </>
     ),
@@ -323,8 +314,93 @@ const FAQS: readonly Faq[] = [
   },
 ];
 
-function copyText(command: string) {
-  void navigator.clipboard?.writeText(command);
+function InstallRow({option}: {option: (typeof INSTALL_OPTIONS)[number]}) {
+  const [status, setStatus] = useState<'Copy' | 'Copied' | 'Failed'>('Copy');
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(option.command);
+      setStatus('Copied');
+      window.setTimeout(() => setStatus('Copy'), 1800);
+    } catch {
+      setStatus('Failed');
+    }
+  }
+  return (
+    <VStack className="install-option" gap={2} width="100%" hAlign="start">
+      <Text className="install-step">Install · {option.label}</Text>
+      <HStack className="install-row" gap={2} vAlign="center" width="100%">
+        <Text className="install-cmd">{option.command}</Text>
+        <Button
+          label={status === 'Copied' ? status : 'Copy'}
+          variant="primary"
+          onClick={copy}
+          icon={
+            <Icon key={status} icon={status === 'Copied' ? CheckIcon : ClipboardDocumentIcon}
+              size="sm" color="inherit" />
+          }
+        />
+      </HStack>
+      <Text role="status" className={status === 'Failed' ? undefined : 'copy-status'} color="secondary">
+        {status === 'Failed' ? 'Copy failed. Select and copy the command manually.' : null}
+        {status === 'Copied' ? 'Copied' : null}
+      </Text>
+    </VStack>
+  );
+}
+
+function Installer() {
+  const [primary, setPrimary] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const {userAgentData} = navigator as Navigator & {userAgentData?: {platform?: string}};
+    setPrimary(/windows/i.test(userAgentData?.platform || navigator.userAgent) ? 1 : 0);
+  }, []);
+  const rows = INSTALL_OPTIONS.map((option) => <InstallRow key={option.label} option={option} />);
+  return (
+    <VStack id="install" gap={0} width="100%">
+      {rows[primary ?? 0]}
+      {primary === null ? (
+        <VStack className="static-options" gap={4}>{rows.slice(1)}</VStack>
+      ) : (
+        <Collapsible defaultIsOpen={false} trigger="Other install options" className="install-switch">
+          <VStack gap={4}>{rows.filter((_, index) => index !== primary)}</VStack>
+        </Collapsible>
+      )}
+    </VStack>
+  );
+}
+
+function Continuity() {
+  return (
+    <svg className="thread" viewBox="0 0 600 480" fill="none" aria-hidden="true">
+      <defs>
+        <pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse">
+          <circle cx="10" cy="10" r="1" fill="currentColor" opacity=".25" />
+        </pattern>
+      </defs>
+      <rect width="600" height="480" fill="url(#dots)" />
+      <path d="M10 4v12M4 10h12M590 4v12m-6-6h12M10 464v12m-6-6h12M590 464v12m-6-6h12" stroke="currentColor" />
+      <g stroke="currentColor" strokeWidth="1.4">
+        {Array.from({length: 36}, (_, i) => (
+          <path
+            key={i}
+            pathLength="1"
+            d={`M70 350
+              C${205 + i * 6} ${350 + i * 5} ${140 + i * 3} ${85 + i * 3} 330 ${90 + i * 3}
+              S${520 + i * 3} ${465 - i * 2} 300 ${385 - i * 3}
+              S${235 - i * 5} ${80 + i * 4} 115 ${130 + i * 3}
+              S${110 + i * 8} ${570 - i * 3} 530 130`}
+          />
+        ))}
+      </g>
+      {[[70, 350, 'park'], [530, 130, 'resume']].map(([x, y, label]) => (
+        <g key={label} transform={`translate(${x} ${y})`}>
+          <circle r="12" stroke="currentColor" fill="var(--color-background-surface)" />
+          <circle r="6" fill="currentColor" />
+          <text textAnchor="middle" y={label === 'park' ? 38 : -26} fill="currentColor">{label}</text>
+        </g>
+      ))}
+    </svg>
+  );
 }
 
 function ViewWindow({src, title}: {src: string; title: string}) {
@@ -387,24 +463,6 @@ function Chapter({
  * Marketing homepage: definition, sample session, and install.
  */
 export function Landing() {
-  const [copied, setCopied] = useState<string | null>(null);
-
-  function copyCommand(command: string) {
-    copyText(command);
-    setCopied(command);
-    window.setTimeout(() => {
-      setCopied((current) => (current === command ? null : current));
-    }, 1600);
-  }
-
-  const copyIcon = (command: string) => (
-    <Icon
-      icon={copied === command ? CheckIcon : ClipboardDocumentIcon}
-      size="sm"
-      color="inherit"
-    />
-  );
-
   return (
     <AstryxRoot>
       <AppShell
@@ -415,100 +473,45 @@ export function Landing() {
       >
         <VStack width="100%" hAlign="center">
           <VStack className="page" gap={0} width="100%">
-            <VStack id="top" className="hero" gap={10} width="100%">
-              <VStack className="hero-copy" gap={6} hAlign="start" width="100%">
-                <VStack gap={4} hAlign="start" width="100%">
-                  <HStack className="hero-pill" gap={2} vAlign="center">
-                    <Text className="hero-pill-dot" aria-hidden="true">
-                      {' '}
-                    </Text>
-                    <Text className="hero-pill-text">
-                      v{VERSION} · local-first · no account for free Mental
-                    </Text>
-                  </HStack>
+            <VStack id="top" gap={0} width="100%">
+              <Grid className="hero" columns={{minWidth: 460, max: 2}} gap={8} align="center" width="100%">
+                <VStack className="hero-copy" gap={5} hAlign="start" width="100%">
+                  <Text className="eyebrow">Mental CLI / v{VERSION}</Text>
                   <Heading level={1} className="hero-title">
-                    Never reconstruct where you left off
+                    Pick up where <em>you left off.</em>
                   </Heading>
-                </VStack>
-                <VStack gap={2} hAlign="start" width="100%">
                   <Text className="hero-lead">
-                    Git records what changed. Mental records the resume.
+                    A local-first CLI for coding agents. Your agents record decisions, open questions
+                    and the next step. You type <Code size="inherit">mental</Code> to catch up.
                   </Text>
-                  <Text className="hero-next">
-                    Your agents write it. You type <Code size="inherit">mental</Code>.
-                  </Text>
-                </VStack>
-
-                <VStack id="install" className="install" gap={0} width="100%">
-                  {INSTALL_OPTIONS.map(({label, command}, index) => (
-                    <HStack
-                      key={command}
-                      className={index === 0 ? 'install-row install-main' : 'install-row'}
-                      gap={3}
-                      vAlign="center"
-                      width="100%"
-                    >
-                      <Text className="install-step">{label}</Text>
-                      <Text className="install-cmd">
-                        <Text className="install-prompt">{label === 'Windows' ? '>' : '$'}</Text>{' '}
-                        {command}
-                      </Text>
-                      <Button
-                        label={copied === command ? 'Copied' : 'Copy'}
-                        variant={index === 0 ? 'primary' : 'ghost'}
-                        size="sm"
-                        onClick={() => copyCommand(command)}
-                        endContent={copyIcon(command)}
-                      />
-                    </HStack>
-                  ))}
-                </VStack>
-
-                <VStack gap={3} hAlign="start" width="100%">
-                  <HStack gap={5} vAlign="center" hAlign="start" wrap="wrap">
-                    <Button
-                      label="Read the docs"
-                      variant="secondary"
-                      href={DOCS_URL}
-                      endContent={<Icon icon={ArrowRightIcon} size="sm" color="inherit" />}
-                    />
-                    <Link href={GITHUB_URL} isExternalLink isStandalone>
-                      GitHub
-                    </Link>
+                  <Installer />
+                  <HStack gap={4} vAlign="center" wrap="wrap">
+                    <Link href={DOCS_URL} isStandalone>Read the docs</Link>
+                    <Text color="secondary">Node.js 22.13 or newer</Text>
                   </HStack>
-                  <Text className="hero-fine">
-                    Node.js 22.13 or newer. The unscoped package named{' '}
-                    <Code size="inherit">mental</Code> is a different project.
-                  </Text>
                 </VStack>
-              </VStack>
-              <VStack className="hero-stage" width="100%">
-                <DashboardDemo />
-              </VStack>
-            </VStack>
-
-            <VStack className="hosts" gap={4} width="100%">
-              <Text className="hosts-label">Works in the agents you already use</Text>
-              <VStack className="marquee" width="100%">
-                <HStack className="marquee-track" gap={0}>
-                  {HOSTS.map((host) => (
-                    <Text key={host} className="marquee-item">
-                      {host}
-                    </Text>
+                <Continuity />
+              </Grid>
+              <VStack id="hosts" className="hosts" gap={5} width="100%">
+                <Text className="eyebrow">Works with</Text>
+                <HStack className="host-list" gap={4} vAlign="center" wrap="wrap" width="100%">
+                  {HOSTS.map(([name, slug]) => (
+                    <HStack key={slug} gap={2} vAlign="center">
+                      <img
+                        className={['vscode', 'kiro', 'antigravity'].includes(slug) ? undefined : 'mono'}
+                        src={`/logos/${slug}.svg`}
+                        alt={name}
+                        width={slug === 'codex' ? 92 : 24}
+                      />
+                      {slug !== 'codex' && <Text aria-hidden="true">{name}</Text>}
+                    </HStack>
                   ))}
                 </HStack>
               </VStack>
-            </VStack>
-
-            <VStack id="fits" className="fits" gap={6} width="100%">
-              <Text className="fits-label">Mental is how you pick up</Text>
-              <Grid columns={{minWidth: 200, max: 4}} gap={4} width="100%">
-                {FITS.map((fit) => (
-                  <VStack key={fit.title} className="fits-item" gap={2} hAlign="start">
-                    <Text>{fit.title}</Text>
-                  </VStack>
-                ))}
-              </Grid>
+              <VStack id="demo" className="hero-stage" gap={6} width="100%">
+                <Heading level={2} className="chapter-title">Explore a sample session</Heading>
+                <DashboardDemo />
+              </VStack>
             </VStack>
 
             <Chapter
@@ -530,7 +533,7 @@ export function Landing() {
                         key={part.label}
                         className="pulse-part"
                         gap={4}
-                        vAlign="baseline"
+                        vAlign="start"
                         width="100%"
                       >
                         <Text className="pulse-part-label">{part.label}</Text>
@@ -551,7 +554,7 @@ export function Landing() {
               index="02"
               label="One session"
               title="The same sample, start to finish"
-              lead="The dashboard above is this session. Five beats. Nothing here is a second product."
+              lead="From the first install to the next chat, follow the handoff in the sample dashboard."
             >
               <WorkCycle
                 beats={SESSION_BEATS}
@@ -609,7 +612,7 @@ export function Landing() {
               index="04"
               label="Privacy"
               title="What leaves this machine"
-              lead="Journals stay in ~/.mental. Everything else is off until you turn it on."
+              lead="Your journal lives in ~/.mental by default. Free Mental needs no account."
             >
               <VStack className="ledger" gap={0} width="100%">
                 {LEDGER.map((row) => (
@@ -633,7 +636,7 @@ export function Landing() {
             <Chapter id="glance" index="05" label="At a glance" title="At a glance">
               <VStack className="glance" gap={0} width="100%">
                 {GLANCE.map((row) => (
-                  <HStack key={row.label} className="glance-row" gap={5} vAlign="baseline" width="100%">
+                  <HStack key={row.label} className="glance-row" gap={5} vAlign="start" width="100%">
                     <Text className="glance-label">{row.label}</Text>
                     <Text className="glance-value">{row.value}</Text>
                   </HStack>
@@ -679,13 +682,7 @@ export function Landing() {
               </Text>
               <Text className="finale-lead">One command. Then the next session can pick up.</Text>
               <HStack gap={4} hAlign="start" wrap="wrap">
-                <Button
-                  label={copied === INSTALL_CMD ? 'Copied' : INSTALL_CMD}
-                  variant="primary"
-                  size="lg"
-                  onClick={() => copyCommand(INSTALL_CMD)}
-                  endContent={copyIcon(INSTALL_CMD)}
-                />
+                <Button label="Install Mental" variant="primary" size="lg" href="#install" />
                 <Button label="Read the docs" variant="ghost" size="lg" href={DOCS_URL} />
               </HStack>
             </VStack>

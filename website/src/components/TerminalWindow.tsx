@@ -77,7 +77,7 @@ function TermLine({row}: {row: TermRow}) {
   }
   if (row.kind === 'pair') {
     return (
-      <HStack className="term-pair" gap={4} vAlign="baseline" width="100%">
+      <HStack className="term-pair" gap={4} vAlign="start" width="100%">
         <Text className="term-line term-label" color="secondary">
           {row.label}
         </Text>

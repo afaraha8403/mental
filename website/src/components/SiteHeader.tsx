@@ -7,22 +7,18 @@ import {
   MoonIcon,
   SunIcon,
 } from '@heroicons/react/24/outline';
-import {GITHUB_URL, INSTALL_CMD} from '../site';
+import {GITHUB_URL} from '../site';
 import {useColorMode} from './AstryxRoot';
 
 const NAV = [
-  {label: 'Pulse', href: '#pulse'},
+  {label: 'Demo', href: '#demo'},
   {label: 'Session', href: '#session'},
-  {label: 'Surfaces', href: '#surfaces'},
   {label: 'Privacy', href: '#privacy'},
   {label: 'FAQ', href: '#faq'},
   {label: 'Docs', href: '/docs'},
 ];
 
-function copyInstall() {
-  void navigator.clipboard?.writeText(INSTALL_CMD);
-}
-
+/** Shared navigation with links back to homepage sections. */
 export function SiteHeader({atHome = true}: {atHome?: boolean}) {
   const {mode, toggleMode} = useColorMode();
   const themeIcon = mode === 'dark' ? SunIcon : MoonIcon;
@@ -35,7 +31,7 @@ export function SiteHeader({atHome = true}: {atHome?: boolean}) {
       heading={
         <TopNavHeading
           heading="Mental"
-          logo={<img src="/logo.png" alt="" width={22} height={22} />}
+          logo={<img src="/logo.png" alt="Mental CLI" width={30} height={30} />}
           headingHref="/"
         />
       }
@@ -72,7 +68,7 @@ export function SiteHeader({atHome = true}: {atHome?: boolean}) {
               <Icon icon={ArrowTopRightOnSquareIcon} size="sm" color="inherit" />
             }
           />
-          <Button label="Copy install" variant="primary" onClick={copyInstall} />
+          <Button label="Install" variant="primary" href={atHome ? '#install' : '/#install'} />
         </>
       }
     />

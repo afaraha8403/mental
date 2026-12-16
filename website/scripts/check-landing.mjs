@@ -5,6 +5,7 @@
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
+import {INSTALL_OPTIONS} from '../src/site.ts';
 
 const origin = process.env.SITE_ORIGIN || 'http://127.0.0.1:4321';
 const {version} = JSON.parse(
@@ -41,7 +42,6 @@ try {
       install: y('#install'),
       iframe: y('#top iframe'),
       pulse: y('#pulse'),
-      installText: document.querySelector('#install')?.textContent ?? '',
       body: document.body.innerText,
       sessionFrames: [...document.querySelectorAll('#session iframe')].map(
         (node) => node.getAttribute('src') ?? '',
@@ -49,16 +49,19 @@ try {
     };
   });
 
-  if (order.h1 !== 'Never reconstruct where you left off') {
+  if (order.h1 !== 'Pick up where you left off.') {
     fail(`h1 was ${JSON.stringify(order.h1)}`);
   }
-  if (order.leadCount !== 1 || order.lead !== 'Git records what changed. Mental records the resume.') {
+  if (order.leadCount !== 1 || !order.lead.startsWith('A local-first CLI for coding agents.')) {
     fail(`hero lead was ${JSON.stringify(order.lead)} (count ${order.leadCount})`);
   }
   if (order.heroGap === 'normal' || parseFloat(order.heroGap) < 16) {
     fail(`hero copy gap was ${JSON.stringify(order.heroGap)}`);
   }
   if (order.installCount !== 1) fail(`expected one #install, found ${order.installCount}`);
+  if (await page.locator('[role="banner"] a[href="#install"]').count() !== 1) {
+    fail('header Install link does not target #install');
+  }
   if (order.install == null || order.iframe == null || order.install > order.iframe + 8) {
     fail('#install starts below the demo iframe');
   }
@@ -79,12 +82,46 @@ try {
   if (!order.sessionFrames.some((src) => src.includes('embed=1') && src.includes('#/decisions'))) {
     fail(`decisions embed missing: ${JSON.stringify(order.sessionFrames)}`);
   }
-  for (const command of [
-    'curl -fsSL https://getmental.dev/install.sh | sh',
-    'irm https://getmental.dev/install.ps1 | iex',
-    'npm i -g @balacode/mental',
+  const staticPage = await browser.newPage({javaScriptEnabled: false});
+  await staticPage.goto(origin);
+  const staticText = await staticPage.locator('#install').innerText();
+  for (const {command} of INSTALL_OPTIONS) {
+    if (!staticText.includes(command)) fail(`no-JS install missing ${command}`);
+  }
+  await staticPage.close();
+
+  for (const [platform, userAgent, expected] of [
+    ['Windows', 'Linux', 1],
+    ['macOS', 'Windows NT', 0],
+    [null, 'Windows NT', 1],
+    [null, 'Linux', 0],
   ]) {
-    if (!order.installText.includes(command)) fail(`#install missing ${command}`);
+    const client = await browser.newPage({userAgent, reducedMotion: 'reduce'});
+    await client.addInitScript((platform) => {
+      Object.defineProperty(navigator, 'userAgentData', {value: platform && {platform}});
+    }, platform);
+    await client.goto(origin);
+    const install = client.locator('#install');
+    const trigger = install.getByRole('button', {name: 'Other install options'});
+    await trigger.waitFor();
+    const visible = install.locator('.install-cmd:visible');
+    if ((await visible.count()) !== 1 || (await visible.first().textContent()) !== INSTALL_OPTIONS[expected].command) {
+      fail(`wrong primary command for ${platform ?? userAgent}`);
+    }
+    await trigger.press('Enter');
+    await visible.nth(2).waitFor();
+    const expanded = await visible.allTextContents();
+    if (INSTALL_OPTIONS.some(({command}) => !expanded.includes(command))) fail('incomplete install options');
+    await trigger.press('Space');
+    await visible.nth(1).waitFor({state: 'hidden'});
+    if (platform === 'Windows') {
+      await client.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', {value: undefined});
+      });
+      await install.getByRole('button', {name: 'Copy'}).first().click();
+      await install.getByText(/Copy failed/).waitFor();
+    }
+    await client.close();
   }
 
   const chapters = await page.locator('.chapter').evaluateAll((nodes) =>
@@ -110,9 +147,11 @@ try {
   const figures = (await page.locator('.stat-figure').allTextContents()).map((text) => text.trim());
   if (figures.join(',') !== '+20%,−19%,74%') fail(`stat figures were ${figures.join(',')}`);
 
-  const hosts = await page.locator('.marquee').innerText();
-  for (const host of ['Claude Code', 'Cursor', 'GitHub Copilot']) {
-    if (!hosts.includes(host)) fail(`host strip missing ${host}`);
+  const hosts = await page.locator('#hosts img').evaluateAll((icons) =>
+    icons.filter((icon) => icon.naturalWidth && icon.getAttribute('src')?.startsWith('/logos/')).map((icon) => icon.alt),
+  );
+  for (const host of ['Claude Code', 'Cursor', 'GitHub Copilot', 'Codex', 'OpenCode', 'VS Code', 'Kiro', 'Antigravity']) {
+    if (!hosts.includes(host)) fail(`host strip missing logo for ${host}`);
   }
 
   const states = (await page.locator('.ledger-state').allTextContents()).map((text) => text.trim());
@@ -127,11 +166,12 @@ try {
     fail(`finale lead was ${JSON.stringify(finaleLead)}`);
   }
 
+  const command = await page.locator('#install .install-cmd').first().textContent();
   await page.locator('#install').getByRole('button', {name: 'Copy'}).first().click();
   try {
     await page.waitForFunction(
-      () => navigator.clipboard.readText().then((text) => text === 'npm i -g @balacode/mental'),
-      null,
+      (expected) => navigator.clipboard.readText().then((text) => text === expected),
+      command,
       {timeout: 3000},
     );
   } catch {

@@ -26,12 +26,12 @@ export function WorkCycle({
       {beats.map((beat, beatIndex) => (
         <VStack
           key={beat.id}
-          className="beat beat-active"
+          className="beat"
           gap={3}
           hAlign="start"
           width="100%"
         >
-          <HStack gap={4} vAlign="baseline">
+          <HStack gap={4} vAlign="start">
             <Text className="beat-index">0{beatIndex + 1}</Text>
             <Text>{beat.step}</Text>
           </HStack>
@@ -43,7 +43,7 @@ export function WorkCycle({
                   key={note.label}
                   className="pulse-part"
                   gap={4}
-                  vAlign="baseline"
+                  vAlign="start"
                   width="100%"
                 >
                   <Text className="pulse-part-label">{note.label}</Text>

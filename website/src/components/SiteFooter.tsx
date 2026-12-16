@@ -12,11 +12,12 @@ import {
   VERSION,
 } from '../site';
 
+/** Product information and project links shared across the site. */
 export function SiteFooter() {
   return (
       <VStack className="site-footer" gap={4} paddingBlock={8}>
         <Divider />
-        <HStack gap={4} wrap>
+        <HStack gap={4} wrap="wrap">
           <Link href={README_URL} isExternalLink>
             README
           </Link>
