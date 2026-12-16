@@ -66,7 +66,7 @@ describe('Appendix F server response shapes', () => {
     });
     const me = await api.me();
     expect(me.has_recovery_code).toBe(false);
-    expect(me.notices).toEqual([{ id: 'ntc_1', kind: 'email.added', at: 99, detail: { email: 'b@example.com' }, read: false }]);
+    expect(me.notices).toEqual([{ id: 'ntc_1', kind: 'email.added', at: 99, detail: { email: 'b@example.com' }, read: false, by_this_session: false }]);
   });
 
   it('maps team.pro from the object to a boolean for active only', async () => {

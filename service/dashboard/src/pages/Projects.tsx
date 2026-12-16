@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { api, ApiError, type Project } from '../api';
-import { describeError, formatTime, useLoad, usePageHeading } from '../hooks';
+import { describeError, useLoad } from '../hooks';
 import { Link } from '../router';
 import { useSession } from '../session';
+import { Dialog, EmptyState, LiveNotice, LoadError, PageHeader } from '../ui';
 
 const MAX_NAME = 100;
 
@@ -23,7 +24,7 @@ function projectError(e: unknown, fallback: string): string {
   return describeError(e, fallback);
 }
 
-function CreateProject({ onCreated }: { onCreated: (name: string) => void }) {
+function CreateProject({ onCreated, onCancel }: { onCreated: (name: string) => void; onCancel: () => void }) {
   const { expire } = useSession();
   const [name, setName] = useState('');
   const [kind, setKind] = useState<'repo' | 'personal'>('repo');
@@ -54,8 +55,7 @@ function CreateProject({ onCreated }: { onCreated: (name: string) => void }) {
   }
 
   return (
-    <form className="item" onSubmit={submit} noValidate aria-labelledby="create-heading">
-      <h2 id="create-heading">New project</h2>
+    <form onSubmit={submit} noValidate aria-label="New project">
       <div className="field">
         <label htmlFor="new-project-name">Project name</label>
         <input
@@ -82,235 +82,111 @@ function CreateProject({ onCreated }: { onCreated: (name: string) => void }) {
           {error}
         </p>
       )}
-      <button type="submit" className="btn" disabled={busy}>
-        {busy ? 'Creating…' : 'Create project'}
-      </button>
+      <div className="btn-group">
+        <button type="submit" className="btn" disabled={busy}>
+          {busy ? 'Creating…' : 'Create project'}
+        </button>
+        <button type="button" className="btn secondary" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
     </form>
   );
 }
 
-function ProjectItem({ project, onChanged }: { project: Project; onChanged: () => void }) {
-  const { expire } = useSession();
-  const [mode, setMode] = useState<'view' | 'rename' | 'delete'>('view');
-  const [name, setName] = useState(project.name);
-  const [confirm, setConfirm] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const mine = project.owner_type === 'account';
+/** The viewer's role in one list row: Owner for a personal project, the project role for a team project. */
+function rowRole(p: Project): string {
+  if (!p.team) return 'Owner';
+  if (p.my_role) return cap(p.my_role);
+  return p.team_role ? `Team ${p.team_role}` : 'Member';
+}
+const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-  async function run(action: () => Promise<unknown>, fallback: string) {
-    setBusy(true);
-    setError('');
-    try {
-      await action();
-      setMode('view');
-      setConfirm('');
-      onChanged();
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 401) expire();
-      else setError(projectError(e, fallback));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function save(e: FormEvent) {
-    e.preventDefault();
-    const problem = validateProjectName(name);
-    if (problem) {
-      setError(problem);
-      return;
-    }
-    const next = name.trim();
-    if (next === project.name) {
-      setMode('view');
-      return;
-    }
-    void run(() => api.renameProject(project.id, next), 'We could not rename the project. Try again.');
-  }
-
-  function remove(e: FormEvent) {
-    e.preventDefault();
-    if (confirm !== project.name) return;
-    void run(() => api.deleteProject(project.id, confirm), 'We could not delete the project. Nothing was deleted. Try again.');
-  }
-
-  if (mode === 'rename') {
-    return (
-      <li className="item">
-        <form onSubmit={save} noValidate>
-          <div className="field">
-            <label htmlFor={`name-${project.id}`}>Project name</label>
-            <input
-              id={`name-${project.id}`}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              autoComplete="off"
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? `err-${project.id}` : undefined}
-              autoFocus
-            />
-          </div>
-          {error && (
-            <p id={`err-${project.id}`} role="alert" className="error">
-              {error}
-            </p>
-          )}
-          <div className="actions">
-            <button type="submit" className="btn" disabled={busy}>
-              Save
-            </button>
-            <button
-              type="button"
-              className="btn secondary"
-              onClick={() => {
-                setMode('view');
-                setName(project.name);
-                setError('');
-              }}
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      </li>
-    );
-  }
-
+/** A project as one row. The whole row is the link to the project page. */
+function ProjectRow({ project: p }: { project: Project }) {
   return (
-    <li className="item">
-      <h2>{project.name}</h2>
-      <dl className="facts compact">
-        <dt>Kind</dt>
-        <dd>{project.kind}</dd>
-        <dt>Origins</dt>
-        <dd>
-          {project.origins.length === 0 ? (
-            'None'
-          ) : (
-            <ul className="plain">
-              {project.origins.map((o) => (
-                <li key={o} className="mono">
-                  {o}
-                </li>
-              ))}
-            </ul>
-          )}
-        </dd>
-        <dt>Created</dt>
-        <dd>
-          <time dateTime={new Date(project.created_at).toISOString()}>{formatTime(project.created_at)}</time>
-        </dd>
-      </dl>
-      {error && mode === 'view' && (
-        <p role="alert" className="error">
-          {error}
-        </p>
-      )}
-      {mine && mode === 'view' && (
-        <div className="actions">
-          <button type="button" className="btn secondary" onClick={() => setMode('rename')}>
-            Rename{" "}
-            <span className="sr-only">{project.name}</span>
-          </button>
-          <button type="button" className="btn secondary" onClick={() => setMode('delete')}>
-            Delete{" "}
-            <span className="sr-only">{project.name}</span>
-          </button>
-        </div>
-      )}
-      {!mine && (
-        <p>
-          Managed by your team.{' '}
-          <Link to={`/projects/${project.id}/members`}>
-            Members <span className="sr-only">of {project.name}</span>
-          </Link>
-        </p>
-      )}
-      {mode === 'delete' && (
-        <form className="confirm" onSubmit={remove} noValidate aria-label={`Confirm deleting ${project.name}`}>
-          <p>
-            This permanently deletes <strong>{project.name}</strong> and everything synced for it on every device. It
-            cannot be undone. Local Mental notes on your computers are not touched.
-          </p>
-          <div className="field">
-            <label htmlFor={`confirm-${project.id}`}>
-              Type <code>{project.name}</code> to confirm
-            </label>
-            <input
-              id={`confirm-${project.id}`}
-              value={confirm}
-              onChange={(e) => setConfirm(e.target.value)}
-              autoComplete="off"
-              spellCheck={false}
-              autoFocus
-            />
-          </div>
-          {error && (
-            <p role="alert" className="error">
-              {error}
-            </p>
-          )}
-          <div className="actions">
-            <button type="submit" className="btn danger" disabled={busy || confirm !== project.name}>
-              {busy ? 'Deleting…' : 'Delete project'}
-            </button>
-            <button
-              type="button"
-              className="btn secondary"
-              onClick={() => {
-                setMode('view');
-                setConfirm('');
-                setError('');
-              }}
-            >
-              Keep it
-            </button>
-          </div>
-        </form>
-      )}
+    <li className="row-whole">
+      <Link to={`/projects/${p.id}`} className="row-link">
+        <span className="row-main">
+          <span className="row-title">{p.name}</span>
+          <span className="row-sub mono">{p.origins.length === 0 ? 'No repository linked' : p.origins.join(', ')}</span>
+        </span>
+        <span className="row-meta">
+          <span>{p.team ? p.team.name : 'Personal'}</span>
+          <span>{p.member_count === 1 ? '1 member' : `${p.member_count} members`}</span>
+          <span>{rowRole(p)}</span>
+        </span>
+      </Link>
     </li>
   );
 }
 
-/** The account's projects: create, rename, delete and see origins. */
+/** Every project the account can see, personal and team, as one list that can be narrowed to one owner. */
 export function ProjectsPage() {
-  const heading = usePageHeading('Projects');
   const [load, reload] = useLoad(() => api.projects(), 'We could not load your projects.');
   const [created, setCreated] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [owner, setOwner] = useState('all');
+  const newProject = (
+    <button type="button" className="btn" onClick={() => setCreating(true)}>
+      New project
+    </button>
+  );
+  const all = load.status === 'ready' ? load.data.projects : [];
+  const teams = [...new Map(all.filter((p) => p.team).map((p) => [p.team!.id, p.team!.name])).entries()];
+  const shown = all.filter((p) => (owner === 'all' ? true : owner === 'personal' ? !p.team : p.team?.id === owner));
   return (
-    <section>
-      <h1 ref={heading} tabIndex={-1}>
-        Projects
-      </h1>
-      <CreateProject
-        onCreated={(name) => {
-          setCreated(name);
-          reload();
-        }}
+    <div className="page">
+      <PageHeader
+        title="Projects"
+        description="Every project you can see: your own, and the ones your teams share. Open one to see who is in it."
+        actions={newProject}
       />
-      <p role="status" className={created ? 'notice' : 'sr-only'}>
-        {created ? `Created ${created}.` : ''}
-      </p>
+      <Dialog open={creating} title="New project" onClose={() => setCreating(false)}>
+        <CreateProject
+          onCancel={() => setCreating(false)}
+          onCreated={(name) => {
+            setCreating(false);
+            setCreated(name);
+            reload();
+          }}
+        />
+      </Dialog>
+      <LiveNotice message={created ? `Created ${created}.` : ''} />
       {load.status === 'loading' && <p role="status">Loading projects…</p>}
-      {load.status === 'error' && (
-        <div role="alert">
-          <p className="error">{load.message}</p>
-          <button type="button" className="btn secondary" onClick={reload}>
-            Try again
-          </button>
-        </div>
-      )}
+      {load.status === 'error' && <LoadError message={load.message} onRetry={reload} />}
       {load.status === 'ready' &&
-        (load.data.projects.length === 0 ? (
-          <p>No projects yet. Create one above, or run <code>mental sync</code> in a repository.</p>
+        (all.length === 0 ? (
+          <EmptyState title="No projects yet">
+            Create one with New project, or run <code>mental sync</code> in a repository.
+          </EmptyState>
         ) : (
-          <ul className="list">
-            {load.data.projects.map((p) => (
-              <ProjectItem key={p.id} project={p} onChanged={reload} />
-            ))}
-          </ul>
+          <div className="stack">
+            {teams.length > 0 && (
+              <div className="field inline">
+                <label htmlFor="project-owner">Show</label>
+                <select id="project-owner" value={owner} onChange={(e) => setOwner(e.target.value)}>
+                  <option value="all">All projects</option>
+                  <option value="personal">Personal</option>
+                  {teams.map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {shown.length === 0 ? (
+              <p>Nothing here.</p>
+            ) : (
+              <ul className="rows" aria-label="Projects">
+                {shown.map((p) => (
+                  <ProjectRow key={p.id} project={p} />
+                ))}
+              </ul>
+            )}
+          </div>
         ))}
-    </section>
+    </div>
   );
 }

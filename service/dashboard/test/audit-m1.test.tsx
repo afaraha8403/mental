@@ -79,7 +79,7 @@ describe('S5 device approval page', () => {
 describe('S14 sign out everywhere', () => {
   it('posts to revoke-all and returns to sign in', async () => {
     const api = mockApi({ ...signedIn, 'POST /v1/dash/sessions/revoke-all': ok() });
-    renderAt('/account');
+    renderAt('/settings/security');
     await userEvent.click(await screen.findByRole('button', { name: 'Sign out everywhere' }));
     await waitFor(() => expect(api.count('POST', '/v1/dash/sessions/revoke-all')).toBe(1));
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
@@ -87,9 +87,9 @@ describe('S14 sign out everywhere', () => {
 
   it('shows an error and stays signed in when the call fails', async () => {
     mockApi({ ...signedIn, 'POST /v1/dash/sessions/revoke-all': fail(500, 'internal_error') });
-    renderAt('/account');
+    renderAt('/settings/security');
     await userEvent.click(await screen.findByRole('button', { name: 'Sign out everywhere' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('could not sign you out everywhere');
-    expect(screen.getByRole('heading', { name: 'Account' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument();
   });
 });

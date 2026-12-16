@@ -146,9 +146,9 @@ export function readProjectInfo(home, env, projectId) {
 const clean = (v, max = 100) => cleanServerText(v, max);
 
 /**
- * Returns what is known about a project, asking the server when the cache is missing or (for a
- * team project) older than `INFO_MAX_AGE_MS`. A project that belongs to an account never changes
- * kind, so its cache never expires. A 404 means the server cannot say what the project is, so this
+ * Returns what is known about a project, asking the server when the cache is missing or older than
+ * `INFO_MAX_AGE_MS`. An account project's cache expires too: the owner can move the project to a
+ * team, and until the cache is read again this computer would sync it without the team cut-off. A 404 means the server cannot say what the project is, so this
  * fails closed: treating it as an account project would drop the team cut-off on a team project.
  * @param {ReturnType<import("./pro-client.mjs").createProClient>} client
  * @param {{ home: string, env: NodeJS.ProcessEnv, projectId: string, force?: boolean }} opts
@@ -157,7 +157,7 @@ const clean = (v, max = 100) => cleanServerText(v, max);
  */
 export async function ensureProjectInfo(client, { home, env, projectId, force = false }) {
   const cached = readProjectInfo(home, env, projectId);
-  if (cached && !force && (cached.ownerType !== "team" || Date.now() - cached.fetchedAt < INFO_MAX_AGE_MS)) return cached;
+  if (cached && !force && Date.now() - cached.fetchedAt < INFO_MAX_AGE_MS) return cached;
   let res;
   try {
     res = await client.getProject(projectId);

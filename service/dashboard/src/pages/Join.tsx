@@ -1,11 +1,23 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, type AcceptResult, type InviteSummary, type JoinTarget } from '../api';
-import { describeError, formatTime, setReturnTo, useAction, usePageHeading } from '../hooks';
+import { describeError, formatTime, setReturnTo, useAction } from '../hooks';
 import { Link } from '../router';
 import { useSession } from '../session';
-import { CopyBlock, Tabs } from '../widgets';
+import { CopyBlock, LoadError, Notice, PageHeader, Steps } from '../ui';
+import { Tabs } from '../widgets';
 
 const TICKET_MINUTES = 30;
+
+/** The four stages of joining a team's project; `JoinSteps` marks the current one. */
+function JoinSteps({ current }: { current: number }) {
+  return (
+    <Steps
+      label="Joining steps"
+      current={current}
+      steps={['Sign in', 'Accept', 'Install Mental', <>Run <code>mental join</code> in the repository</>]}
+    />
+  );
+}
 
 // A normalized origin as the server stores it: host/path, nothing else. Anything
 // looser (spaces, quotes, backticks, schemes, userinfo) is admin-chosen text that
@@ -41,16 +53,12 @@ export function joinCommands(ticket: string, origins: string[]) {
 }
 
 function ConnectComputer({ result, expiresAt }: { result: AcceptResult; expiresAt: number }) {
-  const heading = usePageHeading('Connect your computer');
   const c = joinCommands(result.join_ticket, result.projects.flatMap((p) => p.origins));
   return (
     <section className="card">
-      <h1 ref={heading} tabIndex={-1}>
-        Connect your computer
-      </h1>
-      <p role="status">
-        You joined {result.team.name ?? 'the team'}.
-      </p>
+      <PageHeader title="Connect your computer" />
+      <JoinSteps current={3} />
+      <Notice tone="success">You joined {result.team.name ?? 'the team'}.</Notice>
       {result.projects.length === 0 ? (
         <p>No projects were shared with this invite yet. A team admin can admit you to one.</p>
       ) : (
@@ -65,7 +73,7 @@ function ConnectComputer({ result, expiresAt }: { result: AcceptResult; expiresA
               <ProjectOrigin key={p.id} project={p} />
             ))}
           </ul>
-          <p>Pick the option that matches your computer.</p>
+          <p>Install Mental if you do not have it, then run <code>mental join</code> in the project&apos;s repository. Pick the option that matches your computer.</p>
           <Tabs
             label="How to connect"
             tabs={[
@@ -116,11 +124,11 @@ function ConnectComputer({ result, expiresAt }: { result: AcceptResult; expiresA
           />
         </>
       )}
-      <p>
+      <div className="actions">
         <Link to="/" className="btn secondary">
           Go to the dashboard
         </Link>
-      </p>
+      </div>
     </section>
   );
 }
@@ -211,12 +219,7 @@ export function JoinPage({ code }: { code: string }) {
               : invite
                 ? `Join ${invite.team_name}`
                 : 'Team invite';
-  const heading = usePageHeading(title);
-  const h1 = (
-    <h1 ref={heading} tabIndex={-1}>
-      {title}
-    </h1>
-  );
+  const h1 = <PageHeader title={title} />;
 
   if (stage.step === 'done') return <ConnectComputer result={stage.result} expiresAt={stage.expiresAt} />;
 
@@ -232,9 +235,11 @@ export function JoinPage({ code }: { code: string }) {
       <section className="card narrow">
         {h1}
         <p role="alert">This invite link is not valid. Check that you copied the whole link, or ask for a new invite.</p>
-        <Link to="/" className="btn secondary">
-          Go to the dashboard
-        </Link>
+        <div className="actions">
+          <Link to="/" className="btn secondary">
+            Go to the dashboard
+          </Link>
+        </div>
       </section>
     );
 
@@ -242,12 +247,7 @@ export function JoinPage({ code }: { code: string }) {
     return (
       <section className="card narrow">
         {h1}
-        <p role="alert" className="error">
-          {load.message}
-        </p>
-        <button type="button" className="btn" onClick={() => setTick((n) => n + 1)}>
-          Try again
-        </button>
+        <LoadError message={load.message} onRetry={() => setTick((n) => n + 1)} />
       </section>
     );
 
@@ -258,9 +258,11 @@ export function JoinPage({ code }: { code: string }) {
       <p role="alert">
         {why} Ask {inv.inviter_handle} for a new invite.
       </p>
-      <Link to="/" className="btn secondary">
-        Go to the dashboard
-      </Link>
+      <div className="actions">
+        <Link to="/" className="btn secondary">
+          Go to the dashboard
+        </Link>
+      </div>
     </section>
   );
 
@@ -301,9 +303,11 @@ export function JoinPage({ code }: { code: string }) {
             {leave.error}
           </p>
         )}
-        <button type="button" className="btn" disabled={leave.busy} onClick={() => void signOut()}>
-          Sign out
-        </button>
+        <div className="actions">
+          <button type="button" className="btn" disabled={leave.busy} onClick={() => void signOut()}>
+            Sign out
+          </button>
+        </div>
       </section>
     );
   }
@@ -350,6 +354,7 @@ export function JoinPage({ code }: { code: string }) {
     return (
       <section className="card narrow">
         {h1}
+        <JoinSteps current={2} />
         <Summary invite={inv} />
         {signedInAs && (
           <p>
@@ -361,9 +366,11 @@ export function JoinPage({ code }: { code: string }) {
             {accept.error}
           </p>
         )}
-        <button type="button" className="btn" disabled={accept.busy} onClick={() => void doAccept()}>
-          {accept.busy ? 'Accepting…' : 'Accept invite'}
-        </button>
+        <div className="actions">
+          <button type="button" className="btn" disabled={accept.busy} onClick={() => void doAccept()}>
+            {accept.busy ? 'Accepting…' : 'Accept invite'}
+          </button>
+        </div>
       </section>
     );
   }
@@ -372,12 +379,7 @@ export function JoinPage({ code }: { code: string }) {
     return (
       <section className="card narrow">
         {h1}
-        <p role="alert" className="error">
-          {state.message}
-        </p>
-        <button type="button" className="btn" onClick={() => void refresh()}>
-          Try again
-        </button>
+        <LoadError message={state.message} onRetry={() => void refresh()} />
       </section>
     );
 
@@ -385,19 +387,23 @@ export function JoinPage({ code }: { code: string }) {
     return (
       <section className="card narrow">
         {h1}
+        <JoinSteps current={1} />
         <p role="status">
           If that is the address on this invite, a sign-in link is on its way. It works once and expires in 15 minutes.
           Open it in this browser, and you will come back to this invite.
         </p>
-        <button type="button" className="btn secondary" onClick={() => setSent(false)}>
-          Use a different email
-        </button>
+        <div className="actions">
+          <button type="button" className="btn secondary" onClick={() => setSent(false)}>
+            Use a different email
+          </button>
+        </div>
       </section>
     );
 
   return (
     <section className="card narrow">
       {h1}
+      <JoinSteps current={1} />
       <Summary invite={inv} />
       <p className="muted">
         This invite works only for {inv.email_masked}. A different address cannot accept it.

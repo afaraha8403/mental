@@ -56,16 +56,17 @@ function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
-/** A prepared `account_notices` insert, to run in the same batch as the change it records. */
+/** A prepared `account_notices` insert, to run in the same batch as the change it records. `sessionHash` names the dashboard session that caused it, if a browser did. */
 export function noticeStatement(
   env: Env,
   accountId: string,
   kind: NoticeKind,
   detail: Record<string, unknown> = {},
+  sessionHash: string | null = null,
 ): D1PreparedStatement {
   return env.DB.prepare(
-    "INSERT INTO account_notices (id, account_id, kind, detail_json, created_at) VALUES (?, ?, ?, ?, ?)",
-  ).bind(newId("ntc_"), accountId, kind, JSON.stringify(detail), Date.now());
+    "INSERT INTO account_notices (id, account_id, kind, detail_json, created_at, session_hash) VALUES (?, ?, ?, ?, ?, ?)",
+  ).bind(newId("ntc_"), accountId, kind, JSON.stringify(detail), Date.now(), sessionHash);
 }
 
 /** Mails every verified address of an account. A delivery failure is logged by class only and never thrown. */
@@ -95,21 +96,25 @@ async function primaryEmail(env: Env, accountId: string): Promise<string | null>
   return row?.email_norm ?? null;
 }
 
-/** The `has_recovery_code` and `notices` fields of GET /v1/dash/me. Notices are the unread ones, newest first. */
-export async function identityMeFields(env: Env, accountId: string) {
+/**
+ * The `has_recovery_code` and `notices` fields of GET /v1/dash/me. Notices are the unread ones, newest
+ * first. `by_this_session` tells the caller's own browser that it caused a notice; the stored hash is never sent.
+ */
+export async function identityMeFields(env: Env, accountId: string, sessionHash: string) {
   const [account, notices] = await env.DB.batch([
     env.DB.prepare("SELECT recovery_hash IS NOT NULL AS has FROM accounts WHERE id = ?").bind(accountId),
     env.DB.prepare(
-      `SELECT id, kind, created_at, detail_json FROM account_notices WHERE account_id = ? AND read_at IS NULL ORDER BY kind IN (${SECURITY_KINDS_SQL}) DESC, created_at DESC, id LIMIT ?`,
+      `SELECT id, kind, created_at, detail_json, session_hash FROM account_notices WHERE account_id = ? AND read_at IS NULL ORDER BY kind IN (${SECURITY_KINDS_SQL}) DESC, created_at DESC, id LIMIT ?`,
     ).bind(accountId, MAX_NOTICES_SHOWN),
   ]);
   return {
     has_recovery_code: (account.results[0] as { has: number } | undefined)?.has === 1,
-    notices: (notices.results as { id: string; kind: string; created_at: number; detail_json: string }[]).map((n) => ({
+    notices: (notices.results as { id: string; kind: string; created_at: number; detail_json: string; session_hash: string | null }[]).map((n) => ({
       id: n.id,
       kind: n.kind,
       at: n.created_at,
       detail: parseDetail(n.detail_json),
+      by_this_session: n.session_hash !== null && n.session_hash === sessionHash,
     })),
   };
 }
@@ -462,7 +467,7 @@ const IF_NOT_YOU =
 /**
  * Records a new device: a dashboard notice and a mail to every verified
  * address. `approver` is the device that vouched for it, or null when the
- * person approved it in a browser session. The mail never carries a token.
+ * person approved it in a browser session, whose hash is `sessionHash`. The mail never carries a token.
  */
 export async function announceNewDevice(
   env: Env,
@@ -470,6 +475,7 @@ export async function announceNewDevice(
   approver: { deviceId: string; name: string } | null,
   requested: { name: string; platform: string | null },
   where: { network: string | null; country: string | null } = { network: null, country: null },
+  sessionHash: string | null = null,
 ): Promise<void> {
   const when = new Date().toISOString();
   const platform = requested.platform ? ` (${requested.platform})` : "";
@@ -489,6 +495,7 @@ export async function announceNewDevice(
           approved_by_name: approver.name,
         }
       : { device_name: requested.name, platform: requested.platform, network: where.network, country: where.country },
+    approver ? null : sessionHash,
   ).run();
   await mailVerifiedEmails(env, accountId, {
     subject: "A new device was approved for your Mental account",

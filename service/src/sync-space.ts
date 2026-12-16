@@ -335,6 +335,34 @@ export class SyncSpace extends DurableObject<Env> {
   }
 
   /**
+   * Makes every team-visible record private, each with a new seq so the author's devices read it
+   * again, and drops the retractions. Used when a personal project moves to a team: what was synced
+   * before the move stays private, as history does for a project that is linked to a team
+   * (Appendix C addendum 1). Idempotent.
+   *
+   * @returns The number of rows that were team-visible.
+   */
+  async hideHistory(): Promise<number> {
+    this.ready();
+    this.assertLive();
+    const sql = this.ctx.storage.sql;
+    return this.ctx.storage.transactionSync(() => {
+      sql.exec("DELETE FROM retractions");
+      const n = sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM records WHERE visibility = 'team'").one().n;
+      if (n === 0) return 0;
+      const base = this.lastSeq();
+      sql.exec(
+        `UPDATE records SET visibility = 'private', seq = ?1 + t.rn
+         FROM (SELECT author_id AS a, key AS k, ROW_NUMBER() OVER (ORDER BY seq) AS rn FROM records WHERE visibility = 'team') AS t
+         WHERE records.author_id = t.a AND records.key = t.k`,
+        base,
+      );
+      sql.exec("UPDATE meta SET v = ? WHERE k = 'last_seq'", String(base + n));
+      return n;
+    });
+  }
+
+  /**
    * Tombstones every live record of one author, so peers' overlays drop them and
    * the normal 30-day purge then removes the rows. Used when an account is
    * deleted and when an admin erases a removed member's records. Idempotent.

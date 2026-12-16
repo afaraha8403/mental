@@ -468,6 +468,29 @@ export async function startFakeProServer(opts = {}) {
       state.memberInfo.set(id, new Map([[ownerAccountId, { handle: ownerHandle, role: "maintainer", status: "active" }]]));
       return id;
     },
+    /**
+     * What the dashboard's "Move to a team" does (`POST /v1/dash/projects/:id/move`): the account
+     * project keeps its id, origins and records, becomes a team project with its owner as the only
+     * member (maintainer), and everything already in its space turns private.
+     */
+    moveProjectToTeam(projectId, { teamId = `team_${rand(20)}`, ownerHandle = "owner" } = {}) {
+      const p = state.projects.get(projectId);
+      const ownerAccountId = p.ownerId;
+      p.ownerType = "team";
+      p.ownerId = teamId;
+      p.teamId = teamId;
+      state.proTeams.add(teamId);
+      state.memberInfo.set(projectId, new Map([[ownerAccountId, { handle: ownerHandle, role: "maintainer", status: "active" }]]));
+      const sp = state.spaces.get(projectId);
+      for (const r of sp?.records.values() ?? []) {
+        if (r.visibility === "team") {
+          r.visibility = "private";
+          sp.lastSeq += 1;
+          r.seq = sp.lastSeq;
+        }
+      }
+      return teamId;
+    },
     /** Admits (or re-admits) a member of a team project. */
     addMember(projectId, accountId, handle, role = "member") {
       state.memberInfo.get(projectId).set(accountId, { handle, role, status: "active" });

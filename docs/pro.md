@@ -6,6 +6,10 @@ Until you run `mental login`, no Mental command contacts a Mental server. After 
 
 The draft [Privacy](https://getmental.dev/privacy) and [Terms](https://getmental.dev/terms) pages describe the service. Both are drafts, not legal advice.
 
+## Get started with Mental Pro
+
+Sign in at <https://app.getmental.dev> with your email. The dashboard opens on a short checklist: install Mental, connect this computer with `mental login`, sync a repository with `mental sync`, and invite your team. Pro is a preview, so a new account asks for access there with the Request access button.
+
 ## Pair a device
 
 ```bash
@@ -157,11 +161,21 @@ A team has an owner, admins and members. Create a team in the dashboard at <http
 | Admin | Manages admins, members, invites and team projects |
 | Member | Sees the team and the projects they are admitted to |
 
+There are two levels of membership. Team members can see the team. Project members get that project's notes. Joining a team does not put anyone in a project.
+
 Each team project has maintainers and members. Owners and admins admit people to a project. A maintainer admits members to their project. A project's join policy is `admin` (people are added) or `request` (members ask, a maintainer approves).
+
+In the dashboard, **Projects** lists every project you can see, personal and team, with its owner, member count and your role. Open one for its page: **Overview** (repositories, how to connect a computer), **Members** (who is in the project, add from the team, invite by email, change roles, remove) and **Settings** (rename, join policy, move to a team, delete). The **Teams** page has **Members** (the people on the team and pending invites in one list), **Projects** and **Settings** (the audit log, and leaving the team).
+
+### Move a personal project to a team
+
+A repository you sync alone is a personal project. If you later work with a team on it, open the project, then Settings → Move to a team. You must own the project and be an owner or admin of a team that has Pro. The project keeps its id, repository and everything already synced, so your computers keep syncing with no action on your side. You become its first and only member (maintainer); other team members are added when you admit them or invite them. The move is refused when the team already has a project for the same repository (nothing is merged), and the project of notes that belong to no repository cannot move. The team's audit log records the move.
+
+What was synced before the move stays private to you, as history does when you join a team project (see Visibility). A computer notices the change within 5 minutes, because it re-reads a project's owner at that interval.
 
 ### Invites
 
-An owner or admin invites someone by email, picks a role and the projects. The invite is single use, expires in 7 days and works only for the invited address. Forwarding the email does not work. The dashboard also shows the link with a copy button, in case the email does not arrive.
+An owner or admin invites someone by email from the team's Members tab (Invite), or from a project's Members tab (Invite by email, which also admits the person to that project). The invite picks a role and the projects. It is single use, expires in 7 days and works only for the invited address. Forwarding the email does not work. The dashboard also shows the link with a copy button, in case the email does not arrive.
 
 The person opens the link, signs in as the invited address, and accepts. The page then shows a join ticket (`mtl_join_…`, valid 30 minutes) and three ways to connect:
 
@@ -193,7 +207,7 @@ A new account has no Pro. Pro is granted by hand while Mental Pro is a preview. 
 - **Renewal rule.** A grant is open-ended, or it ends on a date you set (the end of that day, UTC). The maintainer renews it by hand: running `grant` again for the same account or team moves the end date of the active grant. Nothing renews by itself.
 - **Grace.** For 14 days after a grant ends, the project can still be read and exported, but not written. `push` answers 402 `pro_lapsed` with `error.grace_until`. After the 14 days, sync answers 402 `pro_required`. Export always works. Your local files are never touched.
 - **In the CLI.** During grace `mental sync` still pulls and reports the pushes as paused (`pushes paused: Pro ended; syncing is read-only until <date>; pulls still work`). The exit code is 0, and `data.paused` is `{ reason: "pro_lapsed", graceUntil, count }` (`graceUntil` in epoch milliseconds). After grace, or when no owner holds Pro, it exits 1 with `pro_required`: "Pro is not active for this project's owner." `mental pro status` shows the account's Pro state as of the last foreground sync; it makes no network call.
-- **Where you see it.** `GET /v1/me` (the CLI) and `GET /v1/dash/me` return `pro: { active, source, ends_at, grace_until }`. `source` is `account`, `team` or `owner`. `grace_until` is set only while grace runs. `GET /v1/dash/teams/:id` returns the same object for the team.
+- **Where you see it.** `GET /v1/me` (the CLI) and `GET /v1/dash/me` return `pro: { active, source, ends_at, grace_until }`. `GET /v1/dash/me` also returns `team_pro: [{ id, name }]`, the teams you are in that have active Pro. An account with no Pro of its own in such a team sees "Pro through Acme" in the dashboard and no Request access button; its team projects sync, its own projects still need Pro on the account. `source` is `account`, `team` or `owner`. `grace_until` is set only while grace runs. `GET /v1/dash/teams/:id` returns the same object for the team.
 
 The maintainer runs the operator script from `service/`. Use `--remote` for production, or `--local --persist-to <dir>` for a local database.
 
@@ -206,10 +220,10 @@ node scripts/pro.mjs list --remote                              # every grant, w
 
 ## Your data
 
-- **Export.** In the dashboard, Account, "Export my data" downloads a JSON file of every project you own, plus your own records in the team projects you belong to. Export needs no active Pro entitlement.
+- **Export.** In the dashboard, Settings → Data, "Export my data" downloads a JSON file of every project you own, plus your own records in the team projects you belong to. Export needs no active Pro entitlement.
 - **Delete a project.** In the dashboard, Projects, type the project name to confirm. The server data is wiped. Your local files stay.
-- **Delete your account.** In the dashboard, Account. It deletes your devices, sessions and projects on the server. If you are the only owner of a team that others still use, transfer ownership first.
-- **Merge two accounts.** In the dashboard, Account, "Merge another account into this one". Enter an address of the other account. A link goes to that inbox. Open it in this browser while you are signed in to the account you keep, check the list of what moves, and type MERGE. The other account is deleted: its addresses sign in to the kept account, its devices keep working as the kept account, its projects, plan entitlements and team memberships move over (where both are members, the higher role stays), and its recovery code stops working. Records that exist under both accounts are kept once; a file with the same name and different content in both is kept twice, the other account's version as `<name>.merged-<6 letters>.md`. A merge that stops midway is finished by confirming again with the same link, or by the hourly cleanup. A device of the merged-away account notices on its next `mental sync`: it updates its profile, re-reads its linked projects once (a local file that differs from the server's is kept under `conflicts/`) and prints one line about it.
+- **Delete your account.** In the dashboard, Settings → Data. It deletes your devices, sessions and projects on the server. If you are the only owner of a team that others still use, transfer ownership first.
+- **Merge two accounts.** In the dashboard, Settings → Data, "Merge another account into this one". Enter an address of the other account. A link goes to that inbox. Open it in this browser while you are signed in to the account you keep, check the list of what moves, and type MERGE. The other account is deleted: its addresses sign in to the kept account, its devices keep working as the kept account, its projects, plan entitlements and team memberships move over (where both are members, the higher role stays), and its recovery code stops working. Records that exist under both accounts are kept once; a file with the same name and different content in both is kept twice, the other account's version as `<name>.merged-<6 letters>.md`. A merge that stops midway is finished by confirming again with the same link, or by the hourly cleanup. A device of the merged-away account notices on its next `mental sync`: it updates its profile, re-reads its linked projects once (a local file that differs from the server's is kept under `conflicts/`) and prints one line about it.
 - **Local files.** Mental Pro never deletes your local OKF files. `mental logout` and `mental project unlink` leave them in place.
 
 ## Check what is on

@@ -6,7 +6,7 @@ import { DEVICES, ME, NOW, fail, mockApi, ok, renderAt, signedIn } from './helpe
 describe('devices', () => {
   it('lists devices with created date and revoked state', async () => {
     mockApi(signedIn);
-    renderAt('/');
+    renderAt('/devices');
     await screen.findByRole('heading', { name: 'old-mac' });
     const items = screen.getAllByRole('listitem');
     const laptop = items.find((i) => within(i).queryByRole('heading', { name: 'work-laptop' }))!;
@@ -20,7 +20,7 @@ describe('devices', () => {
 
   it('shows an empty state', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/devices': ok({ devices: [] }) });
-    renderAt('/');
+    renderAt('/devices');
     expect(await screen.findByText(/No devices yet/)).toBeInTheDocument();
   });
 
@@ -34,7 +34,7 @@ describe('devices', () => {
         return ok();
       },
     });
-    renderAt('/');
+    renderAt('/devices');
     await userEvent.click(await screen.findByRole('button', { name: /Rename/ }));
     const input = screen.getByLabelText('Device name');
     await userEvent.clear(input);
@@ -46,7 +46,7 @@ describe('devices', () => {
 
   it('validates the name is 1 to 64 characters before calling the server', async () => {
     const api = mockApi(signedIn);
-    renderAt('/');
+    renderAt('/devices');
     await userEvent.click(await screen.findByRole('button', { name: /Rename/ }));
     const input = screen.getByLabelText('Device name');
     await userEvent.clear(input);
@@ -70,7 +70,7 @@ describe('devices', () => {
 
   it('asks for confirmation before revoking, and Keep it cancels', async () => {
     const api = mockApi({ ...signedIn, 'POST /v1/dash/devices/dev_aaaaaaaaaaaaaaaaaaaa/revoke': ok() });
-    renderAt('/');
+    renderAt('/devices');
     await userEvent.click(await screen.findByRole('button', { name: /^Revoke(?! all)/ }));
     expect(api.count('POST', '/v1/dash/devices/dev_aaaaaaaaaaaaaaaaaaaa/revoke')).toBe(0);
     await userEvent.click(screen.getByRole('button', { name: 'Keep it' }));
@@ -83,30 +83,37 @@ describe('devices', () => {
 
   it('falls back to sign in when a call returns 401', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/devices': fail(401, 'unauthorized') });
-    renderAt('/');
+    renderAt('/devices');
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
   });
 });
 
 describe('projects', () => {
-  it('lists name, kind, origins and created', async () => {
+  it('lists name, origins, owner, members and role as rows', async () => {
     mockApi(signedIn);
     renderAt('/projects');
-    expect(await screen.findByRole('heading', { name: 'mental' })).toBeInTheDocument();
-    expect(screen.getByText('github.com/balacode/mental')).toBeInTheDocument();
-    expect(screen.getByText('repo')).toBeInTheDocument();
-    expect(screen.getByText('None')).toBeInTheDocument();
-    expect(screen.getAllByText('Created')).toHaveLength(2);
+    const row = (await screen.findByRole('link', { name: /^mental/ })).closest('li')!;
+    expect(row).toHaveTextContent('github.com/balacode/mental');
+    expect(row).toHaveTextContent('Personal');
+    expect(row).toHaveTextContent('1 member');
+    expect(row).toHaveTextContent('Owner');
+    expect(screen.getByText('No repository linked')).toBeInTheDocument();
   });
 });
 
 describe('account', () => {
   it('shows emails and the preview plan', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': ok({ ...ME, pro: { active: true, source: 'account', ends_at: null, grace_until: null } }) });
-    renderAt('/account');
+    renderAt('/settings/security');
     expect(await screen.findByText('ada@example.com')).toBeInTheDocument();
     expect(screen.getByText('Primary')).toBeInTheDocument();
     expect(screen.getByText('Verified')).toBeInTheDocument();
+  });
+
+  it('shows the preview plan on the Plan section', async () => {
+    mockApi({ ...signedIn, 'GET /v1/dash/me': ok({ ...ME, pro: { active: true, source: 'account', ends_at: null, grace_until: null } }) });
+    renderAt('/settings/plan');
+    expect(await screen.findByRole('heading', { name: 'Plan' })).toBeInTheDocument();
     expect(screen.getAllByText('Pro is active (preview grant).').length).toBeGreaterThan(0);
   });
 
@@ -119,13 +126,13 @@ describe('account', () => {
         pro: { active: false, source: 'account', ends_at: NOW - 1000 - 20 * 86_400_000, grace_until: null },
       }),
     });
-    renderAt('/account');
+    renderAt('/settings/plan');
     expect((await screen.findAllByText(/Pro is not active on this account/)).length).toBeGreaterThan(0);
   });
 
   it('deletes only after the exact word DELETE, then returns to sign in', async () => {
     const api = mockApi({ ...signedIn, 'POST /v1/dash/account/delete': ok() });
-    renderAt('/account');
+    renderAt('/settings/data');
     const button = await screen.findByRole('button', { name: 'Delete my account' });
     const input = screen.getByLabelText('Type DELETE to confirm');
     expect(button).toBeDisabled();
@@ -145,7 +152,7 @@ describe('account', () => {
 
   it('keeps the account screen and says nothing was deleted when the call fails', async () => {
     mockApi({ ...signedIn, 'POST /v1/dash/account/delete': fail(500, 'internal') });
-    renderAt('/account');
+    renderAt('/settings/data');
     await userEvent.type(await screen.findByLabelText('Type DELETE to confirm'), 'DELETE');
     await userEvent.click(screen.getByRole('button', { name: 'Delete my account' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Nothing was deleted');

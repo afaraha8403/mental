@@ -1,6 +1,7 @@
+import { openAccessRequest } from "./access";
 import { type Ctx, clearedSessionCookie, okWithCookie, requireSession, shield } from "./auth";
 import { newToken, sha256Hex } from "./crypto";
-import { accountPro, ownerLapseStatement } from "./entitlements";
+import { accountPro, ownerLapseStatement, teamPro } from "./entitlements";
 import { ApiError, ok, readJson, readText, requireString } from "./http";
 import { identityMeFields, liveDevicesAmong, parseAlso, revokeDevices } from "./identity";
 import { RETIRED } from "./sync-space";
@@ -8,9 +9,12 @@ import { spaceStub } from "./spaces";
 import type { DeleteOptions } from "./projects";
 import { deleteTeamData } from "./teams";
 
-/** GET /v1/dash/me: the account, its addresses, entitlements and Pro state (`pro: { active, source, ends_at, grace_until }`). */
+/**
+ * GET /v1/dash/me: the account, its addresses, entitlements and Pro state (`pro: { active, source, ends_at, grace_until }`).
+ * `team_pro` lists the teams (`{ id, name }`) the account is an active member of that have active Pro, whether or not the account has Pro of its own.
+ */
 export async function dashMe(ctx: Ctx): Promise<Response> {
-  const { accountId } = await requireSession(ctx);
+  const { accountId, sessionHash } = await requireSession(ctx);
   const [account, emails, entitlements] = await ctx.env.DB.batch([
     ctx.env.DB.prepare("SELECT id, display_name FROM accounts WHERE id = ?").bind(accountId),
     ctx.env.DB.prepare(
@@ -21,11 +25,21 @@ export async function dashMe(ctx: Ctx): Promise<Response> {
     ).bind(accountId),
   ]);
   const row = account.results[0] as { id: string; display_name: string | null };
+  const memberships = await ctx.env.DB.prepare(
+    `SELECT t.id, t.name FROM team_members m JOIN teams t ON t.id = m.team_id
+     WHERE m.account_id = ? AND m.status = 'active' ORDER BY t.created_at, t.id`,
+  )
+    .bind(accountId)
+    .all<{ id: string; name: string }>();
+  const teamsWithPro: { id: string; name: string }[] = [];
+  for (const t of memberships.results) if ((await teamPro(ctx.env, t.id)).active) teamsWithPro.push(t);
   return ok({
     account: { ...row, emails: emails.results },
     entitlements: entitlements.results,
-    ...(await identityMeFields(ctx.env, accountId)),
+    ...(await identityMeFields(ctx.env, accountId, sessionHash)),
     pro: await accountPro(ctx.env, accountId),
+    team_pro: teamsWithPro,
+    access_request: await openAccessRequest(ctx.env, accountId),
   });
 }
 

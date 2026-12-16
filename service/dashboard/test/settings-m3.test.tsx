@@ -1,7 +1,7 @@
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { validateDisplayName } from '../src/pages/Account';
+import { validateDisplayName } from '../src/pages/Settings';
 import { ME, fail, mockApi, ok, renderAt, signedIn, stubClipboard } from './helpers';
 
 describe('validateDisplayName', () => {
@@ -26,7 +26,7 @@ describe('account: display name', () => {
         return ok();
       },
     });
-    renderAt('/account');
+    renderAt('/settings');
     const input = await screen.findByLabelText('Display name');
     expect(input).toHaveValue('');
     await userEvent.type(input, '  Ada L  ');
@@ -39,13 +39,13 @@ describe('account: display name', () => {
 
   it('prefills the current name', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': ok({ ...ME, account: { ...ME.account, display_name: 'ada' } }) });
-    renderAt('/account');
+    renderAt('/settings');
     expect(await screen.findByLabelText('Display name')).toHaveValue('ada');
   });
 
   it('refuses an invalid name without calling the server and ties the error to the field', async () => {
     const api = mockApi(signedIn);
-    renderAt('/account');
+    renderAt('/settings');
     const input = await screen.findByLabelText('Display name');
     await userEvent.type(input, 'ada@home');
     await userEvent.click(screen.getByRole('button', { name: 'Save name' }));
@@ -57,7 +57,7 @@ describe('account: display name', () => {
 
   it('shows a server refusal', async () => {
     mockApi({ ...signedIn, 'POST /v1/dash/account/name': fail(400, 'bad_request') });
-    renderAt('/account');
+    renderAt('/settings');
     await userEvent.type(await screen.findByLabelText('Display name'), 'ada');
     await userEvent.click(screen.getByRole('button', { name: 'Save name' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('We could not save your name');
@@ -70,7 +70,7 @@ describe('account: one-time sign-in link', () => {
   it('shows the link once with a warning, and Copy puts it on the clipboard and says Copied', async () => {
     const writeText = stubClipboard();
     const api = mockApi({ ...signedIn, 'POST /v1/dash/login-link': ok({ link }) });
-    renderAt('/account');
+    renderAt('/settings/security');
     await userEvent.click(await screen.findByRole('button', { name: 'Copy a one-time sign-in link' }));
     expect(await screen.findByText(link)).toBeInTheDocument();
     expect(screen.getByRole('note')).toHaveTextContent('Anyone who holds this link can sign in to your account for the next 15 minutes');
@@ -85,7 +85,7 @@ describe('account: one-time sign-in link', () => {
   it('says so when the clipboard is blocked', async () => {
     stubClipboard(true);
     mockApi({ ...signedIn, 'POST /v1/dash/login-link': ok({ link }) });
-    renderAt('/account');
+    renderAt('/settings/security');
     await userEvent.click(await screen.findByRole('button', { name: 'Copy a one-time sign-in link' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Copy sign-in link' }));
     expect(await screen.findByText(/Copy failed/)).toBeInTheDocument();
@@ -93,7 +93,7 @@ describe('account: one-time sign-in link', () => {
 
   it('shows an error when the link cannot be created', async () => {
     mockApi({ ...signedIn, 'POST /v1/dash/login-link': fail(429, 'rate_limited') });
-    renderAt('/account');
+    renderAt('/settings/security');
     await userEvent.click(await screen.findByRole('button', { name: 'Copy a one-time sign-in link' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Too many attempts');
   });

@@ -32,7 +32,7 @@ const preview = ok({
 describe('Account → Merge another account into this one', () => {
   it('asks the other inbox for a link and says the same thing whatever the address is', async () => {
     const api = mockApi({ ...signedIn, 'POST /v1/dash/account/merge/start': ok() });
-    renderAt('/account');
+    renderAt('/settings/data');
     const form = (await screen.findByRole('heading', { name: 'Merge another account into this one' })).closest('form')!;
     await userEvent.type(within(form).getByLabelText('Email address of the other account'), 'bob@example.com');
     await userEvent.click(within(form).getByRole('button', { name: 'Send the merge link' }));
@@ -44,7 +44,7 @@ describe('Account → Merge another account into this one', () => {
 
   it('refuses an empty or malformed address without calling the server', async () => {
     const api = mockApi({ ...signedIn });
-    renderAt('/account');
+    renderAt('/settings/data');
     const form = (await screen.findByRole('heading', { name: 'Merge another account into this one' })).closest('form')!;
     await userEvent.click(within(form).getByRole('button', { name: 'Send the merge link' }));
     expect(await within(form).findByRole('alert')).toHaveTextContent('Enter an email address.');
@@ -53,7 +53,7 @@ describe('Account → Merge another account into this one', () => {
 
   it('shows the server refusal for a malformed address', async () => {
     mockApi({ ...signedIn, 'POST /v1/dash/account/merge/start': fail(400, 'bad_request') });
-    renderAt('/account');
+    renderAt('/settings/data');
     const form = (await screen.findByRole('heading', { name: 'Merge another account into this one' })).closest('form')!;
     await userEvent.type(within(form).getByLabelText('Email address of the other account'), 'a@b');
     await userEvent.click(within(form).getByRole('button', { name: 'Send the merge link' }));
@@ -173,7 +173,7 @@ describe('merge notices', () => {
         ],
       }),
     });
-    renderAt('/account');
+    renderAt('/settings/security');
     expect(await screen.findByText(/was merged into this one: 2 device\(s\), 3 project\(s\) and 1 address\(es\) now belong here/)).toBeInTheDocument();
     expect(screen.getByText(/The account a\*\*\*@example\.com asked to merge this account into it/)).toBeInTheDocument();
     expect(screen.getAllByText('Security').length).toBeGreaterThan(0);

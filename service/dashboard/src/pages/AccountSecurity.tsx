@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { api, ApiError, type Me } from '../api';
 import { describeError, useAction } from '../hooks';
 import { useSession } from '../session';
+import { Badge, LiveNotice, Section } from '../ui';
 import { Confirm, RecoveryCodeSave } from '../widgets';
 
 type EmailRow = Me['account']['emails'][number];
@@ -71,11 +72,8 @@ export function Emails({ emails }: { emails: EmailRow[] }) {
 
   const problem = invalid || add.error;
   return (
-    <div className="item">
-      <h2>Email addresses</h2>
-      <p role="status" className={message ? 'notice' : 'sr-only'}>
-        {message}
-      </p>
+    <Section title="Email addresses">
+      <LiveNotice message={message} />
       {manage.error && (
         <p role="alert" className="error">
           {manage.error}
@@ -88,8 +86,8 @@ export function Emails({ emails }: { emails: EmailRow[] }) {
           return (
             <li key={m.email} className="email-row">
               <p>
-                {m.email} {m.is_primary && <span className="badge">Primary</span>}{' '}
-                {m.verified_at !== null ? <span className="badge">Verified</span> : <span className="badge off">Not verified</span>}
+                {m.email} {m.is_primary && <Badge>Primary</Badge>}{' '}
+                {m.verified_at !== null ? <Badge tone="ok">Verified</Badge> : <Badge tone="warn">Not verified</Badge>}
               </p>
               <div className="actions">
                 {m.verified_at === null && (
@@ -170,7 +168,7 @@ export function Emails({ emails }: { emails: EmailRow[] }) {
           {add.busy ? 'Sending…' : 'Add address'}
         </button>
       </form>
-    </div>
+    </Section>
   );
 }
 
@@ -190,13 +188,14 @@ export function RecoveryCode({ has }: { has: boolean }) {
   }
 
   return (
-    <div className="item">
-      <h2>Recovery code</h2>
-      <p>
-        {has
+    <Section
+      title="Recovery code"
+      description={
+        has
           ? 'You have a recovery code. It signs you in once if you lose access to your email.'
-          : 'You do not have a recovery code yet. Without one, losing your email means losing the account.'}
-      </p>
+          : 'You do not have a recovery code yet. Without one, losing your email means losing the account.'
+      }
+    >
       {error && (
         <p role="alert" className="error">
           {error}
@@ -229,6 +228,6 @@ export function RecoveryCode({ has }: { has: boolean }) {
           {has ? 'Generate a new recovery code' : 'Generate a recovery code'}
         </button>
       )}
-    </div>
+    </Section>
   );
 }

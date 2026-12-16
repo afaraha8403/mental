@@ -13,11 +13,12 @@ const REC2 = 'mtl_rec_' + 'S'.repeat(32);
 const token = 'mtl_lnk_' + 'a'.repeat(32);
 
 describe('Pro state', () => {
-  it('says Pro is not active and points at a preview grant, with no purchase flow', async () => {
+  it('says what Pro unlocks and offers Request access, with no purchase flow', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ pro: proNone }) });
     renderAt('/projects');
     const banner = await screen.findByRole('complementary', { name: 'Pro status' });
-    expect(banner).toHaveTextContent('Pro is not active on this account. Ask the maintainer for a preview grant.');
+    expect(banner).toHaveTextContent('Pro is not active on this account. Pro syncs your Mental notes between your computers and your team.');
+    expect(within(banner).getByRole('button', { name: 'Request access' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /upgrade|buy|purchase/i })).not.toBeInTheDocument();
   });
 
@@ -44,6 +45,7 @@ describe('Pro state', () => {
   it('disables Create team without Pro and explains why', async () => {
     const api = mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ pro: proNone }), 'GET /v1/dash/teams': teamsList });
     renderAt('/teams');
+    await userEvent.click(await screen.findByRole('button', { name: 'New team' }));
     const button = await screen.findByRole('button', { name: 'Create team' });
     expect(button).toBeDisabled();
     expect(button).toHaveAccessibleDescription(/needs Mental Pro/);
@@ -53,6 +55,7 @@ describe('Pro state', () => {
   it('shows a 402 pro_required from create team clearly', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': meWith(), 'GET /v1/dash/teams': teamsList, 'POST /v1/dash/teams': fail(402, 'pro_required') });
     renderAt('/teams');
+    await userEvent.click(await screen.findByRole('button', { name: 'New team' }));
     await userEvent.type(await screen.findByLabelText('Team name'), 'Acme 2');
     await userEvent.click(screen.getByRole('button', { name: 'Create team' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Mental Pro is required to do this. Ask the maintainer for a preview grant.');
@@ -65,8 +68,8 @@ describe('Pro state', () => {
     const api = mockApi({ ...signedIn, 'GET /v1/dash/me': meWith(), [`GET /v1/dash/teams/${TEAM_ID}`]: detail });
     renderAt(`/teams/${TEAM_ID}`);
     expect(await screen.findByText('No team Pro')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('tab', { name: 'Invites' }));
-    const button = screen.getByRole('button', { name: 'Create invite' });
+    await userEvent.click(screen.getByRole('button', { name: 'Invite' }));
+    const button = await screen.findByRole('button', { name: 'Create invite' });
     expect(button).toBeDisabled();
     expect(button).toHaveAccessibleDescription(/Invites need Pro on this team/);
     expect(api.count('POST', `/v1/dash/teams/${TEAM_ID}/invites`)).toBe(0);
@@ -84,8 +87,8 @@ describe('Pro state', () => {
     });
     renderAt(`/teams/${TEAM_ID}`);
     expect(await screen.findByText('Team Pro')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('tab', { name: 'Invites' }));
-    await userEvent.type(screen.getByLabelText('Email address'), 'new@example.com');
+    await userEvent.click(screen.getByRole('button', { name: 'Invite' }));
+    await userEvent.type(await screen.findByLabelText('Email address'), 'new@example.com');
     await userEvent.click(screen.getByRole('button', { name: 'Create invite' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Mental Pro is required');
   });
@@ -101,7 +104,7 @@ describe('account emails', () => {
 
   it('lists verified, unverified and primary', async () => {
     mockApi(base());
-    renderAt('/account');
+    renderAt('/settings/security');
     const item = (await screen.findByText('new@example.com')).closest('li')!;
     expect(within(item).getByText('Not verified')).toBeInTheDocument();
     const primary = screen.getByText('ada@example.com').closest('li')!;
@@ -111,7 +114,7 @@ describe('account emails', () => {
 
   it('adds an address, says to check that inbox, and posts the trimmed address', async () => {
     const api = mockApi({ ...base(), 'POST /v1/dash/account/emails': ok() });
-    renderAt('/account');
+    renderAt('/settings/security');
     await userEvent.type(await screen.findByLabelText('Add an email address'), '  other@example.com ');
     await userEvent.click(screen.getByRole('button', { name: 'Add address' }));
     expect(await screen.findByText(/Check that inbox/)).toBeInTheDocument();
@@ -120,7 +123,7 @@ describe('account emails', () => {
 
   it('refuses an obviously malformed address without calling the server', async () => {
     const api = mockApi(base());
-    renderAt('/account');
+    renderAt('/settings/security');
     await userEvent.type(await screen.findByLabelText('Add an email address'), 'nope');
     await userEvent.click(screen.getByRole('button', { name: 'Add address' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Enter an email address.');
@@ -129,7 +132,7 @@ describe('account emails', () => {
 
   it('resends the link for an unverified address', async () => {
     const api = mockApi({ ...base(), 'POST /v1/dash/account/emails': ok() });
-    renderAt('/account');
+    renderAt('/settings/security');
     await userEvent.click(await screen.findByRole('button', { name: 'Resend link to new@example.com' }));
     expect(await screen.findByText(/Check that inbox/)).toBeInTheDocument();
     expect(api.calls.find((c) => c.path === '/v1/dash/account/emails')!.body).toEqual({ email: 'new@example.com' });
@@ -137,7 +140,7 @@ describe('account emails', () => {
 
   it('makes a verified address primary', async () => {
     const api = mockApi({ ...base(), 'POST /v1/dash/account/emails/primary': ok() });
-    renderAt('/account');
+    renderAt('/settings/security');
     await userEvent.click(await screen.findByRole('button', { name: 'Make ada@work.example primary' }));
     expect(await screen.findByText('ada@work.example is now your primary address.')).toBeInTheDocument();
     expect(api.calls.find((c) => c.path === '/v1/dash/account/emails/primary')!.body).toEqual({ email: 'ada@work.example' });
@@ -146,7 +149,7 @@ describe('account emails', () => {
   it('removes an address after confirmation with DELETE ?email=', async () => {
     const path = `/v1/dash/account/emails?email=${enc('new@example.com')}`;
     const api = mockApi({ ...base(), [`DELETE ${path}`]: ok() });
-    renderAt('/account');
+    renderAt('/settings/security');
     await userEvent.click(await screen.findByRole('button', { name: 'Remove new@example.com' }));
     expect(api.count('DELETE', path)).toBe(0);
     await userEvent.click(within(screen.getByRole('group', { name: 'Confirm' })).getByRole('button', { name: 'Yes, remove' }));
@@ -155,7 +158,7 @@ describe('account emails', () => {
 
   it('disables removing the only verified address and says why', async () => {
     mockApi(base([{ email: 'ada@example.com', verified_at: NOW - 1000, is_primary: true }]));
-    renderAt('/account');
+    renderAt('/settings/security');
     const button = await screen.findByRole('button', { name: 'Remove ada@example.com' });
     expect(button).toBeDisabled();
     expect(button).toHaveAccessibleDescription(/only verified address/);
@@ -164,7 +167,7 @@ describe('account emails', () => {
   it('explains a last_email refusal from the server', async () => {
     const path = `/v1/dash/account/emails?email=${enc('new@example.com')}`;
     mockApi({ ...base(), [`DELETE ${path}`]: fail(409, 'last_email') });
-    renderAt('/account');
+    renderAt('/settings/security');
     await userEvent.click(await screen.findByRole('button', { name: 'Remove new@example.com' }));
     await userEvent.click(within(screen.getByRole('group', { name: 'Confirm' })).getByRole('button', { name: 'Yes, remove' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('at least one verified email');
@@ -226,17 +229,15 @@ describe('recovery code at first sign-in', () => {
     return api;
   }
 
-  it('blocks on a save screen until "I saved it" is ticked, then continues', async () => {
+  it('shows the code once on a save screen with one button that continues to Home', async () => {
     const api = await signInCreating();
     expect(await screen.findByRole('heading', { name: 'Save your recovery code' })).toBeInTheDocument();
     expect(screen.getByText(REC)).toBeInTheDocument();
-    const next = screen.getByRole('button', { name: 'Continue' });
-    expect(next).toBeDisabled();
+    expect(screen.getByText(/only way back into your account/)).toBeInTheDocument();
     expect(api.count('GET', '/v1/dash/me')).toBe(1);
-    await userEvent.click(screen.getByLabelText('I saved it'));
-    expect(next).toBeEnabled();
-    await userEvent.click(next);
-    expect(await screen.findByRole('heading', { name: 'Devices' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'I saved it, continue' }));
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/');
   });
 
   it('copies the code and announces it', async () => {
@@ -272,35 +273,32 @@ describe('recovery code at first sign-in', () => {
     });
     renderAt(`/auth/verify?token=${token}`);
     await userEvent.click(await screen.findByRole('button', { name: 'Sign in' }));
-    expect(await screen.findByRole('heading', { name: 'Devices' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument();
   });
 });
 
 describe('recovery code on the account page', () => {
   it('shows whether a code exists', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ has_recovery_code: false }) });
-    renderAt('/account');
+    renderAt('/settings/security');
     expect(await screen.findByText(/You do not have a recovery code yet/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Generate a recovery code' })).toBeInTheDocument();
   });
 
-  it('confirms, shows the new code once, and needs "I saved it" before Done', async () => {
+  it('confirms, shows the new code once, then Done hides it', async () => {
     const api = mockApi({ ...signedIn, 'GET /v1/dash/me': meWith(), 'POST /v1/dash/account/recovery-code': ok({ recovery_code: REC2 }) });
-    renderAt('/account');
+    renderAt('/settings/security');
     await userEvent.click(await screen.findByRole('button', { name: 'Generate a new recovery code' }));
     expect(api.count('POST', '/v1/dash/account/recovery-code')).toBe(0);
     await userEvent.click(screen.getByRole('button', { name: 'Generate a new code' }));
     expect(await screen.findByText(REC2)).toBeInTheDocument();
-    const done = screen.getByRole('button', { name: 'Done' });
-    expect(done).toBeDisabled();
-    await userEvent.click(screen.getByLabelText('I saved it'));
-    await userEvent.click(done);
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
     expect(screen.queryByText(REC2)).not.toBeInTheDocument();
   });
 
   it('keeps the old code when generating fails', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': meWith(), 'POST /v1/dash/account/recovery-code': fail(500, 'internal') });
-    renderAt('/account');
+    renderAt('/settings/security');
     await userEvent.click(await screen.findByRole('button', { name: 'Generate a new recovery code' }));
     await userEvent.click(screen.getByRole('button', { name: 'Generate a new code' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Your old code still works');
@@ -334,10 +332,8 @@ describe('/recover', () => {
     expect(await screen.findByRole('heading', { name: 'Save your new recovery code' })).toBeInTheDocument();
     expect(api.calls.find((c) => c.path === '/auth/recover')!.body).toEqual({ code: REC });
     expect(screen.getByText(REC2)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
-    await userEvent.click(screen.getByLabelText('I saved it'));
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
-    expect(await screen.findByRole('heading', { name: 'Devices' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'I saved it, continue' }));
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument();
   });
 
   it('says the code is not valid on failure', async () => {
@@ -379,12 +375,12 @@ describe('notices', () => {
     renderAt('/projects');
     const banner = await screen.findByRole('region', { name: 'Security notices' });
     expect(banner).toHaveTextContent('2 security notices need your attention.');
-    expect(within(banner).getByRole('link')).toHaveAttribute('href', '/account#notices');
+    expect(within(banner).getByRole('link')).toHaveAttribute('href', '/settings/security#notices');
   });
 
   it('renders each notice with the revoke-and-regenerate advice on security ones', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ notices }) });
-    renderAt('/account');
+    renderAt('/settings/security');
     expect(await screen.findByText(/The device “new-laptop” \(linux\) was approved by your device “work-laptop”/)).toBeInTheDocument();
     expect(screen.getByText('Someone signed in with your recovery code.')).toBeInTheDocument();
     expect(screen.getAllByText(/If this wasn’t you,/)).toHaveLength(2);
@@ -399,7 +395,7 @@ describe('notices', () => {
       { id: 'b2', kind: 'email.added', at: NOW - 1000, detail: { email: 'x@example.com' } },
     ];
     mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ notices: list }) });
-    renderAt('/account');
+    renderAt('/settings/security');
     expect(await screen.findByText(/The device “unknown-box” \(linux\) was approved from a signed-in browser on network 10\.0\.1\.0\/24 \(DE\)\./)).toBeInTheDocument();
     expect(screen.getAllByText('Security')).toHaveLength(1);
     expect(screen.getByRole('region', { name: 'Security notices' })).toHaveTextContent('A security notice needs your attention.');
@@ -418,7 +414,7 @@ describe('notices', () => {
         return ok();
       },
     });
-    renderAt('/account');
+    renderAt('/settings/security');
     await userEvent.click(await screen.findByRole('button', { name: /^Mark as read: Someone signed in with your recovery code/ }));
     expect(await screen.findByText('Marked as read.')).toBeInTheDocument();
     expect(api.count('POST', '/v1/dash/notices/n2/read')).toBe(1);
@@ -428,7 +424,7 @@ describe('notices', () => {
 
   it('says nothing when there are no notices', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': meWith() });
-    renderAt('/account');
+    renderAt('/settings/security');
     expect(await screen.findByText('Nothing to report.')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Security notices' })).not.toBeInTheDocument();
   });
@@ -445,7 +441,7 @@ describe('devices: lineage and revoke', () => {
 
   it('shows who approved each device', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/devices': ok({ devices: lineage }) });
-    renderAt('/');
+    renderAt('/devices');
     const parent = (await screen.findByRole('heading', { name: 'work-laptop' })).closest('li')!;
     expect(within(parent).getByText('Approved in browser')).toBeInTheDocument();
     const child = screen.getByRole('heading', { name: 'child-one' }).closest('li')!;
@@ -454,7 +450,7 @@ describe('devices: lineage and revoke', () => {
 
   it('lists live children unchecked, and sends exactly the checked ones as `also`', async () => {
     const api = mockApi({ ...signedIn, 'GET /v1/dash/devices': ok({ devices: lineage }), [`POST /v1/dash/devices/${A}/revoke`]: ok() });
-    renderAt('/');
+    renderAt('/devices');
     await userEvent.click(within((await screen.findByRole('heading', { name: 'work-laptop' })).closest('li')!).getByRole('button', { name: /^Revoke/ }));
     const group = screen.getByRole('group', { name: 'Confirm revoking work-laptop' });
     const boxes = within(group).getAllByRole('checkbox');
@@ -469,7 +465,7 @@ describe('devices: lineage and revoke', () => {
 
   it('sends an empty `also` when nothing is checked', async () => {
     const api = mockApi({ ...signedIn, 'GET /v1/dash/devices': ok({ devices: lineage }), [`POST /v1/dash/devices/${A}/revoke`]: ok() });
-    renderAt('/');
+    renderAt('/devices');
     await userEvent.click(within((await screen.findByRole('heading', { name: 'work-laptop' })).closest('li')!).getByRole('button', { name: /^Revoke/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Yes, revoke' }));
     await waitFor(() => expect(api.count('POST', `/v1/dash/devices/${A}/revoke`)).toBe(1));
@@ -478,7 +474,7 @@ describe('devices: lineage and revoke', () => {
 
   it('revoke all needs the exact typed text and explains every machine must log in again', async () => {
     const api = mockApi({ ...signedIn, 'GET /v1/dash/devices': ok({ devices: lineage }), 'POST /v1/dash/devices/revoke-all': ok() });
-    renderAt('/');
+    renderAt('/devices');
     expect(await screen.findByText(/every machine must run/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Revoke all devices' }));
     const submit = screen.getByRole('button', { name: 'Revoke all devices' });
@@ -497,7 +493,7 @@ describe('devices: lineage and revoke', () => {
 
   it('shows an error when revoke all fails', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/devices': ok({ devices: lineage }), 'POST /v1/dash/devices/revoke-all': fail(500, 'internal') });
-    renderAt('/');
+    renderAt('/devices');
     await userEvent.click(await screen.findByRole('button', { name: 'Revoke all devices' }));
     await userEvent.type(screen.getByLabelText('Type REVOKE ALL to confirm'), 'REVOKE ALL');
     await userEvent.click(screen.getByRole('button', { name: 'Revoke all devices' }));

@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { ME, fail, mockApi, ok, renderAt, signedIn } from './helpers';
@@ -14,7 +14,7 @@ describe('signed out', () => {
 
   it('shows sign in instead of any protected page', async () => {
     mockApi({ 'GET /v1/dash/me': fail(401, 'unauthorized') });
-    renderAt('/account');
+    renderAt('/settings');
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
   });
 
@@ -84,7 +84,7 @@ describe('/auth/verify', () => {
     expect(api.count('POST', '/auth/verify')).toBe(0);
 
     await userEvent.click(button);
-    expect(await screen.findByRole('heading', { name: 'Devices' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument();
     expect(api.count('POST', '/auth/verify')).toBe(1);
     expect(api.calls.find((c) => c.path === '/auth/verify')!.body).toEqual({ token });
     expect(window.location.pathname).toBe('/');
@@ -123,9 +123,10 @@ describe('navigation and sign out', () => {
   it('shows the nav and calls /auth/logout on Sign out', async () => {
     const api = mockApi({ ...signedIn, 'POST /auth/logout': ok() });
     renderAt('/');
-    await screen.findByRole('heading', { name: 'Devices' });
+    await screen.findByRole('heading', { name: 'Home' });
     const nav = screen.getByRole('navigation', { name: 'Main' });
-    expect(nav).toHaveTextContent('DevicesProjectsTeamsAccountSign out');
+    expect(nav).toHaveTextContent('HomeProjectsTeamsDevicesSettings');
+    expect(within(nav).getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
     await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
     expect(api.count('POST', '/auth/logout')).toBe(1);

@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { api, ApiError, type TeamDetail, type TeamMember, type TeamRole } from '../api';
-import { describeError, formatTime, useAction, useLoad, usePageHeading } from '../hooks';
+import { describeError, formatTime, useAction, useLoad } from '../hooks';
 import { Link, useRouter } from '../router';
 import { useSession } from '../session';
+import { Badge, Dialog, EmptyState, LiveNotice, LoadError, PageHeader, Section } from '../ui';
 import { Confirm, Tabs } from '../widgets';
-import { TeamInvites } from './TeamInvites';
+import { InviteButtons, InviteDialog, LinkOnce, useInviteActions } from './Invites';
 import { TeamProjects } from './TeamProjects';
 
 const MAX_TEAM_NAME = 100;
@@ -23,7 +24,7 @@ export function teamError(e: unknown, fallback: string): string {
   return describeError(e, fallback);
 }
 
-function CreateTeam({ onCreated, pro }: { onCreated: (name: string) => void; pro: boolean }) {
+function CreateTeam({ onCreated, onCancel, pro }: { onCreated: (name: string) => void; onCancel: () => void; pro: boolean }) {
   const [name, setName] = useState('');
   const [invalid, setInvalid] = useState('');
   const { busy, error, run } = useAction();
@@ -41,8 +42,7 @@ function CreateTeam({ onCreated, pro }: { onCreated: (name: string) => void; pro
   }
   const message = invalid || error;
   return (
-    <form className="item" onSubmit={submit} noValidate aria-labelledby="create-team-heading">
-      <h2 id="create-team-heading">New team</h2>
+    <form onSubmit={submit} noValidate aria-label="New team">
       <div className="field">
         <label htmlFor="new-team-name">Team name</label>
         <input
@@ -65,76 +65,86 @@ function CreateTeam({ onCreated, pro }: { onCreated: (name: string) => void; pro
           grant.
         </p>
       )}
-      <button type="submit" className="btn" disabled={busy || !pro} aria-describedby={pro ? undefined : 'create-team-pro'}>
-        {busy ? 'Creating…' : 'Create team'}
-      </button>
+      <div className="btn-group">
+        <button type="submit" className="btn" disabled={busy || !pro} aria-describedby={pro ? undefined : 'create-team-pro'}>
+          {busy ? 'Creating…' : 'Create team'}
+        </button>
+        <button type="button" className="btn secondary" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
     </form>
   );
 }
 
-/** The teams you belong to, and a form to create one. */
+/** The teams you belong to, and a dialog to create one. */
 export function TeamsPage() {
-  const heading = usePageHeading('Teams');
   const [load, reload] = useLoad(() => api.teams(), 'We could not load your teams.');
   const [created, setCreated] = useState('');
+  const [creating, setCreating] = useState(false);
   const { state } = useSession();
   // Grace is read-only: creating a team needs Pro that is active now.
   const pro = state.status !== 'in' || state.me.pro.state === 'active';
+  const newTeam = (
+    <button type="button" className="btn" onClick={() => setCreating(true)}>
+      New team
+    </button>
+  );
   return (
-    <section>
-      <h1 ref={heading} tabIndex={-1}>
-        Teams
-      </h1>
-      <CreateTeam
-        pro={pro}
-        onCreated={(n) => {
-          setCreated(n);
-          reload();
-        }}
-      />
-      <p role="status" className={created ? 'notice' : 'sr-only'}>
-        {created ? `Created ${created}.` : ''}
-      </p>
+    <div className="page">
+      <PageHeader title="Teams" description="Share projects with the people you work with." actions={newTeam} />
+      <Dialog open={creating} title="New team" onClose={() => setCreating(false)}>
+        <CreateTeam
+          pro={pro}
+          onCancel={() => setCreating(false)}
+          onCreated={(n) => {
+            setCreating(false);
+            setCreated(n);
+            reload();
+          }}
+        />
+      </Dialog>
+      <LiveNotice message={created ? `Created ${created}.` : ''} />
       {load.status === 'loading' && <p role="status">Loading teams…</p>}
-      {load.status === 'error' && (
-        <div role="alert">
-          <p className="error">{load.message}</p>
-          <button type="button" className="btn secondary" onClick={reload}>
-            Try again
-          </button>
-        </div>
-      )}
+      {load.status === 'error' && <LoadError message={load.message} onRetry={reload} />}
       {load.status === 'ready' &&
         (load.data.teams.length === 0 ? (
-          <p>You are not in a team yet. Create one above, or open an invite link someone sent you.</p>
+          <EmptyState title="You are not in a team yet">
+            Create one with New team, or open an invite link someone sent you.
+          </EmptyState>
         ) : (
-          <ul className="list">
+          <ul className="cards">
             {load.data.teams.map((t) => (
               <li key={t.id} className="item">
                 <div className="item-head">
                   <h2>
                     <Link to={`/teams/${t.id}`}>{t.name}</Link>
                   </h2>
-                  <span className="badge">{t.role}</span>
-                  {t.pro !== undefined && <span className={t.pro ? 'badge' : 'badge off'}>{t.pro ? 'Team Pro' : 'No team Pro'}</span>}
+                </div>
+                <div className="meta">
+                  <Badge>{t.role}</Badge>
+                  {t.pro !== undefined && <Badge tone={t.pro ? 'ok' : 'danger'}>{t.pro ? 'Team Pro' : 'No team Pro'}</Badge>}
                 </div>
               </li>
             ))}
           </ul>
         ))}
-    </section>
+    </div>
   );
 }
 
 function Members({ detail, reload }: { detail: TeamDetail; reload: () => void }) {
   const { state } = useSession();
-  const { navigate } = useRouter();
   const me = state.status === 'in' ? state.me.account.id : '';
   const viewer = detail.role;
-  const [confirming, setConfirming] = useState<TeamMember | 'leave' | null>(null);
+  const [confirming, setConfirming] = useState<TeamMember | null>(null);
+  const [inviting, setInviting] = useState(false);
   const [notice, setNotice] = useState('');
   const { busy, error, setError, run } = useAction();
+  const invites = useInviteActions(reload);
   const members = detail.members.filter((m) => m.status !== 'removed');
+  // A pending or expired invite is a person who has not joined yet. Accepted and revoked ones are history.
+  const invited = (detail.invites ?? []).filter((i) => i.status === 'pending' || i.status === 'expired');
   const id = detail.team.id;
 
   function changeRole(m: TeamMember, role: TeamRole) {
@@ -161,6 +171,129 @@ function Members({ detail, reload }: { detail: TeamDetail; reload: () => void })
     }
   }
 
+  /** An owner edits anyone. An admin edits members and admins, never an owner. */
+  const canEdit = (m: TeamMember) => viewer === 'owner' || (viewer === 'admin' && m.role !== 'owner');
+
+  return (
+    <div className="stack">
+      <LiveNotice message={notice || invites.notice} />
+      {(error || invites.error) && (
+        <p role="alert" className="error">
+          {error || invites.error}
+        </p>
+      )}
+      {isAdmin(viewer) && (
+        <div className="actions">
+          <button type="button" className="btn" onClick={() => setInviting(true)}>
+            Invite
+          </button>
+        </div>
+      )}
+      <InviteDialog
+        open={inviting}
+        onClose={() => setInviting(false)}
+        onInvited={reload}
+        team={{ id, name: detail.team.name, pro: detail.pro }}
+        projects={detail.projects}
+      />
+      {invites.link && (
+        <Section title="Invite link">
+          <LinkOnce link={invites.link} onDismiss={invites.dismissLink} />
+        </Section>
+      )}
+      <ul className="rows" aria-label="Team members and invites">
+        {members.map((m) => {
+          const self = m.account_id === me;
+          return (
+            <li key={m.account_id}>
+              <div className="row-main">
+                <span className="row-title">
+                  {m.handle}
+                  {self && (
+                    <>
+                      {' '}
+                      <Badge>You</Badge>
+                    </>
+                  )}
+                </span>
+                {isAdmin(viewer) && m.email && <span className="row-sub">{m.email}</span>}
+              </div>
+              <div className="row-meta">
+                {canEdit(m) && !self ? (
+                  <>
+                    <label htmlFor={`role-${m.account_id}`} className="sr-only">
+                      Role for {m.handle}
+                    </label>
+                    <select id={`role-${m.account_id}`} value={m.role} disabled={busy} onChange={(e) => changeRole(m, e.target.value as TeamRole)}>
+                      <option value="member">Member</option>
+                      <option value="admin">Admin</option>
+                      {viewer === 'owner' && <option value="owner">Owner</option>}
+                    </select>
+                  </>
+                ) : (
+                  <Badge>{m.role}</Badge>
+                )}
+              </div>
+              <div className="row-actions">
+                {canEdit(m) && !self && (
+                  <button
+                    type="button"
+                    className="btn secondary"
+                    onClick={() => {
+                      setError('');
+                      setConfirming(m);
+                    }}
+                  >
+                    Remove <span className="sr-only">{m.handle}</span>
+                  </button>
+                )}
+              </div>
+            </li>
+          );
+        })}
+        {invited.map((i) => (
+          <li key={i.id}>
+            <div className="row-main">
+              <span className="row-title">{i.email}</span>
+              <span className="row-sub">
+                {i.status === 'expired' ? 'Invite expired' : i.expires_at ? `Invite expires ${formatTime(i.expires_at)}` : 'Waiting to accept'}
+                {i.projects.length > 0 && ` · ${i.projects.join(', ')}`}
+              </span>
+            </div>
+            <div className="row-meta">
+              <Badge tone={i.status === 'expired' ? 'danger' : 'warn'}>{i.status === 'expired' ? 'Invite expired' : 'Invited'}</Badge>
+              <Badge>{i.role}</Badge>
+            </div>
+            <div className="row-actions">
+              <InviteButtons invite={i} busy={invites.busy} act={(inv, action) => void invites.act(inv, action)} />
+            </div>
+          </li>
+        ))}
+      </ul>
+      {confirming && (
+        <Confirm
+          message={
+            <>
+              Remove <strong>{confirming.handle}</strong> from {detail.team.name}? They lose access to every team project right away.
+            </>
+          }
+          confirmLabel={`Remove ${confirming.handle}`}
+          busy={busy}
+          onConfirm={() => void remove(confirming)}
+          onCancel={() => setConfirming(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Leave the team, and for owners and admins the audit log. */
+function TeamSettings({ detail }: { detail: TeamDetail }) {
+  const { navigate } = useRouter();
+  const [leaving, setLeaving] = useState(false);
+  const { busy, error, setError, run } = useAction();
+  const id = detail.team.id;
+
   async function leave() {
     const ok = await run(
       () => api.leaveTeam(id),
@@ -170,124 +303,37 @@ function Members({ detail, reload }: { detail: TeamDetail; reload: () => void })
           : teamError(e, 'We could not remove you from the team. Try again.'),
     );
     if (ok) navigate('/teams');
-    else setConfirming(null);
+    else setLeaving(false);
   }
 
-  /** An owner edits anyone. An admin edits members and admins, never an owner. */
-  const canEdit = (m: TeamMember) => viewer === 'owner' || (viewer === 'admin' && m.role !== 'owner');
-
   return (
-    <div>
-      <p role="status" className={notice ? 'notice' : 'sr-only'}>
-        {notice}
-      </p>
+    <div className="stack">
+      {isAdmin(detail.role) && (
+        <Section title="Audit log" description="The newest changes to this team: members, invites and projects.">
+          <AuditLog team={id} />
+        </Section>
+      )}
       {error && (
         <p role="alert" className="error">
           {error}
         </p>
       )}
-      <div className="tablewrap" role="region" aria-label="Team members" tabIndex={0}>
-        <table>
-          <caption className="sr-only">Team members</caption>
-          <thead>
-            <tr>
-              <th scope="col">Handle</th>
-              {isAdmin(viewer) && <th scope="col">Email</th>}
-              <th scope="col">Role</th>
-              <th scope="col">
-                <span className="sr-only">Actions</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {members.map((m) => {
-              const self = m.account_id === me;
-              return (
-                <tr key={m.account_id}>
-                  <th scope="row">
-                    {m.handle}
-                    {self && <> <span className="badge">You</span></>}
-                  </th>
-                  {isAdmin(viewer) && <td>{m.email ?? ''}</td>}
-                  <td>
-                    {canEdit(m) && !self ? (
-                      <>
-                        <label htmlFor={`role-${m.account_id}`} className="sr-only">
-                          Role for {m.handle}
-                        </label>
-                        <select
-                          id={`role-${m.account_id}`}
-                          value={m.role}
-                          disabled={busy}
-                          onChange={(e) => changeRole(m, e.target.value as TeamRole)}
-                        >
-                          <option value="member">member</option>
-                          <option value="admin">admin</option>
-                          {viewer === 'owner' && <option value="owner">owner</option>}
-                        </select>
-                      </>
-                    ) : (
-                      <span className="badge">{m.role}</span>
-                    )}
-                  </td>
-                  <td>
-                    {canEdit(m) && !self && (
-                      <button
-                        type="button"
-                        className="btn secondary"
-                        onClick={() => {
-                          setError('');
-                          setConfirming(m);
-                        }}
-                      >
-                        Remove <span className="sr-only">{m.handle}</span>
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-      {confirming && confirming !== 'leave' && (
-        <Confirm
-          message={
-            <>
-              Remove <strong>{confirming.handle}</strong> from {detail.team.name}? They lose access to every team
-              project right away.
-            </>
-          }
-          confirmLabel={`Remove ${confirming.handle}`}
-          busy={busy}
-          onConfirm={() => void remove(confirming)}
-          onCancel={() => setConfirming(null)}
-        />
-      )}
-      <div className="item danger-zone">
-        <h2>Leave this team</h2>
-        <p>You lose access to every team project. An admin can invite you again.</p>
-        {confirming === 'leave' ? (
-          <Confirm
-            message={`Leave ${detail.team.name}?`}
-            confirmLabel="Leave team"
-            busy={busy}
-            onConfirm={() => void leave()}
-            onCancel={() => setConfirming(null)}
-          />
+      <Section title="Leave this team" tone="danger" description="You lose access to every team project. An admin can invite you again.">
+        {leaving ? (
+          <Confirm message={`Leave ${detail.team.name}?`} confirmLabel="Leave team" busy={busy} onConfirm={() => void leave()} onCancel={() => setLeaving(false)} />
         ) : (
           <button
             type="button"
             className="btn secondary"
             onClick={() => {
               setError('');
-              setConfirming('leave');
+              setLeaving(true);
             }}
           >
             Leave team
           </button>
         )}
-      </div>
+      </Section>
     </div>
   );
 }
@@ -295,15 +341,7 @@ function Members({ detail, reload }: { detail: TeamDetail; reload: () => void })
 function AuditLog({ team }: { team: string }) {
   const [load, reload] = useLoad(() => api.audit(team), 'We could not load the audit log.');
   if (load.status === 'loading') return <p role="status">Loading audit log…</p>;
-  if (load.status === 'error')
-    return (
-      <div role="alert">
-        <p className="error">{load.message}</p>
-        <button type="button" className="btn secondary" onClick={reload}>
-          Try again
-        </button>
-      </div>
-    );
+  if (load.status === 'error') return <LoadError message={load.message} onRetry={reload} />;
   if (load.data.length === 0) return <p>Nothing recorded yet.</p>;
   return (
     <div className="tablewrap" role="region" aria-label="Audit log" tabIndex={0}>
@@ -334,32 +372,17 @@ function AuditLog({ team }: { team: string }) {
   );
 }
 
-/** One team: members, projects, and (for admins) invites and the audit log. */
+/** One team: members with pending invites, projects, and settings (the audit log for admins, and leaving). */
 export function TeamPage({ id }: { id: string }) {
   const [load, reload] = useLoad(() => api.team(id), 'We could not load this team.');
-  const title = load.status === 'ready' ? load.data.team.name : 'Team';
-  const heading = usePageHeading(title);
+  const back = <Link to="/teams">All teams</Link>;
 
   if (load.status !== 'ready') {
     return (
-      <section>
-        <h1 ref={heading} tabIndex={-1}>
-          Team
-        </h1>
-        {load.status === 'loading' ? (
-          <p role="status">Loading team…</p>
-        ) : (
-          <div role="alert">
-            <p className="error">{load.message}</p>
-            <button type="button" className="btn secondary" onClick={reload}>
-              Try again
-            </button>
-          </div>
-        )}
-        <Link to="/teams" className="btn secondary">
-          All teams
-        </Link>
-      </section>
+      <div className="page">
+        <PageHeader title="Team" crumb={back} />
+        {load.status === 'loading' ? <p role="status">Loading team…</p> : <LoadError message={load.message} onRetry={reload} />}
+      </div>
     );
   }
 
@@ -368,32 +391,28 @@ export function TeamPage({ id }: { id: string }) {
   const tabs = [
     { id: 'members', label: 'Members', content: <Members detail={detail} reload={reload} /> },
     { id: 'projects', label: 'Projects', content: <TeamProjects detail={detail} admin={admin} reload={reload} /> },
-    ...(admin
-      ? [
-          { id: 'invites', label: 'Invites', content: <TeamInvites detail={detail} reload={reload} /> },
-          { id: 'audit', label: 'Audit log', content: <AuditLog team={detail.team.id} /> },
-        ]
-      : []),
+    { id: 'settings', label: 'Settings', content: <TeamSettings detail={detail} /> },
   ];
   return (
-    <section>
-      <div className="item-head">
-        <h1 ref={heading} tabIndex={-1}>
-          {detail.team.name}
-        </h1>
-        {detail.role && <span className="badge">{detail.role}</span>}
-        {detail.pro !== null && <span className={detail.pro ? 'badge' : 'badge off'}>{detail.pro ? 'Team Pro' : 'No team Pro'}</span>}
-      </div>
+    <div className="page">
+      <PageHeader
+        title={detail.team.name}
+        crumb={back}
+        description="Team members can see the team. Project members get that project's notes, so add people to each project from its Members tab."
+        meta={
+          <>
+            {detail.role && <Badge>{detail.role}</Badge>}
+            {detail.pro !== null && <Badge tone={detail.pro ? 'ok' : 'danger'}>{detail.pro ? 'Team Pro' : 'No team Pro'}</Badge>}
+          </>
+        }
+      />
       {detail.pro === false && (
         <p role="note" className="warning">
           This team does not have Pro, so its projects cannot sync and new invites are off. Pro comes from the team
           itself or from one of its owners. Ask the maintainer for a preview grant.
         </p>
       )}
-      <p>
-        <Link to="/teams">All teams</Link>
-      </p>
       <Tabs label="Team sections" tabs={tabs} />
-    </section>
+    </div>
   );
 }

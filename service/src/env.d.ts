@@ -2,4 +2,6 @@
 interface Env {
   /** "1" in local development only: mail goes to `dev_outbox` and `/v1/dev/*` exists. */
   DEV_MODE?: string;
+  /** Where Pro access requests are mailed. Unset: requests are stored only. */
+  OPERATOR_EMAIL?: string;
 }

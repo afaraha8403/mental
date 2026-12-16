@@ -5,6 +5,10 @@
  *   node scripts/pro.mjs grant  --email <e> | --team <slug> [--until YYYY-MM-DD] [--note <text>] TARGET
  *   node scripts/pro.mjs revoke --email <e> | --team <slug> TARGET
  *   node scripts/pro.mjs list   [--email <e> | --team <slug>] [--json] TARGET
+ *   node scripts/pro.mjs requests [--json] TARGET
+ *
+ * `requests` lists the open "Request access" asks from the dashboard. `grant --email` closes
+ * that account's open request.
  *
  * TARGET is `--remote` (production D1 `mental-pro`) or `--local --persist-to <dir>`
  * (a local D1 under <dir>; apply the migrations there first with
@@ -88,11 +92,15 @@ const LIST_SQL = (where) => `SELECT e.owner_type AS type,
   e.source, e.starts_at, e.ends_at, e.note
 FROM entitlements e WHERE e.feature = 'pro' ${where} ORDER BY e.starts_at, e.rowid`;
 
+const REQUESTS_SQL = `SELECT (SELECT email_norm FROM account_emails WHERE account_id = r.account_id ORDER BY is_primary DESC, email_norm LIMIT 1) AS email, r.created_at, r.message
+FROM pro_access_requests r WHERE r.closed_at IS NULL ORDER BY r.created_at, r.rowid`;
+
 /** Builds the SQL file text for a command. The first statement always checks that the target exists. */
 export function buildSql(command, target, opts, now) {
   const o = target && (target.email || target.slug) ? owner(target) : null;
   const listWhere = o ? `AND e.owner_type = ${lit(o.type)} AND e.owner_id = ${o.id}` : "";
   if (command === "list") return [LIST_SQL(listWhere)];
+  if (command === "requests") return [REQUESTS_SQL];
   const sql = [o.exists];
   if (command === "grant") {
     const ends = opts.endsAt === null ? "NULL" : String(opts.endsAt);
@@ -103,6 +111,7 @@ export function buildSql(command, target, opts, now) {
        SELECT ${lit(o.type)}, ${o.id}, 'pro', 'grant', ${now}, ${ends}, ${note}
        WHERE ${o.id} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM entitlements x WHERE x.owner_type = ${lit(o.type)} AND x.owner_id = ${o.id} AND x.feature = 'pro' AND x.source = 'grant' AND ${ACTIVE(now, "x.")})`,
     );
+    if (o.type === "account") sql.push(`UPDATE pro_access_requests SET closed_at = ${now} WHERE account_id = ${o.id} AND closed_at IS NULL`);
   } else {
     sql.push(
       `UPDATE entitlements SET ends_at = ${now} WHERE owner_type = ${lit(o.type)} AND owner_id = ${o.id} AND feature = 'pro' AND source = 'grant' AND ${ACTIVE(now)}`,
@@ -150,9 +159,10 @@ function parse(argv) {
     values[name] = values[name][0];
   }
   const command = positionals[0];
-  if (positionals.length !== 1 || !["grant", "revoke", "list"].includes(command)) fail("usage: pro.mjs grant|revoke|list ... (see the header of this file)");
+  if (positionals.length !== 1 || !["grant", "revoke", "list", "requests"].includes(command)) fail("usage: pro.mjs grant|revoke|list|requests ... (see the header of this file)");
   if (values.email !== undefined && values.team !== undefined) fail("use --email or --team, not both");
-  if (command !== "list" && values.email === undefined && values.team === undefined) fail(`${command} needs --email or --team`);
+  if (command === "requests" && (values.email !== undefined || values.team !== undefined)) fail("requests takes no --email or --team");
+  if (command !== "list" && command !== "requests" && values.email === undefined && values.team === undefined) fail(`${command} needs --email or --team`);
   if (command !== "grant" && (values.until !== undefined || values.note !== undefined)) fail("--until and --note belong to grant");
   const target = {};
   if (values.email !== undefined) target.email = validEmail(values.email) ?? fail("--email is not a plain email address");
@@ -187,6 +197,17 @@ function wrangler(args) {
   }
 }
 
+/** A request message as one printable line: control characters (terminal escapes) become spaces. */
+const oneLine = (text) => String(text ?? "").replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim();
+
+function renderRequests(rows, asJson) {
+  if (asJson) return console.log(JSON.stringify(rows, null, 2));
+  if (rows.length === 0) return console.log("no open requests");
+  for (const r of rows) {
+    console.log(`${new Date(r.created_at).toISOString().slice(0, 10)}  ${String(r.email ?? "?").padEnd(32)}${r.message ? `  ${oneLine(r.message)}` : ""}`);
+  }
+}
+
 function render(rows, now, asJson) {
   const out = rows.map((r) => ({ ...r, status: statusOf(r, now) }));
   if (asJson) return console.log(JSON.stringify(out, null, 2));
@@ -209,6 +230,7 @@ async function main() {
     writeFileSync(file, sql);
     const where = values.remote ? ["--remote"] : ["--local", "--persist-to", path.resolve(values["persist-to"])];
     const results = wrangler(["d1", "execute", "mental-pro", ...where, "--file", file, "--json"]);
+    if (command === "requests") return renderRequests(results.at(-1).results, values.json);
     if (command === "list") return render(results.at(-1).results, now, values.json);
     if (results[0].results[0].n === 0) fail(`no such ${target.email ? "verified account email" : "team slug"}; nothing changed`);
     render(results.at(-1).results, now, values.json);

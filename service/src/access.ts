@@ -1,0 +1,62 @@
+import { type Ctx, requireSession, shield } from "./auth";
+import { newId } from "./crypto";
+import { ApiError, ok, readJson } from "./http";
+import { sendMail } from "./mail";
+
+const MAX_MESSAGE = 500;
+
+/** The account's open Pro access request as `GET /v1/dash/me` and the request route report it. */
+export interface AccessRequest {
+  created_at: number;
+  message: string | null;
+}
+
+/** The account's open Pro access request, or null. */
+export async function openAccessRequest(env: Env, accountId: string): Promise<AccessRequest | null> {
+  return env.DB.prepare("SELECT created_at, message FROM pro_access_requests WHERE account_id = ? AND closed_at IS NULL")
+    .bind(accountId)
+    .first<AccessRequest>();
+}
+
+/**
+ * POST /v1/pro/access-request: asks the operator for Pro. One open request per account: a repeat
+ * returns the existing one and sends no second mail. Mail goes to `OPERATOR_EMAIL` when it is set, and
+ * a mail failure is logged by class only and never fails the request.
+ */
+export async function requestAccess(ctx: Ctx): Promise<Response> {
+  const { accountId } = await requireSession(ctx);
+  await shield(ctx.env, `par:${accountId}`);
+  const body = await readJson(ctx.request);
+  if (body.message !== undefined && body.message !== null && typeof body.message !== "string") {
+    throw new ApiError(400, "bad_request", "message must be text");
+  }
+  const message = typeof body.message === "string" ? body.message.trim() : "";
+  if (message.length > MAX_MESSAGE) throw new ApiError(400, "bad_request", `message must be at most ${MAX_MESSAGE} characters`);
+
+  const inserted = await ctx.env.DB.prepare(
+    "INSERT INTO pro_access_requests (id, account_id, message, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (account_id) WHERE closed_at IS NULL DO NOTHING",
+  )
+    .bind(newId("par_"), accountId, message || null, Date.now())
+    .run();
+  const request = (await openAccessRequest(ctx.env, accountId))!;
+  if (inserted.meta.changes === 1) await mailOperator(ctx.env, accountId, request);
+  return ok({ request });
+}
+
+async function mailOperator(env: Env, accountId: string, request: AccessRequest): Promise<void> {
+  if (!env.OPERATOR_EMAIL) return;
+  try {
+    const row = await env.DB.prepare(
+      "SELECT email_norm FROM account_emails WHERE account_id = ? ORDER BY is_primary DESC, verified_at IS NULL, email_norm LIMIT 1",
+    )
+      .bind(accountId)
+      .first<{ email_norm: string }>();
+    await sendMail(env, {
+      to: env.OPERATOR_EMAIL,
+      subject: "Mental Pro access request",
+      text: `${row?.email_norm ?? "An account"} asked for Mental Pro access.\n\n${request.message ? `Message:\n${request.message}\n\n` : ""}Grant it with: node scripts/pro.mjs grant --email ${row?.email_norm ?? "<email>"} --remote\n`,
+    });
+  } catch (error) {
+    console.error("access request mail failed", error instanceof Error ? error.name : typeof error);
+  }
+}

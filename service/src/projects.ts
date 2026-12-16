@@ -280,26 +280,50 @@ export async function removeOrigin(ctx: Ctx): Promise<Response> {
   return ok();
 }
 
-/** GET /v1/dash/projects: projects of the signed-in account with their origins. */
+/**
+ * GET /v1/dash/projects: every project the signed-in account can see, with its origins. That is
+ * its own account projects, the team projects it is an active member of, and every project of a
+ * team it owns or administers. Each row says whose it is (`team`, null for a personal project), how
+ * many people are in it (`member_count`), the account's own standing (`my_role` in the project,
+ * `team_role` in the team) and the join policy. The API keeps no activity time per project.
+ */
 export async function dashProjects(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireSession(ctx);
+  const visible = `(
+    p.deleted_at IS NULL AND (
+      (p.owner_type = 'account' AND p.owner_id = ?1)
+      OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.account_id = ?1 AND m.status = 'active')
+      OR (p.owner_type = 'team' AND EXISTS (SELECT 1 FROM team_members a WHERE a.team_id = p.owner_id AND a.account_id = ?1 AND a.status = 'active' AND a.role != 'member'))
+    )
+  )`;
   const [projects, origins] = await ctx.env.DB.batch([
     ctx.env.DB.prepare(
-      `SELECT p.id, p.name, p.kind, p.owner_type, p.created_at FROM projects p
-       WHERE ${ACCESSIBLE} ORDER BY p.created_at, p.id`,
+      `SELECT p.id, p.name, p.kind, p.owner_type, p.created_at, p.join_policy,
+         CASE WHEN p.owner_type = 'team' THEN p.owner_id END AS team_id,
+         t.name AS team_name,
+         (SELECT a.role FROM team_members a WHERE a.team_id = p.owner_id AND a.account_id = ?1 AND a.status = 'active') AS team_role,
+         (SELECT m.role FROM project_members m WHERE m.project_id = p.id AND m.account_id = ?1 AND m.status = 'active') AS my_role,
+         CASE WHEN p.owner_type = 'team'
+           THEN (SELECT COUNT(*) FROM project_members m JOIN team_members a ON a.team_id = p.owner_id AND a.account_id = m.account_id AND a.status = 'active'
+                 WHERE m.project_id = p.id AND m.status = 'active')
+           ELSE 1 END AS member_count
+       FROM projects p LEFT JOIN teams t ON p.owner_type = 'team' AND t.id = p.owner_id
+       WHERE ${visible} ORDER BY p.created_at, p.id`,
     ).bind(accountId),
     ctx.env.DB.prepare(
       `SELECT o.project_id, o.origin_norm FROM project_origins o JOIN projects p ON p.id = o.project_id
-       WHERE ${ACCESSIBLE} ORDER BY o.origin_norm`,
+       WHERE ${visible} ORDER BY o.origin_norm`,
     ).bind(accountId),
   ]);
   const byProject = new Map<string, string[]>();
   for (const row of origins.results as { project_id: string; origin_norm: string }[]) {
     byProject.set(row.project_id, [...(byProject.get(row.project_id) ?? []), row.origin_norm]);
   }
+  type Row = ProjectRow & { join_policy: string; team_id: string | null; team_name: string | null; team_role: string | null; my_role: string | null; member_count: number };
   return ok({
-    projects: (projects.results as unknown as ProjectRow[]).map((p) => ({
+    projects: (projects.results as unknown as Row[]).map(({ team_id, team_name, ...p }) => ({
       ...p,
+      team: team_id ? { id: team_id, name: team_name } : null,
       origins: byProject.get(p.id) ?? [],
     })),
   });

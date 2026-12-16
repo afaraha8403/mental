@@ -6,6 +6,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** Extra fields of the error envelope, such as the `project` an `origin_conflict` names. */
+    readonly extra: Record<string, unknown> = {},
   ) {
     super(message);
     this.name = 'ApiError';
@@ -27,6 +29,14 @@ export interface Notice {
   at: number;
   detail: Record<string, unknown>;
   read: boolean;
+  /** True when this browser session caused the notice (for example it approved the device). */
+  by_this_session: boolean;
+}
+
+/** An open "Request access" ask for Pro. */
+export interface AccessRequest {
+  created_at: number;
+  message: string | null;
 }
 
 export interface Me {
@@ -37,8 +47,11 @@ export interface Me {
   };
   entitlements: { feature: string; source: string; starts_at: number; ends_at: number | null }[];
   pro: ProState;
+  /** Teams the account is in that have active Pro, also when the account has no Pro of its own. */
+  team_pro: { id: string; name: string }[];
   has_recovery_code: boolean;
   notices: Notice[];
+  access_request: AccessRequest | null;
 }
 
 export interface DeviceRequest {
@@ -81,6 +94,11 @@ export interface Device {
   cloned_at: number | null;
 }
 
+export type TeamRole = 'owner' | 'admin' | 'member';
+export type ProjectRole = 'maintainer' | 'member';
+export type JoinPolicy = 'admin' | 'request';
+
+/** One row of the Projects list: a personal project (`team` null) or a team project. */
 export interface Project {
   id: string;
   name: string;
@@ -88,11 +106,39 @@ export interface Project {
   owner_type: string;
   origins: string[];
   created_at: number;
+  team: { id: string; name: string } | null;
+  /** People in the project. A personal project has one. */
+  member_count: number;
+  /** The viewer's role in the project; null for a personal project and for a team admin who has not joined it. */
+  my_role: ProjectRole | null;
+  team_role: TeamRole | null;
+  join_policy: JoinPolicy;
 }
 
-export type TeamRole = 'owner' | 'admin' | 'member';
-export type ProjectRole = 'maintainer' | 'member';
-export type JoinPolicy = 'admin' | 'request';
+/** The project page: the project, the viewer's standing in it and the members the viewer may see. */
+export interface ProjectDetail {
+  project: {
+    id: string;
+    name: string;
+    kind: string;
+    owner_type: string;
+    join_policy: JoinPolicy;
+    created_at: number;
+    origins: string[];
+    team: { id: string; name: string; pro: boolean } | null;
+  };
+  me: {
+    project_role: ProjectRole | null;
+    project_status: 'active' | 'requested' | 'removed' | null;
+    team_role: TeamRole | null;
+    /** May rename, change the join policy and add or remove members. */
+    can_manage: boolean;
+    can_delete: boolean;
+    /** The owner of a personal repository project may move it to a team. */
+    can_move: boolean;
+  };
+  members: { account_id: string; handle: string; email?: string; role: ProjectRole; status: string }[];
+}
 
 export interface TeamSummary {
   id: string;
@@ -131,6 +177,8 @@ export interface TeamInvite {
   role: 'admin' | 'member';
   status: InviteStatus;
   projects: string[];
+  /** Ids of the team projects the invite also admits the person to. */
+  project_ids: string[];
   expires_at: number | null;
 }
 
@@ -159,12 +207,6 @@ export interface ProjectMember {
   handle: string;
   role: ProjectRole;
   status: 'active' | 'requested' | string;
-}
-
-/** Project → Members. Not in Appendix C: `GET /v1/dash/projects/:id/members`. */
-export interface ProjectMembers {
-  project: { id: string; name: string; team_id: string; join_policy: JoinPolicy };
-  members: ProjectMember[];
 }
 
 export interface InviteSummary {
@@ -203,13 +245,14 @@ async function request<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?
   } catch {
     // Non-JSON body: handled below as a bad response.
   }
-  const envelope = data as { ok?: boolean; error?: { code?: unknown; message?: unknown } } | null;
+  const envelope = data as { ok?: boolean; error?: Record<string, unknown> } | null;
   if (!res.ok || envelope?.ok !== true) {
-    const e = envelope?.error;
+    const { code, message, ...extra } = envelope?.error ?? {};
     throw new ApiError(
       res.status,
-      typeof e?.code === 'string' ? e.code : 'bad_response',
-      typeof e?.message === 'string' ? e.message : `Request failed (${res.status}).`,
+      typeof code === 'string' ? code : 'bad_response',
+      typeof message === 'string' ? message : `Request failed (${res.status}).`,
+      extra,
     );
   }
   return data as T;
@@ -241,6 +284,7 @@ function toNotice(n: Raw): Notice {
     at: n.at ?? n.created_at ?? 0,
     detail: detail && typeof detail === 'object' ? (detail as Record<string, unknown>) : {},
     read: n.read_at != null || n.read === true,
+    by_this_session: n.by_this_session === true,
   };
 }
 
@@ -274,7 +318,9 @@ async function toMe(): Promise<Me> {
     entitlements,
     pro,
     has_recovery_code: Boolean(r.has_recovery_code),
+    team_pro: Array.isArray(r.team_pro) ? (r.team_pro as Me['team_pro']) : [],
     notices: ((r.notices ?? []) as Raw[]).map(toNotice),
+    access_request: r.access_request ?? null,
   };
 }
 
@@ -293,6 +339,8 @@ const core = {
       `/auth/link-info?token=${enc(token)}`,
     ),
   logout: () => post('/auth/logout'),
+  /** Asks the maintainer for Pro. A repeat returns the request that is already open. */
+  requestAccess: async (): Promise<AccessRequest> => (await request<Raw>('POST', '/v1/pro/access-request', {})).request as AccessRequest,
   revokeAllSessions: () => post('/v1/dash/sessions/revoke-all'),
   deviceRequest: async (userCode: string): Promise<DeviceRequestResponse> => {
     const r = await request<Raw>('GET', `/v1/dash/device?user_code=${enc(userCode)}`);
@@ -325,7 +373,30 @@ const core = {
   revokeDevice: (id: string, also: string[] = []) => post(`/v1/dash/devices/${encodeURIComponent(id)}/revoke`, { also }),
   revokeAllDevices: () => post('/v1/dash/devices/revoke-all', {}),
   renameDevice: (id: string, name: string) => post(`/v1/dash/devices/${encodeURIComponent(id)}/rename`, { name }),
-  projects: () => request<{ ok: true; projects: Project[] }>('GET', '/v1/dash/projects'),
+  projects: async (): Promise<{ projects: Project[] }> => {
+    const r = await request<Raw>('GET', '/v1/dash/projects');
+    return {
+      projects: ((r.projects ?? []) as Raw[]).map((p) => ({
+        id: p.id,
+        name: p.name,
+        kind: p.kind,
+        owner_type: p.owner_type,
+        origins: p.origins ?? [],
+        created_at: p.created_at,
+        team: p.team ?? null,
+        member_count: typeof p.member_count === 'number' ? p.member_count : 1,
+        my_role: p.my_role ?? null,
+        team_role: p.team_role ?? null,
+        join_policy: p.join_policy ?? 'admin',
+      })),
+    };
+  },
+  project: async (id: string): Promise<ProjectDetail> => {
+    const r = await request<Raw>('GET', `/v1/dash/projects/${encodeURIComponent(id)}`);
+    return { project: r.project, me: r.me, members: (r.members ?? []) as ProjectDetail['members'] };
+  },
+  /** Moves a personal repository project to a team. The project keeps its id and its synced data. */
+  moveProject: (id: string, team_id: string) => post(`/v1/dash/projects/${encodeURIComponent(id)}/move`, { team_id }),
   createProject: (name: string, kind: 'repo' | 'personal') =>
     request<{ ok: true; project: { id: string; name: string; kind: string; owner_type: string } }>(
       'POST',
@@ -378,6 +449,7 @@ function toInvite(i: Raw, projectNames: Map<string, string> = new Map()): TeamIn
     status: i.status,
     // The server sends project_ids; show names when the team page knows them.
     projects: (i.projects ?? ((i.project_ids ?? []) as string[]).map((id) => projectNames.get(id) ?? id)) as string[],
+    project_ids: (i.project_ids ?? []) as string[],
     expires_at: i.expires_at ?? null,
   };
 }
@@ -386,24 +458,6 @@ function toInvite(i: Raw, projectNames: Map<string, string> = new Map()): TeamIn
 async function inviteAction(id: string, action: 'revoke' | 'resend'): Promise<{ link: string | null }> {
   const r = await request<Raw>('POST', `/v1/dash/invites/${enc(id)}/${action}`, {});
   return { link: (r.invite?.link ?? r.link ?? null) as string | null };
-}
-
-/** Builds the Project → Members view for someone who may only see their own row. Rethrows `denied` when no team lists the project. */
-async function plainMemberView(id: string, denied: ApiError): Promise<ProjectMembers> {
-  const [me, teams] = await Promise.all([
-    request<Raw>('GET', '/v1/dash/me'),
-    request<{ teams: TeamSummary[] }>('GET', '/v1/dash/teams'),
-  ]);
-  for (const t of teams.teams) {
-    const r = await request<Raw>('GET', `/v1/dash/teams/${enc(t.id)}`);
-    const p = ((r.projects ?? []) as Raw[]).find((x) => x.id === id);
-    if (!p) continue;
-    return {
-      project: { id, name: p.name, team_id: t.id, join_policy: p.join_policy ?? 'admin' },
-      members: p.my_status ? [{ account_id: me.account.id, handle: '', role: p.my_role ?? 'member', status: p.my_status }] : [],
-    };
-  }
-  throw denied;
 }
 
 const teamApi = {
@@ -446,18 +500,6 @@ const teamApi = {
   },
   revokeInvite: (id: string) => inviteAction(id, 'revoke'),
   resendInvite: (id: string) => inviteAction(id, 'resend'),
-  projectMembers: async (id: string): Promise<ProjectMembers> => {
-    let r: Raw;
-    try {
-      r = await request<Raw>('GET', `/v1/dash/projects/${enc(id)}/members`);
-    } catch (e) {
-      // The members route is for maintainers, admins and owners (Appendix C). A plain team member
-      // learns their own standing from the team page's project rows instead.
-      if (!(e instanceof ApiError) || e.status !== 403) throw e;
-      return plainMemberView(id, e);
-    }
-    return { project: r.project, members: r.members ?? [] };
-  },
   admitProjectMember: (project: string, account_id: string, role: ProjectRole) =>
     post(`/v1/dash/projects/${enc(project)}/members`, { account_id, role }),
   removeProjectMember: (project: string, account: string) =>

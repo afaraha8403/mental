@@ -1,3 +1,4 @@
+import { requestAccess } from "./access";
 import { type Ctx, checkOrigin } from "./auth";
 import { runCleanup } from "./cleanup";
 import * as dash from "./dash";
@@ -40,6 +41,7 @@ const ROUTES: Route[] = [
   { method: "POST", pattern: "/auth/passkey/verify", handler: passkeys.signInVerify },
 
   { method: "GET", pattern: "/v1/dash/me", handler: dash.dashMe },
+  { method: "POST", pattern: "/v1/pro/access-request", handler: requestAccess },
   { method: "GET", pattern: "/v1/dash/device", handler: device.dashDevice },
   { method: "POST", pattern: "/v1/dash/device/approve", handler: device.dashApprove },
   { method: "POST", pattern: "/v1/dash/device/deny", handler: device.dashDeny },
@@ -49,7 +51,9 @@ const ROUTES: Route[] = [
   { method: "POST", pattern: "/v1/dash/devices/:id/rename", handler: dash.dashRename },
   { method: "GET", pattern: "/v1/dash/projects", handler: projects.dashProjects },
   { method: "POST", pattern: "/v1/dash/projects", handler: projects.dashCreateProject },
+  { method: "GET", pattern: "/v1/dash/projects/:id", handler: teams.dashProject },
   { method: "POST", pattern: "/v1/dash/projects/:id/rename", handler: projects.dashRenameProject },
+  { method: "POST", pattern: "/v1/dash/projects/:id/move", handler: teams.moveProject },
   { method: "POST", pattern: "/v1/dash/projects/:id/delete", handler: projects.dashDeleteProject },
   { method: "GET", pattern: "/v1/dash/export", handler: dashExport },
   { method: "POST", pattern: "/v1/dash/account/delete", handler: dash.dashDeleteAccount },
@@ -196,7 +200,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
       `Supported protocol versions: ${SUPPORTED_PROTOCOLS.join(", ")}. Update Mental.`,
     );
   }
-  if (path.startsWith("/auth/") || path.startsWith("/v1/dash/")) checkOrigin(request, url);
+  if (path.startsWith("/auth/") || path.startsWith("/v1/dash/") || path.startsWith("/v1/pro/")) checkOrigin(request, url);
 
   const method = request.method === "HEAD" ? "GET" : request.method;
   for (const route of ROUTES) {

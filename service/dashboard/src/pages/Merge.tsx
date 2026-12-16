@@ -1,14 +1,15 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { api, ApiError, type MergePreview } from '../api';
-import { describeError, useAction, usePageHeading } from '../hooks';
+import { describeError, useAction } from '../hooks';
 import { Link, useRouter } from '../router';
 import { useSession } from '../session';
+import { LiveNotice, PageHeader, Section } from '../ui';
 import { SignIn } from './Auth';
 
 /** The word a person types to run the merge. */
 export const MERGE_WORD = 'MERGE';
 
-/** Account → "Merge another account into this one": asks the other account's inbox for a confirmation link. */
+/** Settings → Data → "Merge another account into this one": asks the other account's inbox for a confirmation link. */
 export function MergeAccount() {
   const [email, setEmail] = useState('');
   const [invalid, setInvalid] = useState('');
@@ -37,13 +38,11 @@ export function MergeAccount() {
 
   const message = invalid || error;
   return (
-    <form className="item" onSubmit={submit} noValidate aria-labelledby="merge-heading">
-      <h2 id="merge-heading">Merge another account into this one</h2>
-      <p>
-        Signed up twice? Enter an email address of the other account. We send that inbox a link. Open the link in this
-        browser while you are signed in here, check what moves, and confirm. The other account is deleted and
-        everything it held becomes part of this one.
-      </p>
+    <Section
+      title="Merge another account into this one"
+      description="Signed up twice? Enter an email address of the other account. We send that inbox a link. Open the link in this browser while you are signed in here, check what moves, and confirm. The other account is deleted and everything it held becomes part of this one."
+      form={{ onSubmit: submit }}
+    >
       <div className="field">
         <label htmlFor="merge-email">Email address of the other account</label>
         <input
@@ -61,25 +60,22 @@ export function MergeAccount() {
           {message}
         </p>
       )}
-      <p role="status" className={sent ? 'notice' : 'sr-only'}>
-        {sent
-          ? 'Check that inbox. If the address belongs to another Mental account, it has a link that works for 15 minutes.'
-          : ''}
-      </p>
+      <LiveNotice
+        message={
+          sent ? 'Check that inbox. If the address belongs to another Mental account, it has a link that works for 15 minutes.' : ''
+        }
+      />
       <button type="submit" className="btn secondary" disabled={busy}>
         {busy ? 'Sending…' : 'Send the merge link'}
       </button>
-    </form>
+    </Section>
   );
 }
 
-function Card({ title, children }: { title: string; children: ReactNode }) {
-  const heading = usePageHeading(title);
+function Card({ title, wide, children }: { title: string; wide?: boolean; children: ReactNode }) {
   return (
-    <section className="card narrow">
-      <h1 ref={heading} tabIndex={-1}>
-        {title}
-      </h1>
+    <section className={wide ? 'card' : 'card narrow'}>
+      <PageHeader title={title} />
       {children}
     </section>
   );
@@ -156,7 +152,7 @@ export function MergePage() {
       (e: unknown) => {
         if (!live) return;
         if (e instanceof ApiError && e.status === 403) setProblem(e.message);
-        else if (e instanceof ApiError && e.status === 410) setProblem('This merge link is invalid, expired or already used. Ask for a new one on the Account page.');
+        else if (e instanceof ApiError && e.status === 410) setProblem('This merge link is invalid, expired or already used. Ask for a new one in Settings → Data.');
         else setProblem(describeError(e, 'We could not load this merge. Try again.'));
       },
     );
@@ -182,10 +178,12 @@ export function MergePage() {
   if (!token)
     return (
       <Card title="Merge link missing">
-        <p>Open the link from the email exactly as it was sent, or ask for a new one on the Account page.</p>
-        <Link to="/account" className="btn">
-          Back to your account
-        </Link>
+        <p>Open the link from the email exactly as it was sent, or ask for a new one in Settings → Data.</p>
+        <div className="actions">
+          <Link to="/settings/data" className="btn">
+            Back to your account
+          </Link>
+        </div>
       </Card>
     );
   if (state.status === 'out')
@@ -211,9 +209,11 @@ export function MergePage() {
           <strong>{keeps}</strong>. Your computers keep syncing; each one notices the change on its next sync and
           re-reads its projects once.
         </p>
-        <Link to="/" className="btn">
-          Go to your devices
-        </Link>
+        <div className="actions">
+          <Link to="/devices" className="btn">
+            Go to your devices
+          </Link>
+        </div>
       </Card>
     );
 
@@ -223,9 +223,11 @@ export function MergePage() {
         <p role="alert" className="error">
           {problem}
         </p>
-        <Link to="/account" className="btn secondary">
-          Back to your account
-        </Link>
+        <div className="actions">
+          <Link to="/settings/data" className="btn secondary">
+            Back to your account
+          </Link>
+        </div>
       </Card>
     );
 
@@ -249,7 +251,7 @@ export function MergePage() {
         err instanceof ApiError && err.status === 409
           ? err.message
           : err instanceof ApiError && err.status === 410
-            ? 'This merge link is invalid, expired or already used. Ask for a new one on the Account page.'
+            ? 'This merge link is invalid, expired or already used. Ask for a new one in Settings → Data.'
             : err instanceof ApiError && err.status === 500
               ? 'The merge stopped part-way and nothing is lost. Press the button again to finish it with the same link.'
               : describeError(err, 'We could not run the merge. Press the button again to retry.'),
@@ -261,7 +263,7 @@ export function MergePage() {
   }
 
   return (
-    <Card title="Merge accounts">
+    <Card title="Merge accounts" wide>
       <MovesList preview={preview} keeps={keeps} />
       <form onSubmit={run} noValidate>
         <div className="field">
@@ -280,12 +282,14 @@ export function MergePage() {
             {confirm.error}
           </p>
         )}
-        <button type="submit" className="btn danger" disabled={confirm.busy || typed !== MERGE_WORD}>
-          {confirm.busy ? 'Merging…' : 'Merge accounts'}
-        </button>{' '}
-        <Link to="/account" className="btn secondary">
-          Cancel
-        </Link>
+        <div className="btn-group">
+          <button type="submit" className="btn danger" disabled={confirm.busy || typed !== MERGE_WORD}>
+            {confirm.busy ? 'Merging…' : 'Merge accounts'}
+          </button>
+          <Link to="/settings/data" className="btn secondary">
+            Cancel
+          </Link>
+        </div>
       </form>
     </Card>
   );

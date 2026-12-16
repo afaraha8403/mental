@@ -13,3 +13,7 @@ DEV_MODE=1
 # host and port). Match the port you run wrangler dev on.
 RP_ID=localhost
 RP_ORIGIN=http://localhost:8787
+#
+# Where Pro access requests are mailed (the "Request access" button). Unset: requests are only stored,
+# and `node scripts/pro.mjs requests` lists them. Use your own address; never commit a real one.
+# OPERATOR_EMAIL=operator@example.com

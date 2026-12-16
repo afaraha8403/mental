@@ -155,4 +155,23 @@ describe("scripts/pro.mjs", () => {
     assert.equal(granted.status, 0, granted.stderr);
     assert.equal(rows("--email", "pending@example.com").length, 1);
   });
+
+  it("lists open access requests, and grant closes that account's request", () => {
+    sql(
+      "INSERT INTO accounts (id, created_at) VALUES ('acc_r', 1); " +
+        "INSERT INTO account_emails (email_norm, account_id, verified_at, is_primary) VALUES ('r@example.com', 'acc_r', 1, 1); " +
+        "INSERT INTO pro_access_requests (id, account_id, message, created_at) VALUES ('par_1', 'acc_r', 'hello \u001b[31mred', 1700000000000)",
+    );
+    const listed = JSON.parse(pro("requests", "--json", ...local()).stdout);
+    assert.deepEqual(listed.map((r) => r.email), ["r@example.com"]);
+    const text = pro("requests", ...local()).stdout;
+    assert.match(text, /r@example\.com/);
+    assert.doesNotMatch(text, /\u001b/, "control characters from a message never reach the terminal");
+    assert.notEqual(pro("requests", "--email", "r@example.com", ...local()).status, 0);
+
+    const granted = pro("grant", "--email", "r@example.com", ...local());
+    assert.equal(granted.status, 0, granted.stderr);
+    assert.deepEqual(JSON.parse(pro("requests", "--json", ...local()).stdout), []);
+    assert.equal(sql("SELECT closed_at IS NOT NULL AS closed FROM pro_access_requests WHERE id = 'par_1'")[0].closed, 1);
+  });
 });

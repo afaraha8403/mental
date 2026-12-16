@@ -7,7 +7,7 @@ import {
   MoonIcon,
   SunIcon,
 } from '@heroicons/react/24/outline';
-import {GITHUB_URL, INSTALL_CMD} from '../site';
+import {APP_URL, GITHUB_URL, INSTALL_CMD} from '../site';
 import {useColorMode} from './AstryxRoot';
 
 const NAV = [
@@ -72,6 +72,7 @@ export function SiteHeader({atHome = true}: {atHome?: boolean}) {
               <Icon icon={ArrowTopRightOnSquareIcon} size="sm" color="inherit" />
             }
           />
+          <Button label="Sign in" variant="ghost" href={APP_URL} />
           <Button label="Copy install" variant="primary" onClick={copyInstall} />
         </>
       }

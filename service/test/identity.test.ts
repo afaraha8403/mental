@@ -621,7 +621,7 @@ describe("notices", () => {
     await approveByDevice(parent, "two");
     const shown = await noticesOf(s);
     expect(shown.map((n) => n.detail.device_name)).toEqual(["two", "one"]);
-    expect(Object.keys(shown[0]).sort()).toEqual(["at", "detail", "id", "kind"]);
+    expect(Object.keys(shown[0]).sort()).toEqual(["at", "by_this_session", "detail", "id", "kind"]);
 
     const stranger = await signUp();
     expect((await call(`/v1/dash/notices/${shown[0].id}/read`, { method: "POST", cookie: stranger.cookie })).status).toBe(404);

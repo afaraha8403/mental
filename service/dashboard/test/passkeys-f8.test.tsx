@@ -142,11 +142,11 @@ describe('Account → Passkeys', () => {
     'GET /v1/dash/me': meWith(),
     'GET /v1/dash/passkeys': () => ok({ passkeys: typeof list === 'function' ? list() : list }),
   });
-  const section = async () => within((await screen.findByRole('heading', { name: 'Passkeys' })).closest('.item') as HTMLElement);
+  const section = async () => within((await screen.findByRole('heading', { name: 'Passkeys' })).closest('.section') as HTMLElement);
 
   it('says there are none yet and offers the add form', async () => {
     mockApi(routes());
-    renderAt('/account');
+    renderAt('/settings/security');
     const s = await section();
     expect(await s.findByText('You have no passkeys yet.')).toBeInTheDocument();
     expect(s.getByLabelText('Name for the new passkey')).toBeInTheDocument();
@@ -155,7 +155,7 @@ describe('Account → Passkeys', () => {
 
   it('lists each passkey with when it was added and last used, and never uses the public key', async () => {
     mockApi(routes([passkey('c1', 'MacBook', NOW - 3_600_000), passkey('c2', 'Phone')]));
-    renderAt('/account');
+    renderAt('/settings/security');
     const s = await section();
     expect(await s.findByRole('heading', { name: 'MacBook' })).toBeInTheDocument();
     expect(s.getByRole('heading', { name: 'Phone' })).toBeInTheDocument();
@@ -169,7 +169,7 @@ describe('Account → Passkeys', () => {
       ...routes(),
       'GET /v1/dash/passkeys': () => (attempt++ === 0 ? fail(500, 'internal_error') : ok({ passkeys: [passkey('c1', 'MacBook')] })),
     });
-    renderAt('/account');
+    renderAt('/settings/security');
     const s = await section();
     expect(await s.findByRole('alert')).toHaveTextContent('We could not load your passkeys.');
     await userEvent.click(s.getByRole('button', { name: 'Try again' }));
@@ -187,7 +187,7 @@ describe('Account → Passkeys', () => {
         return ok({ passkey: list[0] });
       },
     });
-    renderAt('/account');
+    renderAt('/settings/security');
     const s = await section();
     await userEvent.type(await s.findByLabelText('Name for the new passkey'), '  Work MacBook ');
     await userEvent.click(s.getByRole('button', { name: 'Add a passkey' }));
@@ -200,7 +200,7 @@ describe('Account → Passkeys', () => {
 
   it('asks for a name first and calls nothing without one', async () => {
     const api = mockApi(routes());
-    renderAt('/account');
+    renderAt('/settings/security');
     const s = await section();
     await userEvent.click(await s.findByRole('button', { name: 'Add a passkey' }));
     expect(await s.findByRole('alert')).toHaveTextContent('Enter a name of 64 characters or fewer.');
@@ -214,7 +214,7 @@ describe('Account → Passkeys', () => {
   it('says nothing was added when the person closes the browser prompt', async () => {
     browser.startRegistration.mockRejectedValue(new DomError('NotAllowedError'));
     const api = mockApi({ ...routes(), 'POST /v1/dash/passkeys/register/options': ok({ options: REG_OPTIONS }) });
-    renderAt('/account');
+    renderAt('/settings/security');
     const s = await section();
     await userEvent.type(await s.findByLabelText('Name for the new passkey'), 'MacBook');
     await userEvent.click(s.getByRole('button', { name: 'Add a passkey' }));
@@ -228,7 +228,7 @@ describe('Account → Passkeys', () => {
       'POST /v1/dash/passkeys/register/options': ok({ options: REG_OPTIONS }),
       'POST /v1/dash/passkeys/register/verify': fail(409, 'conflict'),
     });
-    renderAt('/account');
+    renderAt('/settings/security');
     const s = await section();
     await userEvent.type(await s.findByLabelText('Name for the new passkey'), 'MacBook');
     await userEvent.click(s.getByRole('button', { name: 'Add a passkey' }));
@@ -242,7 +242,7 @@ describe('Account → Passkeys', () => {
       'POST /v1/dash/passkeys/register/options': ok({ options: REG_OPTIONS }),
       'POST /v1/dash/passkeys/register/verify': fail(400, 'bad_request'),
     });
-    renderAt('/account');
+    renderAt('/settings/security');
     const s = await section();
     await userEvent.type(await s.findByLabelText('Name for the new passkey'), 'MacBook');
     await userEvent.click(s.getByRole('button', { name: 'Add a passkey' }));
@@ -252,7 +252,7 @@ describe('Account → Passkeys', () => {
   it('hides add when WebAuthn is unavailable but still lets existing passkeys be managed', async () => {
     browser.browserSupportsWebAuthn.mockReturnValue(false);
     mockApi(routes([passkey('c1', 'MacBook')]));
-    renderAt('/account');
+    renderAt('/settings/security');
     const s = await section();
     expect(await s.findByText(/This browser cannot create passkeys/)).toBeInTheDocument();
     expect(s.queryByRole('button', { name: 'Add a passkey' })).not.toBeInTheDocument();
@@ -269,7 +269,7 @@ describe('Account → Passkeys', () => {
         return ok();
       },
     });
-    renderAt('/account');
+    renderAt('/settings/security');
     const s = await section();
     await userEvent.click(await s.findByRole('button', { name: 'Rename MacBook' }));
     const input = s.getByLabelText('Passkey name');
@@ -283,7 +283,7 @@ describe('Account → Passkeys', () => {
 
   it('refuses an empty rename, shows a server failure, and cancels without a call', async () => {
     const api = mockApi({ ...routes([passkey('c1', 'MacBook')]), 'POST /v1/dash/passkeys/c1/rename': fail(404, 'not_found') });
-    renderAt('/account');
+    renderAt('/settings/security');
     const s = await section();
     await userEvent.click(await s.findByRole('button', { name: 'Rename MacBook' }));
     await userEvent.clear(s.getByLabelText('Passkey name'));
@@ -309,7 +309,7 @@ describe('Account → Passkeys', () => {
         return ok();
       },
     });
-    renderAt('/account');
+    renderAt('/settings/security');
     const s = await section();
     await userEvent.click(await s.findByRole('button', { name: 'Remove MacBook' }));
     expect(s.getByRole('group', { name: 'Confirm' })).toHaveTextContent('Email sign-in and your recovery code keep working.');
@@ -328,7 +328,7 @@ describe('Account → Passkeys', () => {
 
   it('keeps the passkey and shows an error when removal fails', async () => {
     mockApi({ ...routes([passkey('c1', 'MacBook')]), 'DELETE /v1/dash/passkeys/c1': fail(500, 'internal_error') });
-    renderAt('/account');
+    renderAt('/settings/security');
     const s = await section();
     await userEvent.click(await s.findByRole('button', { name: 'Remove MacBook' }));
     await userEvent.click(s.getByRole('button', { name: 'Yes, remove' }));
@@ -338,7 +338,7 @@ describe('Account → Passkeys', () => {
 
   it('returns to sign-in when the session has expired during a change', async () => {
     mockApi({ ...routes([passkey('c1', 'MacBook')]), 'DELETE /v1/dash/passkeys/c1': fail(401, 'unauthorized') });
-    renderAt('/account');
+    renderAt('/settings/security');
     const s = await section();
     await userEvent.click(await s.findByRole('button', { name: 'Remove MacBook' }));
     await userEvent.click(s.getByRole('button', { name: 'Yes, remove' }));
@@ -356,7 +356,7 @@ describe('passkey and device.cloned notices', () => {
 
   it('writes a sentence for each kind', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ notices }) });
-    renderAt('/account');
+    renderAt('/settings/security');
     expect(
       await screen.findByText("“work-laptop”: This device's credentials were copied to another machine; both were signed out. Run mental login on your devices."),
     ).toBeInTheDocument();
@@ -375,7 +375,7 @@ describe('passkey and device.cloned notices', () => {
         ],
       }),
     });
-    renderAt('/account');
+    renderAt('/settings/security');
     expect(await screen.findByText("This device's credentials were copied to another machine; both were signed out. Run mental login on your devices.")).toBeInTheDocument();
     expect(screen.getByText('A passkey was added to your account.')).toBeInTheDocument();
   });
@@ -389,7 +389,7 @@ describe('passkey and device.cloned notices', () => {
 
   it('flags a lone device.cloned notice with a Security badge and advice to run mental login', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ notices: [notices[0]] }) });
-    renderAt('/account');
+    renderAt('/settings/security');
     expect(await screen.findByText('Security')).toBeInTheDocument();
     expect(screen.getByRole('note')).toHaveTextContent('Run mental login on each of your devices.');
     expect(await screen.findByRole('region', { name: 'Security notices' })).toHaveTextContent('A security notice needs your attention.');
@@ -397,7 +397,7 @@ describe('passkey and device.cloned notices', () => {
 
   it('does not make passkey.added a security notice', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ notices: [notices[2], notices[3]] }) });
-    renderAt('/account');
+    renderAt('/settings/security');
     await screen.findByText('The passkey “Phone” was added to your account.');
     expect(screen.queryByRole('region', { name: 'Security notices' })).not.toBeInTheDocument();
     expect(screen.queryByText('Security')).not.toBeInTheDocument();
@@ -408,7 +408,7 @@ describe('Devices: copied credentials', () => {
   it('shows when a copy of a device token was caught, and nothing for a normal device', async () => {
     const copied = { ...DEVICES[1], id: 'dev_cccccccccccccccccccc', name: 'stolen-laptop', cloned_at: NOW - 7_200_000 };
     mockApi({ ...signedIn, 'GET /v1/dash/me': meWith(), 'GET /v1/dash/devices': ok({ devices: [DEVICES[0], copied] }) });
-    renderAt('/');
+    renderAt('/devices');
     const item = (await screen.findByRole('heading', { name: 'stolen-laptop' })).closest('li') as HTMLElement;
     expect(within(item).getByText('Credentials copied')).toBeInTheDocument();
     expect(item).toHaveTextContent('Its credentials were copied to another machine on');

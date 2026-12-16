@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { api, type TeamDetail, type TeamProject } from '../api';
 import { useAction } from '../hooks';
 import { Link } from '../router';
+import { Badge, EmptyState, LiveNotice, Section } from '../ui';
 import { teamError } from './Teams';
 
 /** One team project: rename for managers, delete (confirm by name) for owners and admins. */
@@ -77,10 +78,14 @@ function TeamProjectItem({ project: p, admin, reload }: { project: TeamProject; 
       ) : (
         <>
           <div className="item-head">
-            <h2>{p.name}</h2>
-            <span className="badge">Join: {p.join_policy === 'request' ? 'by request' : 'admin admits'}</span>
-            {p.membership?.status === 'active' && <span className="badge">{p.membership.role}</span>}
-            {p.membership?.status === 'requested' && <span className="badge">Request pending</span>}
+            <h2>
+              <Link to={`/projects/${p.id}`}>{p.name}</Link>
+            </h2>
+          </div>
+          <div className="meta">
+            <Badge>Join: {p.join_policy === 'request' ? 'by request' : 'admin admits'}</Badge>
+            {p.membership?.status === 'active' && <Badge tone="ok">{p.membership.role}</Badge>}
+            {p.membership?.status === 'requested' && <Badge tone="warn">Request pending</Badge>}
           </div>
           {p.origins.length > 0 && (
             <ul className="plain">
@@ -176,19 +181,18 @@ export function TeamProjects({ detail, admin, reload }: { detail: TeamDetail; ad
 
   const message = invalid || error;
   return (
-    <div>
+    <div className="stack">
       {detail.projects.length === 0 ? (
-        <p>This team has no projects yet.</p>
+        <EmptyState title="This team has no projects yet" />
       ) : (
-        <ul className="list">
+        <ul className="cards">
           {detail.projects.map((p) => (
             <TeamProjectItem key={p.id} project={p} admin={admin} reload={reload} />
           ))}
         </ul>
       )}
       {admin && (
-        <form className="item" onSubmit={submit} noValidate aria-labelledby="new-team-project-heading">
-          <h2 id="new-team-project-heading">New team project</h2>
+        <Section title="New team project" form={{ onSubmit: submit }}>
           <div className="field">
             <label htmlFor="team-project-name">Project name</label>
             <input
@@ -216,13 +220,11 @@ export function TeamProjects({ detail, admin, reload }: { detail: TeamDetail; ad
               {message}
             </p>
           )}
-          <p role="status" className={created ? 'notice' : 'sr-only'}>
-            {created ? `Created ${created}.` : ''}
-          </p>
+          <LiveNotice message={created ? `Created ${created}.` : ''} />
           <button type="submit" className="btn" disabled={busy}>
             {busy ? 'Creating…' : 'Create project'}
           </button>
-        </form>
+        </Section>
       )}
     </div>
   );

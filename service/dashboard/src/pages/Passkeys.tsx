@@ -3,6 +3,7 @@ import { api, ApiError, type Passkey } from '../api';
 import { describeError, formatTime, useAction, useLoad } from '../hooks';
 import { ceremonyCancelled, addPasskey, passkeysAvailable } from '../passkeys';
 import { useSession } from '../session';
+import { LiveNotice, Section } from '../ui';
 import { Confirm } from '../widgets';
 
 const LOAD_ERROR = 'We could not load your passkeys.';
@@ -124,7 +125,7 @@ function PasskeyRow({ passkey, onChanged }: { passkey: Passkey; onChanged: (mess
   );
 }
 
-/** Account → Passkeys: list, add with a name, rename and remove. Passkeys sign in to the dashboard only; they never replace email or the recovery code. */
+/** Settings → Sign-in & security → Passkeys: list, add with a name, rename and remove. Passkeys sign in to the dashboard only; they never replace email or the recovery code. */
 export function Passkeys() {
   const { expire } = useSession();
   const [state, reload] = useLoad(api.passkeys, LOAD_ERROR);
@@ -168,15 +169,12 @@ export function Passkeys() {
 
   const problem = invalid || error;
   return (
-    <div className="item" id="passkeys" aria-labelledby="passkeys-heading">
-      <h2 id="passkeys-heading">Passkeys</h2>
-      <p>
-        Sign in to this dashboard with your fingerprint, face, screen lock or a security key instead of an email link.
-        Passkeys do not replace email recovery or your recovery code.
-      </p>
-      <p role="status" className={message ? 'notice' : 'sr-only'}>
-        {message}
-      </p>
+    <Section
+      title="Passkeys"
+      id="passkeys"
+      description="Sign in to this dashboard with your fingerprint, face, screen lock or a security key instead of an email link. Passkeys do not replace email recovery or your recovery code."
+    >
+      <LiveNotice message={message} />
       {state.status === 'loading' && <p role="status">Loading passkeys…</p>}
       {state.status === 'error' && (
         <p role="alert" className="error">
@@ -224,6 +222,6 @@ export function Passkeys() {
           This browser cannot create passkeys. Open this page in a browser that supports them to add one.
         </p>
       )}
-    </div>
+    </Section>
   );
 }

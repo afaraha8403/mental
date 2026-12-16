@@ -1,9 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError } from '../api';
-import { describeError, setReturnTo, takeReturnTo, useLeaveWarning, usePageHeading } from '../hooks';
+import { describeError, setReturnTo, takeReturnTo, useLeaveWarning } from '../hooks';
 import { Link, useRouter } from '../router';
 import { useSession } from '../session';
 import { ceremonyCancelled, passkeysAvailable, signInWithPasskey } from '../passkeys';
+import { Notice, PageHeader } from '../ui';
 import { RecoveryCodeSave } from '../widgets';
 
 /** Passkey button under the email form. Renders nothing when this browser has no WebAuthn. */
@@ -34,7 +35,7 @@ function PasskeySignIn() {
 
   return (
     <div className="passkey-signin">
-      <p className="muted">Or sign in without email:</p>
+      <p className="or">or</p>
       {error && (
         <p role="alert" className="error">
           {error}
@@ -54,7 +55,6 @@ export function SignIn({ returnToDevice }: { returnToDevice: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [sent, setSent] = useState(false);
-  const heading = usePageHeading(sent ? 'Check your email' : 'Sign in');
   const deleted = new URLSearchParams(search).has('deleted');
 
   useEffect(() => setReturnTo(returnToDevice ? '/device' : null), [returnToDevice]);
@@ -84,30 +84,24 @@ export function SignIn({ returnToDevice }: { returnToDevice: boolean }) {
   if (sent) {
     return (
       <section className="card narrow">
-        <h1 ref={heading} tabIndex={-1}>
-          Check your email
-        </h1>
+        <PageHeader title="Check your email" />
         <p role="status">
           If that address can receive mail, a sign-in link is on its way. It works once and expires in 15 minutes.
         </p>
         <p className="muted">Nothing arrived? Check spam, or use a different address.</p>
-        <button type="button" className="btn secondary" onClick={() => setSent(false)}>
-          Use a different email
-        </button>
+        <div className="actions">
+          <button type="button" className="btn secondary" onClick={() => setSent(false)}>
+            Use a different email
+          </button>
+        </div>
       </section>
     );
   }
 
   return (
     <section className="card narrow">
-      <h1 ref={heading} tabIndex={-1}>
-        Sign in
-      </h1>
-      {deleted && (
-        <p role="status" className="notice">
-          Your account and its data were deleted.
-        </p>
-      )}
+      <PageHeader title="Sign in" />
+      {deleted && <Notice tone="success">Your account and its data were deleted.</Notice>}
       {returnToDevice && <p className="muted">Sign in first, then approve your device.</p>}
       <p className="muted">We email you a one-time link. No password.</p>
       <form onSubmit={submit} noValidate>
@@ -129,9 +123,11 @@ export function SignIn({ returnToDevice }: { returnToDevice: boolean }) {
             {error}
           </p>
         )}
-        <button type="submit" className="btn" disabled={busy}>
-          {busy ? 'Sending…' : 'Email me a link'}
-        </button>
+        <div className="btn-group stretch">
+          <button type="submit" className="btn" disabled={busy}>
+            {busy ? 'Sending…' : 'Email me a link'}
+          </button>
+        </div>
       </form>
       <PasskeySignIn />
       <p className="muted">
@@ -152,7 +148,6 @@ export function Verify() {
   const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
   // null = no session in this browser, false = a different account, true = the same account.
   const [sameAccount, setSameAccount] = useState<boolean | null>(null);
-  const heading = usePageHeading(recoveryCode ? 'Save your recovery code' : state === 'expired' ? 'Link expired' : 'Confirm sign in');
   useLeaveWarning(recoveryCode !== null);
 
   // Show whose account the link signs in to before the click, so a link an
@@ -202,10 +197,7 @@ export function Verify() {
   if (recoveryCode) {
     return (
       <section className="card narrow">
-        <h1 ref={heading} tabIndex={-1}>
-          Save your recovery code
-        </h1>
-        <p>You are signed in. Save this code before you continue.</p>
+        <PageHeader title="Save your recovery code" />
         <RecoveryCodeSave code={recoveryCode} onDone={() => void finish()} />
       </section>
     );
@@ -214,22 +206,20 @@ export function Verify() {
   if (state === 'expired') {
     return (
       <section className="card narrow">
-        <h1 ref={heading} tabIndex={-1}>
-          Link expired
-        </h1>
+        <PageHeader title="Link expired" />
         <p role="alert">This link has expired or was already used.</p>
-        <Link to="/" className="btn">
-          Back to sign in
-        </Link>
+        <div className="actions">
+          <Link to="/" className="btn">
+            Back to sign in
+          </Link>
+        </div>
       </section>
     );
   }
 
   return (
     <section className="card narrow">
-      <h1 ref={heading} tabIndex={-1}>
-        Confirm sign in
-      </h1>
+      <PageHeader title="Confirm sign in" />
       {masked && (
         <p>
           This link signs you in as <strong>{masked}</strong>.
@@ -247,9 +237,11 @@ export function Verify() {
           We could not finish signing you in. Try again in a moment.
         </p>
       )}
-      <button type="button" className="btn" onClick={confirm} disabled={state === 'busy'}>
-        {state === 'busy' ? 'Signing in…' : 'Sign in'}
-      </button>
+      <div className="actions">
+        <button type="button" className="btn" onClick={confirm} disabled={state === 'busy'}>
+          {state === 'busy' ? 'Signing in…' : 'Sign in'}
+        </button>
+      </div>
     </section>
   );
 }
@@ -259,7 +251,6 @@ export function VerifyEmail() {
   const { search } = useRouter();
   const token = new URLSearchParams(search).get('token') ?? '';
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'expired' | 'retry'>(token ? 'idle' : 'expired');
-  const heading = usePageHeading(state === 'done' ? 'Email verified' : state === 'expired' ? 'Link expired' : 'Verify your email');
 
   async function confirm() {
     setState('busy');
@@ -275,43 +266,43 @@ export function VerifyEmail() {
   if (state === 'done') {
     return (
       <section className="card narrow">
-        <h1 ref={heading} tabIndex={-1}>
-          Email verified
-        </h1>
+        <PageHeader title="Email verified" />
         <p role="status">That address is now verified on your Mental Pro account.</p>
-        <Link to="/account" className="btn">
-          Go to your account
-        </Link>
+        <div className="actions">
+          <Link to="/settings/security" className="btn">
+            Go to your account
+          </Link>
+        </div>
       </section>
     );
   }
   if (state === 'expired') {
     return (
       <section className="card narrow">
-        <h1 ref={heading} tabIndex={-1}>
-          Link expired
-        </h1>
+        <PageHeader title="Link expired" />
         <p role="alert">This link has expired or was already used. Add the address again from your account to get a new one.</p>
-        <Link to="/account" className="btn">
-          Go to your account
-        </Link>
+        <div className="actions">
+          <Link to="/settings/security" className="btn">
+            Go to your account
+          </Link>
+        </div>
       </section>
     );
   }
   return (
     <section className="card narrow">
-      <h1 ref={heading} tabIndex={-1}>
-        Verify your email
-      </h1>
+      <PageHeader title="Verify your email" />
       <p>Press the button to verify this address on your Mental Pro account.</p>
       {state === 'retry' && (
         <p role="alert" className="error">
           We could not verify the address. Try again in a moment.
         </p>
       )}
-      <button type="button" className="btn" onClick={() => void confirm()} disabled={state === 'busy'}>
-        {state === 'busy' ? 'Verifying…' : 'Verify email'}
-      </button>
+      <div className="actions">
+        <button type="button" className="btn" onClick={() => void confirm()} disabled={state === 'busy'}>
+          {state === 'busy' ? 'Verifying…' : 'Verify email'}
+        </button>
+      </div>
     </section>
   );
 }
@@ -325,7 +316,6 @@ export function Recover() {
   const [fresh, setFresh] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const heading = usePageHeading(fresh ? 'Save your new recovery code' : 'Use a recovery code');
   useLeaveWarning(fresh !== null);
 
   async function submit(e: FormEvent) {
@@ -360,9 +350,7 @@ export function Recover() {
   if (fresh) {
     return (
       <section className="card narrow">
-        <h1 ref={heading} tabIndex={-1}>
-          Save your new recovery code
-        </h1>
+        <PageHeader title="Save your new recovery code" />
         <p>You are signed in. The code you just used no longer works. This is its replacement.</p>
         <RecoveryCodeSave code={fresh} onDone={() => void finish()} />
       </section>
@@ -372,9 +360,7 @@ export function Recover() {
   const message = invalid || error;
   return (
     <section className="card narrow">
-      <h1 ref={heading} tabIndex={-1}>
-        Use a recovery code
-      </h1>
+      <PageHeader title="Use a recovery code" />
       <p className="muted">
         Lost access to your email? Enter the recovery code you saved. We tell every address on the account that it was
         used.
@@ -398,9 +384,11 @@ export function Recover() {
             {message}
           </p>
         )}
-        <button type="submit" className="btn" disabled={busy}>
-          {busy ? 'Checking…' : 'Sign in with code'}
-        </button>
+        <div className="btn-group stretch">
+          <button type="submit" className="btn" disabled={busy}>
+            {busy ? 'Checking…' : 'Sign in with code'}
+          </button>
+        </div>
       </form>
       <p className="muted">
         <Link to="/">Back to email sign in</Link>

@@ -247,6 +247,7 @@ async function decide(
   input: unknown,
   status: "approved" | "denied",
   approver: { deviceId: string; name: string } | null = null,
+  sessionHash: string | null = null,
 ): Promise<Response> {
   await shield(ctx.env, `uc:${accountId}`);
   const code = userCodeFrom(input);
@@ -266,7 +267,7 @@ async function decide(
     await announceNewDevice(ctx.env, accountId, approver, { name: request.name, platform: request.platform }, {
       network: approver ? null : ipPrefix(clientIp(ctx.request)),
       country,
-    });
+    }, sessionHash);
   }
   return ok();
 }
@@ -275,7 +276,7 @@ async function decide(
 export async function dashApprove(ctx: Ctx): Promise<Response> {
   const session = await requireSession(ctx);
   const body = await readJson(ctx.request);
-  return decide(ctx, session.accountId, body.user_code, "approved");
+  return decide(ctx, session.accountId, body.user_code, "approved", null, session.sessionHash);
 }
 
 /** POST /v1/dash/device/deny: denies a pending request. */

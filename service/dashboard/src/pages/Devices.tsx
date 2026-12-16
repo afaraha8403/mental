@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { api, ApiError, type Device } from '../api';
-import { describeError, formatTime, useLoad, usePageHeading } from '../hooks';
+import { describeError, formatTime, useLoad } from '../hooks';
 import { useSession } from '../session';
+import { Badge, EmptyState, LiveNotice, LoadError, PageHeader, Section } from '../ui';
 
 const LOAD_ERROR = 'We could not load your devices.';
 
@@ -95,8 +96,8 @@ function DeviceItem({ device, all, onChanged }: { device: Device; all: Device[];
         <>
           <div className="item-head">
             <h2>{device.name}</h2>
-            {revoked && <span className="badge off">Revoked</span>}
-            {device.cloned_at !== null && <span className="badge off">Credentials copied</span>}
+            {revoked && <Badge tone="danger">Revoked</Badge>}
+            {device.cloned_at !== null && <Badge tone="danger">Credentials copied</Badge>}
           </div>
           <dl className="facts compact">
             <dt>Platform</dt>
@@ -218,15 +219,17 @@ function RevokeAll({ onDone }: { onDone: () => void }) {
   }
 
   return (
-    <div className="item danger-zone">
-      <h2>Revoke all devices</h2>
-      <p>
-        Use this if you think a device or a copy of its credentials is no longer yours. Every device stops syncing at
-        once, and every machine must run <code>mental login</code> again. Browser sign-ins are not affected.
-      </p>
-      <p role="status" className={done ? 'notice' : 'sr-only'}>
-        {done ? 'All devices were revoked.' : ''}
-      </p>
+    <Section
+      title="Revoke all devices"
+      tone="danger"
+      description={
+        <>
+          Use this if you think a device or a copy of its credentials is no longer yours. Every device stops syncing at
+          once, and every machine must run <code>mental login</code> again. Browser sign-ins are not affected.
+        </>
+      }
+    >
+      <LiveNotice message={done ? 'All devices were revoked.' : ''} />
       {open ? (
         <form onSubmit={submit} noValidate>
           <div className="field">
@@ -274,43 +277,33 @@ function RevokeAll({ onDone }: { onDone: () => void }) {
           Revoke all devices
         </button>
       )}
-    </div>
+    </Section>
   );
 }
 
 /** Home page: the account's devices with rename and revoke. */
 export function DevicesPage() {
-  const heading = usePageHeading('Devices');
   const [load, reload] = useLoad(() => api.devices(), LOAD_ERROR);
   return (
-    <section>
-      <h1 ref={heading} tabIndex={-1}>
-        Devices
-      </h1>
+    <div className="page">
+      <PageHeader title="Devices" description="The computers signed in to your Mental Pro account." />
       {load.status === 'loading' && <p role="status">Loading devices…</p>}
-      {load.status === 'error' && (
-        <div role="alert">
-          <p className="error">{load.message}</p>
-          <button type="button" className="btn secondary" onClick={reload}>
-            Try again
-          </button>
-        </div>
-      )}
+      {load.status === 'error' && <LoadError message={load.message} onRetry={reload} />}
       {load.status === 'ready' &&
         (load.data.devices.length === 0 ? (
-          <p>
-            No devices yet. Run <code>mental login</code> in a terminal to add one.
-          </p>
+          <EmptyState title="No devices yet">
+            Run <code>mental login</code> in a terminal to add one.
+          </EmptyState>
         ) : (
           <>
-          <ul className="list">
-            {load.data.devices.map((d) => (
-              <DeviceItem key={d.id} device={d} all={load.data.devices} onChanged={reload} />
-            ))}
-          </ul>
-          <RevokeAll onDone={reload} />
+            <ul className="cards">
+              {load.data.devices.map((d) => (
+                <DeviceItem key={d.id} device={d} all={load.data.devices} onChanged={reload} />
+              ))}
+            </ul>
+            <RevokeAll onDone={reload} />
           </>
         ))}
-    </section>
+    </div>
   );
 }
