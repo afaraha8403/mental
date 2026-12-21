@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { canonicalPath, commitShortDates, isInsideDir } from "./git.mjs";
-import { DEFAULT_IDLE_SECONDS, computeDurations, formatHms } from "./track-durations.mjs";
+import { DEFAULT_IDLE_SECONDS, HOOK_SOURCES, computeDurations, formatHms } from "./track-durations.mjs";
 
 function isBundleRoot(where) {
   if (where.mode === "env" || where.mode === "local" || where.mode === "personal") return true;
@@ -22,6 +22,10 @@ export const STALE_STARTED_MS = 12 * 60 * 60 * 1000;
 /** Wall shorter than this is a false start (0:00 minutes), not last_seen ≈ started. */
 export const NEVER_STARTED_MS = 120 * 1000;
 export const HEARTBEAT_RUNNING_CAP = 7;
+/** Tool pings closer together than this are dropped: a burst of tool calls is one burst of activity. */
+export const TOOL_PING_DEBOUNCE_MS = 20_000;
+/** Longest a hook ping waits on a locked database. The host never waits longer. */
+export const HOOK_PING_BUSY_MS = 250;
 export const PROJECT_NAME_MAX = 80;
 /** Default --title-internal when omitted. Start is ensure-running; a name is optional. */
 export const DEFAULT_TITLE_INTERNAL = "Session";
@@ -298,9 +302,9 @@ function migrate(db) {
 
 /**
  * @param {string} file
- * @param {{ write?: boolean }} [opts]
+ * @param {{ write?: boolean, busyMs?: number }} [opts] busyMs: how long to wait on a lock before failing
  */
-export function openTimeDb(file, { write = true } = {}) {
+export function openTimeDb(file, { write = true, busyMs = 5000 } = {}) {
   const DatabaseSync = loadDatabaseSync();
   if (!DatabaseSync) return { ok: false, error: SQLITE_MISSING };
   if (write) mkdirSync(dirname(file), { recursive: true });
@@ -308,8 +312,9 @@ export function openTimeDb(file, { write = true } = {}) {
   let db;
   try {
     db = new DatabaseSync(file);
+    // The timeout goes first so the journal-mode switch and the migration obey it too.
+    db.exec(`PRAGMA busy_timeout = ${Math.max(0, Math.floor(Number(busyMs) || 0))}`);
     db.exec("PRAGMA journal_mode = WAL");
-    db.exec("PRAGMA busy_timeout = 5000");
     if (write) migrate(db);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -426,7 +431,9 @@ function mapRow(row) {
 }
 
 /**
- * Second-precision fields. A row stopped before schema 3 has no `wall_seconds`:
+ * Second-precision fields. `active_seconds` is the person's active time, not the agent's runtime
+ * (that is `agent_busy_seconds`); `human_active_*` repeats it under its explicit name.
+ * A row stopped before schema 3 has no `wall_seconds`:
  * it is derived from whole minutes and marked `precision: "minute"`, never padded with fake seconds.
  */
 function secondsFields(row) {
@@ -441,9 +448,11 @@ function secondsFields(row) {
   const busy = toNum(row.agent_busy_seconds);
   return {
     active_seconds: active,
+    human_active_seconds: active,
     wall_seconds: wall,
     agent_busy_seconds: busy,
     active_hms: formatHms(active),
+    human_active_hms: formatHms(active),
     wall_hms: formatHms(wall),
     agent_busy_hms: formatHms(busy),
     first_active_at: row.first_active_at || null,
@@ -491,6 +500,68 @@ function recordActivity(db, intervalId, source, at) {
 }
 
 /**
+ * Record one host hook event (prompt, tool, subagent start or end, stop) on the focused running clock.
+ *
+ * Built for hooks: it never starts, stops or reopens a clock, and it gives up quickly instead of
+ * waiting on a locked database. A skipped ping is `{ ok: true, recorded: false, skipped }`:
+ * `no-clock` (no database, no focused running clock, or one that cannot continue) or `debounced`
+ * (a `tool` ping within `debounceMs` of the last activity). A recorded ping also refreshes
+ * `last_seen_at`, so a long unattended run does not make a live clock look stale.
+ * `spanMs` is how long a finished subagent ran; on a `subagent_end` it is stored as the run's start,
+ * so the end event alone gives a busy span. Other sources ignore it.
+ * @param {string} root bundle directory
+ * @param {{ source: string, agentId?: string | null, spanMs?: number | null, now?: Date, debounceMs?: number, busyMs?: number }} opts
+ */
+export function recordHookActivity(
+  root,
+  { source, agentId = null, spanMs = null, now = new Date(), debounceMs = TOOL_PING_DEBOUNCE_MS, busyMs = HOOK_PING_BUSY_MS },
+) {
+  if (!HOOK_SOURCES.has(source)) {
+    return { ok: false, error: { code: "usage", message: `unknown activity source ${source}` } };
+  }
+  const file = timeDbPath(root);
+  if (!existsSync(file)) return { ok: true, recorded: false, skipped: "no-clock" };
+  const opened = openTimeDb(file, { write: true, busyMs });
+  if (!opened.ok) return opened;
+  const { db } = opened;
+  try {
+    const focused = mapRow(
+      db.prepare("SELECT * FROM intervals WHERE focused = 1 AND status = 'running' AND discarded = 0").get(),
+    );
+    if (!focused || !canContinueRunner(focused, now)) return { ok: true, recorded: false, skipped: "no-clock" };
+    if (source === "tool") {
+      const last = db.prepare("SELECT MAX(ts_ms) AS ts FROM activity WHERE interval_id = ?").get(focused.id);
+      if (last?.ts != null && now.getTime() - Number(last.ts) < debounceMs) {
+        return { ok: true, recorded: false, skipped: "debounced" };
+      }
+    }
+    const recorded = withImmediateTxn(db, () => {
+      const ts = isoWithOffset(now);
+      // The status guard makes a clock that stopped since the read above a no-op, not a stray event.
+      const touched = db
+        .prepare("UPDATE intervals SET last_seen_at = ?, timestamp = ? WHERE id = ? AND status = 'running'")
+        .run(ts, ts, focused.id);
+      if (!touched.changes) return false;
+      const spanStart = source === "subagent_end" && spanMs != null ? now.getTime() - spanMs : null;
+      db.prepare("INSERT INTO activity (interval_id, ts_ms, source, agent_id, span_start_ms) VALUES (?, ?, ?, ?, ?)").run(
+        focused.id,
+        now.getTime(),
+        source,
+        agentId,
+        spanStart,
+      );
+      return true;
+    });
+    return { ok: true, recorded, interval_id: focused.id };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { ok: false, error: { code: "busy", message } };
+  } finally {
+    db.close();
+  }
+}
+
+/**
  * Live durations for a running row (no close yet).
  * @param {import("node:sqlite").DatabaseSync} db
  */
@@ -500,9 +571,11 @@ function liveSeconds(db, row) {
   const d = computeDurations({ startedMs, events: eventsFor(db, row), idleSeconds: DEFAULT_IDLE_SECONDS });
   return {
     active_seconds: d.active_seconds,
+    human_active_seconds: d.human_active_seconds,
     wall_seconds: d.wall_seconds,
     agent_busy_seconds: d.agent_busy_seconds,
     active_hms: formatHms(d.active_seconds),
+    human_active_hms: formatHms(d.human_active_seconds),
     wall_hms: formatHms(d.wall_seconds),
     agent_busy_hms: formatHms(d.agent_busy_seconds),
     first_active_at: isoWithOffset(new Date(d.first_active_ms)),
@@ -756,7 +829,8 @@ export function focusInterval(root, { id, now = new Date() }) {
  * Stop one running row. `stopped` is the effective end from `computeDurations`:
  * the last activity, or the close time when the close counts. `closed_at` keeps
  * when the close actually ran, for audit.
- * Billable defaults to active time when it was measured, otherwise to wall.
+ * Billable defaults to wall time. A project on `track-billable active` bills the person's active
+ * time (never unattended agent runtime) when hooks measured it, otherwise wall.
  * @param {import("node:sqlite").DatabaseSync} db
  * @param {ReturnType<typeof mapRow>} row
  * @param {{ now: Date, autoClose?: boolean, userMinutes?: number | null, useSuggested?: boolean,
@@ -795,8 +869,9 @@ function applyStopRow(
     [row.last_seen_at, row.started].find((iso) => Date.parse(iso) === d.last_active_ms) ||
     isoWithOffset(new Date(d.last_active_ms));
   const wallMin = Math.floor(d.wall_seconds / 60);
-  // Wall time is the default billable. A project that set `option track-billable active` bills
-  // measured active time; with no hook events, active time is unknown and wall time is used.
+  // Wall time is the default billable. A project that set `option track-billable active` bills the
+  // person's measured active time, not agent_busy_seconds; with no hook events it is unknown and
+  // wall time is used.
   let userMin = billableBasis === "active" && d.active_seconds != null ? Math.floor(d.active_seconds / 60) : wallMin;
   const needsUser = 0;
   const staleStop = stale ? 1 : 0;
@@ -1324,8 +1399,10 @@ export function listSessions(root, { now = new Date(), limit = 40, id } = {}) {
           wall: row.status === "running" ? row.live_wall : row.wall || "0:00",
           billable: row.billable || "0:00",
           active_seconds: row.active_seconds,
+          human_active_seconds: row.human_active_seconds,
           wall_seconds: row.wall_seconds,
           active_hms: row.active_hms,
+          human_active_hms: row.human_active_hms,
           wall_hms: row.wall_hms,
           focused: Boolean(row.focused),
           via: row.via || "",
@@ -1478,9 +1555,12 @@ const GLANCE_CLOCK_KEYS = [
   "wall",
   "billable",
   "active_seconds",
+  "human_active_seconds",
   "wall_seconds",
   "agent_busy_seconds",
   "active_hms",
+  "human_active_hms",
+  "agent_busy_hms",
   "wall_hms",
   "precision",
   "title_internal",

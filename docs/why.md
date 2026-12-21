@@ -185,7 +185,11 @@ The time from the start of an [interval](#interval) to its last activity. Idle t
 
 ### active time
 
-The part of [wall time](#wall-time) with real work in it. A gap of more than 5 minutes between two activity events does not count.
+The part of [wall time](#wall-time) that you spent on the task: your prompts, your reading of a reply and your back-and-forth with the agent. A gap of more than 5 minutes between two of your events counts as 5 minutes when it ends in your prompt, and does not count otherwise. Time that the agent ran on its own does not count either. That time is [agent-busy time](#agent-busy-time). Older pages and the JSON field `active_seconds` use this same name. The JSON field `human_active_seconds` is the same number.
+
+### agent-busy time
+
+The time the agent spent in a turn, a tool run or a subagent run, whether or not you were there. A project that bills [active time](#active-time) does not bill it.
 
 ### billable
 

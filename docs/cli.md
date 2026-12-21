@@ -223,7 +223,7 @@ A [binding](./why.md#binding "The link from a git clone to its Mental folder, ke
 | `mental uninstall` | Remove the skill, rule, hooks, MCP entry and Mental Track copies that Mental installed. OKF files stay. `--delete-data --confirm DELETE` also wipes `~/.mental`. `--project` removes project copies only. |
 | `mental option` | List or set optional features. See [Options](#options). |
 | `mental track` | Optional time tracking, off until `mental option track on`. Subcommands: `glance`, `start`, `stop`, `focus`, `discard`, `amend`, `report`, `export`. See [Time tracking](#time-tracking). |
-| `mental hooks on\|off` | Optional session-start hooks, default off. Alias of `mental option hooks`. `mental hooks session-start <host>` is what the installed hook runs. |
+| `mental hooks on\|off` | Optional host hooks, default off: a session-start brief, and prompt, tool, subagent and stop events for a running Track clock. Alias of `mental option hooks`. `mental hooks session-start <host>` and `mental hooks activity <host> <source>` are what the installed hooks run. Both always exit 0. |
 | `mental serve` | Optional MCP server over stdio, with the session commands (heartbeat, journal, park and others). Identity and setup commands stay in the CLI. |
 | `mental dashboard` | Optional read-only page on `127.0.0.1:3847`. A busy port falls back to another port unless you set `--port`. Views: Today, Attention, Library, Decisions, Map, Sit-downs (with Track on), All projects. `--no-open` prints the URL. `--idle-exit <minutes>` quits after that many idle minutes. Loopback only, GET and HEAD only, no CORS. Agents still use `--json`. Full page: [Dashboard](./dashboard.md). |
 | `mental doctor` | Check the install and the data, and print the next command to run. See [doctor](#doctor). |
@@ -262,7 +262,7 @@ Free Mental never needs these. Full guide: [Mental Pro](./pro.md).
 - `track` and `trailer` apply to this project. `--all` sets the default for all projects. Turning `track` off fails while clocks run.
 - `mcp` and `hooks` apply to the whole user. `--this` with them is a usage error.
 - `mental option trailer on` installs a `prepare-commit-msg` hook. It chains an existing hook, appends `Mental-Decision: <id>/<path>`, and never fails the commit. Default off.
-- `mental option track-billable active|wall` sets what one project bills when a clock stops: wall time (default) or measured active time. Add `--all` to set the default for every project.
+- `mental option track-billable active|wall` sets what one project bills when a clock stops: wall time (default) or your own measured active time, never the agent's unattended runtime. Add `--all` to set the default for every project.
 
 `mental option decide` sets up the optional [decision model](./decide.md): TypeSafe Jev, OpenAI Decisions, Cloudflare Clef, or a custom endpoint. `mental option jev` is an alias. The MCP server never exposes it.
 
@@ -281,7 +281,7 @@ mental option decide [status|on|off|key <KEY>|key -|key clear|provider <P>|url <
 Time tracking is off by default. When it is on, agents write private and customer-ready titles and bodies from the current work. They refresh them at park, journal and handoff.
 
 - `track start` makes sure a clock runs, machine-wide. `--new` starts another clock.
-- Stop sets the [billable](./why.md#billable "Wall time by default; a project can switch to active time.") time to the [wall time](./why.md#wall-time "Time from the start of a clock to its last activity."). After `mental option track-billable active`, that project bills the [active time](./why.md#active-time "Time with real work in it; gaps over 5 minutes do not count.") when hooks measured it. `--billable suggested` uses the time since `last_seen`.
+- Stop sets the [billable](./why.md#billable "Wall time by default; a project can switch to active time.") time to the [wall time](./why.md#wall-time "Time from the start of a clock to its last activity."). After `mental option track-billable active`, that project bills your own [active time](./why.md#active-time "Your own time on the task. Time the agent runs on its own does not count.") when hooks measured it. `--billable suggested` uses the time since `last_seen`.
 - The report includes running clocks. Missing customer copy returns structured `review` JSON.
 - Customer export rows contain the date, the work description, wall time and billable time.
 - The terminal heartbeat and pulse never show hours.

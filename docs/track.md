@@ -54,16 +54,65 @@ Other clocks that can continue stay open.
 Track records three times for each interval, in exact seconds:
 
 - [Wall time](./why.md#wall-time "Time from the start of a clock to its last activity.") runs from the start to the end of the clock.
-- [Active time](./why.md#active-time "Time with real work in it; gaps over 5 minutes do not count.") adds up the gaps of 300 seconds (5 minutes) or less between two activity points. A longer gap adds nothing.
-- Agent-busy time is the time the agent was in a turn, a tool run or a subagent run.
+- [Active time](./why.md#active-time "Your own time on the task. Time the agent runs on its own does not count.") is the time that you were there. Your prompts, the agent's `stop` events, the clock start, and a stop or park within 5 minutes of the last `stop` are the points that count. Two such points that are 300 seconds (5 minutes) or less apart add the time between them. A longer gap that ends in your prompt adds 5 minutes: you came back and typed, so you were likely reading or thinking, but the rest of the gap is not proven. Any other longer gap adds nothing, however busy the agent was inside it. A tool call or a subagent event never fills a gap.
+- Agent-busy time is the time the agent was in a turn, a tool run or a subagent run, whether or not you were there.
+
+The three times answer three questions. Wall time is how long the task was open. Agent-busy time is how long the AI worked. Active time is how long you worked. A prompt, then 45 minutes of an agent and its subagents working alone, then a `stop`, gives about 45 minutes of wall time, 45 minutes of agent-busy time and almost no active time. A session in which you send a prompt every 2 to 3 minutes gives active time for its whole length. For an agent turn, the idle limit is a cliff: a turn of 4 minutes counts, because you are assumed to be there, and a turn of 6 minutes does not, unless a prompt or a `stop` falls inside it. For the time between a reply and your next prompt, it is a cap: 4 minutes of reading counts as 4, and 20 minutes counts as 5. A permission click or other steering inside a long turn is not an event that Mental can see, so it is not counted.
 
 [Billable](./why.md#billable "Wall time by default; a project can switch to active time.") time is set when the clock stops. By default it is the wall time. Mental does not ask.
 
-To bill active time for one project, run `mental option track-billable active` in that repo. To go back, run `mental option track-billable wall`. Add `--all` to set the default for every project. When no hook events measured active time, Mental bills the wall time.
+To bill your own active time for one project, run `mental option track-billable active` in that repo. It never bills agent-busy time that you did not attend. To go back, run `mental option track-billable wall`. Add `--all` to set the default for every project. When no hook events measured active time, Mental bills the wall time.
 
-Only host hook events (prompt, tool, subagent and stop events) make active time measurable. A start, a focus or a [heartbeat](./why.md#heartbeat "A quick read of where this repo stands: next step, last outcome, git, open items.") call counts as activity for wall time, but these calls are too far apart to measure active time. Without hook events, active and agent-busy time are null, and billable is the wall time. `mental hooks on` adds only a session-start hook, and that hook writes no activity events. So today, billable usually equals wall time.
+Only host hook events (prompt, tool, subagent and stop events) make active time measurable. A start, a focus or a [heartbeat](./why.md#heartbeat "A quick read of where this repo stands: next step, last outcome, git, open items.") call counts as activity for wall time, but these calls are too far apart to measure active time. Without hook events, active and agent-busy time are null, and billable is the wall time.
 
 You can record a smaller billable time with `--billable h:mm` on stop. It must be less than or equal to the wall time.
+
+### Hooks and activity events
+
+When hooks are on and Track is on for at least one project, Mental writes these events next to the session-start hook:
+
+| Host | Event | Recorded as |
+| --- | --- | --- |
+| Claude Code | `UserPromptSubmit` | `prompt` |
+| Claude Code | `PostToolUse` | `tool` |
+| Claude Code | `SubagentStart`, `SubagentStop` | `subagent_start`, `subagent_end` |
+| Claude Code | `Stop` | `stop` |
+| Cursor | `beforeSubmitPrompt` | `prompt` |
+| Cursor | `postToolUse` | `tool` |
+| Cursor | `subagentStop` | `subagent_end`, with the run's length |
+| Cursor | `stop` | `stop` |
+| Copilot | `userPromptSubmitted` | `prompt` |
+| Copilot | `postToolUse` | `tool` |
+| Copilot | `subagentStart`, `subagentStop` | `subagent_start`, `subagent_end` |
+| Copilot | `agentStop` | `stop` |
+| Antigravity | `PostToolUse` | `tool` |
+| Antigravity | `Stop` | `stop` |
+| OpenCode | a typed prompt (`session.inbox.enqueued`, item `user`) | `prompt` |
+| OpenCode | a background result (`session.inbox.enqueued`, other items) | `notify` |
+| OpenCode | `session.tool.success`, `session.tool.failed` | `tool` |
+| OpenCode | a subagent session starts or ends | `subagent_start`, `subagent_end` |
+| OpenCode | `session.execution.succeeded`, `failed` or `interrupted` | `stop` |
+
+Each entry runs `mental hooks activity <host> <source>`. The command only adds an event to the clock that is running and focused. It never starts, stops or reopens a clock, so a clock from another day stays closed. It does nothing when Track is off for the project, when no clock runs, or when the database is locked, and it always exits 0, so it cannot block your session. A `tool` event within 20 seconds of the last event is dropped, because a burst of tool calls is one burst of work. A recorded event also refreshes `last_seen`, so a long unattended run does not look stale. Claude Code runs the prompt, tool and subagent-start events in the background.
+
+When background work ends (a subagent or a shell task that the agent started in the background), Claude Code sends the result to the agent as a prompt that starts with `<task-notification>`. No person typed it, so Mental records it as `notify`. A `notify` starts a busy turn like a prompt does, but neither it nor the `stop` that ends its turn counts as your time.
+
+Mental writes the Copilot, Antigravity and OpenCode hooks only when that host is installed:
+
+- Copilot: Mental owns `~/.copilot/hooks/mental-track.json` (or `$COPILOT_HOME/hooks/`). The file has a `bash` and a `powershell` command for each event. A subagent's own prompt and stop carry its `agentId`, so they count as agent time.
+- Antigravity: Mental owns the `mental-track` entry in `~/.gemini/config/hooks.json`, and leaves your other entries alone. Antigravity documents no prompt event (`PreInvocation` fires before every model call), so Mental records only tools and stops there. Your active time in Antigravity comes from the clock start and its `Stop` events. Hooks run with the folder of `hooks.json` as their working directory, so Mental reads the project from the payload's `cwd`. A subagent runs in its own conversation, and its events carry a `conversationId` that differs from `rootConversationId`. Mental stores that `conversationId` as the subagent id, so a subagent's `Stop` counts as agent time, not as the end of your turn. A test with the `agy` CLI 1.6.1 confirmed these fields.
+- OpenCode has no hook files. Mental writes a plugin, `~/.config/opencode/plugins/mental-track.js`, that watches OpenCode's event stream and starts `mental hooks activity opencode <source>` without waiting for it. OpenCode loads plugins when its background service starts, so restart OpenCode after `mental hooks on`.
+
+Cursor's command-line agent (`cursor-agent -p`) runs fewer hooks than the Cursor app. In a test with version 2026.12.02 it ran only `postToolUse`, so a headless Cursor run records tool events but no prompts or stops.
+
+Two Cursor hooks are left out on purpose:
+
+- `subagentStart`. It is a permission hook: if its output is wrong, Cursor blocks the subagent. Mental uses `subagentStop` instead. Its `duration_ms` gives the start of the run, so the one event records the whole subagent.
+- `afterAgentResponse`. It fires once for each assistant message, not once for each agent loop. If Mental read it as `stop`, a long unattended run that writes a message every few minutes would count as your active time, and the busy turn would end at the first message. Cursor's `stop` already marks the end of the loop.
+
+Activity hooks start a short `mental` process on every prompt and tool call, so they exist only while Track is on somewhere. `mental option track on` adds them if hooks are on, and `mental option track off` removes them once Track is off for every project. Track never turns hooks on for you: with hooks off, Track has no events, and active time stays empty.
+
+If the activity hooks do not match Track (for example, you turned hooks on before activity hooks existed), `mental doctor` shows a `hooks` warning. Run `mental hooks on` to rewrite the entries in place. Your own hooks stay, and `mental hooks off` removes only Mental's entries.
 
 ### Where wall time ends
 
@@ -123,7 +172,7 @@ A customer export with missing copy fails with `needs-customer-copy`. It does no
 - **Invent a smaller billable time.** The agent changes billable time only from evidence in the conversation, or when you tell it to.
 - **Backfill old rows.** Mental does not quietly rewrite old intervals that have `needs_user` set.
 - **Run one clock for weeks.** A park, a new calendar day, or 12 hours since the start begins a new interval. A missed start stays a gap.
-- **Start from hooks.** `mental hooks on` loads `mental status --json` when a session starts. It does not start, stop or refresh a clock.
+- **Start or stop a clock from hooks.** `mental hooks on` loads `mental status --json` when a session starts, and its activity hooks add events to a clock that already runs. Neither starts or stops a clock.
 - **Show hours in the continuity views.** The terminal heartbeat and the [pulse](./why.md#pulse "One short row per project, so you see all your repos at once.") never print hours. Use `mental track` or `mental track report`.
 - **Live in git.** Never `git add` `time.sqlite` or a timesheet export. `mental doctor` exits 3 when `time.sqlite` is tracked by git. `--out` inside the git worktree is a usage error.
 - **Replace Mental.** Continuity is the product: the [resume](./why.md#resume "The exact next step, written so the next chat can start on it at once.") point, decisions and [residue](./why.md#residue "Loose ends that are not finished, such as a concern or a result nobody has checked."). Track is a separate add-on. When Track is off, agents do nothing with it and do not suggest turning it on.
@@ -208,8 +257,9 @@ Stop, glance and report rows include these fields:
 | Field | Meaning |
 | --- | --- |
 | `wall_seconds`, `wall_hms` | Wall time, in seconds and as `HH:MM:SS`. |
-| `active_seconds`, `active_hms` | Active time. Null when no hook events measured it. |
-| `agent_busy_seconds`, `agent_busy_hms` | Agent-busy time. Null when no hook events measured it. |
+| `active_seconds`, `active_hms` | Active time: your own time, not the agent's unattended runtime. Null when no hook events measured it. |
+| `human_active_seconds`, `human_active_hms` | The same values as `active_seconds` and `active_hms`, under their explicit names. |
+| `agent_busy_seconds`, `agent_busy_hms` | Agent-busy time: how long the agent worked, attended or not. Null when no hook events measured it. |
 | `wall`, `billable` | Whole minutes as `h:mm`. Seconds round down, so an interval under 60 seconds shows `0:00`. |
 | `user` | Old name for `billable`, kept for compatibility. |
 | `precision` | `second`, or `minute` for intervals stopped before schema 3. |
@@ -247,7 +297,7 @@ When `mental heartbeat --json` includes `data.track.enabled`, follow the Mental 
 1. If `runningCount` is 0, or the clock is stale or from another day, start a clock. Write a short private and customer-ready title and body.
 2. Start twice is safe.
 3. At park, handoff or journal, write the customer copy again on that same command.
-4. Let billable default to the wall time. A project that ran `mental option track-billable active` bills measured active time. Never change that setting unless the user asks, and never invent a smaller duration.
+4. Let billable default to the wall time. A project that ran `mental option track-billable active` bills the user's measured active time, not the agent's unattended runtime. Never change that setting unless the user asks, and never invent a smaller duration.
 5. `stop --billable suggested` uses the `last_seen` time. `--accept-stale` does nothing.
 6. Ask only when something is not clear. Prefer the host's question tool.
 

@@ -276,7 +276,8 @@ const FAQS: readonly Faq[] = [
     a: (
       <>
         Only if you turn it on with <Code size="inherit">mental option track on</Code>. It is off by
-        default. Hours never go in git.
+        default. With hooks on, it keeps your own time apart from the time the agent works alone. Hours
+        never go in git.
       </>
     ),
   },

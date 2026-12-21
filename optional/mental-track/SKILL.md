@@ -79,7 +79,7 @@ mental handoff --title "…" --body "…" --title-external "…" --body-external
 - When tracking is on, `track start --via <host>` after heartbeat if
   `runningCount` is 0 (or the runner is another day / past 12h). Not only when
   the user asked about hours. Hooks never start a clock (the session-start hook
-  is status-only). If `data.track.unclocked` is true, say the gap and start now.
+  is status-only, and the activity hooks only add events to a clock that runs). If `data.track.unclocked` is true, say the gap and start now.
   Generate and pass internal + customer title/body
   from the current task. Do not ask for wording by default. Calling start again
   the same sit-down is **ensure-running**
@@ -109,7 +109,12 @@ mental handoff --title "…" --body "…" --title-external "…" --body-external
   `stale_stop` is a flag, not a prompt. `closed_at` keeps the real close time.
 - Stop JSON carries exact seconds: `active_seconds`, `wall_seconds`,
   `agent_busy_seconds` and `HH:MM:SS` forms (`active_hms`, `wall_hms`).
-  `active_seconds` is null when no hook activity measured it.
+  `active_seconds` is the **user's** active time (`human_active_seconds` is the
+  same number): their prompts and back-and-forth, never the agent's unattended
+  runtime. That runtime is `agent_busy_seconds`. A prompt followed by 45 minutes
+  of autonomous work is about 45 minutes wall and busy, and almost no active.
+  `active_seconds` is null when no hook activity measured it. With
+  `option track-billable active`, billable is the user's active time.
 - When `start` cannot continue, it closes the leftover at **`last_seen`**, then
   starts a new interval. Extra running rows on the ensured task also close at
   `last_seen`. Other continuable clocks stay.

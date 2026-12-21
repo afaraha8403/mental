@@ -287,7 +287,7 @@ Optional commands:
 
 ```bash
 mental install --mcp    # register `mental serve` in ~/.cursor/mcp.json + ~/.claude.json (+ ~/.codex/config.toml if present)
-mental hooks on         # session-start hooks (Cursor + Claude Code); default off
+mental hooks on         # session-start and Track activity hooks (Cursor + Claude Code); default off
 mental option track on  # per-UUID sit-down clock; never from install paste unless the user asked
 mental doctor           # PATH, bindings, ignore, skills, npm update, host plugin lag, optionals[]
 mental doctor --fix     # safe repairs: home install + git excludes, and redacts credential shapes in bundle Markdown (never --project)
@@ -301,16 +301,21 @@ Notes on these commands:
 
 ### Hooks
 
-`mental hooks on` writes a session-start command for each host:
+`mental hooks on` writes a session-start command for each host. While Track is on for at least one project, it also writes a set of activity commands:
 
-| Host | File | Command |
-| --- | --- | --- |
-| Cursor | `~/.cursor/hooks.json` | `mental hooks session-start cursor` |
-| Claude Code | `~/.claude/settings.json` | `mental hooks session-start claude-code` |
+| Host | File | Session-start command | Activity commands |
+| --- | --- | --- | --- |
+| Cursor | `~/.cursor/hooks.json` | `mental hooks session-start cursor` | `mental hooks activity cursor <prompt\|tool\|subagent_end\|stop>` |
+| Claude Code | `~/.claude/settings.json` | `mental hooks session-start claude-code` | `mental hooks activity claude-code <prompt\|tool\|subagent_start\|subagent_end\|stop>` |
+| Copilot | `~/.copilot/hooks/mental-track.json` | none | `mental hooks activity copilot <prompt\|tool\|subagent_start\|subagent_end\|stop>` |
+| Antigravity | `~/.gemini/config/hooks.json` (entry `mental-track`) | none | `mental hooks activity antigravity <tool\|stop>` |
+| OpenCode | `~/.config/opencode/plugins/mental-track.js` (a plugin) | none | `mental hooks activity opencode <source>` |
+
+The activity commands add events to a running Track clock. Each one starts a short `mental` process on every prompt or tool call, so Mental writes them only while Track is on somewhere. `mental option track on` adds them when hooks are on, and `mental option track off` removes them once Track is off for every project. Track never writes a hook file on its own. See [What time tracking can and cannot do](./track.md#hooks-and-activity-events).
 
 On Windows, the command starts with `mental.cmd`. The command resolves through PATH, so it still works after a Node reinstall. It prints the shape that each host injects: `additional_context` for Cursor and `hookSpecificOutput.additionalContext` for Claude Code. The output is valid JSON of at most 4,000 characters.
 
-Hooks from 0.12.1 and older point to an absolute `hooks/session-start.sh`. That script still works. When hooks are on, `mental install` rewrites those entries.
+Hooks from 0.12.1 and older point to an absolute `hooks/session-start.sh`. That script still works. When the activity commands do not match Track (missing while Track is on, or left behind while Track is off everywhere), `mental doctor` warns. When hooks are on, `mental install` rewrites both kinds of old entry, and `mental hooks on` does the same. Your own hooks stay.
 
 ### Optional features need consent
 
@@ -329,7 +334,7 @@ Time tracking is off by default. When you turn it on, agents do the work below:
 - They clock [wall time](./why.md#wall-time "Time from the start of a clock to its last activity.") and [billable](./why.md#billable "Wall time by default; a project can switch to active time.") time.
 - They refresh the record at park, journal or handoff.
 
-Billable time defaults to the wall time. A project can bill active time instead with `mental option track-billable active`. When the right choice is unclear, the agent asks one plain-text draft question with short single-select options. It uses the host's own question UI, or the same choices as a numbered text list. `--new` starts another clock.
+Billable time defaults to the wall time. A project can bill your own active time instead with `mental option track-billable active`. That setting never bills the agent's unattended runtime. When the right choice is unclear, the agent asks one plain-text draft question with short single-select options. It uses the host's own question UI, or the same choices as a numbered text list. `--new` starts another clock.
 
 Customer exports contain dated work descriptions and hours, never private detail. Track does **not** rebuild hours from git, guess a duration or print hours in the terminal heartbeat. Hours live in `time.sqlite` in the bundle, never in git. The track skill comes from `optional/mental-track/`, and Mental copies it only when Track is on, not from the plugin `skills/`. For the full contract, see [What time tracking can and cannot do](./track.md).
 

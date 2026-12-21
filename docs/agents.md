@@ -238,15 +238,18 @@ MCP is for agents that only have tools, such as parallel sessions and orchestrat
 ## Optional hooks
 
 ```bash
-mental hooks on         # Cursor sessionStart + Claude Code SessionStart → mental hooks session-start <host>
+mental hooks on         # session-start + Track activity hooks for Cursor and Claude Code
 mental hooks off
 ```
 
-The hook runs `mental hooks session-start <host>`. That command reads `mental status --json` and prints it as the session's added context.
+The session-start hook runs `mental hooks session-start <host>`. That command reads `mental status --json` and prints it as the session's added context.
+
+The activity hooks run `mental hooks activity <host> <source>` on a prompt, a tool call, a subagent start or end, and a stop. They add an event to a Track clock that already runs, so Track can tell your own time from the agent's unattended runtime. Mental writes them only while Track is on for some project; `mental option track on|off` adds or removes them when hooks are on. See [What time tracking can and cannot do](./track.md). Claude Code, Cursor, Copilot, Antigravity and OpenCode get them; the last three only when they are installed. They print nothing for Claude Code. They do nothing when Track is off.
 
 - Claude Code gets `SessionStart` only. It also fires after compaction. `mental hooks on` removes old Mental `PreCompact` entries.
 - Cursor imports Claude Code hooks by default. Inside Cursor, the imported Claude Code copy prints nothing, because Cursor's own entry already adds the context.
-- A hook always exits 0, so it never blocks a session from starting.
+- A hook always exits 0, so it never blocks a session from starting or an action from running.
+- A session-start-only install from an older version is out of date. `mental doctor` warns, and `mental hooks on` (or `mental install`, when hooks are on) rewrites the entries in place. Your own hooks stay.
 
 Mental never journals automatically when a session stops. The skill and rule stay the real contract, because Cursor can drop `additional_context`. Hooks do **not** start or stop a timer.
 
@@ -257,7 +260,7 @@ Time tracking is off by default. If heartbeat JSON includes `data.track.enabled`
 1. When `runningCount` is 0, start a clock with short AI-generated internal and customer-ready titles and bodies. A second start is safe: a second session joins the running clock.
 2. At park, handoff or journal, write new customer copy from the finished work on that same command.
 
-Stop sets the [billable](./why.md#billable "Wall time by default; a project can switch to active time.") time to the [wall time](./why.md#wall-time "Time from the start of a clock to its last activity."). A project that ran `mental option track-billable active` bills the [active time](./why.md#active-time "Time with real work in it; gaps over 5 minutes do not count.") when hooks measured it. `stop --billable suggested` uses the time since `last_seen`. `--accept-stale` does nothing.
+Stop sets the [billable](./why.md#billable "Wall time by default; a project can switch to active time.") time to the [wall time](./why.md#wall-time "Time from the start of a clock to its last activity."). A project that ran `mental option track-billable active` bills your own [active time](./why.md#active-time "Your own time on the task. Time the agent runs on its own does not count.") when hooks measured it, not the agent's unattended runtime. `stop --billable suggested` uses the time since `last_seen`. `--accept-stale` does nothing.
 
 Ask the user only when the client, the billable treatment or safe customer wording is truly unclear. A question that every host can show has:
 
