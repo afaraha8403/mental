@@ -15,92 +15,56 @@ import {
   legalFlagHint,
   suggestCommands,
 } from "./lib/catalog.mjs";
-import { cmdWhere } from "./commands/where.mjs";
-import { cmdStatus } from "./commands/status.mjs";
-import { cmdJournalS, cmdDecideS, cmdNoteS, cmdAttentionS, cmdParkS, cmdHandoffS } from "./lib/similar.mjs";
-import { cmdRelink } from "./commands/relink.mjs";
-import { cmdRetag } from "./commands/retag.mjs";
-import { cmdSupersede, cmdObsolete } from "./commands/supersede.mjs";
-import { cmdBrief } from "./commands/brief.mjs";
-import { cmdExtract } from "./commands/extract.mjs";
-import { cmdInstall } from "./commands/install.mjs";
-import { cmdDoctor } from "./commands/doctor.mjs";
-import { cmdLocal } from "./commands/local.mjs";
-import { cmdSearch } from "./commands/search.mjs";
-import { cmdReindex } from "./commands/reindex.mjs";
-import { cmdList } from "./commands/list.mjs";
-import { cmdShow } from "./commands/show.mjs";
-import { cmdHeartbeat } from "./commands/heartbeat.mjs";
-import { cmdRemap } from "./commands/remap.mjs";
-import { cmdSplit } from "./commands/split.mjs";
-import { cmdMove } from "./commands/move.mjs";
-import { cmdLink } from "./commands/link.mjs";
-import { cmdBackup } from "./commands/backup.mjs";
-import { cmdRestore } from "./commands/restore.mjs";
-import { cmdImport } from "./commands/import.mjs";
-import { cmdWhy } from "./commands/why.mjs";
-import { cmdTrailer } from "./commands/trailer.mjs";
-import { cmdUninstall } from "./commands/uninstall.mjs";
-import { cmdHooks } from "./commands/hooks.mjs";
-import { cmdServe } from "./commands/serve.mjs";
-import { cmdDashboard } from "./commands/dashboard.mjs";
-import { cmdPulse } from "./commands/pulse.mjs";
-import { cmdOption } from "./commands/option.mjs";
-import { cmdTrack } from "./commands/track.mjs";
-import { cmdSchema } from "./commands/schema.mjs";
-import { cmdCompletion } from "./commands/completion.mjs";
 import { homeFromEnv } from "./lib/install-cli.mjs";
 import { maybeAutoSetup } from "./lib/auto-setup.mjs";
 
-export { parseArgv } from "./lib/args.mjs";
-export { normalizeOrigin, findGitRoot } from "./lib/git.mjs";
-export { resolveBundle, findLocalMental } from "./lib/resolve.mjs";
-export { resolveOrCreateBinding, loadBindings } from "./lib/bindings.mjs";
-export { cmdWhere } from "./commands/where.mjs";
-export { cmdStatus } from "./commands/status.mjs";
-
+/**
+ * Command name → loader of its handler. A command's modules load only when that command runs, so a
+ * short process (a hook ping fires on every tool call) does not pay for the whole CLI.
+ * @type {Record<string, () => Promise<(args: object, io: object) => number | Promise<number>>>}
+ */
 export const COMMANDS = {
-  where: cmdWhere,
-  status: cmdStatus,
-  journal: cmdJournalS,
-  decide: cmdDecideS,
-  note: cmdNoteS,
-  install: cmdInstall,
-  doctor: cmdDoctor,
-  local: cmdLocal,
-  search: cmdSearch,
-  reindex: cmdReindex,
-  list: cmdList,
-  show: cmdShow,
-  relink: cmdRelink,
-  retag: cmdRetag,
-  supersede: cmdSupersede,
-  obsolete: cmdObsolete,
-  brief: cmdBrief,
-  extract: cmdExtract,
-  heartbeat: cmdHeartbeat,
-  attention: cmdAttentionS,
-  remap: cmdRemap,
-  split: cmdSplit,
-  move: cmdMove,
-  new: cmdSplit,
-  link: cmdLink,
-  backup: cmdBackup,
-  restore: cmdRestore,
-  import: cmdImport,
-  why: cmdWhy,
-  trailer: cmdTrailer,
-  uninstall: cmdUninstall,
-  hooks: cmdHooks,
-  serve: cmdServe,
-  dashboard: cmdDashboard,
-  park: cmdParkS,
-  handoff: cmdHandoffS,
-  pulse: cmdPulse,
-  option: cmdOption,
-  track: cmdTrack,
-  schema: cmdSchema,
-  completion: cmdCompletion,
+  where: async () => (await import("./commands/where.mjs")).cmdWhere,
+  status: async () => (await import("./commands/status.mjs")).cmdStatus,
+  journal: async () => (await import("./lib/similar.mjs")).cmdJournalS,
+  decide: async () => (await import("./lib/similar.mjs")).cmdDecideS,
+  note: async () => (await import("./lib/similar.mjs")).cmdNoteS,
+  install: async () => (await import("./commands/install.mjs")).cmdInstall,
+  doctor: async () => (await import("./commands/doctor.mjs")).cmdDoctor,
+  local: async () => (await import("./commands/local.mjs")).cmdLocal,
+  search: async () => (await import("./commands/search.mjs")).cmdSearch,
+  reindex: async () => (await import("./commands/reindex.mjs")).cmdReindex,
+  list: async () => (await import("./commands/list.mjs")).cmdList,
+  show: async () => (await import("./commands/show.mjs")).cmdShow,
+  relink: async () => (await import("./commands/relink.mjs")).cmdRelink,
+  retag: async () => (await import("./commands/retag.mjs")).cmdRetag,
+  supersede: async () => (await import("./commands/supersede.mjs")).cmdSupersede,
+  obsolete: async () => (await import("./commands/supersede.mjs")).cmdObsolete,
+  brief: async () => (await import("./commands/brief.mjs")).cmdBrief,
+  extract: async () => (await import("./commands/extract.mjs")).cmdExtract,
+  heartbeat: async () => (await import("./commands/heartbeat.mjs")).cmdHeartbeat,
+  attention: async () => (await import("./lib/similar.mjs")).cmdAttentionS,
+  remap: async () => (await import("./commands/remap.mjs")).cmdRemap,
+  split: async () => (await import("./commands/split.mjs")).cmdSplit,
+  move: async () => (await import("./commands/move.mjs")).cmdMove,
+  new: async () => (await import("./commands/split.mjs")).cmdSplit,
+  link: async () => (await import("./commands/link.mjs")).cmdLink,
+  backup: async () => (await import("./commands/backup.mjs")).cmdBackup,
+  restore: async () => (await import("./commands/restore.mjs")).cmdRestore,
+  import: async () => (await import("./commands/import.mjs")).cmdImport,
+  why: async () => (await import("./commands/why.mjs")).cmdWhy,
+  trailer: async () => (await import("./commands/trailer.mjs")).cmdTrailer,
+  uninstall: async () => (await import("./commands/uninstall.mjs")).cmdUninstall,
+  hooks: async () => (await import("./commands/hooks.mjs")).cmdHooks,
+  serve: async () => (await import("./commands/serve.mjs")).cmdServe,
+  dashboard: async () => (await import("./commands/dashboard.mjs")).cmdDashboard,
+  park: async () => (await import("./lib/similar.mjs")).cmdParkS,
+  handoff: async () => (await import("./lib/similar.mjs")).cmdHandoffS,
+  pulse: async () => (await import("./commands/pulse.mjs")).cmdPulse,
+  option: async () => (await import("./commands/option.mjs")).cmdOption,
+  track: async () => (await import("./commands/track.mjs")).cmdTrack,
+  schema: async () => (await import("./commands/schema.mjs")).cmdSchema,
+  completion: async () => (await import("./commands/completion.mjs")).cmdCompletion,
 };
 
 function dailyHint() {
@@ -175,14 +139,13 @@ export async function run(argv, ctx = {}) {
   }
 
   if (!args.command) {
-    if (args.json) return cmdHeartbeat(ctxArgs, io);
-    if (humanTty) return cmdHeartbeat(ctxArgs, io);
+    if (args.json || humanTty) return (await COMMANDS.heartbeat())(ctxArgs, io);
     stdout.write(usage());
     return EXIT_USAGE;
   }
 
-  const handler = COMMANDS[args.command];
-  if (!handler) {
+  const load = COMMANDS[args.command];
+  if (!load) {
     const suggestions = suggestCommands(args.command);
     printResult(stdout, ctxArgs, false, undefined, {
       code: "unknown-command",
@@ -201,15 +164,15 @@ export async function run(argv, ctx = {}) {
     return 1;
   }
 
-  const result = handler(ctxArgs, io);
-  return await Promise.resolve(result);
+  const handler = await load();
+  return await Promise.resolve(handler(ctxArgs, io));
 }
 
 async function main() {
   const argv = process.argv.slice(2);
   const args = parseArgv(argv);
   if (!args.help && !args.version) {
-    const setup = maybeAutoSetup({ command: args.command, home: homeFromEnv(process.env), env: process.env });
+    const setup = await maybeAutoSetup({ command: args.command, home: homeFromEnv(process.env), env: process.env });
     if (setup?.written && process.stderr.isTTY && !args.json) {
       process.stderr.write(`Mental ${setup.version} set up its skill and rules for your agents. Check with \`mental doctor\`.\n`);
     }

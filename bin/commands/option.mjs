@@ -4,10 +4,10 @@
  */
 import { resolveBundle } from "../lib/resolve.mjs";
 import { readFileSync } from "node:fs";
-import { DECIDE_PROVIDERS, FEATURES, PER_BUNDLE_FEATURES, listOptionals, loadConfig, maskKey, resolveDecide, setDecideConfig, setFeature } from "../lib/config.mjs";
+import { DECIDE_PROVIDERS, FEATURES, PER_BUNDLE_FEATURES, isFeatureOn, listOptionals, loadConfig, maskKey, resolveDecide, setDecideConfig, setFeature } from "../lib/config.mjs";
 import { usageToday } from "../lib/jev.mjs";
 import { PROVIDER_INFO } from "../lib/decide-providers.mjs";
-import { enableHooks, disableHooks } from "../lib/hooks.mjs";
+import { enableHooks, disableHooks, hooksNeedRewrite } from "../lib/hooks.mjs";
 import { findGitRoot } from "../lib/git.mjs";
 import { installTrailerHook, removeTrailerHook } from "../lib/trailer.mjs";
 import { enableMcp, disableMcp } from "../lib/mcp-hosts.mjs";
@@ -373,6 +373,16 @@ export function cmdOption(args, io = {}) {
   if (feature === "track" && action === "on") {
     const copied = copyTrackSkills(home);
     extra.push(...(copied.written || []));
+  }
+  // Activity hooks exist only while Track is on somewhere. Sync them only when the user already
+  // consented to hooks, so Track never writes a host's hook file on its own.
+  if (feature === "track" && isFeatureOn(home, "hooks", null) && hooksNeedRewrite(home, args.env ?? process.env)) {
+    const hook = enableHooks(home, { env: args.env ?? process.env });
+    if (!hook.ok) {
+      printResult(stdout, args, false, undefined, hook.error);
+      return 1;
+    }
+    extra.push(...(hook.written || []));
   }
   if (feature === "trailer") {
     const gitRoot = findGitRoot(args.cwd ?? process.cwd(), { env: args.env ?? process.env });

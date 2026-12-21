@@ -36,6 +36,7 @@ import { detectSkillHosts } from "../lib/hosts.mjs";
 import { redactFileText, scanBundleSecrets } from "../lib/redact.mjs";
 import { writeAtomic } from "../lib/atomic.mjs";
 import { trailerHookInstalled } from "../lib/trailer.mjs";
+import { hooksNeedRewrite } from "../lib/hooks.mjs";
 import { formatDecideCallout, formatOptionalsTable } from "./option.mjs";
 import { TIME_DB, formatHmm, glanceTime, listOrphanTimeDbs, runningHealth } from "../lib/time.mjs";
 import { countParkHopsSinceMs, localDayStartMs } from "../lib/delta.mjs";
@@ -418,6 +419,19 @@ export async function cmdDoctor(args, io = {}) {
     const cfg = loadConfig(home);
     if (cfg.corrupt) {
       checks.push(check("config", false, "config.json is corrupt; optional features stay off", "warn"));
+    }
+    if (!cfg.corrupt && isFeatureOn(home, "hooks", null)) {
+      const outdated = hooksNeedRewrite(home, env);
+      checks.push(
+        check(
+          "hooks",
+          !outdated,
+          outdated
+            ? `hooks are on but out of date (Track activity hooks do not match Track, or an old session-start entry). Run \`${CMD} hooks on\` to rewrite them in place.`
+            : "hooks are installed and match Track",
+          outdated ? "warn" : "info",
+        ),
+      );
     }
     const gitRoot = resolved.ok ? resolved.data.gitRoot : findGitRoot(cwd, { env });
     if (gitRoot) {

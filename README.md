@@ -200,7 +200,7 @@ Every extra is **off** until you turn it on.
 | --- | --- | --- |
 | [Decision model](docs/decide.md) | Better search when nothing matches, warnings about near-duplicates, link and tag suggestions, stale-item checks in `doctor` | `mental option decide key <KEY>` (Cloudflare Clef has a free tier) |
 | [Time tracking](docs/track.md) | Wall and billable hours with private and client-ready descriptions, and a dated client export | `mental option track on` |
-| Session hooks | A new chat loads the Mental status by itself | `mental option hooks on` |
+| Session hooks | A new chat loads the Mental status by itself, and Track can tell your time from the agent's | `mental option hooks on` |
 | MCP server | Mental as tools, for agents that cannot run a shell | `mental option mcp on` |
 
 While no decision-model key is set, `mental install` and `mental doctor` show a box with the setup commands. `mental option decide off` hides it.

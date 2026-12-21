@@ -1,19 +1,29 @@
 /**
  * Per-task duration math for Mental Track. Pure functions: no database, no clock.
  *
- * Raw activity events are the source of truth. Active, agent-busy and wall
+ * Raw activity events are the source of truth. Human-active, agent-busy and wall
  * seconds are always recomputed from them, so a new idle threshold never
  * needs a migration.
+ *
+ * Three clocks run side by side and answer three different questions:
+ * - wall: how long the task was open, from its start to its last activity.
+ * - agent busy: how long the AI was running (turns and subagents), attended or not.
+ * - human active: how long the person was engaged. Unattended agent runtime is not in it.
  */
 
-/** Default idle gap in seconds. A longer gap between two events pauses active time. */
+/** Default idle gap in seconds. A longer gap between two human events pauses human active time. */
 export const DEFAULT_IDLE_SECONDS = 300;
 
+/** Stored close times carry whole seconds, so a close may land this far past one idle gap and still count. */
+const CLOSE_ROUNDING_MS = 1000;
+
 /**
- * Activity sources that host hooks write. Only these make active time measurable.
- * `heartbeat` and `manual` come from agent CLI calls, which are too sparse to measure active time.
+ * Activity sources that host hooks write. Only these make human active time measurable.
+ * `heartbeat` and `manual` come from agent CLI calls, which are too sparse to measure it.
+ * `notify` is a prompt the host injected itself (a Claude Code `<task-notification>` when background
+ * work ends): it starts an agent turn like a prompt, but no person typed it.
  */
-export const HOOK_SOURCES = new Set(["prompt", "tool", "subagent_start", "subagent_end", "stop"]);
+export const HOOK_SOURCES = new Set(["prompt", "notify", "tool", "subagent_start", "subagent_end", "stop"]);
 
 /** Every activity source the `activity` table accepts. */
 export const ACTIVITY_SOURCES = new Set([...HOOK_SOURCES, "heartbeat", "manual"]);
@@ -77,7 +87,7 @@ function busySpans(events, startedMs) {
   let turnLast = null;
   for (const e of events) {
     if (e.agent_id) continue;
-    if (e.source === "prompt") {
+    if (e.source === "prompt" || e.source === "notify") {
       if (turnStart != null && turnLast > turnStart) spans.push([turnStart, turnLast]);
       turnStart = e.ts_ms;
       turnLast = e.ts_ms;
@@ -114,6 +124,53 @@ function busySpans(events, startedMs) {
 }
 
 /**
+ * Time the person was engaged, in milliseconds.
+ *
+ * Human anchors are the clock start (it stands in for the first prompt, which can predate the
+ * clock), every main-thread `prompt`, every main-thread `stop` that ends a turn a prompt opened,
+ * and a close that counts. A `notify` turn is the agent reacting to its own background work, so
+ * neither the `notify` nor the `stop` that ends its turn is an anchor. A gap between two
+ * consecutive anchors is human time when it is at most `idleMs` long: that is a person reading
+ * a reply and typing the next prompt, or a short agent turn they stayed for. A longer gap that
+ * ends in a prompt earns `idleMs`: the person came back and typed, so they were likely reading or
+ * thinking, but the rest of the gap is not proven. Any other longer gap earns nothing, however
+ * busy the agent was inside it. Tool and subagent events are agent activity, so they never bridge
+ * a gap. A lone prompt followed by a 45-minute unattended run therefore earns no human time for
+ * that run, and the last anchor gets no tail credit.
+ * @param {number} startedMs
+ * @param {ActivityEvent[]} events sorted by ts_ms
+ * @param {number} idleMs
+ * @param {number | null} closeMs the close time when it counts as activity, else null
+ */
+function humanActiveMs(startedMs, events, idleMs, closeMs) {
+  /** @type {Array<{ ms: number, prompt: boolean }>} */
+  const anchors = [{ ms: startedMs, prompt: false }];
+  let yourTurn = true;
+  for (const e of events) {
+    if (e.agent_id) continue;
+    if (e.source === "prompt") {
+      yourTurn = true;
+      anchors.push({ ms: e.ts_ms, prompt: true });
+    } else if (e.source === "notify") {
+      yourTurn = false;
+    } else if (e.source === "stop" && yourTurn) {
+      anchors.push({ ms: e.ts_ms, prompt: false });
+    }
+  }
+  let total = 0;
+  for (let i = 1; i < anchors.length; i++) {
+    const gap = anchors[i].ms - anchors[i - 1].ms;
+    if (gap <= idleMs) total += gap;
+    else if (anchors[i].prompt) total += idleMs;
+  }
+  if (closeMs != null) {
+    const last = anchors[anchors.length - 1].ms;
+    if (closeMs - last <= idleMs + CLOSE_ROUNDING_MS) total += Math.max(0, closeMs - last);
+  }
+  return total;
+}
+
+/**
  * @typedef {object} ActivityEvent
  * @property {number} ts_ms Event time, UTC epoch milliseconds.
  * @property {string} source One of ACTIVITY_SOURCES.
@@ -123,20 +180,21 @@ function busySpans(events, startedMs) {
 
 /**
  * @typedef {object} DurationResult
- * @property {boolean} measured True when at least one hook event exists, so active time is known.
- * @property {number | null} active_seconds Null when not measured.
- * @property {number | null} agent_busy_seconds Null when not measured.
+ * @property {boolean} measured True when at least one hook event exists, so human active time is known.
+ * @property {number | null} active_seconds Human active time. Null when not measured. Stored column name.
+ * @property {number | null} human_active_seconds The same value as `active_seconds`, under its explicit name.
+ * @property {number | null} agent_busy_seconds AI runtime, attended or not. Null when not measured.
  * @property {number} wall_seconds Task start to its effective end.
  * @property {number} first_active_ms
  * @property {number} last_active_ms Effective end: the last activity, or the close time when the close counts.
  */
 
 /**
- * Compute active, agent-busy and wall time for one task interval.
+ * Compute human-active, agent-busy and wall time for one task interval.
  *
- * Active time is the union of busy spans and of every gap between consecutive
- * events that is at most `idleSeconds` long. A longer gap adds nothing, and the
- * last event gets no tail credit. Wall time runs from the start to the effective end.
+ * Human active time is what the person did (see `humanActiveMs`). Agent-busy time is the union
+ * of the busy spans, so a 45-minute unattended run is 45 minutes busy and almost none human.
+ * Wall time runs from the start to the effective end.
  *
  * The close counts as activity when it falls within one idle gap of the last
  * activity. With no hook events (nothing measured), a `trusted` close also
@@ -153,7 +211,8 @@ function busySpans(events, startedMs) {
  * @returns {DurationResult}
  * @example
  * computeDurations({ startedMs: 0, events: [{ ts_ms: 60_000, source: "tool" }] })
- * // → { measured: true, active_seconds: 60, wall_seconds: 60, ... }
+ * // → { measured: true, active_seconds: 0, agent_busy_seconds: 0, wall_seconds: 60, ... }
+ * // a tool event is agent activity, not a person at the keyboard
  */
 export function computeDurations({ startedMs, events = [], idleSeconds = DEFAULT_IDLE_SECONDS, close = null }) {
   const idleMs = Math.max(0, Number(idleSeconds) || 0) * 1000;
@@ -163,20 +222,16 @@ export function computeDurations({ startedMs, events = [], idleSeconds = DEFAULT
   const measured = sorted.some((e) => HOOK_SOURCES.has(e.source));
   const spans = busySpans(sorted, startedMs);
 
-  const points = [startedMs, ...sorted.map((e) => e.ts_ms), ...spans.map(([a]) => a)].sort((a, b) => a - b);
-  /** @type {Array<[number, number]>} */
-  const gaps = [];
-  for (let i = 1; i < points.length; i++) {
-    if (points[i] - points[i - 1] <= idleMs) gaps.push([points[i - 1], points[i]]);
-  }
+  let lastActive = startedMs;
+  for (const e of sorted) if (e.ts_ms > lastActive) lastActive = e.ts_ms;
+  for (const [a] of spans) if (a > lastActive) lastActive = a;
 
-  const lastActive = points[points.length - 1];
   let endMs = lastActive;
+  let closeCountsMs = null;
   if (close && Number.isFinite(close.ms) && close.ms > lastActive) {
-    // Stored ISO strings carry whole seconds, so allow under one second of rounding.
-    const near = close.ms - lastActive < idleMs + 1000;
+    const near = close.ms - lastActive < idleMs + CLOSE_ROUNDING_MS;
     if (near) {
-      gaps.push([lastActive, close.ms]);
+      closeCountsMs = close.ms;
       endMs = close.ms;
     } else if (!measured && close.trusted) {
       endMs = close.ms;
@@ -184,9 +239,11 @@ export function computeDurations({ startedMs, events = [], idleSeconds = DEFAULT
   }
 
   const firstActive = sorted.length ? Math.min(sorted[0].ts_ms, ...spans.map(([a]) => a)) : startedMs;
+  const human = measured ? Math.floor(humanActiveMs(startedMs, sorted, idleMs, closeCountsMs) / 1000) : null;
   return {
     measured,
-    active_seconds: measured ? Math.floor(unionMs([...gaps, ...spans]) / 1000) : null,
+    active_seconds: human,
+    human_active_seconds: human,
     agent_busy_seconds: measured ? Math.floor(unionMs(spans) / 1000) : null,
     wall_seconds: Math.floor((endMs - startedMs) / 1000),
     first_active_ms: firstActive,

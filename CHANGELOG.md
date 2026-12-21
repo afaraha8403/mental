@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-21
+
+### Features
+- Track activity hooks for Copilot, Antigravity and OpenCode. Copilot gets a Mental-owned `~/.copilot/hooks/mental-track.json` (prompt, tool, subagent and stop events). Antigravity gets a `mental-track` entry in `~/.gemini/config/hooks.json` (tool and stop only: it documents no prompt event). A subagent's events count as agent time, because Mental reads the subagent from `conversationId` and `rootConversationId`. OpenCode gets a plugin, `~/.config/opencode/plugins/mental-track.js`, that maps its event stream to the same events, including `notify` for a background result. Mental writes them only for installed hosts, only while Track is on, and `mental doctor` flags them when they are out of date.
+- `mental hooks on` now also installs Track activity hooks while Track is on for at least one project, so Track can measure active time. `mental option track on` adds them when hooks are on, and `mental option track off` removes them once Track is off everywhere, so users without Track never start a process on each tool call. Claude Code gets `UserPromptSubmit`, `PostToolUse`, `SubagentStart`, `SubagentStop` and `Stop`. Cursor gets `beforeSubmitPrompt`, `postToolUse`, `subagentStop` and `stop`; Cursor's `subagentStop` records the whole subagent run from its `duration_ms`, and `afterAgentResponse` is left out because it fires once per message. Each runs the new `mental hooks activity <host> <source>`, which adds an event to the focused running clock. It never starts, stops or reopens a clock, drops a `tool` event within 20 seconds of the last event, waits at most 250 ms on a locked database, and always exits 0. Before this, no hook wrote activity, so `active_seconds` was always null.
+- `mental doctor` warns (`hooks`) when hooks are on but an install has no activity hooks, as 0.16.0 and older wrote it. `mental hooks on`, or `mental install` while hooks are on, rewrites the entries in place and keeps your own hooks. `mental hooks off` removes only Mental's entries.
+- Stop, glance, report and sessions `--json` add `human_active_seconds` and `human_active_hms`: your own active time, the same value as `active_seconds`.
+
+### Fixes
+- Track no longer counts a Claude Code `<task-notification>` as your time. Claude Code sends the end of background work as a prompt, so a long unattended run with background subagents or shell tasks looked like a person typing every few minutes. Mental now records it as `notify`: it starts a busy turn, but neither it nor the `stop` that ends its turn is your time.
+- Track no longer counts the agent's unattended runtime as active time. A prompt followed by 45 minutes of an agent and its subagents working alone now gives about 45 minutes of wall time and agent-busy time, and almost no active time, so `mental option track-billable active` stops billing it. A session with a prompt every 2 to 3 minutes still counts as active for its whole span.
+
+### Changes
+- Each `mental` command now loads only its own modules, not the whole CLI. Startup drops from about 85 ms to about 32 ms, peak memory drops from about 78 MB to about 56 MB, and a Track activity hook ping takes about 54 ms instead of about 97 ms (measured on Linux).
+- Track's active time is now yours, not the agent's. Your prompts, the agent's `stop` events, the clock start and a stop or park within 5 minutes of the last `stop` are the points that count, and two of them 5 minutes or less apart add the time between them. A longer gap that ends in your prompt adds 5 minutes of reading time; any other longer gap adds nothing. Tool calls and subagent events never fill a gap, and a turn longer than 5 minutes counts only through a prompt or a `stop` inside it. `agent_busy_seconds` still holds the agent's runtime. 0.16.0 wrote no hook events, so its stored `active_seconds` values are null and no real row changes meaning.
+- The docs in the npm package now match the getmental.dev docs: why, quick start, how it works and reference.
+
 ## [0.16.0] - 2026-12-16
 
 ### Features

@@ -1,27 +1,37 @@
 /**
- * `mental hooks on|off` — optional session-start snippets. Default off.
- * `mental hooks session-start [claude-code|cursor]` — what those hooks run.
+ * `mental hooks on|off` — optional host hooks (session start and Track activity). Default off.
+ * `mental hooks session-start [claude-code|cursor]` — what the session-start hooks run.
+ * `mental hooks activity <claude-code|cursor> <source>` — what the activity hooks run.
  */
 import {
+  activityOutput,
   disableHooks,
   enableHooks,
   detectHookHost,
+  ACTIVITY_HOSTS,
   HOOK_HOSTS,
+  hookPayloadContext,
   isCursorHookProcess,
   sessionStartOutput,
 } from "../lib/hooks.mjs";
 import { HOST_VIA } from "../lib/via.mjs";
-import { setFeature } from "../lib/config.mjs";
+import { isFeatureOn, isFeatureOnAnywhere, setFeature } from "../lib/config.mjs";
 import { printResult, EXIT_USAGE } from "../lib/output.mjs";
-import { cmdStatus } from "./status.mjs";
+import { resolveBundle } from "../lib/resolve.mjs";
+import { assertLocalIgnorable } from "../lib/ignore.mjs";
+import { HOOK_SOURCES } from "../lib/track-durations.mjs";
+import { canWriteTime, recordHookActivity } from "../lib/time.mjs";
 
 /** How long a host-less run waits for the hook payload on stdin. */
 const STDIN_WAIT_MS = 500;
+/** How long an activity ping waits for the payload. It only fills in details, so it gives up sooner. */
+const ACTIVITY_STDIN_WAIT_MS = 200;
 
 export async function cmdHooks(args, io = {}) {
   const stdout = io.stdout ?? process.stdout;
   const action = (args.rest[0] || "").toLowerCase();
   if (action === "session-start") return runSessionStart(args, io);
+  if (action === "activity") return runActivity(args, io);
 
   const home = args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
   if (!home) {
@@ -77,6 +87,8 @@ async function runSessionStart(args, io) {
   let statusText = "";
   try {
     const sink = { write: (chunk) => ((statusText += String(chunk)), true) };
+    // Loaded here, not at the top: `hooks activity` runs on every tool call and needs none of it.
+    const { cmdStatus } = await import("./status.mjs");
     cmdStatus({ ...args, json: true, rest: [] }, { ...io, stdout: sink });
   } catch {
     statusText = "";
@@ -84,6 +96,52 @@ async function runSessionStart(args, io) {
   const out = sessionStartOutput({ host, event, statusText });
   if (out) stdout.write(`${out}\n`);
   return 0;
+}
+
+/**
+ * Record one host hook event on the running Track clock: `mental hooks activity <host> <source>`.
+ *
+ * Fail open, always: it exits 0 whatever goes wrong. Exit code 2 would block a Claude Code prompt
+ * or a Cursor action, and a slow or noisy ping would tax every tool call. Claude Code gets no
+ * output at all (its `UserPromptSubmit` stdout is read as context for the model).
+ * It skips quietly when tracking is off, no clock runs, the project is unknown, the database is
+ * locked, or a Claude Code hook fires inside Cursor (Cursor's own entry records that event).
+ * It never starts or stops a clock.
+ */
+async function runActivity(args, io) {
+  const stdout = io.stdout ?? process.stdout;
+  const host = (args.rest[1] || "").toLowerCase();
+  const source = (args.rest[2] || "").toLowerCase();
+  if (!ACTIVITY_HOSTS.includes(host) || !HOOK_SOURCES.has(source)) return 0;
+  try {
+    await recordFromHook(args, io, host, source);
+  } catch {
+    // A hook must never fail the host's action.
+  }
+  // Printed even when nothing was recorded: the host waits on this answer, not on the ping.
+  const out = activityOutput(host, source);
+  if (out) stdout.write(`${out}\n`);
+  return 0;
+}
+
+async function recordFromHook(args, io, host, source) {
+  const env = args.env ?? process.env;
+  const home = args.home ?? env.HOME ?? env.USERPROFILE ?? null;
+  // Hooks fire on every tool call. With Track on nowhere there is nothing to record, so skip before
+  // resolving the project (which runs git).
+  if (!home || !isFeatureOnAnywhere(home, "track")) return;
+
+  const stdinText = await readStdin(io.stdin, ACTIVITY_STDIN_WAIT_MS);
+  if (host === HOST_VIA.claudeCode && isCursorHookProcess(env, stdinText)) return;
+
+  const { dir, agentId, durationMs, injected } = hookPayloadContext(stdinText, env);
+  const cwd = dir || args.cwd || process.cwd();
+  const resolved = resolveBundle({ cwd, home, env, dir: args.dir ?? null, write: false });
+  if (!resolved.ok || !canWriteTime(resolved.data) || !isFeatureOn(home, "track", resolved.data.id || null)) return;
+  // Same gate as `mental track`: hours never land in a git-tracked project folder.
+  if (resolved.data.mode === "local" && !assertLocalIgnorable(resolved.data.gitRoot || cwd, { env }).ok) return;
+  const stored = source === "prompt" && injected ? "notify" : source;
+  recordHookActivity(resolved.data.root, { source: stored, agentId, spanMs: durationMs });
 }
 
 /**

@@ -10,10 +10,6 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeAtomic } from "./atomic.mjs";
-import { userMentalDir } from "./bindings.mjs";
-import { ensureMentalExcluded } from "./ignore.mjs";
-import { installSkills } from "./install-skills.mjs";
-import { ensureSkeleton } from "./okf.mjs";
 import { VERSION } from "./pkg.mjs";
 import { cacheMentalDir } from "./watermark.mjs";
 
@@ -67,15 +63,23 @@ export function writeSetupStamp(home, env, stamp) {
  * Skipped when `MENTAL_AUTO_SETUP=off`, after `mental uninstall`, for the commands in
  * `AUTO_SETUP_SKIP`, and when this version already ran it.
  *
+ * The install modules load only when setup is due, because this check runs before every command.
+ *
  * @param {{ command: string | null, home: string | null, env?: NodeJS.ProcessEnv, version?: string }} o
- * @returns {{ version: string, written: number, failed: number, ignore: boolean } | null} null when nothing ran
+ * @returns {Promise<{ version: string, written: number, failed: number, ignore: boolean } | null>} null when nothing ran
  */
-export function maybeAutoSetup({ command, home, env = process.env, version = VERSION }) {
+export async function maybeAutoSetup({ command, home, env = process.env, version = VERSION }) {
   if (!home || (command && AUTO_SETUP_SKIP.has(command))) return null;
   if (String(env.MENTAL_AUTO_SETUP || "").toLowerCase() === "off") return null;
   const stamp = readSetupStamp(home, env);
   if (stamp.off === true || stamp.version === version) return null;
   try {
+    const [{ userMentalDir }, { ensureMentalExcluded }, { installSkills }, { ensureSkeleton }] = await Promise.all([
+      import("./bindings.mjs"),
+      import("./ignore.mjs"),
+      import("./install-skills.mjs"),
+      import("./okf.mjs"),
+    ]);
     const installed = installSkills({ home, projectDir: null, homeInstall: true, env });
     ensureSkeleton(userMentalDir(home), { name: "personal" });
     const ignore = ensureMentalExcluded({ home, env });

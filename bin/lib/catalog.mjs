@@ -557,9 +557,9 @@ export const CATALOG = {
   hooks: {
     name: "hooks",
     group: "Setup",
-    summary: "Optional session-start hooks (default off). Alias of option hooks on|off. `hooks session-start <host>` is what the installed hook runs.",
-    usage: `${CMD} hooks on|off  |  ${CMD} hooks session-start [claude-code|cursor]`,
-    examples: [`${CMD} hooks on`, `${CMD} hooks off --json`, `${CMD} hooks session-start cursor`],
+    summary: "Optional host hooks (default off): a session-start brief, and activity events for Track. Alias of option hooks on|off. `hooks session-start <host>` and `hooks activity <host> <source>` are what the installed hooks run; they always exit 0.",
+    usage: `${CMD} hooks on|off  |  ${CMD} hooks session-start [claude-code|cursor]  |  ${CMD} hooks activity <claude-code|cursor|copilot|opencode|antigravity> <prompt|notify|tool|subagent_start|subagent_end|stop>`,
+    examples: [`${CMD} hooks on`, `${CMD} hooks off --json`, `${CMD} hooks session-start cursor`, `${CMD} hooks activity claude-code stop`],
     flags: [],
     effects: "non_idempotent",
     rest: { name: "action", summary: "on, off, or session-start <host>", required: true },
