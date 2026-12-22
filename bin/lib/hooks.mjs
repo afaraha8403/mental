@@ -9,11 +9,11 @@
  * - `mental hooks activity <host> <source>` records a prompt, tool, subagent or stop
  *   event on the running Track clock, so Track can tell a person's time from the agent's.
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CMD, PKG_ROOT } from "./pkg.mjs";
 import { HOST_VIA } from "./via.mjs";
-import { claudeConfigDirs } from "./install-skills.mjs";
+import { claudeConfigDirs, effectiveClaudeEnv } from "./install-skills.mjs";
 import { isFeatureOnAnywhere } from "./config.mjs";
 
 /** The only shape the session hook accepts for the team line: counts, an age, the user's own paths. */
@@ -226,12 +226,13 @@ export function cursorHooksPath(home) {
 }
 
 /**
- * Claude Code settings files: `~/.claude/settings.json` plus a CLAUDE_CONFIG_DIR profile's.
+ * Claude Code settings files: `~/.claude/settings.json` plus every managed profile's.
  * @param {string} home
  * @param {NodeJS.ProcessEnv} [env]
+ * @param {{ extraDirs?: string[], persist?: boolean, platform?: string }} [opts]
  */
-export function claudeSettingsPaths(home, env = process.env) {
-  return claudeConfigDirs(home, env).map((dir) => join(dir, "settings.json"));
+export function claudeSettingsPaths(home, env, opts) {
+  return claudeConfigDirs(home, env, opts).map((dir) => join(dir, "settings.json"));
 }
 
 /** Copilot's home folder: `$COPILOT_HOME` when set, else `~/.copilot`. */
@@ -369,9 +370,10 @@ export function activityHooksWanted(home) {
  * stay untouched. Claude Code gets SessionStart (not PreCompact): matcher "" also fires after
  * compaction, and PreCompact stdout never reaches the model.
  * @param {string} home
- * @param {{ platform?: string, env?: NodeJS.ProcessEnv }} [opts]
+ * @param {{ platform?: string, env?: NodeJS.ProcessEnv, extraDirs?: string[] }} [opts]
  */
-export function enableHooks(home, { platform = process.platform, env = process.env } = {}) {
+export function enableHooks(home, { platform = process.platform, env, extraDirs } = {}) {
+  const hookEnv = effectiveClaudeEnv(home, env, platform);
   const activity = activityHooksWanted(home);
   /** @type {string[]} */
   const written = [];
@@ -383,7 +385,7 @@ export function enableHooks(home, { platform = process.platform, env = process.e
   }
   /** @type {Array<[string, any]>} */
   const claudes = [];
-  for (const claudeFile of claudeSettingsPaths(home, env)) {
+  for (const claudeFile of claudeSettingsPaths(home, env, { extraDirs, platform })) {
     const claude = readJson(claudeFile, {});
     if (!claude) {
       return { ok: false, error: { code: "hooks-parse", message: `Could not parse ${claudeFile}` } };
@@ -391,8 +393,8 @@ export function enableHooks(home, { platform = process.platform, env = process.e
     claudes.push([claudeFile, claude]);
   }
   for (const def of OWNED_ACTIVITY_HOOKS) {
-    if (def.key && def.installed(home, env) && ownedCurrent(def, home, env) === null) {
-      return { ok: false, error: { code: "hooks-parse", message: `Could not parse ${def.file(home, env)}` } };
+    if (def.key && def.installed(home, hookEnv) && ownedCurrent(def, home, hookEnv) === null) {
+      return { ok: false, error: { code: "hooks-parse", message: `Could not parse ${def.file(home, hookEnv)}` } };
     }
   }
 
@@ -449,8 +451,8 @@ export function enableHooks(home, { platform = process.platform, env = process.e
   /** @type {string[]} */
   const owned = [];
   for (const def of OWNED_ACTIVITY_HOOKS) {
-    const want = activity && def.installed(home, env);
-    const file = setOwned(def, home, env, want ? def.wanted(platform) : undefined);
+    const want = activity && def.installed(home, hookEnv);
+    const file = setOwned(def, home, hookEnv, want ? def.wanted(platform) : undefined);
     if (file) written.push(file);
     if (want) owned.push(def.host);
   }
@@ -473,7 +475,7 @@ export function enableHooks(home, { platform = process.platform, env = process.e
         owned.map((host) => [
           host,
           host === HOST_VIA.opencode
-            ? [{ event: "plugin", command: OWNED_ACTIVITY_HOOKS.find((d) => d.host === host).file(home, env) }]
+            ? [{ event: "plugin", command: OWNED_ACTIVITY_HOOKS.find((d) => d.host === host).file(home, hookEnv) }]
             : ACTIVITY_HOOKS[host].map(({ event, source }) => ({ event, command: activityCommand(host, source, platform) })),
         ]),
       ),
@@ -488,8 +490,10 @@ export function enableHooks(home, { platform = process.platform, env = process.e
  * Mental entries must hold every activity entry; with Track off everywhere, it must hold none.
  * @param {string} home
  * @param {NodeJS.ProcessEnv} [env]
+ * @param {{ extraDirs?: string[], persist?: boolean, platform?: string }} [opts]
  */
-export function hooksNeedRewrite(home, env = process.env) {
+export function hooksNeedRewrite(home, env, opts) {
+  const hookEnv = effectiveClaudeEnv(home, env, opts?.platform);
   const activity = activityHooksWanted(home);
   const cursor = readJson(cursorHooksPath(home), null);
   if (cursor?.hooks && typeof cursor.hooks === "object") {
@@ -504,7 +508,7 @@ export function hooksNeedRewrite(home, env = process.env) {
     }
   }
   const claudeEvents = ACTIVITY_HOOKS[HOST_VIA.claudeCode];
-  for (const file of claudeSettingsPaths(home, env)) {
+  for (const file of claudeSettingsPaths(home, env, opts)) {
     const claude = readJson(file, null);
     const commands = ["SessionStart", "PreCompact"].flatMap((key) => commandsIn(claude?.hooks?.[key]));
     if (commands.some(isLegacyCommand)) return true;
@@ -516,8 +520,8 @@ export function hooksNeedRewrite(home, env = process.env) {
     }
   }
   for (const def of OWNED_ACTIVITY_HOOKS) {
-    if (!def.installed(home, env)) continue;
-    const current = ownedCurrent(def, home, env);
+    if (!def.installed(home, hookEnv)) continue;
+    const current = ownedCurrent(def, home, hookEnv);
     // An unparseable shared file is the user's to fix; `hooks on` reports it instead of overwriting.
     if (current === null) continue;
     if (activity ? !sameContent(current, def.wanted(process.platform)) : current !== undefined) return true;
@@ -529,8 +533,10 @@ export function hooksNeedRewrite(home, env = process.env) {
  * Remove only Mental hook entries. Leave the rest of the files intact.
  * @param {string} home
  * @param {NodeJS.ProcessEnv} [env]
+ * @param {{ extraDirs?: string[], platform?: string }} [opts]
  */
-export function disableHooks(home, env = process.env) {
+export function disableHooks(home, env, opts) {
+  const hookEnv = effectiveClaudeEnv(home, env, opts?.platform);
   /** @type {string[]} */
   const written = [];
 
@@ -545,7 +551,7 @@ export function disableHooks(home, env = process.env) {
     written.push(cursorFile);
   }
 
-  for (const claudeFile of claudeSettingsPaths(home, env)) {
+  for (const claudeFile of claudeSettingsPaths(home, env, { ...opts, persist: false })) {
     const claude = readJson(claudeFile, null);
     if (!claude?.hooks) continue;
     for (const key of ["SessionStart", "PreCompact"]) {
@@ -559,8 +565,8 @@ export function disableHooks(home, env = process.env) {
 
   for (const def of OWNED_ACTIVITY_HOOKS) {
     // A shared file that cannot be parsed is left alone rather than overwritten.
-    if (def.key && ownedCurrent(def, home, env) === null) continue;
-    const file = setOwned(def, home, env, undefined);
+    if (def.key && ownedCurrent(def, home, hookEnv) === null) continue;
+    const file = setOwned(def, home, hookEnv, undefined);
     if (file) written.push(file);
   }
 
@@ -620,8 +626,10 @@ export function detectHookHost(stdinText) {
  * otherwise null: the payload is host input, and a bad value must not invent busy time.
  * @param {string} stdinText hook payload; empty when none arrived
  * @param {NodeJS.ProcessEnv} env
- * `injected` is true for a prompt the host wrote itself (a Claude Code `<task-notification>`).
- * @returns {{ dir: string | null, agentId: string | null, durationMs: number | null, injected: boolean }}
+ * `injected` is true for a prompt the host wrote itself: a Claude Code `<task-notification>`, or a
+ * message that another T3 Code agent sent into this thread.
+ * `transcriptPath` is Claude Code's `transcript_path`, or null.
+ * @returns {{ dir: string | null, agentId: string | null, durationMs: number | null, injected: boolean, transcriptPath: string | null }}
  */
 export function hookPayloadContext(stdinText, env) {
   let payload = null;
@@ -648,9 +656,61 @@ export function hookPayloadContext(stdinText, env) {
     // Claude Code and OpenCode's plugin send `agent_id`, Cursor `subagent_id`, Copilot `agentId`.
     agentId: str(obj.agent_id) || str(obj.subagent_id) || str(obj.agentId) || (agyChild ? conversation : null),
     durationMs: typeof ms === "number" && Number.isFinite(ms) && ms > 0 && ms <= MAX_HOOK_DURATION_MS ? ms : null,
-    // Claude Code delivers the end of background work as a prompt; no person typed it.
-    injected: typeof obj.prompt === "string" && obj.prompt.trimStart().startsWith("<task-notification>"),
+    // Claude Code delivers the end of background work as a prompt; T3 Code labels a message that
+    // another agent sent. No person typed either.
+    injected: typeof obj.prompt === "string" && INJECTED_PROMPT_RE.test(obj.prompt.trimStart()),
+    transcriptPath: str(obj.transcript_path),
   };
+}
+
+const INJECTED_PROMPT_RE = /^(?:<task-notification>|\[T3 Code: the agent in T3 thread "[^"\n]{1,100}" sent this message, not the user\.\])/;
+
+/** How much of the end of a Claude Code transcript `systemPromptAt` reads. */
+const TRANSCRIPT_TAIL_BYTES = 256 * 1024;
+
+/**
+ * When the turn that a Claude Code `stop` ends was opened by Claude Code itself (a cron prompt, a
+ * loop wakeup, a task notification), the time that opening prompt arrived, in epoch ms. Otherwise null.
+ *
+ * `UserPromptSubmit` carries no sign of who sent a prompt, and the prompt reaches the transcript only
+ * after that hook ran, so the check runs at `stop`. Only the entry that opens a turn has `promptSource`
+ * (`typed`, `sdk` or `system`); skill bodies and summaries after it do not. A missing, unreadable or
+ * foreign transcript gives null, so a failed read never changes a row.
+ * @param {string | null} transcriptPath
+ * @returns {number | null}
+ */
+export function systemPromptAt(transcriptPath) {
+  if (!transcriptPath) return null;
+  let text;
+  try {
+    const fd = openSync(transcriptPath, "r");
+    try {
+      const size = fstatSync(fd).size;
+      const length = Math.min(size, TRANSCRIPT_TAIL_BYTES);
+      const buf = Buffer.alloc(length);
+      readSync(fd, buf, 0, length, size - length);
+      text = buf.toString("utf8");
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return null;
+  }
+  const lines = text.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].includes('"promptSource"')) continue;
+    let entry;
+    try {
+      entry = JSON.parse(lines[i]);
+    } catch {
+      continue;
+    }
+    if (entry?.type !== "user" || entry.isSidechain || typeof entry.promptSource !== "string") continue;
+    if (entry.promptSource !== "system") return null;
+    const ms = Date.parse(entry.timestamp);
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
 }
 
 /**

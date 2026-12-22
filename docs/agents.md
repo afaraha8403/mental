@@ -204,7 +204,7 @@ The repo root **is** the plugin root ([spec](https://agent-plugins.org/specifica
 
 Compatible clients load the same folder: Cursor, VS Code, GitHub Copilot, ChatGPT/Codex, OpenCode and Kiro. The native plugin does **not** start MCP. Rules and hooks stay specific to each client and install through `mental install` or `mental hooks on`. Optional MCP comes only from `mental serve` or `mental install --mcp`.
 
-When you **release this repo**, the git tag `vX.Y.Z`, `package.json` and `npm view @balacode/mental version` must show the same string. Follow [`.cursor/rules/release.mdc`](../.cursor/rules/release.mdc). The [README](../README.md#contributing) says the same. The agent install paste does not.
+When you **release this repo**, the git tag `vX.Y.Z`, `package.json` and `npm view @balacode/mental version` must show the same string. Follow [`.cursor/rules/mental-release.mdc`](../.cursor/rules/mental-release.mdc). The [README](../README.md#contributing) says the same. The agent install paste does not.
 
 ## In-session panel (Claude Desktop)
 

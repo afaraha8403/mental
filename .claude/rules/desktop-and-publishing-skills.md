@@ -17,5 +17,5 @@ Key facts: Copilot has no central store, only marketplace repos. OpenCode docume
 
 - `.agents/skills/` is canonical. `.claude/skills/` is a mirror. After editing, run `node scripts/sync-project-skills.mjs`; tests fail on drift.
 - Repo-only. Never add `.agents` or `.claude` to `package.json` `files`, and never move them into `skills/`.
-- Never tag, release, publish or submit without the user's explicit go-ahead. Release rules: `.claude/rules/release.md`.
+- Never tag, release, publish or submit without the user's explicit go-ahead. Release rules: `.claude/rules/mental-release.md`.
 - Re-verify against the primary docs cited in each skill before changing facts.

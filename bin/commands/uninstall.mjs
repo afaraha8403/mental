@@ -4,6 +4,7 @@
  */
 import { existsSync, rmSync } from "node:fs";
 import { userMentalDir } from "../lib/bindings.mjs";
+import { claudeDirFlags } from "../lib/install-skills.mjs";
 import { uninstallSkills } from "../lib/uninstall.mjs";
 import { disableHooks } from "../lib/hooks.mjs";
 import { findGitRoot } from "../lib/git.mjs";
@@ -33,18 +34,23 @@ export function cmdUninstall(args, io = {}) {
     return EXIT_USAGE;
   }
 
+  const env = args.env ?? process.env;
+  const extraDirs = claudeDirFlags(args);
+  const profileOpts = { extraDirs };
   const projectOnly = Boolean(args.flags?.project);
   const skills = uninstallSkills({
     home,
+    env,
     projectDir: projectOnly ? args.cwd ?? process.cwd() : null,
     homeUninstall: !projectOnly,
+    extraDirs,
   });
-  const hooks = projectOnly ? { written: [] } : disableHooks(home);
-  const gitRoot = findGitRoot(args.cwd ?? process.cwd(), { env: args.env ?? process.env });
-  const trailer = gitRoot ? removeTrailerHook(gitRoot, args.env ?? process.env) : { ok: true, removed: false };
-  const mcp = projectOnly ? { written: [] } : disableMcp(home, args.env ?? process.env);
+  const hooks = projectOnly ? { written: [] } : disableHooks(home, env, profileOpts);
+  const gitRoot = findGitRoot(args.cwd ?? process.cwd(), { env });
+  const trailer = gitRoot ? removeTrailerHook(gitRoot, env) : { ok: true, removed: false };
+  const mcp = projectOnly ? { written: [] } : disableMcp(home, env, profileOpts);
   // Without this stamp, the next `mental` command would set the skill up again.
-  if (!projectOnly) writeSetupStamp(home, args.env ?? process.env, { off: true });
+  if (!projectOnly) writeSetupStamp(home, env, { off: true });
   let wiped = null;
   if (!projectOnly && deleteData && confirm === "DELETE") {
     const root = userMentalDir(home);

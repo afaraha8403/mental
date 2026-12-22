@@ -6,7 +6,7 @@ description: Git tag vX.Y.Z, package.json, and the published npm version must be
 
 `package.json` `version` is source of truth. Git tag is `v` plus that string. npm must publish that same string. A GitHub Release is not done until `npm view @balacode/mental version` equals it.
 
-Keep in sync with `.cursor/rules/release.mdc`.
+Keep in sync with `.cursor/rules/mental-release.mdc`.
 
 ## Before tagging
 

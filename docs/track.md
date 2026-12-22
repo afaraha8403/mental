@@ -97,13 +97,23 @@ Each entry runs `mental hooks activity <host> <source>`. The command only adds a
 
 When background work ends (a subagent or a shell task that the agent started in the background), Claude Code sends the result to the agent as a prompt that starts with `<task-notification>`. No person typed it, so Mental records it as `notify`. A `notify` starts a busy turn like a prompt does, but neither it nor the `stop` that ends its turn counts as your time.
 
+Mental also records these prompts as `notify`:
+
+- A message that another agent sends into a T3 Code thread. It starts with `[T3 Code: the agent in T3 thread "…" sent this message, not the user.]`.
+- A prompt that Claude Code sends by itself, such as a scheduled (cron) prompt or a loop wakeup. Its hook payload looks the same as a typed prompt. The Claude Code transcript marks it with `promptSource: "system"`, but Claude Code writes the prompt to the transcript only after the prompt hook runs. So the `stop` hook reads the end of the transcript, and when the turn's opening prompt came from Claude Code, Mental changes that turn's `prompt` event to `notify`. If the transcript cannot be read, nothing changes.
+
 Mental writes the Copilot, Antigravity and OpenCode hooks only when that host is installed:
 
 - Copilot: Mental owns `~/.copilot/hooks/mental-track.json` (or `$COPILOT_HOME/hooks/`). The file has a `bash` and a `powershell` command for each event. A subagent's own prompt and stop carry its `agentId`, so they count as agent time.
 - Antigravity: Mental owns the `mental-track` entry in `~/.gemini/config/hooks.json`, and leaves your other entries alone. Antigravity documents no prompt event (`PreInvocation` fires before every model call), so Mental records only tools and stops there. Your active time in Antigravity comes from the clock start and its `Stop` events. Hooks run with the folder of `hooks.json` as their working directory, so Mental reads the project from the payload's `cwd`. A subagent runs in its own conversation, and its events carry a `conversationId` that differs from `rootConversationId`. Mental stores that `conversationId` as the subagent id, so a subagent's `Stop` counts as agent time, not as the end of your turn. A test with the `agy` CLI 1.6.1 confirmed these fields.
 - OpenCode has no hook files. Mental writes a plugin, `~/.config/opencode/plugins/mental-track.js`, that watches OpenCode's event stream and starts `mental hooks activity opencode <source>` without waiting for it. OpenCode loads plugins when its background service starts, so restart OpenCode after `mental hooks on`.
 
-Cursor's command-line agent (`cursor-agent -p`) runs fewer hooks than the Cursor app. In a test with version 2026.12.02 it ran only `postToolUse`, so a headless Cursor run records tool events but no prompts or stops.
+Cursor's command-line agent (`agent`, also `cursor-agent`) runs fewer hooks than the Cursor app. Tests with version 2026.12.02 showed this:
+
+- In an interactive session it ran `sessionStart`, `beforeSubmitPrompt`, `postToolUse` and `stop`, so Track records your prompts and the agent's stops.
+- It did not run `subagentStop`. A subagent's end arrives only as the `postToolUse` of its `Task` tool call. The prompt-to-stop turn already covers the subagent's run, so busy time still counts it.
+- In headless mode (`agent -p`) it ran only `postToolUse`, so a headless run records tool events but no prompts or stops.
+- It also runs the Claude Code hooks that it imports from `~/.claude/settings.json`. Mental ignores those copies inside Cursor, so no event counts twice.
 
 Two Cursor hooks are left out on purpose:
 

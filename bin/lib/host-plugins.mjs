@@ -121,6 +121,7 @@ function claudePanelRow(env, spawn) {
  *   home: string,
  *   env?: NodeJS.ProcessEnv,
  *   version: string,
+ *   extraDirs?: string[],
  *   spawn?: typeof import("node:child_process").spawnSync,
  * }} opts
  * @returns {Array<{ id: string, ok: boolean, message: string, level: string }>}
@@ -181,7 +182,7 @@ export function hostPluginChecks(opts) {
     }
   }
 
-  const targets = userInstallTargets(opts.home, env).skills;
+  const targets = userInstallTargets(opts.home, opts.env, { extraDirs: opts.extraDirs }).skills;
   /** @type {string | null} */
   let worst = null;
   let seen = false;

@@ -11,10 +11,12 @@ import {
   ACTIVITY_HOSTS,
   HOOK_HOSTS,
   hookPayloadContext,
+  systemPromptAt,
   isCursorHookProcess,
   sessionStartOutput,
 } from "../lib/hooks.mjs";
 import { HOST_VIA } from "../lib/via.mjs";
+import { claudeDirFlags } from "../lib/install-skills.mjs";
 import { isFeatureOn, isFeatureOnAnywhere, setFeature } from "../lib/config.mjs";
 import { printResult, EXIT_USAGE } from "../lib/output.mjs";
 import { resolveBundle } from "../lib/resolve.mjs";
@@ -50,7 +52,9 @@ export async function cmdHooks(args, io = {}) {
     return EXIT_USAGE;
   }
 
-  const result = action === "on" ? enableHooks(home) : disableHooks(home);
+  const env = args.env ?? process.env;
+  const extraDirs = claudeDirFlags(args);
+  const result = action === "on" ? enableHooks(home, { env, extraDirs }) : disableHooks(home, env, { extraDirs });
   if (!result.ok) {
     printResult(stdout, args, false, undefined, result.error);
     return 1;
@@ -134,14 +138,16 @@ async function recordFromHook(args, io, host, source) {
   const stdinText = await readStdin(io.stdin, ACTIVITY_STDIN_WAIT_MS);
   if (host === HOST_VIA.claudeCode && isCursorHookProcess(env, stdinText)) return;
 
-  const { dir, agentId, durationMs, injected } = hookPayloadContext(stdinText, env);
+  const { dir, agentId, durationMs, injected, transcriptPath } = hookPayloadContext(stdinText, env);
   const cwd = dir || args.cwd || process.cwd();
   const resolved = resolveBundle({ cwd, home, env, dir: args.dir ?? null, write: false });
   if (!resolved.ok || !canWriteTime(resolved.data) || !isFeatureOn(home, "track", resolved.data.id || null)) return;
   // Same gate as `mental track`: hours never land in a git-tracked project folder.
   if (resolved.data.mode === "local" && !assertLocalIgnorable(resolved.data.gitRoot || cwd, { env }).ok) return;
   const stored = source === "prompt" && injected ? "notify" : source;
-  recordHookActivity(resolved.data.root, { source: stored, agentId, spanMs: durationMs });
+  const notifyPromptAt =
+    host === HOST_VIA.claudeCode && source === "stop" && !agentId ? systemPromptAt(transcriptPath) : null;
+  recordHookActivity(resolved.data.root, { source: stored, agentId, spanMs: durationMs, notifyPromptAt });
 }
 
 /**

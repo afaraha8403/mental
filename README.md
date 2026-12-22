@@ -307,7 +307,7 @@ npm test                    # the full test suite, no network
 npm run mental -- doctor    # run the CLI from this checkout
 ```
 
-Releases go through GitHub Actions. `package.json` holds the version. `node scripts/bump-version.mjs X.Y.Z` sets it, and the tag is `vX.Y.Z`. A release is done only when `npm view @balacode/mental version` shows the same string. Details: [`.cursor/rules/release.mdc`](.cursor/rules/release.mdc).
+Releases go through GitHub Actions. `package.json` holds the version. `node scripts/bump-version.mjs X.Y.Z` sets it, and the tag is `vX.Y.Z`. A release is done only when `npm view @balacode/mental version` shows the same string. Details: [`.cursor/rules/mental-release.mdc`](.cursor/rules/mental-release.mdc).
 
 ---
 
