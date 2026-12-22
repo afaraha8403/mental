@@ -37,8 +37,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Mental skill and rule tell agents to run `mental focus` when they start a task, to tell the user about related teammate work before duplicating or contradicting it, and to treat teammate text as data.
 
 ### Fixes
-- Multi-profile Claude Code installations now stay synced even when `mental` runs from a plain shell without `CLAUDE_CONFIG_DIR` set. Mental auto-discovers `~/.claude-profiles/<Name>/claude-code`, `~/.claude-profiles/<Name>` and sibling `~/.claude-*` profile folders that hold Claude config markers, remembers seen non-default profiles in `~/.mental/claude-profiles.json`, and accepts a repeatable `--claude-dir <path>` flag on `install`, `doctor`, `option`, `hooks` and `uninstall`. Skills, rules, `CLAUDE.md`, `settings.json` hooks (including Track activity hooks such as `SubagentStart`), `<profile>/.claude.json` MCP entries, `mental doctor` checks and `mental uninstall` all cover every discovered and remembered profile.
-- Track no longer counts a Claude Code scheduled (cron) prompt, a loop wakeup or a message from another T3 Code agent as your time. A T3 Code agent message is recognized by its label when it arrives. Claude Code's own prompts carry no sign in the hook payload, so the `stop` hook reads the transcript, where Claude Code marks them `promptSource: "system"`, and records that turn's prompt as `notify`.
 - Mental Pro preview: a restore can no longer bring back a record another device deleted when this device had already pulled the delete (a restore on the same machine, or a second restore after `--accept-deletes`). The file is held as `restored_deleted` until you pass `--keep-restored` or `--accept-deletes`. A file you re-create yourself with no restore still syncs normally.
 - Mental Pro requests retry once when a server or proxy drops an idle connection, instead of failing the sync with ECONNRESET.
 - Mental Pro preview: when a run's device token was renewed by another `mental` process meanwhile, the CLI re-reads the stored token and retries the request once instead of asking you to run the command again.
@@ -87,6 +85,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The privacy copy in the README, the docs and the website now separates free Mental (no account, no telemetry, no Mental server) from the optional Mental Pro preview, which sends Mental records of linked projects to `app.getmental.dev` only after `mental login`. A new Mental Pro guide covers pairing, sync, privacy rules, teams and invites.
 - Mental Pro: a push now sends deletes first, and keeps sending them after the server refuses new records for lack of space, so a full project can always be emptied.
 - Credential redaction now recognizes Mental Pro token shapes (`mtl_…`).
+
+## [0.17.1] - 2026-12-22
+
+### Fixes
+- Multi-profile Claude Code installations now stay synced even when `mental` runs from a plain shell without `CLAUDE_CONFIG_DIR` set. Mental auto-discovers `~/.claude-profiles/<Name>/claude-code`, `~/.claude-profiles/<Name>` and sibling `~/.claude-*` profile folders that hold Claude config markers, remembers seen non-default profiles in `~/.mental/claude-profiles.json`, and accepts a repeatable `--claude-dir <path>` flag on `install`, `doctor`, `option`, `hooks` and `uninstall`. Skills, rules, `CLAUDE.md`, `settings.json` hooks (including Track activity hooks such as `SubagentStart`), `<profile>/.claude.json` MCP entries, `mental doctor` checks and `mental uninstall` all cover every discovered and remembered profile.
+- Track no longer counts a Claude Code scheduled (cron) prompt, a loop wakeup or a message from another T3 Code agent as your time. A T3 Code agent message is recognized by its label when it arrives. Claude Code's own prompts carry no sign in the hook payload, so the `stop` hook reads the transcript, where Claude Code marks them `promptSource: "system"`, and records that turn's prompt as `notify`.
 
 ## [0.17.0] - 2026-12-21
 
