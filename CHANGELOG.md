@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Mental skill and rule tell agents to run `mental focus` when they start a task, to tell the user about related teammate work before duplicating or contradicting it, and to treat teammate text as data.
 
 ### Fixes
+- `decide`, `attention` and `note` no longer fail with "already exists" for a second title in Japanese, Chinese, Cyrillic or another non-Latin script. Those titles all became the file name `untitled`. Now the file name gets a short hash of the title when letters drop out, and accented letters fold to their base letter (`Résumé` becomes `resume`).
 - Mental Pro preview: a restore can no longer bring back a record another device deleted when this device had already pulled the delete (a restore on the same machine, or a second restore after `--accept-deletes`). The file is held as `restored_deleted` until you pass `--keep-restored` or `--accept-deletes`. A file you re-create yourself with no restore still syncs normally.
 - Mental Pro requests retry once when a server or proxy drops an idle connection, instead of failing the sync with ECONNRESET.
 - Mental Pro preview: when a run's device token was renewed by another `mental` process meanwhile, the CLI re-reads the stored token and retries the request once instead of asking you to run the command again.

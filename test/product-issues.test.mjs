@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "
 import { delimiter, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { git, gitEnv, initRepo, mental, tempHome } from "./helpers.mjs";
-import { parseFrontmatter, stringifyFrontmatter } from "../bin/lib/okf.mjs";
+import { parseFrontmatter, slugify, stringifyFrontmatter } from "../bin/lib/okf.mjs";
 import { redactForModel, redactText } from "../bin/lib/redact.mjs";
 import { NETWORK_ALLOWLIST } from "../bin/lib/network.mjs";
 import { searchBundle } from "../bin/lib/index.mjs";
@@ -45,6 +45,31 @@ test("frontmatter round-trips hash, colon, brackets, and quotes", () => {
   assert.equal(parsed.data.description, data.description);
   assert.equal(parsed.data.status, data.status);
   assert.equal(parsed.data.note, data.note);
+});
+
+test("non-Latin titles get distinct file slugs", () => {
+  assert.equal(slugify("Keep lean MCP"), "keep-lean-mcp");
+  assert.equal(slugify("Résumé tests"), "resume-tests");
+  assert.match(slugify("ログイン"), /^untitled-[0-9a-f]{8}$/);
+  assert.notEqual(slugify("Fix ログイン"), slugify("Fix 登録"));
+  assert.equal(slugify("Fix ログイン"), slugify("Fix ログイン"));
+
+  const home = tempHome("mental-slug-");
+  const repo = initRepo(home);
+  const paths = [];
+  for (const [verb, title, extra] of [
+    ["decide", "ログインを残す", ["--body", "why"]],
+    ["decide", "登録を残す", ["--body", "why"]],
+    ["attention", "テストを確認", ["--kind", "verify"]],
+    ["attention", "検証する", ["--kind", "verify"]],
+    ["note", "ノート一", ["--body", "fact"]],
+    ["note", "ノート二", ["--body", "fact"]],
+  ]) {
+    const r = parseOk(mental(home, repo.root, [verb, "--json", "--title", title, "--tag", "core", ...extra]), `${verb} ${title}`);
+    assert.equal(parseFrontmatter(bundleFile(home, repo.root, r.data.path)).data.title, title);
+    paths.push(r.data.path);
+  }
+  assert.equal(new Set(paths).size, paths.length);
 });
 
 test("a newline in a title is a usage error and does not write", () => {

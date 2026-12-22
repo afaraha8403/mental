@@ -2,6 +2,7 @@
  * OKF markdown SoT: tiny frontmatter parse/write + bundle skeleton.
  * No YAML library — templates only need scalars and `[tag, lists]`.
  */
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, cpSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve as resolvePath, sep } from "node:path";
 import { writeAtomic, withFileLock } from "./atomic.mjs";
@@ -282,12 +283,20 @@ export function stringifyFrontmatter(data, body) {
   return `${lines.join("\n")}${b.endsWith("\n") ? b : `${b}\n`}`;
 }
 
+/**
+ * ASCII file slug for a title. Accents fold to their base letter. When other
+ * letters or digits drop out (for example Japanese or Cyrillic), a short hash of
+ * the title keeps two different titles from mapping to the same file.
+ * @param {string} s
+ */
 function slugify(s) {
-  return s
-    .toLowerCase()
+  const folded = String(s).normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase();
+  const base = folded
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "")
-    .slice(0, 60) || "untitled";
+    .replace(/^-|-$/g, "");
+  if (!/[\p{L}\p{N}]/u.test(folded.replace(/[a-z0-9]+/g, ""))) return base.slice(0, 60) || "untitled";
+  const hash = createHash("sha256").update(String(s)).digest("hex").slice(0, 8);
+  return `${base.slice(0, 51).replace(/-$/, "") || "untitled"}-${hash}`;
 }
 
 export { slugify };
