@@ -8,7 +8,7 @@
 import { cmdWhere } from "../commands/where.mjs";
 import { cmdOption } from "../commands/option.mjs";
 import { cmdTrack } from "../commands/track.mjs";
-import { enableMcp, disableMcp, cursorMcpPath, claudeMcpPath } from "./mcp-hosts.mjs";
+import { enableMcp, disableMcp, cursorMcpPath, claudeMcpPath, claudeMcpPaths } from "./mcp-hosts.mjs";
 import { cmdHeartbeat } from "../commands/heartbeat.mjs";
 import { cmdStatus } from "../commands/status.mjs";
 import { cmdSearch } from "../commands/search.mjs";
@@ -262,7 +262,11 @@ function runTool(name, args, ctx) {
     const rest = [];
     if (args.feature) rest.push(String(args.feature));
     if (args.action) rest.push(String(args.action));
-    return capture(cmdOption, { ...base, rest, flags: { all: Boolean(args.all), this: Boolean(args.this), provider: args.provider } });
+    return capture(cmdOption, {
+      ...base,
+      rest,
+      flags: { all: Boolean(args.all), this: Boolean(args.this), provider: args.provider, "claude-dir": args.claude_dir },
+    });
   }
   if (name === "track") {
     const rest = args.sub ? [String(args.sub)] : [];
@@ -462,4 +466,4 @@ export function serveMcp(ctx = {}) {
   });
 }
 
-export { TOOLS, handle, encode, runTool, enableMcp, disableMcp, cursorMcpPath, claudeMcpPath };
+export { TOOLS, handle, encode, runTool, enableMcp, disableMcp, cursorMcpPath, claudeMcpPath, claudeMcpPaths };

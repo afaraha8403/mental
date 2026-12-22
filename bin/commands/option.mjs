@@ -11,7 +11,7 @@ import { enableHooks, disableHooks, hooksNeedRewrite } from "../lib/hooks.mjs";
 import { findGitRoot } from "../lib/git.mjs";
 import { installTrailerHook, removeTrailerHook } from "../lib/trailer.mjs";
 import { enableMcp, disableMcp } from "../lib/mcp-hosts.mjs";
-import { copyTrackSkills } from "../lib/install-skills.mjs";
+import { claudeDirFlags, copyTrackSkills } from "../lib/install-skills.mjs";
 import { printResult, EXIT_USAGE } from "../lib/output.mjs";
 import { runningCount } from "../lib/time.mjs";
 import { isBundleRoot } from "../lib/heartbeat.mjs";
@@ -349,12 +349,15 @@ export function cmdOption(args, io = {}) {
     return 1;
   }
 
+  const env = args.env ?? process.env;
+  const extraDirs = claudeDirFlags(args);
+  const profileOpts = { extraDirs };
   /** @type {string[]} */
   const extra = [];
   /** @type {Array<{ file: string, reason: string }>} */
   const skipped = [];
   if (feature === "hooks") {
-    const hook = action === "on" ? enableHooks(home) : disableHooks(home);
+    const hook = action === "on" ? enableHooks(home, { env, extraDirs }) : disableHooks(home, env, profileOpts);
     if (!hook.ok) {
       printResult(stdout, args, false, undefined, hook.error);
       return 1;
@@ -362,7 +365,7 @@ export function cmdOption(args, io = {}) {
     extra.push(...(hook.written || []));
   }
   if (feature === "mcp") {
-    const mcp = action === "on" ? enableMcp(home, args.env ?? process.env) : disableMcp(home, args.env ?? process.env);
+    const mcp = action === "on" ? enableMcp(home, env, profileOpts) : disableMcp(home, env, profileOpts);
     if (!mcp.ok) {
       printResult(stdout, args, false, undefined, mcp.error);
       return 1;
@@ -371,13 +374,13 @@ export function cmdOption(args, io = {}) {
     skipped.push(...(mcp.skipped || []));
   }
   if (feature === "track" && action === "on") {
-    const copied = copyTrackSkills(home);
+    const copied = copyTrackSkills(home, { env, extraDirs });
     extra.push(...(copied.written || []));
   }
   // Activity hooks exist only while Track is on somewhere. Sync them only when the user already
   // consented to hooks, so Track never writes a host's hook file on its own.
-  if (feature === "track" && isFeatureOn(home, "hooks", null) && hooksNeedRewrite(home, args.env ?? process.env)) {
-    const hook = enableHooks(home, { env: args.env ?? process.env });
+  if (feature === "track" && isFeatureOn(home, "hooks", null) && hooksNeedRewrite(home, env, profileOpts)) {
+    const hook = enableHooks(home, { env, extraDirs });
     if (!hook.ok) {
       printResult(stdout, args, false, undefined, hook.error);
       return 1;
@@ -385,8 +388,8 @@ export function cmdOption(args, io = {}) {
     extra.push(...(hook.written || []));
   }
   if (feature === "trailer") {
-    const gitRoot = findGitRoot(args.cwd ?? process.cwd(), { env: args.env ?? process.env });
-    const hook = action === "on" ? installTrailerHook(gitRoot, args.env ?? process.env) : removeTrailerHook(gitRoot, args.env ?? process.env);
+    const gitRoot = findGitRoot(args.cwd ?? process.cwd(), { env });
+    const hook = action === "on" ? installTrailerHook(gitRoot, env) : removeTrailerHook(gitRoot, env);
     if (!hook.ok) {
       printResult(stdout, args, false, undefined, hook.error);
       return 1;

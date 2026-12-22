@@ -9,6 +9,7 @@ import { resolveBundle, findLocalMental } from "../lib/resolve.mjs";
 import { loadBindings, userMentalDir } from "../lib/bindings.mjs";
 import { checkMentalIgnored, ensureMentalExcluded, gitAvailable } from "../lib/ignore.mjs";
 import {
+  claudeDirFlags,
   skillsPresent,
   userTrackTargets,
   trackSkillPresent,
@@ -37,6 +38,7 @@ import { redactFileText, scanBundleSecrets } from "../lib/redact.mjs";
 import { writeAtomic } from "../lib/atomic.mjs";
 import { trailerHookInstalled } from "../lib/trailer.mjs";
 import { hooksNeedRewrite } from "../lib/hooks.mjs";
+import { missingMcpPaths } from "../lib/mcp-hosts.mjs";
 import { formatDecideCallout, formatOptionalsTable } from "./option.mjs";
 import { TIME_DB, formatHmm, glanceTime, listOrphanTimeDbs, runningHealth } from "../lib/time.mjs";
 import { countParkHopsSinceMs, localDayStartMs } from "../lib/delta.mjs";
@@ -86,16 +88,16 @@ function checkGlyph(c, ascii) {
 /**
  * Safe repairs only: home skill/rule copies, Balakit leftover purge, git excludes, skeleton.
  * Never --project, never optionals, never npm, never host plugin caches, never mental-repair.
- * @param {{ home: string, cwd: string, env: NodeJS.ProcessEnv }} opts
+ * @param {{ home: string, cwd: string, env: NodeJS.ProcessEnv, extraDirs?: string[] }} opts
  */
-function applySafeDoctorFixes({ home, cwd, env }) {
+function applySafeDoctorFixes({ home, cwd, env, extraDirs }) {
   /** @type {string[]} */
   const applied = [];
   const ignore = ensureMentalExcluded({ home, env });
   if (ignore.ok) applied.push("ignore");
   const legacy = purgeBalakitMental({ home, projectDir: cwd });
   if (legacy.removed.length) applied.push("legacy-balakit");
-  const installed = installSkills({ home, env, projectDir: null, force: true });
+  const installed = installSkills({ home, env, projectDir: null, force: true, extraDirs });
   applied.push("install");
   ensureSkeleton(userMentalDir(home), { name: "personal" });
   return {
@@ -141,6 +143,8 @@ export async function cmdDoctor(args, io = {}) {
   const home = args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
   const cwd = args.cwd ?? process.cwd();
   const env = args.env ?? process.env;
+  const extraDirs = claudeDirFlags(args);
+  const profileOpts = { extraDirs };
   const doFix = Boolean(args.flags?.fix);
   const doApply = args.flags?.apply === true;
   const fixIgnore = Boolean(args.flags?.["fix-ignore"]) || doFix;
@@ -150,7 +154,7 @@ export async function cmdDoctor(args, io = {}) {
   /** @type {ReturnType<typeof applySafeDoctorFixes> | null} */
   let fix = null;
   if (doFix && home) {
-    fix = applySafeDoctorFixes({ home, cwd, env });
+    fix = applySafeDoctorFixes({ home, cwd, env, extraDirs });
   }
 
   /** @type {ReturnType<typeof check>[]} */
@@ -267,17 +271,17 @@ export async function cmdDoctor(args, io = {}) {
     checks.push(
       check(
         "skills",
-        skillsPresent(home),
-        skillsPresent(home)
+        skillsPresent(home, env, profileOpts),
+        skillsPresent(home, env, profileOpts)
           ? "skill present in a user agent dir"
           : `run \`${CMD} install\``,
       ),
     );
     const gitRoot = resolved.ok ? resolved.data.gitRoot : findGitRoot(cwd, { env });
-    for (const extra of hostRuleChecks({ home, gitRoot, env })) {
+    for (const extra of hostRuleChecks({ home, gitRoot, env, extraDirs })) {
       checks.push(check(extra.id, extra.ok, extra.message, extra.level));
     }
-    for (const extra of hostPluginChecks({ home, env, version: VERSION })) {
+    for (const extra of hostPluginChecks({ home, env, version: VERSION, extraDirs })) {
       checks.push(check(extra.id, extra.ok, extra.message, extra.level));
     }
 
@@ -421,7 +425,7 @@ export async function cmdDoctor(args, io = {}) {
       checks.push(check("config", false, "config.json is corrupt; optional features stay off", "warn"));
     }
     if (!cfg.corrupt && isFeatureOn(home, "hooks", null)) {
-      const outdated = hooksNeedRewrite(home, env);
+      const outdated = hooksNeedRewrite(home, env, profileOpts);
       checks.push(
         check(
           "hooks",
@@ -430,6 +434,19 @@ export async function cmdDoctor(args, io = {}) {
             ? `hooks are on but out of date (Track activity hooks do not match Track, or an old session-start entry). Run \`${CMD} hooks on\` to rewrite them in place.`
             : "hooks are installed and match Track",
           outdated ? "warn" : "info",
+        ),
+      );
+    }
+    if (!cfg.corrupt && isFeatureOn(home, "mcp", null)) {
+      const missingMcp = missingMcpPaths(home, env, profileOpts);
+      checks.push(
+        check(
+          "mcp",
+          missingMcp.length === 0,
+          missingMcp.length
+            ? `MCP is on but missing from ${missingMcp.join(", ")}. Run \`${CMD} option mcp on\` to sync every profile.`
+            : "MCP is registered in every host and Claude profile",
+          missingMcp.length ? "warn" : "info",
         ),
       );
     }
@@ -521,14 +538,14 @@ export async function cmdDoctor(args, io = {}) {
         }
       }
     }
-    const trackTargets = userTrackTargets(home);
+    const trackTargets = userTrackTargets(home, env, profileOpts);
     const present = trackTargets.skills.filter((d) => existsSync(join(d, "SKILL.md")));
     if (present.length && present.length < trackTargets.skills.length) {
       checks.push(
         check("track-skill-drift", true, "mental-track skill present in some agent dirs but not all", "warn"),
       );
     }
-    if (trackSkillPresent(home)) {
+    if (trackSkillPresent(home, env, profileOpts)) {
       let worst = null;
       for (const dest of trackTargets.skills) {
         const file = join(dest, "SKILL.md");

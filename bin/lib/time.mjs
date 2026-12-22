@@ -26,6 +26,8 @@ export const HEARTBEAT_RUNNING_CAP = 7;
 export const TOOL_PING_DEBOUNCE_MS = 20_000;
 /** Longest a hook ping waits on a locked database. The host never waits longer. */
 export const HOOK_PING_BUSY_MS = 250;
+/** How far a transcript's prompt time may be from the `prompt` row that the same prompt wrote. */
+const PROMPT_MATCH_MS = 10_000;
 export const PROJECT_NAME_MAX = 80;
 /** Default --title-internal when omitted. Start is ensure-running; a name is optional. */
 export const DEFAULT_TITLE_INTERNAL = "Session";
@@ -509,12 +511,23 @@ function recordActivity(db, intervalId, source, at) {
  * `last_seen_at`, so a long unattended run does not make a live clock look stale.
  * `spanMs` is how long a finished subagent ran; on a `subagent_end` it is stored as the run's start,
  * so the end event alone gives a busy span. Other sources ignore it.
+ * `notifyPromptAt` is the time a host-sent prompt opened the turn that this `stop` ends. The
+ * main-thread `prompt` row closest to it, within `PROMPT_MATCH_MS`, becomes `notify`, because the
+ * host could not say at prompt time that no person typed it. Other sources ignore it.
  * @param {string} root bundle directory
- * @param {{ source: string, agentId?: string | null, spanMs?: number | null, now?: Date, debounceMs?: number, busyMs?: number }} opts
+ * @param {{ source: string, agentId?: string | null, spanMs?: number | null, notifyPromptAt?: number | null, now?: Date, debounceMs?: number, busyMs?: number }} opts
  */
 export function recordHookActivity(
   root,
-  { source, agentId = null, spanMs = null, now = new Date(), debounceMs = TOOL_PING_DEBOUNCE_MS, busyMs = HOOK_PING_BUSY_MS },
+  {
+    source,
+    agentId = null,
+    spanMs = null,
+    notifyPromptAt = null,
+    now = new Date(),
+    debounceMs = TOOL_PING_DEBOUNCE_MS,
+    busyMs = HOOK_PING_BUSY_MS,
+  },
 ) {
   if (!HOOK_SOURCES.has(source)) {
     return { ok: false, error: { code: "usage", message: `unknown activity source ${source}` } };
@@ -550,6 +563,14 @@ export function recordHookActivity(
         agentId,
         spanStart,
       );
+      if (source === "stop" && !agentId && Number.isFinite(notifyPromptAt)) {
+        const prompt = db
+          .prepare(
+            "SELECT id FROM activity WHERE interval_id = ? AND source = 'prompt' AND agent_id IS NULL AND ts_ms BETWEEN ? AND ? ORDER BY ABS(ts_ms - ?) LIMIT 1",
+          )
+          .get(focused.id, notifyPromptAt - PROMPT_MATCH_MS, notifyPromptAt + PROMPT_MATCH_MS, notifyPromptAt);
+        if (prompt) db.prepare("UPDATE activity SET source = 'notify' WHERE id = ?").run(prompt.id);
+      }
       return true;
     });
     return { ok: true, recorded, interval_id: focused.id };

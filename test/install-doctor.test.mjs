@@ -16,7 +16,8 @@ import { gitEnv, initRepo, linkDir, mental, tempHome } from "./helpers.mjs";
 import { EXIT_IO } from "../bin/lib/output.mjs";
 import { ensureMentalExcluded, MENTAL_IGNORE_LINE } from "../bin/lib/ignore.mjs";
 import { defaultExcludesFile } from "../bin/lib/ignore.mjs";
-import { skillSourceDir } from "../bin/lib/install-skills.mjs";
+import { claudeConfigDirs, claudeProfilesPath, skillSourceDir } from "../bin/lib/install-skills.mjs";
+import { claudeMcpPaths, enableMcp, disableMcp, mcpEntry } from "../bin/lib/mcp-hosts.mjs";
 
 const BALAKIT_MENTAL_RULE = `---
 description: Project continuity — derive current state before substantive work.
@@ -567,4 +568,217 @@ test("Antigravity gets the skill and track skill with its own --via token, docto
   assert.equal(gone.status, 0, gone.stderr || gone.stdout);
   assert.equal(existsSync(skill), false);
   assert.equal(existsSync(track), false);
+});
+
+test("claudeConfigDirs auto-discovers profile layouts, expands ~/, deduplicates, and isolates synthetic homes", () => {
+  const home = tempHome();
+  const nested = join(home, ".claude-profiles", "Work", "claude-code");
+  const direct = join(home, ".claude-profiles", "Client");
+  const emptyProfile = join(home, ".claude-profiles", "Empty");
+  const siblingWork = join(home, ".claude-work");
+  const siblingEmpty = join(home, ".claude-empty");
+  const siblingPlugin = join(home, ".claude-plugin");
+  const envProfile = join(home, "custom-claude");
+
+  mkdirSync(nested, { recursive: true });
+  mkdirSync(direct, { recursive: true });
+  writeFileSync(join(direct, "settings.json"), "{}\n");
+  mkdirSync(emptyProfile, { recursive: true });
+  mkdirSync(siblingWork, { recursive: true });
+  mkdirSync(join(siblingWork, "projects"), { recursive: true });
+  mkdirSync(siblingEmpty, { recursive: true });
+  mkdirSync(siblingPlugin, { recursive: true });
+  writeFileSync(join(siblingPlugin, "settings.json"), "{}\n");
+  mkdirSync(envProfile, { recursive: true });
+
+  const discovered = claudeConfigDirs(home, { CLAUDE_CONFIG_DIR: "~/custom-claude" });
+  assert.equal(discovered[0], join(home, ".claude"));
+  assert.ok(discovered.includes(envProfile), "expands ~/ in CLAUDE_CONFIG_DIR");
+  assert.ok(discovered.includes(nested), "discovers ~/.claude-profiles/<Name>/claude-code");
+  assert.ok(discovered.includes(direct), "discovers ~/.claude-profiles/<Name> with Claude markers");
+  assert.ok(discovered.includes(siblingWork), "discovers sibling ~/.claude-* with Claude markers");
+  assert.equal(discovered.includes(join(home, ".claude-profiles", "Work")), false, "does not also treat container of claude-code as a profile");
+  assert.equal(discovered.includes(emptyProfile), false, "ignores ~/.claude-profiles/<Name> without markers");
+  assert.equal(discovered.includes(siblingEmpty), false, "ignores sibling ~/.claude-* without markers");
+  assert.equal(discovered.includes(siblingPlugin), false, "excludes ~/.claude-plugin even with markers");
+
+  // Case-insensitive deduplication on win32.
+  const winDirs = claudeConfigDirs(
+    home,
+    { CLAUDE_CONFIG_DIR: join(home, ".CLAUDE-WORK") },
+    { extraDirs: [join(home, ".CLAUDE"), join(home, ".claude-work")], persist: false, platform: "win32" },
+  );
+  const workHits = winDirs.filter((d) => d.toLowerCase() === siblingWork.toLowerCase());
+  assert.equal(workHits.length, 1, JSON.stringify(winDirs));
+  const defaultHits = winDirs.filter((d) => d.toLowerCase() === join(home, ".claude").toLowerCase());
+  assert.equal(defaultHits.length, 1, JSON.stringify(winDirs));
+
+  // Synthetic test home without explicit env ignores host process.env.CLAUDE_CONFIG_DIR.
+  const prev = process.env.CLAUDE_CONFIG_DIR;
+  const hostExtra = tempHome("mental-host-leak-");
+  try {
+    process.env.CLAUDE_CONFIG_DIR = hostExtra;
+    const isolated = claudeConfigDirs(tempHome());
+    assert.equal(isolated.includes(hostExtra), false, "synthetic home must ignore host process.env.CLAUDE_CONFIG_DIR");
+  } finally {
+    if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = prev;
+  }
+});
+
+test("multi-profile Claude Code: persistence, fan-out (skills, rules, hooks, MCP), doctor drift detection, and plain-shell uninstall", () => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+
+  // Auto-discovered profiles under $HOME.
+  const nestedProfile = join(home, ".claude-profiles", "Work", "claude-code");
+  const directProfile = join(home, ".claude-profiles", "Client");
+  const siblingProfile = join(home, ".claude-side");
+  mkdirSync(nestedProfile, { recursive: true });
+  mkdirSync(directProfile, { recursive: true });
+  writeFileSync(join(directProfile, "CLAUDE.md"), "# Client notes\n");
+  mkdirSync(siblingProfile, { recursive: true });
+  writeFileSync(join(siblingProfile, "settings.json"), `${JSON.stringify({ customKey: true })}\n`);
+
+  // Custom profiles outside ~/.claude-profiles/: one under $HOME, one outside $HOME.
+  const customUnderHome = join(home, "my-isolated-claude");
+  const customOutsideHome = tempHome("mental-ext-claude-");
+  writeFileSync(
+    join(customOutsideHome, ".claude.json"),
+    `${JSON.stringify({ mcpServers: { keepMe: { command: "other", args: [] } } }, null, 2)}\n`,
+  );
+
+  // Initial install registers custom profiles via CLAUDE_CONFIG_DIR + repeatable --claude-dir.
+  const inst = mental(
+    home,
+    root,
+    ["install", "--json", "--claude-dir", customOutsideHome],
+    { CLAUDE_CONFIG_DIR: "~/my-isolated-claude" },
+  );
+  assert.equal(inst.status, 0, inst.stderr || inst.stdout);
+
+  // Persistence file stores portable ~/... keys for paths under $HOME and absolute paths outside.
+  const persisted = JSON.parse(readFileSync(claudeProfilesPath(home), "utf8"));
+  assert.ok(persisted.profiles.includes("~/my-isolated-claude"), JSON.stringify(persisted));
+  assert.ok(persisted.profiles.includes(customOutsideHome), JSON.stringify(persisted));
+
+  // Turn on Track + hooks + MCP from a PLAIN SHELL (no CLAUDE_CONFIG_DIR, no --claude-dir).
+  assert.equal(mental(home, root, ["journal", "--json", "--title", "Seed", "--resume", "Next"]).status, 0);
+  assert.equal(mental(home, root, ["option", "track", "on", "--json"]).status, 0);
+  assert.equal(mental(home, root, ["option", "hooks", "on", "--json"]).status, 0);
+  assert.equal(mental(home, root, ["option", "mcp", "on", "--json"]).status, 0);
+
+  const defaultDir = join(home, ".claude");
+  const secondaryDirs = [nestedProfile, directProfile, siblingProfile, customUnderHome, customOutsideHome];
+  const allDirs = [defaultDir, ...secondaryDirs];
+
+  // Verify skills, rules, CLAUDE.md, track skill, hooks (SessionStart + SubagentStart), and MCP fan-out.
+  for (const dir of allDirs) {
+    assert.match(readFileSync(join(dir, "skills", "mental", "SKILL.md"), "utf8"), /--via claude-code/, dir);
+    assert.match(readFileSync(join(dir, "skills", "mental-track", "SKILL.md"), "utf8"), /--via claude-code/, dir);
+    assert.match(readFileSync(join(dir, "rules", "mental.md"), "utf8"), /Continuity is Mental CLI/, dir);
+    assert.match(readFileSync(join(dir, "CLAUDE.md"), "utf8"), /BEGIN mental/, dir);
+    const settings = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
+    assert.match(JSON.stringify(settings.hooks.SessionStart), /hooks session-start claude-code/, dir);
+    assert.match(JSON.stringify(settings.hooks.SubagentStart), /hooks activity claude-code subagent_start/, dir);
+  }
+  // Default profile uses ~/.claude.json (not ~/.claude/.claude.json); secondary profiles use <dir>/.claude.json.
+  assert.deepEqual(JSON.parse(readFileSync(join(home, ".claude.json"), "utf8")).mcpServers.mental, mcpEntry());
+  assert.equal(existsSync(join(defaultDir, ".claude.json")), false);
+  for (const dir of secondaryDirs) {
+    const mcpCfg = JSON.parse(readFileSync(join(dir, ".claude.json"), "utf8"));
+    assert.deepEqual(mcpCfg.mcpServers.mental, mcpEntry(), dir);
+  }
+  assert.equal(
+    JSON.parse(readFileSync(join(customOutsideHome, ".claude.json"), "utf8")).mcpServers.keepMe.command,
+    "other",
+    "existing MCP server preserved",
+  );
+
+  // Doctor catches an unsynced second profile from a plain shell (rule, hooks, and MCP drift).
+  rmSync(join(customUnderHome, "rules", "mental.md"), { force: true });
+  writeFileSync(join(customUnderHome, "settings.json"), "{}\n");
+  rmSync(join(customUnderHome, ".claude.json"), { force: true });
+
+  const drift = mental(home, root, ["doctor", "--json"]);
+  assert.equal(drift.status, 3, drift.stdout);
+  const driftData = JSON.parse(drift.stdout).data;
+  const profileErr = driftData.checks.find((c) => c.id === "rule-claude-profile" && !c.ok);
+  assert.ok(profileErr, JSON.stringify(driftData.checks));
+  assert.match(profileErr.message, /my-isolated-claude/);
+  assert.equal(driftData.next?.command, "mental doctor --fix");
+  const hooksWarn = driftData.checks.find((c) => c.id === "hooks");
+  assert.equal(hooksWarn?.ok, false, JSON.stringify(hooksWarn));
+  const mcpWarn = driftData.checks.find((c) => c.id === "mcp");
+  assert.equal(mcpWarn?.ok, false, JSON.stringify(mcpWarn));
+  assert.match(mcpWarn.message, /my-isolated-claude/);
+
+  // Plain-shell `mental install` resyncs skill/rule, consented hooks, and consented MCP across all profiles.
+  const resync = mental(home, root, ["install", "--json"]);
+  assert.equal(resync.status, 0, resync.stderr || resync.stdout);
+  assert.equal(existsSync(join(customUnderHome, "rules", "mental.md")), true);
+  assert.match(
+    JSON.stringify(JSON.parse(readFileSync(join(customUnderHome, "settings.json"), "utf8")).hooks.SubagentStart),
+    /hooks activity claude-code subagent_start/,
+  );
+  assert.deepEqual(JSON.parse(readFileSync(join(customUnderHome, ".claude.json"), "utf8")).mcpServers.mental, mcpEntry());
+
+  const clean = mental(home, root, ["doctor", "--json"]);
+  assert.equal(clean.status, 0, clean.stdout);
+
+  // Plain-shell `mental uninstall` cleans every default, auto-discovered, and persisted profile.
+  const gone = mental(home, root, ["uninstall", "--json"]);
+  assert.equal(gone.status, 0, gone.stderr || gone.stdout);
+  for (const dir of allDirs) {
+    assert.equal(existsSync(join(dir, "skills", "mental")), false, dir);
+    assert.equal(existsSync(join(dir, "skills", "mental-track")), false, dir);
+    assert.equal(existsSync(join(dir, "rules", "mental.md")), false, dir);
+    const md = join(dir, "CLAUDE.md");
+    if (existsSync(md)) assert.doesNotMatch(readFileSync(md, "utf8"), /BEGIN mental/, dir);
+    const settingsText = readFileSync(join(dir, "settings.json"), "utf8");
+    assert.doesNotMatch(settingsText, /hooks session-start/, dir);
+    assert.doesNotMatch(settingsText, /hooks activity/, dir);
+  }
+  assert.equal(JSON.parse(readFileSync(join(home, ".claude.json"), "utf8")).mcpServers?.mental, undefined);
+  for (const dir of secondaryDirs) {
+    const mcpCfg = JSON.parse(readFileSync(join(dir, ".claude.json"), "utf8"));
+    assert.equal(mcpCfg.mcpServers?.mental, undefined, dir);
+  }
+  assert.equal(
+    JSON.parse(readFileSync(join(customOutsideHome, ".claude.json"), "utf8")).mcpServers.keepMe.command,
+    "other",
+    "uninstall preserves other MCP servers in secondary profiles",
+  );
+  assert.match(readFileSync(join(directProfile, "CLAUDE.md"), "utf8"), /Client notes/, "uninstall preserves user CLAUDE.md text");
+  assert.equal(JSON.parse(readFileSync(join(siblingProfile, "settings.json"), "utf8")).customKey, true, "uninstall preserves user settings");
+});
+
+test("deleted persisted Claude profile is not resurrected and CLI help documents --claude-dir", () => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  const custom = join(home, "temp-profile");
+  assert.equal(mental(home, root, ["install", "--json", "--claude-dir", custom]).status, 0);
+  assert.equal(existsSync(join(custom, "rules", "mental.md")), true);
+
+  rmSync(custom, { recursive: true, force: true });
+  assert.equal(mental(home, root, ["install", "--json"]).status, 0);
+  assert.equal(existsSync(custom), false, "deleted persisted profile must not be recreated");
+  assert.equal(mental(home, root, ["doctor", "--json"]).status, 0, "doctor stays clean after profile removal");
+
+  for (const cmd of ["install", "doctor", "option", "hooks", "uninstall"]) {
+    const help = mental(home, root, [cmd, "--help"]);
+    assert.equal(help.status, 0, help.stderr);
+    assert.match(help.stdout, /--claude-dir/, `${cmd} --help lists --claude-dir`);
+  }
+
+  // Direct helper test: enableMcp / disableMcp fan out to <profile>/.claude.json.
+  const extra = join(home, ".claude-profiles", "DirectTest", "claude-code");
+  mkdirSync(extra, { recursive: true });
+  assert.deepEqual(claudeMcpPaths(home, {}), [join(home, ".claude.json"), join(extra, ".claude.json")]);
+  const on = enableMcp(home, {});
+  assert.equal(on.ok, true);
+  assert.ok(on.written.includes(join(extra, ".claude.json")));
+  const off = disableMcp(home, {});
+  assert.equal(off.ok, true);
+  assert.ok(off.written.includes(join(extra, ".claude.json")));
 });

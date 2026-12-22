@@ -31,10 +31,11 @@ export function removeManaged(file) {
 }
 
 /**
- * @param {{ home: string, projectDir?: string | null }} opts
+ * @param {{ home: string, env?: NodeJS.ProcessEnv, projectDir?: string | null, homeUninstall?: boolean, extraDirs?: string[] }} opts
  */
-export function uninstallSkills({ home, projectDir = null, homeUninstall = true }) {
-  const targets = userInstallTargets(home);
+export function uninstallSkills({ home, env, projectDir = null, homeUninstall = true, extraDirs }) {
+  const profileOpts = { extraDirs, persist: false };
+  const targets = userInstallTargets(home, env, profileOpts);
   /** @type {string[]} */
   const removed = [];
   if (homeUninstall) {
@@ -53,7 +54,7 @@ export function uninstallSkills({ home, projectDir = null, homeUninstall = true 
     for (const doc of [...targets.managedDocs, targets.opencodeAgents]) {
       if (removeManaged(doc)) removed.push(doc);
     }
-    removed.push(...removeTrackSkills(home));
+    removed.push(...removeTrackSkills(home, env, profileOpts));
   }
   if (projectDir) {
     const vendored = join(projectDir, ".github", "skills", "mental");

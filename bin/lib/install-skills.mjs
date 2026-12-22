@@ -1,8 +1,11 @@
 /**
  * Copy the Mental skill + tiny rule into user agent dirs (one source in-repo).
  */
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve, sep } from "node:path";
+import { writeAtomic } from "./atomic.mjs";
+import { userMentalDir } from "./bindings.mjs";
 import { BEGIN, CMD, END, OPTIONAL_DIR, PKG_ROOT, RULES_DIR, VERSION } from "./pkg.mjs";
 import { loadConfig } from "./config.mjs";
 import { skillMetadataVersion } from "./lockstep.mjs";
@@ -92,20 +95,210 @@ export function projectCursorRule(projectDir) {
   return join(projectDir, ".cursor", "rules", "mental.mdc");
 }
 
+const CLAUDE_PROFILE_MARKERS = ["CLAUDE.md", "settings.json", ".claude.json", "skills", "rules", "projects"];
+const EXCLUDED_CLAUDE_SIBLINGS = new Set([".claude-profiles", ".claude-plugin"]);
+const CLAUDE_PROFILES_VERSION = 1;
+
 /**
- * Claude Code config dirs that get Mental: `~/.claude` first, then `CLAUDE_CONFIG_DIR`
- * when it names another profile. Claude Code reads only CLAUDE_CONFIG_DIR when it is
- * set, so a profile launched that way never sees what `~/.claude` holds.
+ * Persisted non-default Claude Code profile registry under `~/.mental/`.
+ * @param {string} home
+ */
+export function claudeProfilesPath(home) {
+  return join(userMentalDir(home), "claude-profiles.json");
+}
+
+function isDir(dir) {
+  try {
+    return statSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function hasClaudeMarkers(dir) {
+  return CLAUDE_PROFILE_MARKERS.some((marker) => existsSync(join(dir, marker)));
+}
+
+function pathKey(p, platform = process.platform) {
+  const abs = resolve(p);
+  return platform === "win32" ? abs.toLowerCase() : abs;
+}
+
+function samePath(a, b, platform = process.platform) {
+  return pathKey(a, platform) === pathKey(b, platform);
+}
+
+/**
+ * Expand a leading `~` or `~/` against `home` and resolve to an absolute path.
+ * @param {string} raw
+ * @param {string} home
+ */
+export function expandHomePath(raw, home) {
+  const s = String(raw ?? "").trim();
+  if (!s) return "";
+  if (s === "~") return resolve(home);
+  if (s.startsWith("~/") || s.startsWith("~\\")) return resolve(home, s.slice(2));
+  return resolve(s);
+}
+
+/**
+ * Convert a profile path into a portable `~/...` key when under `home`, else an absolute path.
+ * @param {string} dir
+ * @param {string} home
+ * @param {string} [platform]
+ */
+export function toPortableProfileKey(dir, home, platform = process.platform) {
+  const absDir = resolve(dir);
+  const absHome = resolve(home);
+  if (samePath(absDir, absHome, platform)) return "~";
+  const cmpDir = platform === "win32" ? absDir.toLowerCase() : absDir;
+  const cmpHome = platform === "win32" ? absHome.toLowerCase() : absHome;
+  const prefix = cmpHome.endsWith(sep) ? cmpHome : `${cmpHome}${sep}`;
+  if (cmpDir.startsWith(prefix)) {
+    return `~/${absDir.slice(prefix.length).replace(/\\/g, "/")}`;
+  }
+  return absDir;
+}
+
+/**
+ * Resolve the environment for Claude profile discovery.
+ * When a caller passes a synthetic test `home !== os.homedir()` without an explicit `env`,
+ * ignore host `process.env` so test homes never inherit the developer's `CLAUDE_CONFIG_DIR`.
+ * @param {string} home
+ * @param {NodeJS.ProcessEnv | undefined} env
+ * @param {string} [platform]
+ */
+export function effectiveClaudeEnv(home, env, platform = process.platform) {
+  if (env !== undefined) return env;
+  const realHome = homedir();
+  if (realHome && samePath(home, realHome, platform)) return process.env;
+  return {};
+}
+
+/**
+ * Extract repeatable `--claude-dir` flag values from parsed CLI args.
+ * @param {{ flags?: Record<string, unknown> } | null | undefined} args
+ * @returns {string[]}
+ */
+export function claudeDirFlags(args) {
+  const raw = args?.flags?.["claude-dir"];
+  if (Array.isArray(raw)) return raw.map((x) => String(x)).filter((x) => x.trim());
+  if (typeof raw === "string" && raw.trim()) return [raw];
+  return [];
+}
+
+function loadPersistedClaudeProfiles(home) {
+  const file = claudeProfilesPath(home);
+  if (!existsSync(file)) return [];
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8"));
+    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.profiles)) return [];
+    return parsed.profiles.filter((p) => typeof p === "string" && p.trim());
+  } catch {
+    return [];
+  }
+}
+
+function savePersistedClaudeProfiles(home, nonDefaultDirs, platform) {
+  const existing = loadPersistedClaudeProfiles(home);
+  const existingKeys = new Set(existing.map((raw) => pathKey(expandHomePath(raw, home), platform)));
+  const merged = [];
+  const seen = new Set();
+  const pushKey = (rawKey, resolvedDir) => {
+    const k = pathKey(resolvedDir, platform);
+    if (seen.has(k)) return;
+    seen.add(k);
+    merged.push(rawKey);
+  };
+  for (const raw of existing) {
+    const abs = expandHomePath(raw, home);
+    if (abs && isDir(abs)) pushKey(toPortableProfileKey(abs, home, platform), abs);
+  }
+  let added = false;
+  for (const dir of nonDefaultDirs) {
+    const k = pathKey(dir, platform);
+    if (!existingKeys.has(k)) added = true;
+    pushKey(toPortableProfileKey(dir, home, platform), dir);
+  }
+  if (!added || merged.length === 0) return;
+  try {
+    const file = claudeProfilesPath(home);
+    mkdirSync(dirname(file), { recursive: true });
+    writeAtomic(file, `${JSON.stringify({ version: CLAUDE_PROFILES_VERSION, profiles: merged }, null, 2)}\n`);
+  } catch {
+    // Fail soft when ~/.mental is read-only.
+  }
+}
+
+function discoverClaudeProfiles(home, platform = process.platform) {
+  /** @type {string[]} */
+  const found = [];
+
+  const profilesRoot = join(home, ".claude-profiles");
+  if (isDir(profilesRoot)) {
+    for (const name of safeReaddir(profilesRoot).sort()) {
+      const entry = join(profilesRoot, name);
+      if (!isDir(entry)) continue;
+      const nested = join(entry, "claude-code");
+      if (isDir(nested)) {
+        found.push(nested);
+      } else if (hasClaudeMarkers(entry)) {
+        found.push(entry);
+      }
+    }
+  }
+
+  for (const name of safeReaddir(home).sort()) {
+    const lower = name.toLowerCase();
+    if (platform === "win32" ? !lower.startsWith(".claude-") : !name.startsWith(".claude-")) continue;
+    if (EXCLUDED_CLAUDE_SIBLINGS.has(lower)) continue;
+    const entry = join(home, name);
+    if (isDir(entry) && hasClaudeMarkers(entry)) found.push(entry);
+  }
+
+  return found;
+}
+
+/**
+ * Claude Code config dirs that get Mental: `~/.claude` first, then explicit
+ * `CLAUDE_CONFIG_DIR` / `--claude-dir` paths, auto-discovered profiles under `home`
+ * (`~/.claude-profiles/<Name>/claude-code`, `~/.claude-profiles/<Name>` with markers,
+ * sibling `~/.claude-*` with markers), and persisted non-default profiles from `~/.mental/`.
  * @param {string} home
  * @param {NodeJS.ProcessEnv} [env]
+ * @param {{ extraDirs?: string[], persist?: boolean, platform?: string }} [opts]
  */
-export function claudeConfigDirs(home, env = process.env) {
+export function claudeConfigDirs(home, env, opts = {}) {
+  const platform = opts?.platform ?? process.platform;
+  const resolvedEnv = effectiveClaudeEnv(home, env, platform);
   const base = join(home, ".claude");
-  const extra = env.CLAUDE_CONFIG_DIR?.trim();
-  if (!extra) return [base];
-  const dir = resolve(extra);
-  const same = process.platform === "win32" ? dir.toLowerCase() === resolve(base).toLowerCase() : dir === resolve(base);
-  return same ? [base] : [base, dir];
+  /** @type {string[]} */
+  const dirs = [base];
+  const seen = new Set([pathKey(base, platform)]);
+
+  const add = (raw) => {
+    const dir = expandHomePath(raw, home);
+    if (!dir) return;
+    const key = pathKey(dir, platform);
+    if (seen.has(key)) return;
+    seen.add(key);
+    dirs.push(dir);
+  };
+
+  if (resolvedEnv?.CLAUDE_CONFIG_DIR) add(resolvedEnv.CLAUDE_CONFIG_DIR);
+  const extraDirs = Array.isArray(opts?.extraDirs) ? opts.extraDirs : opts?.extraDirs ? [opts.extraDirs] : [];
+  for (const extra of extraDirs) add(extra);
+  for (const discovered of discoverClaudeProfiles(home, platform)) add(discovered);
+  for (const raw of loadPersistedClaudeProfiles(home)) {
+    const dir = expandHomePath(raw, home);
+    if (dir && isDir(dir)) add(dir);
+  }
+
+  const nonDefault = dirs.slice(1);
+  if (opts?.persist !== false && nonDefault.length > 0) {
+    savePersistedClaudeProfiles(home, nonDefault, platform);
+  }
+  return dirs;
 }
 
 /**
@@ -113,9 +306,10 @@ export function claudeConfigDirs(home, env = process.env) {
  * Cursor 2.1+ loads `cursorRule` (`~/.cursor/rules/*.mdc`) into Agent context.
  * @param {string} home
  * @param {NodeJS.ProcessEnv} [env]
+ * @param {{ extraDirs?: string[], persist?: boolean, platform?: string }} [opts]
  */
-export function userInstallTargets(home, env = process.env) {
-  const claudeProfiles = claudeConfigDirs(home, env).slice(1);
+export function userInstallTargets(home, env, opts) {
+  const claudeProfiles = claudeConfigDirs(home, env, opts).slice(1);
   const profileSkills = claudeProfiles.map((dir) => join(dir, "skills", "mental"));
   const profileRules = claudeProfiles.map((dir) => join(dir, "rules", "mental.md"));
   const profileDocs = claudeProfiles.map((dir) => join(dir, "CLAUDE.md"));
@@ -303,9 +497,11 @@ function trackRuleBodyText() {
  * Track skill dests. Copied only when track is on (or dest already exists).
  * Not under plugin `skills/` — Agent Plugins would auto-load it.
  * @param {string} home
+ * @param {NodeJS.ProcessEnv} [env]
+ * @param {{ extraDirs?: string[], persist?: boolean, platform?: string }} [opts]
  */
-export function userTrackTargets(home, env = process.env) {
-  const claudeProfiles = claudeConfigDirs(home, env).slice(1);
+export function userTrackTargets(home, env, opts) {
+  const claudeProfiles = claudeConfigDirs(home, env, opts).slice(1);
   return {
     skills: [
       join(home, ".claude", "skills", "mental-track"),
@@ -342,22 +538,27 @@ function copyDirFollowLink(src, dest, { force = false, via = null } = {}) {
 
 /**
  * @param {string} home
+ * @param {NodeJS.ProcessEnv} [env]
+ * @param {{ extraDirs?: string[], persist?: boolean, platform?: string }} [opts]
  */
-export function trackSkillPresent(home) {
-  return userTrackTargets(home).skills.some((d) => existsSync(join(d, "SKILL.md")));
+export function trackSkillPresent(home, env, opts) {
+  return userTrackTargets(home, env, opts).skills.some((d) => existsSync(join(d, "SKILL.md")));
 }
 
 /**
  * Recopy when dest exists or track is on for any UUID / default.
  * @param {string} home
+ * @param {NodeJS.ProcessEnv} [env]
+ * @param {{ extraDirs?: string[], persist?: boolean, platform?: string }} [opts]
  */
-export function shouldCopyTrackSkills(home) {
-  const t = userTrackTargets(home);
+export function shouldCopyTrackSkills(home, env, opts) {
+  const t = userTrackTargets(home, env, opts);
   if (
-    trackSkillPresent(home) ||
+    trackSkillPresent(home, env, opts) ||
     existsSync(t.cursorRule) ||
     existsSync(t.claudeRule) ||
-    existsSync(t.agentsRule)
+    existsSync(t.agentsRule) ||
+    t.profileRules.some((r) => existsSync(r))
   ) {
     return true;
   }
@@ -369,10 +570,10 @@ export function shouldCopyTrackSkills(home) {
 
 /**
  * @param {string} home
- * @param {{ force?: boolean, env?: NodeJS.ProcessEnv }} [opts]
+ * @param {{ force?: boolean, env?: NodeJS.ProcessEnv, extraDirs?: string[], persist?: boolean }} [opts]
  * @returns {{ written: string[], skipped: string[], failed: Array<{ path: string, code: string, message: string }> }}
  */
-export function copyTrackSkills(home, { force = false, env = process.env } = {}) {
+export function copyTrackSkills(home, { force = false, env, extraDirs, persist } = {}) {
   /** @type {string[]} */
   const written = [];
   /** @type {string[]} */
@@ -380,8 +581,9 @@ export function copyTrackSkills(home, { force = false, env = process.env } = {})
   /** @type {Array<{ path: string, code: string, message: string }>} */
   const failed = [];
   if (!existsSync(join(trackSkillSourceDir(), "SKILL.md"))) return { written, skipped, failed };
-  const targets = userTrackTargets(home, env);
-  const via = userInstallTargets(home, env).via;
+  const profileOpts = { extraDirs, persist };
+  const targets = userTrackTargets(home, env, profileOpts);
+  const via = userInstallTargets(home, env, profileOpts).via;
   targets.skills.forEach((dest) => {
     // Track skills sit next to the main skill in each host's skills dir.
     const token = via[join(dirname(dest), "mental")] ?? null;
@@ -407,9 +609,11 @@ export function copyTrackSkills(home, { force = false, env = process.env } = {})
 
 /**
  * @param {string} home
+ * @param {NodeJS.ProcessEnv} [env]
+ * @param {{ extraDirs?: string[] }} [opts]
  */
-export function removeTrackSkills(home) {
-  const targets = userTrackTargets(home);
+export function removeTrackSkills(home, env, opts) {
+  const targets = userTrackTargets(home, env, { ...opts, persist: false });
   /** @type {string[]} */
   const removed = [];
   for (const dest of targets.skills) {
@@ -510,10 +714,11 @@ function truthyEnv(v) {
 /**
  * Doctor checks for host-documented rule delivery.
  * Cursor home `~/.cursor/rules/mental.mdc` is coverage. Project `.cursor/rules` is warn-only.
- * @param {{ home: string, gitRoot?: string | null }} opts
+ * @param {{ home: string, gitRoot?: string | null, env?: NodeJS.ProcessEnv, extraDirs?: string[] }} opts
  */
-export function hostRuleChecks({ home, gitRoot = null, env = process.env }) {
-  const t = userInstallTargets(home, env);
+export function hostRuleChecks({ home, gitRoot = null, env, extraDirs }) {
+  const resolvedEnv = effectiveClaudeEnv(home, env);
+  const t = userInstallTargets(home, env, { extraDirs });
   const installHint = `run \`${CMD} install\``;
   /** @type {{ id: string, ok: boolean, message: string, level: string }[]} */
   const checks = [];
@@ -544,8 +749,8 @@ export function hostRuleChecks({ home, gitRoot = null, env = process.env }) {
       ok,
       level: "error",
       message: ok
-        ? `Claude Code profile ${dir} (CLAUDE_CONFIG_DIR) has the Mental skill and rule`
-        : `Claude Code profile ${dir} (CLAUDE_CONFIG_DIR) is missing the Mental skill or rule — ${installHint}`,
+        ? `Claude Code profile ${dir} has the Mental skill and rule`
+        : `Claude Code profile ${dir} is missing the Mental skill or rule — ${installHint}`,
     });
   }
   checks.push({
@@ -579,7 +784,7 @@ export function hostRuleChecks({ home, gitRoot = null, env = process.env }) {
     });
   } else {
     const fallbackOff =
-      truthyEnv(env.OPENCODE_DISABLE_CLAUDE_CODE) || truthyEnv(env.OPENCODE_DISABLE_CLAUDE_CODE_PROMPT);
+      truthyEnv(resolvedEnv.OPENCODE_DISABLE_CLAUDE_CODE) || truthyEnv(resolvedEnv.OPENCODE_DISABLE_CLAUDE_CODE_PROMPT);
     const claudeBlock = hasManagedBlock(t.claudeMd);
     const createHint =
       "create ~/.config/opencode/AGENTS.md (it replaces the CLAUDE.md fallback for OpenCode), then run `" +
@@ -635,17 +840,19 @@ export function hostRuleChecks({ home, gitRoot = null, env = process.env }) {
 }
 
 /**
- * @param {{ home: string, env?: NodeJS.ProcessEnv, projectDir?: string | null, dryRun?: boolean, force?: boolean, homeInstall?: boolean }} opts
+ * @param {{ home: string, env?: NodeJS.ProcessEnv, projectDir?: string | null, dryRun?: boolean, force?: boolean, homeInstall?: boolean, extraDirs?: string[] }} opts
  */
 export function installSkills({
   home,
-  env = process.env,
+  env,
   projectDir = null,
   dryRun = false,
   force = false,
   homeInstall = true,
+  extraDirs,
 }) {
-  const targets = userInstallTargets(home, env);
+  const profileOpts = { extraDirs, persist: !dryRun && homeInstall };
+  const targets = userInstallTargets(home, env, profileOpts);
   /** @type {string[]} */
   const written = [];
   /** @type {string[]} */
@@ -695,8 +902,8 @@ export function installSkills({
       const projectRule = projectCursorRule(projectDir);
       recordAttempt(written, skipped, failed, projectRule, () => copyRule(projectRule, { force }));
     }
-    if (homeInstall && shouldCopyTrackSkills(home)) {
-      const track = copyTrackSkills(home, { force, env });
+    if (homeInstall && shouldCopyTrackSkills(home, env, profileOpts)) {
+      const track = copyTrackSkills(home, { force, env, extraDirs });
       written.push(...track.written);
       skipped.push(...track.skipped);
       failed.push(...track.failed);
@@ -705,6 +912,11 @@ export function installSkills({
   return { ok: failed.length === 0, written, skipped, failed, removed, cursorPlugin, targets };
 }
 
-export function skillsPresent(home) {
-  return userInstallTargets(home).skills.some((d) => existsSync(join(d, "SKILL.md")));
+/**
+ * @param {string} home
+ * @param {NodeJS.ProcessEnv} [env]
+ * @param {{ extraDirs?: string[], persist?: boolean }} [opts]
+ */
+export function skillsPresent(home, env, opts) {
+  return userInstallTargets(home, env, opts).skills.some((d) => existsSync(join(d, "SKILL.md")));
 }

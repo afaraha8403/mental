@@ -1191,6 +1191,40 @@ test("a Claude task notification arrives as a prompt but is stored as notify, no
   assert.equal(Number(rows[2].ts_ms) - Number(rows[2].span_start_ms), 30_000);
 });
 
+test("a prompt the host sent (a T3 agent message, or a Claude cron prompt found at stop) is stored as notify", () => {
+  const { home, root, slice, id } = runningClock();
+  const base = { cwd: root, session_id: "s1", hook_event_name: "UserPromptSubmit" };
+  const t3 = '[T3 Code: the agent in T3 thread "64fbd9dc-2236-47b3-83c1-fba26774269c" sent this message, not the user.]\n\nReview this.';
+  ping(home, "claude-code", "prompt", { ...base, prompt: t3 });
+
+  // Claude Code writes the prompt to the transcript only after UserPromptSubmit, so the stop reads it.
+  // Only the entry that opens a turn has `promptSource`; a skill body after it is `isMeta` without one.
+  const transcript = join(home, "transcript.jsonl");
+  const turn = (promptSource, content, isMeta = false) => {
+    const at = new Date().toISOString();
+    ping(home, "claude-code", "prompt", { ...base, prompt: content });
+    const opening = { type: "user", isSidechain: false, promptSource, isMeta, timestamp: at, message: { role: "user", content } };
+    const skill = { type: "user", isSidechain: false, isMeta: true, timestamp: at, message: { role: "user", content: "Base directory for this skill: /x" } };
+    const answer = { type: "assistant", timestamp: at, message: { role: "assistant", content: [{ type: "text", text: "ok" }] } };
+    writeFileSync(transcript, [opening, skill, answer].map((e) => JSON.stringify(e)).join("\n") + "\n", { flag: "a" });
+    ping(home, "claude-code", "stop", { cwd: root, session_id: "s1", hook_event_name: "Stop", transcript_path: transcript });
+  };
+  turn("system", "Reply with the single word cron-fired.", true);
+  turn("typed", "Fix the build");
+  turn("sdk", "Ship it");
+
+  assert.deepEqual(activityRows(slice, id).map((r) => r.source), [
+    "notify",
+    "notify", "stop",
+    "prompt", "stop",
+    "prompt", "stop",
+  ]);
+  // A missing or unreadable transcript changes nothing.
+  ping(home, "claude-code", "prompt", { ...base, prompt: "Again" });
+  ping(home, "claude-code", "stop", { cwd: root, session_id: "s1", transcript_path: join(home, "missing.jsonl") });
+  assert.deepEqual(activityRows(slice, id).slice(-2).map((r) => r.source), ["prompt", "stop"]);
+});
+
 test("Copilot and Antigravity payloads: the project, a camelCase subagent id, and Antigravity's empty JSON answer", () => {
   const { home, root, slice, id } = runningClock();
   const copilot = { sessionId: "s1", timestamp: Date.now(), cwd: root };

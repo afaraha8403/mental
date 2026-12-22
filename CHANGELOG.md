@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-22
+
+### Fixes
+- Multi-profile Claude Code installations now stay synced even when `mental` runs from a plain shell without `CLAUDE_CONFIG_DIR` set. Mental auto-discovers `~/.claude-profiles/<Name>/claude-code`, `~/.claude-profiles/<Name>` and sibling `~/.claude-*` profile folders that hold Claude config markers, remembers seen non-default profiles in `~/.mental/claude-profiles.json`, and accepts a repeatable `--claude-dir <path>` flag on `install`, `doctor`, `option`, `hooks` and `uninstall`. Skills, rules, `CLAUDE.md`, `settings.json` hooks (including Track activity hooks such as `SubagentStart`), `<profile>/.claude.json` MCP entries, `mental doctor` checks and `mental uninstall` all cover every discovered and remembered profile.
+- Track no longer counts a Claude Code scheduled (cron) prompt, a loop wakeup or a message from another T3 Code agent as your time. A T3 Code agent message is recognized by its label when it arrives. Claude Code's own prompts carry no sign in the hook payload, so the `stop` hook reads the transcript, where Claude Code marks them `promptSource: "system"`, and records that turn's prompt as `notify`.
+
 ## [0.17.0] - 2026-12-21
 
 ### Features

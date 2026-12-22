@@ -52,7 +52,7 @@ Each copy names the [via](./why.md#via "The host that wrote a record, passed as 
 | Host | What the setup writes | `--via` |
 | --- | --- | --- |
 | Claude Code | Skill in `~/.claude/skills/mental`, rule in `~/.claude/rules/mental.md`, a managed block in `~/.claude/CLAUDE.md` | `claude-code` |
-| Claude Code profile in `CLAUDE_CONFIG_DIR` | The same skill, rule and block in that folder | `claude-code` |
+| Claude Code secondary profiles (`CLAUDE_CONFIG_DIR`, `--claude-dir`, `~/.claude-profiles/*`, or `~/.claude-*` with Claude markers) | The same skill, rule, managed `CLAUDE.md` block, `settings.json` hooks, and `<profile>/.claude.json` MCP entry (remembered in `~/.mental/claude-profiles.json`) | `claude-code` |
 | Cursor | Skill in `~/.cursor/skills/mental`, rule in `~/.cursor/rules/mental.mdc` | `cursor` |
 | Codex | A managed block in `~/.codex/AGENTS.md` | `codex` |
 | OpenCode | Skill in `~/.config/opencode/skills/mental`, and a block in `~/.config/opencode/AGENTS.md` only when that file already exists | `opencode` |

@@ -85,6 +85,10 @@ const TIME_CAPTURE_FLAGS = [
 ];
 const RESUME = v("resume", { required: true, summary: "Exact next action — open loops: none or list" });
 const PATH = v("path", { summary: "Bundle-relative OKF path" });
+const CLAUDE_DIR = v("claude-dir", {
+  repeat: true,
+  summary: "Additional Claude Code profile directory (repeatable; remembered in ~/.mental/claude-profiles.json)",
+});
 
 /** @type {Record<string, CatalogCommand>} */
 export const CATALOG = {
@@ -491,8 +495,8 @@ export const CATALOG = {
     group: "Setup",
     summary: "Skill + rule. Default recopies home dests (skips when skill version matches unless --force). --project is project-only. Optional --hooks / --mcp / --track only after the user says yes this turn.",
     usage: `${CMD} install`,
-    examples: [`${CMD} install`, `${CMD} install --json`],
-    flags: [b("project", { summary: "Project dests only (no home recopy)" }), b("force", { summary: "Recopy skills even when versions match" }), b("hooks"), b("mcp"), b("track")],
+    examples: [`${CMD} install`, `${CMD} install --json`, `${CMD} install --claude-dir ~/.claude-work`],
+    flags: [b("project", { summary: "Project dests only (no home recopy)" }), b("force", { summary: "Recopy skills even when versions match" }), b("hooks"), b("mcp"), b("track"), CLAUDE_DIR],
     effects: "idempotent",
   },
   uninstall: {
@@ -501,7 +505,7 @@ export const CATALOG = {
     summary: "Remove installed skill/rule/hooks/MCP copies. OKF stays unless --delete-data --confirm DELETE.",
     usage: `${CMD} uninstall`,
     examples: [`${CMD} uninstall`, `${CMD} uninstall --delete-data --confirm DELETE`],
-    flags: [b("delete-data"), v("confirm"), b("project")],
+    flags: [b("delete-data"), v("confirm"), b("project"), CLAUDE_DIR],
     effects: "non_idempotent",
   },
   option: {
@@ -515,7 +519,7 @@ export const CATALOG = {
       `${CMD} option decide key - --provider openai < key.txt`,
       `${CMD} option decide provider cloudflare`,
     ],
-    flags: [b("all"), b("this"), v("provider", { summary: "decide: provider the key/url/model/account applies to (typesafe | openai | cloudflare | custom)" })],
+    flags: [b("all"), b("this"), v("provider", { summary: "decide: provider the key/url/model/account applies to (typesafe | openai | cloudflare | custom)" }), CLAUDE_DIR],
     effects: "non_idempotent",
     rest: { name: "feature", summary: "track | mcp | hooks | trailer | decide (alias jev), then on|off (decide: key <KEY>, provider <P>, ...)" },
     mcp: true,
@@ -560,7 +564,7 @@ export const CATALOG = {
     summary: "Optional host hooks (default off): a session-start brief, and activity events for Track. Alias of option hooks on|off. `hooks session-start <host>` and `hooks activity <host> <source>` are what the installed hooks run; they always exit 0.",
     usage: `${CMD} hooks on|off  |  ${CMD} hooks session-start [claude-code|cursor]  |  ${CMD} hooks activity <claude-code|cursor|copilot|opencode|antigravity> <prompt|notify|tool|subagent_start|subagent_end|stop>`,
     examples: [`${CMD} hooks on`, `${CMD} hooks off --json`, `${CMD} hooks session-start cursor`, `${CMD} hooks activity claude-code stop`],
-    flags: [],
+    flags: [CLAUDE_DIR],
     effects: "non_idempotent",
     rest: { name: "action", summary: "on, off, or session-start <host>", required: true },
     aliasOf: "option",
@@ -600,6 +604,7 @@ export const CATALOG = {
       v("limit", { summary: "Files to check for links per run (default 10, max 200). Progress carries over between runs" }),
       v("days", { summary: "Stale-residue threshold in days (warn only)" }),
       b("offline", { summary: "Skip the optional decision-model content checks (no network, deterministic)" }),
+      CLAUDE_DIR,
     ],
     effects: "idempotent",
   },
