@@ -182,7 +182,7 @@ A customer export with missing copy fails with `needs-customer-copy`. It does no
 - **Invent a smaller billable time.** The agent changes billable time only from evidence in the conversation, or when you tell it to.
 - **Backfill old rows.** Mental does not quietly rewrite old intervals that have `needs_user` set.
 - **Run one clock for weeks.** A park, a new calendar day, or 12 hours since the start begins a new interval. A missed start stays a gap.
-- **Start or stop a clock from hooks.** `mental hooks on` loads `mental status --json` when a session starts, and its activity hooks add events to a clock that already runs. Neither starts or stops a clock.
+- **Start or stop a clock from hooks.** `mental hooks on` shows a short project summary when a session starts, and its activity hooks add events to a clock that already runs. Neither starts or stops a clock.
 - **Show hours in the continuity views.** The terminal heartbeat and the [pulse](./why.md#pulse "One short row per project, so you see all your repos at once.") never print hours. Use `mental track` or `mental track report`.
 - **Live in git.** Never `git add` `time.sqlite` or a timesheet export. `mental doctor` exits 3 when `time.sqlite` is tracked by git. `--out` inside the git worktree is a usage error.
 - **Replace Mental.** Continuity is the product: the [resume](./why.md#resume "The exact next step, written so the next chat can start on it at once.") point, decisions and [residue](./why.md#residue "Loose ends that are not finished, such as a concern or a result nobody has checked."). Track is a separate add-on. When Track is off, agents do nothing with it and do not suggest turning it on.

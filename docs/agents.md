@@ -46,7 +46,7 @@ If the Mental CLI is missing, the agent continues the coding task. This is calle
 - **When residue appears, record an [attention item](./why.md#attention-item "One saved loose end, with a kind and a status (open, later or resolved).") at once.** "Come back to this" or "for later" is `--status later`, never a `note`.
 - **Settled facts are not residue.** A title such as "DONE …" or "CORRECTION …" belongs in a `note` or the journal, or it resolves the original item. `attention` warns on such titles.
 - **[Park](./why.md#park "Save your place when something interrupts you.") when interrupted** in the middle of a hop. Use a [handoff](./why.md#handoff "A planned stop: write the journal entry, then show where things stand.") only at a planned stop.
-- **Re-run `mental heartbeat --json`** whenever other agents may have written. It reads git live. On this repo's bench machine, a CLI heartbeat takes **51 ms** (p50). In-process (MCP) it takes **11 ms**. See [benchmarks](./benchmarks.md).
+- **Re-run `mental heartbeat --json`** whenever other agents may have written. It reads git live. On this repo's bench machine, a CLI heartbeat takes **51 ms** (p50). In-process (MCP) it takes **6 ms**. See [benchmarks](./benchmarks.md).
 - **Use `pulse` to coordinate several repos.** Do not dump it on every turn.
 - **Before you change code you did not write**, run `mental why <file>`.
 - **When the host shows a session link**, pass it as `--ref`: an https URL or a repo-relative path. Mental stores it and never fetches it.

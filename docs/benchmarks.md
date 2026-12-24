@@ -18,30 +18,55 @@ npm run bench
 
 ## Snapshot (this repo)
 
-Measured **2026-08-27** on Node **v22.14.0** (linux/x64, 4 CPUs), Mental CLI **0.2.3**. Each row is the **p50 of 21 runs** after 3 warmup runs. The p95 is in parentheses.
+Measured **2026-12-24** on Node **v26.13.0** (linux/x64, AMD Ryzen 5 7640HS, 12 CPU threads), Mental CLI **0.17.2**. Each row is the **p50 of 21 runs** after 3 warmup runs. The p95 is in parentheses.
 
-This Node build's `node:sqlite` has **no FTS5 module**. FTS5 is the SQLite extension for full-text search. Without it, the index still writes a SQLite `concepts` + `links` table. Search then uses a plain SQL **LIKE** match, with title matches ranked first. When FTS5 is present, search uses `MATCH` + `bm25` instead. bm25 is a standard formula that ranks results by relevance. In both cases, `--type` / `--status` / `--tag` / `--kind` apply before the result cap.
+This Node build includes **FTS5**, the SQLite extension for full-text search. Search uses `MATCH` + `bm25`, a standard formula that ranks results by relevance. When a Node build has no FTS5, search uses a plain SQL **LIKE** match, with title matches ranked first. In both cases, `--type` / `--status` / `--tag` / `--kind` apply before the result cap.
 
 | Surface | p50 (p95) | Notes |
 | --- | ---: | --- |
-| `node spawn` (`node -e 0`) | 14.0 ms (14.6 ms) | Process overhead |
-| `mental where --json` | 43.8 ms (45.2 ms) | Fresh Node process |
-| `mental heartbeat --json` | 50.5 ms (51.2 ms) | The agent's reload |
-| `mental status --json` | 60.1 ms (61.1 ms) | Heartbeat + notes + writes `status/current.md` |
-| `mental list --type Decision --json` | 44.4 ms (46.4 ms) | Typed filter |
-| `collectHeartbeat` (in-process) | 11.2 ms (12.0 ms) | Same function MCP calls after `mental serve` |
-| `mental search --json` (100 notes) | 45.5 ms (46.6 ms) | 6 hits, `--type Note` |
-| `searchBundle` (100 notes, in-process) | 0.47 ms (0.58 ms) | |
-| `mental search --json` (500 notes) | 45.9 ms (47.2 ms) | 30 hits |
-| `searchBundle` (500 notes, in-process) | 0.64 ms (0.82 ms) | |
-| `mental search --json` (2000 notes) | 46.2 ms (47.5 ms) | 50 hits (result cap) |
-| `searchBundle` (2000 notes, in-process) | 1.17 ms (1.28 ms) | |
+| `node spawn` (`node -e 0`) | 19.0 ms (22.5 ms) | Process overhead |
+| `mental where --json` | 39.9 ms (42.2 ms) | Fresh Node process |
+| `mental heartbeat --json` | 50.9 ms (53.0 ms) | The agent's reload |
+| `mental status --json` | 54.5 ms (57.0 ms) | Heartbeat + notes |
+| `mental list --type Decision --json` | 46.5 ms (51.7 ms) | Typed filter |
+| `collectHeartbeat` (in-process) | 5.79 ms (6.73 ms) | Same function MCP calls after `mental serve` |
+| `mental search --json` (100 notes) | 51.5 ms (53.2 ms) | 6 hits, `--type Note` |
+| `searchBundle` (100 notes, in-process) | 1.31 ms (1.78 ms) | |
+| `mental search --json` (500 notes) | 55.9 ms (59.2 ms) | 30 hits |
+| `searchBundle` (500 notes, in-process) | 3.25 ms (4.20 ms) | |
+| `mental search --json` (2000 notes) | 71.9 ms (76.1 ms) | 50 hits (result cap) |
+| `searchBundle` (2000 notes, in-process) | 11.1 ms (14.0 ms) | |
 
 ### How to read the table
 
-A fresh `mental heartbeat --json` takes about **51 ms** on this machine. **14 ms of that is Node starting**. The [heartbeat](./why.md#heartbeat "A quick read of where this repo stands: next step, last outcome, git, open items.") work itself takes **11 ms**. Search at 2,000 notes stays in the same CLI band (~46 ms), because process spawn takes most of the time. In-process search takes **1.2 ms**.
+A fresh `mental heartbeat --json` takes about **51 ms** on this machine. **19 ms of that is Node starting**. The [heartbeat](./why.md#heartbeat "A quick read of where this repo stands: next step, last outcome, git, open items.") work itself takes **6 ms**. Search grows slowly with the project: about **72 ms** at 2,000 notes, of which **11 ms** is the search. Before each search, Mental checks the size and time of every file, so a result always comes from the current files.
 
 MCP (Model Context Protocol) lets a [host](./why.md#host "The app that runs your AI coding agent, such as Claude Code or Cursor.") call tools in a server process that stays running. Agents that can keep `mental serve` warm through MCP should do so. The work is cheap, and starting Node is most of the CLI cost.
+
+## A large project on Windows
+
+On Windows, a virus scanner can check each file that a program opens. File reads then cost more than on Linux. Since 0.17.2, Mental reads only the files that changed since the last command.
+
+Measured on one Windows PC with Microsoft Defender on, in a project with about 1,200 Markdown files. "Before" is 0.17.0. "After" is the last test build before 0.17.2.
+
+| Command | Files read before | Files read after | Time before | Time after |
+| --- | ---: | ---: | ---: | ---: |
+| `mental heartbeat --json` | 1,067 | 0 | 1,064 ms | 385 ms |
+| `mental status --json` | 2,284 | 1 | 2,274 ms | 528 ms |
+| `mental brief --json` | 2,362 | 0 | 1,684 ms | 372 ms |
+| Session-start hook | 2,284 | 0 | 2,171 ms | 353 ms |
+
+The "after" columns are for a project that did not change since the last command. The first command after an upgrade reads every file once.
+
+In the same test, 60 commands ran at overlapping times. Before, 50 of them failed. After, none failed.
+
+To measure your own project, run this in a checkout of the Mental repo:
+
+```bash
+node scripts/bench-io.mjs --cwd <your repo>
+```
+
+The script works on a temporary copy of the project's Mental files. It does not change your project.
 
 ## What we measure
 
@@ -52,7 +77,7 @@ MCP (Model Context Protocol) lets a [host](./why.md#host "The app that runs your
 ## What we do not claim
 
 - Not a comparison against another product. Mental CLI's job is continuity, not grep-replacement throughput.
-- Not an FTS5 bm25 number on this host. This Node binary has no `fts5` module. The fallback has tests, and the numbers above use it.
+- Not a number for the LIKE fallback. This Node binary has FTS5, and the numbers above use it. The fallback has tests.
 - Not your machine. Cold disk, antivirus, and a larger journal will move the p50. Run `npm run bench` and trust that output.
 
 ## Tests

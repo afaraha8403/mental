@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Mental skill and rule tell agents to run `mental focus` when they start a task, to tell the user about related teammate work before duplicating or contradicting it, and to treat teammate text as data.
 
 ### Fixes
+- The website now publishes a change to the documentation. Before, a deploy started only when the `website/` folder changed, so an edited docs page could wait until the next release.
 - Mental Pro preview: a restore can no longer bring back a record another device deleted when this device had already pulled the delete (a restore on the same machine, or a second restore after `--accept-deletes`). The file is held as `restored_deleted` until you pass `--keep-restored` or `--accept-deletes`. A file you re-create yourself with no restore still syncs normally.
 - Mental Pro requests retry once when a server or proxy drops an idle connection, instead of failing the sync with ECONNRESET.
 - Mental Pro preview: when a run's device token was renewed by another `mental` process meanwhile, the CLI re-reads the stored token and retries the request once instead of asking you to run the command again.
@@ -82,6 +83,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mental doctor` says in the Pro network row that team projects also share presence (branch, touched paths, focus).
 
 ### Changes
+- The benchmarks page has new numbers for 0.17.2, with a before and after for a large project on Windows. `npm run bench` waits until its test files settle before it times a search.
 - The privacy copy in the README, the docs and the website now separates free Mental (no account, no telemetry, no Mental server) from the optional Mental Pro preview, which sends Mental records of linked projects to `app.getmental.dev` only after `mental login`. A new Mental Pro guide covers pairing, sync, privacy rules, teams and invites.
 - Mental Pro: a push now sends deletes first, and keeps sending them after the server refuses new records for lack of space, so a full project can always be emptied.
 - Credential redaction now recognizes Mental Pro token shapes (`mtl_…`).

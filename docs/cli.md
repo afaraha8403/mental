@@ -324,7 +324,7 @@ mental show journal/2026-08-29.md#22:36
 - **Pages.** 50 hits per page. Use `--limit`, `--offset` or `--all`, plus `--since` and `--on`.
 - **Journal hops** appear as `journal/YYYY-MM-DD.md#HH:MM`.
 - **JSON** includes `tokens` and `op`.
-- **Fresh index.** A search rebuilds the index when files changed outside Mental.
+- **Fresh index.** Before each search, Mental updates the index for the files that changed, also when another program changed them.
 - **One idea per query.** Before you propose an approach, search for its name. In MCP, `q` may be an array of strings, and the result is the union.
 
 With a decision-model key, `--rank` reorders hits by relevance. It favors the file type that the question points at: decision, attention or note. It never drops a hit. With zero hits and a key, `search` lets the model read the newest files, and JSON shows `broad: true`.
