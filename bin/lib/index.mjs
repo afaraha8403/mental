@@ -2,18 +2,29 @@
  * Derived SQLite index for an OKF bundle.
  * Markdown remains SoT. Deleting the db must not lose knowledge.
  *
- * Path: ${XDG_CACHE_HOME:-~/.cache}/mental/<uuid>.sqlite
+ * Path: ${XDG_CACHE_HOME:-~/.cache}/mental/<uuid>.index-v<INDEX_VERSION>.sqlite
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative } from "node:path";
+import { retryTransient } from "./atomic.mjs";
+import { fileStamp, isSettled } from "./file-stamp.mjs";
+import { cacheMentalDir } from "./watermark.mjs";
+import { primeBundleMeta, tryReadConcept } from "./meta-cache.mjs";
 import { journalHops, parseFrontmatter } from "./okf.mjs";
 import { filterByWindow, timeFields } from "./paging.mjs";
 
 const require = createRequire(import.meta.url);
-/** Bump when the concepts table shape changes; mismatch drops and recreates. */
-export const INDEX_VERSION = "6";
+/**
+ * Bump when a table shape changes. It is part of the file name: a host plugin can run an older CLI
+ * next to a newer global one, and each must keep its own tables.
+ */
+export const INDEX_VERSION = "7";
+
+/** How long a connection waits for another process before it reports a locked database. */
+const BUSY_MS = 5000;
+/** An index of another version that nobody wrote for this long belongs to a CLI that is gone. */
+const OLD_INDEX_MS = 30 * 86_400_000;
 
 const SNIPPET_CHARS = 160;
 const ISO_DATE_RE = /\d{4}-\d{2}-\d{2}/g;
@@ -72,50 +83,35 @@ export function matchesTokens(text, tokens, any = false) {
 }
 
 /**
- * Cheap directory signature: path, mtime and size. Search rebuilds when it changes.
- * @param {string} root
- */
-export function bundleSignature(root) {
-  /** @type {string[]} */
-  const parts = [];
-  const walk = (dir, rel) => {
-    let names = [];
-    try {
-      names = readdirSync(dir);
-    } catch {
-      return;
-    }
-    for (const name of names.sort()) {
-      if (name.startsWith(".")) continue;
-      const abs = join(dir, name);
-      const next = rel ? `${rel}/${name}` : name;
-      let st;
-      try {
-        st = statSync(abs);
-      } catch {
-        continue;
-      }
-      if (st.isDirectory()) {
-        if (name === "status") continue;
-        walk(abs, next);
-      } else if (name.endsWith(".md")) {
-        parts.push(`${next}:${Math.floor(st.mtimeMs)}:${st.size}`);
-      }
-    }
-  };
-  for (const dir of ["journal", "decisions", "notes", "attention"]) walk(join(root, dir), dir);
-  const hash = createHash("sha256").update(parts.join("\n")).digest("hex").slice(0, 16);
-  return `${parts.length}:${hash}`;
-}
-
-/**
+ * The search index of one bundle. Safe to delete at any time.
  * @param {string} home
  * @param {string} id
  * @param {NodeJS.ProcessEnv} [env]
  */
 export function indexPath(home, id, env = process.env) {
-  const xdg = env.XDG_CACHE_HOME && env.XDG_CACHE_HOME.trim() ? env.XDG_CACHE_HOME : join(home, ".cache");
-  return join(xdg, "mental", `${id}.sqlite`);
+  return join(cacheMentalDir(home, env), `${id}.index-v${INDEX_VERSION}.sqlite`);
+}
+
+/**
+ * The database that holds the Mental Pro sync ledger and the teammate text index. It keeps the
+ * name every earlier version used. A ledger that starts empty would report false conflicts, so
+ * this name must not follow INDEX_VERSION.
+ * @param {string} home
+ * @param {string} id
+ * @param {NodeJS.ProcessEnv} [env]
+ */
+export function syncDbPath(home, id, env = process.env) {
+  return join(cacheMentalDir(home, env), `${id}.sqlite`);
+}
+
+/**
+ * @param {typeof import("node:sqlite").DatabaseSync} DatabaseSync
+ * @param {string} file
+ */
+function openDb(DatabaseSync, file) {
+  const db = new DatabaseSync(file);
+  db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
+  return db;
 }
 
 /** The `node:sqlite` constructor, or null on a Node build without it. */
@@ -189,9 +185,33 @@ export function normalizeDest(src, dest) {
  * }>}
  */
 export function listConcepts(root) {
-  /** @type {ReturnType<typeof listConcepts>} */
+  return conceptFiles(root).map(readConceptFile).filter((c) => c !== null);
+}
+
+/**
+ * {@link listConcepts} without `body` and `searchable`, for callers that only show or filter
+ * metadata. Inside `withBundleMeta` it reads only files that changed.
+ * @param {string} root
+ */
+export function listConceptHeads(root) {
+  const files = conceptFiles(root);
+  primeBundleMeta(root, files.map((f) => f.rel));
+  return files.flatMap((f) => {
+    const data = tryReadConcept(root, f.rel)?.data;
+    return data ? [conceptHead(f, data)] : [];
+  });
+}
+
+/** @typedef {{ rel: string, abs: string, st: import("node:fs").Stats }} ConceptFile */
+
+/**
+ * Every OKF file of a bundle, in folder order.
+ * @param {string} root
+ * @returns {ConceptFile[]}
+ */
+function conceptFiles(root) {
+  /** @type {ConceptFile[]} */
   const out = [];
-  if (!existsSync(root)) return out;
   walk(root, root, out);
   return out;
 }
@@ -199,7 +219,7 @@ export function listConcepts(root) {
 /**
  * @param {string} base
  * @param {string} dir
- * @param {ReturnType<typeof listConcepts>} out
+ * @param {ConceptFile[]} out
  */
 function walk(base, dir, out) {
   let names;
@@ -228,36 +248,46 @@ function walk(base, dir, out) {
     if (!name.endsWith(".md")) continue;
     const rel = relative(base, abs).split("\\").join("/");
     if (rel === "index.md" || rel === "log.md") continue;
-    let text;
-    try {
-      text = readFileSync(abs, "utf8");
-    } catch {
-      continue;
-    }
-    const { data, body } = parseFrontmatter(text);
-    const type = String(data.type || inferType(rel));
-    const title = String(data.title || rel.replace(/\.md$/, ""));
-    const description = data.description ? String(data.description) : "";
-    const searchable = [title, description, body].filter(Boolean).join("\n");
-    out.push({
-      path: rel,
-      type,
-      title,
-      description,
-      status: String(data.status || (type.toLowerCase() === "attention" || type.toLowerCase() === "decision" ? "open" : "")),
-      kind: data.kind ? String(data.kind) : "",
-      from: data.from ? String(data.from) : "",
-      against: data.against ? String(data.against) : "",
-      tags: Array.isArray(data.tags) ? data.tags.map(String) : data.tags ? [String(data.tags)] : [],
-      head: data.head ? String(data.head) : "",
-      paths: Array.isArray(data.paths) ? data.paths.map(String) : [],
-      mtime: Math.floor(st.mtimeMs),
-      timestamp: data.timestamp ? String(data.timestamp) : "",
-      body,
-      searchable,
-      abs,
-    });
+    out.push({ rel, abs, st });
   }
+}
+
+/** @param {ConceptFile} f @param {Record<string, string | string[]>} data */
+function conceptHead({ rel, abs, st }, data) {
+  const type = String(data.type || inferType(rel));
+  return {
+    path: rel,
+    type,
+    title: String(data.title || rel.replace(/\.md$/, "")),
+    description: data.description ? String(data.description) : "",
+    status: String(data.status || (type.toLowerCase() === "attention" || type.toLowerCase() === "decision" ? "open" : "")),
+    kind: data.kind ? String(data.kind) : "",
+    from: data.from ? String(data.from) : "",
+    against: data.against ? String(data.against) : "",
+    tags: Array.isArray(data.tags) ? data.tags.map(String) : data.tags ? [String(data.tags)] : [],
+    mtime: Math.floor(st.mtimeMs),
+    timestamp: data.timestamp ? String(data.timestamp) : "",
+    abs,
+  };
+}
+
+/** @param {ConceptFile} f */
+function readConceptFile(f) {
+  let text;
+  try {
+    text = retryTransient(() => readFileSync(f.abs, "utf8"));
+  } catch {
+    return null;
+  }
+  const { data, body } = parseFrontmatter(text);
+  const head = conceptHead(f, data);
+  return {
+    ...head,
+    head: data.head ? String(data.head) : "",
+    paths: Array.isArray(data.paths) ? data.paths.map(String) : [],
+    body,
+    searchable: [head.title, head.description, body].filter(Boolean).join("\n"),
+  };
 }
 
 /**
@@ -346,8 +376,11 @@ export function extractLinks(src, body) {
 }
 
 const SCHEMA_SQL = `
-  PRAGMA journal_mode = WAL;
   CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+  CREATE TABLE IF NOT EXISTS files (
+    path TEXT PRIMARY KEY,
+    stamp TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS concepts (
     path TEXT PRIMARY KEY,
     type TEXT NOT NULL,
@@ -393,115 +426,153 @@ function enableFts5(db) {
   }
 }
 
-/**
- * @param {import("node:sqlite").DatabaseSync} db
- * @returns {boolean} whether FTS5 is available on this connection
- */
-function ensureSchema(db) {
-  db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);");
-  let version = "0";
-  try {
-    const row = db.prepare("SELECT value FROM meta WHERE key = 'version'").get();
-    version = row?.value ? String(row.value) : "0";
-  } catch {
-    version = "0";
-  }
-  if (version !== INDEX_VERSION) {
-    db.exec("DROP TABLE IF EXISTS concepts; DROP TABLE IF EXISTS links; DROP TABLE IF EXISTS concepts_fts; DROP TABLE IF EXISTS concept_paths; DROP TABLE IF EXISTS concept_head;");
-  }
-  db.exec(SCHEMA_SQL);
-  return enableFts5(db);
-}
+/** Removing a file's rows scans the tables, so past this many files a rebuild is faster. */
+const REBUILD_AT = 100;
+/** Stamp stored for a file that was still changing when it was indexed. It never matches, so the next pass reads the file again. */
+const UNSETTLED = "";
 
 /**
- * @param {{ root: string, id: string, home: string, env?: NodeJS.ProcessEnv }} opts
+ * Brings the index in line with the files on disk. It reads only files that are new or changed
+ * since the last pass, and does not write when there are none.
+ * @param {{ root: string, id: string, home: string, env?: NodeJS.ProcessEnv, full?: boolean }} opts full: read every file again
  * @returns {{ ok: boolean, path: string | null, concepts: number, backend: "sqlite" | "none", fts5?: boolean, error?: string }}
  */
-export function reindexBundle({ root, id, home, env = process.env }) {
+export function reindexBundle({ root, id, home, env = process.env, full = false }) {
   const file = indexPath(home, id, env);
   const DatabaseSync = loadDatabaseSync();
   if (!DatabaseSync) {
     return { ok: false, path: file, concepts: 0, backend: "none", error: "node:sqlite unavailable" };
   }
-  const files = listConcepts(root);
-  const concepts = expandJournalSections(files);
   /** @type {import("node:sqlite").DatabaseSync | null} */
   let db = null;
   try {
+    const isNew = !existsSync(file);
     mkdirSync(dirname(file), { recursive: true });
-    const signature = bundleSignature(root);
-    db = new DatabaseSync(file);
-    const fts5 = ensureSchema(db);
-    db.exec("BEGIN IMMEDIATE");
-    try {
-      db.exec("DELETE FROM concepts; DELETE FROM links; DELETE FROM concept_paths; DELETE FROM concept_head;");
-      if (fts5) {
-        try {
-          db.exec("DELETE FROM concepts_fts;");
-        } catch {
-          // table missing on a partial previous build
-        }
-      }
-      const insC = db.prepare(
-        "INSERT INTO concepts (path, type, title, description, status, kind, from_val, against, tags_json, mtime, timestamp, body_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      );
-      const insL = db.prepare("INSERT INTO links (src, dest, raw) VALUES (?, ?, ?)");
-      const insP = db.prepare("INSERT INTO concept_paths (concept, path) VALUES (?, ?)");
-      const insH = db.prepare("INSERT INTO concept_head (concept, sha) VALUES (?, ?)");
-      const insF = fts5 ? db.prepare("INSERT INTO concepts_fts (path, title, body_text) VALUES (?, ?, ?)") : null;
-      for (const c of concepts) {
-        insC.run(
-          c.path,
-          c.type,
-          c.title,
-          c.description,
-          c.status,
-          c.kind,
-          c.from,
-          c.against,
-          JSON.stringify(c.tags),
-          c.mtime,
-          c.timestamp,
-          c.searchable,
-        );
-        insF?.run(c.path, c.title, c.searchable);
-        if (c.head) insH.run(c.path, c.head);
-        for (const p of c.paths || []) insP.run(c.path, p);
-      }
-      for (const f of files) {
-        for (const l of extractLinks(f.path, f.body)) insL.run(l.src, l.dest, l.raw);
-      }
-      const meta = db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)");
-      meta.run("version", INDEX_VERSION);
-      meta.run("root", root);
-      meta.run("builtAt", new Date().toISOString());
-      meta.run("fts5", fts5 ? "1" : "0");
-      meta.run("signature", signature);
-      db.exec("COMMIT");
-    } catch (err) {
+    db = openDb(DatabaseSync, file);
+    if (full || !isCurrent(db, conceptFiles(root))) {
+      db.exec("PRAGMA journal_mode = WAL");
+      db.exec("BEGIN IMMEDIATE");
       try {
-        db.exec("ROLLBACK");
-      } catch {
-        // the connection is already closing
+        db.exec(SCHEMA_SQL);
+        const fts5 = enableFts5(db);
+        // List the files again under the write lock: another process may have just indexed them.
+        applyChanges(db, conceptFiles(root), { root, fts5, full });
+        db.exec("COMMIT");
+      } catch (err) {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          // the connection is already closing
+        }
+        throw err;
       }
-      throw err;
+      if (isNew) removeOldIndexes(home, id, env);
     }
-    db.close();
-    db = null;
-    return { ok: true, path: file, concepts: concepts.length, backend: "sqlite", fts5 };
+    const concepts = Number(db.prepare("SELECT count(*) AS n FROM concepts").get()?.n ?? 0);
+    const fts5 = db.prepare("SELECT value FROM meta WHERE key = 'fts5'").get()?.value === "1";
+    return { ok: true, path: file, concepts, backend: "sqlite", fts5 };
   } catch (err) {
+    return { ok: false, path: file, concepts: 0, backend: "none", error: err instanceof Error ? err.message : String(err) };
+  } finally {
     try {
       db?.close();
     } catch {
       // already closed
     }
-    return {
-      ok: false,
-      path: file,
-      concepts: concepts.length,
-      backend: "none",
-      error: err instanceof Error ? err.message : String(err),
-    };
+  }
+}
+
+/** @param {import("node:sqlite").DatabaseSync} db @returns {Map<string, string>} */
+function storedStamps(db) {
+  return new Map(db.prepare("SELECT path, stamp FROM files").all().map((r) => [String(r.path), String(r.stamp)]));
+}
+
+/** @param {import("node:sqlite").DatabaseSync} db @param {ConceptFile[]} files */
+function isCurrent(db, files) {
+  try {
+    const stored = storedStamps(db);
+    return stored.size === files.length && files.every((f) => stored.get(f.rel) === JSON.stringify(fileStamp(f.st)));
+  } catch {
+    return false; // no tables yet
+  }
+}
+
+/**
+ * @param {import("node:sqlite").DatabaseSync} db
+ * @param {ConceptFile[]} files
+ * @param {{ root: string, fts5: boolean, full: boolean }} opts
+ */
+function applyChanges(db, files, { root, fts5, full }) {
+  if (full || countOutdated(db, files) > REBUILD_AT) {
+    db.exec("DELETE FROM files; DELETE FROM concepts; DELETE FROM links; DELETE FROM concept_paths; DELETE FROM concept_head;");
+    if (fts5) db.exec("DELETE FROM concepts_fts;");
+  }
+  const stored = storedStamps(db);
+  const onDisk = new Set(files.map((f) => f.rel));
+  const changed = files.filter((f) => stored.get(f.rel) !== JSON.stringify(fileStamp(f.st)));
+  const outdated = [...changed.map((f) => f.rel).filter((rel) => stored.has(rel)), ...[...stored.keys()].filter((rel) => !onDisk.has(rel))];
+
+  // A journal file owns one row per hop, named `<file>#<hop>`.
+  const owned = (column) => `(${column} = ? OR substr(${column}, 1, length(?) + 1) = ? || '#')`;
+  const removals = [
+    `DELETE FROM concepts WHERE ${owned("path")}`,
+    `DELETE FROM concept_paths WHERE ${owned("concept")}`,
+    `DELETE FROM concept_head WHERE ${owned("concept")}`,
+    ...(fts5 ? [`DELETE FROM concepts_fts WHERE ${owned("path")}`] : []),
+  ].map((sql) => db.prepare(sql));
+  const dropLinks = db.prepare("DELETE FROM links WHERE src = ?");
+  const dropFile = db.prepare("DELETE FROM files WHERE path = ?");
+  for (const rel of outdated) {
+    for (const r of removals) r.run(rel, rel, rel);
+    dropLinks.run(rel);
+    dropFile.run(rel);
+  }
+
+  const insC = db.prepare(
+    "INSERT INTO concepts (path, type, title, description, status, kind, from_val, against, tags_json, mtime, timestamp, body_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  );
+  const insL = db.prepare("INSERT INTO links (src, dest, raw) VALUES (?, ?, ?)");
+  const insP = db.prepare("INSERT INTO concept_paths (concept, path) VALUES (?, ?)");
+  const insH = db.prepare("INSERT INTO concept_head (concept, sha) VALUES (?, ?)");
+  const insF = fts5 ? db.prepare("INSERT INTO concepts_fts (path, title, body_text) VALUES (?, ?, ?)") : null;
+  const insS = db.prepare("INSERT INTO files (path, stamp) VALUES (?, ?)");
+  for (const f of changed) {
+    const concept = readConceptFile(f);
+    if (!concept) continue;
+    for (const c of expandJournalSections([concept])) {
+      insC.run(c.path, c.type, c.title, c.description, c.status, c.kind, c.from, c.against, JSON.stringify(c.tags), c.mtime, c.timestamp, c.searchable);
+      insF?.run(c.path, c.title, c.searchable);
+      if (c.head) insH.run(c.path, c.head);
+      for (const p of c.paths || []) insP.run(c.path, p);
+    }
+    for (const l of extractLinks(concept.path, concept.body)) insL.run(l.src, l.dest, l.raw);
+    // The stamp was taken before the read, so a change during the read shows on the next pass.
+    const stamp = fileStamp(f.st);
+    insS.run(f.rel, isSettled(stamp) ? JSON.stringify(stamp) : UNSETTLED);
+  }
+  const meta = db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)");
+  meta.run("root", root);
+  meta.run("builtAt", new Date().toISOString());
+  meta.run("fts5", fts5 ? "1" : "0");
+}
+
+/** @param {import("node:sqlite").DatabaseSync} db @param {ConceptFile[]} files */
+function countOutdated(db, files) {
+  const now = new Map(files.map((f) => [f.rel, JSON.stringify(fileStamp(f.st))]));
+  return [...storedStamps(db)].filter(([rel, stamp]) => now.get(rel) !== stamp).length;
+}
+
+/** Removes this bundle's index files of other versions once no CLI has written them for a month. */
+function removeOldIndexes(home, id, env) {
+  const dir = cacheMentalDir(home, env);
+  try {
+    for (const name of readdirSync(dir)) {
+      if (!name.startsWith(`${id}.index-v`) || name.startsWith(`${id}.index-v${INDEX_VERSION}.`)) continue;
+      const abs = join(dir, name);
+      if (Date.now() - statSync(abs).mtimeMs > OLD_INDEX_MS) unlinkSync(abs);
+    }
+  } catch {
+    // only disk space
   }
 }
 
@@ -587,13 +658,9 @@ export function searchBundle({
     const file = indexPath(home, id, env);
     const DatabaseSync = loadDatabaseSync();
     if (DatabaseSync) {
-      if (!existsSync(file) || storedSignature(DatabaseSync, file) !== bundleSignature(root)) {
-        reindexBundle({ root, id, home, env });
-      } else {
-        maybeUpgradeIndex({ root, id, home, env, DatabaseSync, file });
-      }
+      const fresh = reindexBundle({ root, id, home, env }).ok;
       try {
-        return finish("sqlite", searchSqlite(DatabaseSync, file, needle, { ...filters, any, tokens }));
+        if (fresh) return finish("sqlite", searchSqlite(DatabaseSync, file, needle, { ...filters, any, tokens }));
       } catch {
         // fall through to scan
       }
@@ -643,44 +710,10 @@ export function mergeSearchResults(batches, limit = 50, offset = 0) {
 }
 
 /**
- * Rebuild if the on-disk schema predates INDEX_VERSION.
- * @param {{ root: string, id: string, home: string, env: NodeJS.ProcessEnv, DatabaseSync: typeof import("node:sqlite").DatabaseSync, file: string }} opts
- */
-function maybeUpgradeIndex({ root, id, home, env, DatabaseSync, file }) {
-  let version = "0";
-  const db = new DatabaseSync(file);
-  try {
-    const row = db.prepare("SELECT value FROM meta WHERE key = 'version'").get();
-    version = row?.value ? String(row.value) : "0";
-  } catch {
-    version = "0";
-  } finally {
-    db.close();
-  }
-  if (version !== INDEX_VERSION) reindexBundle({ root, id, home, env });
-}
-
-/**
- * @param {typeof import("node:sqlite").DatabaseSync} DatabaseSync
- * @param {string} file
- */
-function storedSignature(DatabaseSync, file) {
-  const db = new DatabaseSync(file);
-  try {
-    const row = db.prepare("SELECT value FROM meta WHERE key = 'signature'").get();
-    return row?.value ? String(row.value) : "";
-  } catch {
-    return "";
-  } finally {
-    db.close();
-  }
-}
-
-/**
  * @param {typeof import("node:sqlite").DatabaseSync} DatabaseSync
  */
 function searchSqlite(DatabaseSync, file, needle, { type, status, tag, kind, any = false, tokens = [] }) {
-  const db = new DatabaseSync(file);
+  const db = openDb(DatabaseSync, file);
   try {
     const { sql: extra, params: filterParams } = filterSql({ type, status, tag, kind });
     const likeBits = tokenLikeClause(tokens.length ? tokens : [needle], any);
@@ -835,8 +868,7 @@ export function listBacklinks({ root, path: rel, id = null, home = null, env = p
   if (id && home) {
     const file = indexPath(home, id, env);
     const DatabaseSync = loadDatabaseSync();
-    if (DatabaseSync && existsSync(file)) {
-      maybeUpgradeIndex({ root, id, home, env, DatabaseSync, file });
+    if (DatabaseSync && reindexBundle({ root, id, home, env }).ok) {
       try {
         return backlinksSqlite(DatabaseSync, file, target);
       } catch {
@@ -853,7 +885,7 @@ export function listBacklinks({ root, path: rel, id = null, home = null, env = p
  * @param {string} target
  */
 function backlinksSqlite(DatabaseSync, file, target) {
-  const db = new DatabaseSync(file);
+  const db = openDb(DatabaseSync, file);
   try {
     const rows = db
       .prepare(
@@ -891,7 +923,7 @@ function backlinksScan(concepts, target) {
 }
 
 /**
- * Rebuild sqlite after an OKF write so the next search sees the new file.
+ * Index what an OKF write changed, so the next search sees it.
  * @param {{ root: string, id: string | null, indexed?: object }} where
  * @param {string | null} home
  * @param {NodeJS.ProcessEnv} [env]

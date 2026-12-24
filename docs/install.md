@@ -111,7 +111,7 @@ What the upgrade does:
 1. `npm i -g` updates the executable and launchers that npm owns.
 2. Existing Windows users run `mental-repair.cmd` once. It removes the second launcher source from Mental 0.7 and 0.8.
 3. The first `mental` command on the new version copies the skill and the always-on rule again, so agents match this CLI. `mental install` does the same on demand.
-4. The derived search index (`${XDG_CACHE_HOME:-~/.cache}/mental/<uuid>.sqlite`) rebuilds at the next search or write when the index version changes. `mental reindex` is optional.
+4. The derived search index (`${XDG_CACHE_HOME:-~/.cache}/mental/<uuid>.index-v7.sqlite`) rebuilds at the next search or write when the index version changes. `mental reindex` is optional.
 5. `mental doctor` reports PATH problems, and an npm, copied skill or host plugin that is behind the CLI.
 
 Step 3 does **not** update the executable itself. It does not turn on hooks, MCP or time tracking, and it does not refresh the host plugin cache.
@@ -126,7 +126,7 @@ To upgrade from a git checkout, see [From a git checkout](#from-a-git-checkout).
 - The [heartbeat](./why.md#heartbeat "A quick read of where this repo stands: next step, last outcome, git, open items.") lists [Later](./why.md#needs-eyes-in-the-air-later "Heartbeat groups: items a person must check, other open items, and items saved for later.") for residue saved with `--status later`.
 - Decision files that are already on disk do not change.
 
-**Plugin:** after a release, also update the host plugin. Use the marketplace update in Claude or Copilot, or reload Cursor. `mental install` does not refresh that cache. `mental doctor` warns when the plugin is behind.
+**Plugin:** after a release, also update the host plugin. Use the marketplace update in Claude or Copilot, or reload Cursor. `mental install` does not refresh that cache. `mental doctor` lists every copy of the Claude Code plugin (each scope and each profile) and gives the update command for an old one. An old plugin keeps running its own old CLI, whatever version is installed globally.
 
 ## Paste this into your agent
 
@@ -218,7 +218,7 @@ The Claude plugin also ships a [Claude Code mod](https://code.claude.com/docs/en
 
   **Park**, **Hand off**, **Ask Claude** and **Refresh** send a real message to Claude. The Dashboard card opens the full dashboard in your browser.
 
-  The panel updates itself every few seconds. A small dial counts down to the next refresh. Cards animate in when the panel opens. Their order follows the session: what needs you first, the way out near the context limit, and live numbers while Claude works. The panel opens again if you left it open.
+  The panel updates itself about every 20 seconds while it is open, and about every minute while it is closed. It slows down when the session is quiet: after 5 minutes without a turn, and again after 30. A new turn, a Mental write or opening the panel refreshes it at once. When the plugin is older than the released version, the panel says so and shows the update command. Cards animate in when the panel opens. Their order follows the session: what needs you first, the way out near the context limit, and live numbers while Claude works. The panel opens again if you left it open.
 
   A **Browse** row opens your Journals, Decisions, Notes, Threads or the last hand-off as a list. Click an item to read it. **Back** steps out, as in the dashboard. A concern in the footer has a **Hide** button. It hides the concern in the footer only. The concern stays in the panel and in Mental.
 - **`/mental`** (terminal). This command opens or closes a pane with five tabs:

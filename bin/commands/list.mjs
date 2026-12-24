@@ -4,7 +4,8 @@
  */
 import { resolveBundle } from "../lib/resolve.mjs";
 import { resolveScope } from "../lib/scope.mjs";
-import { filterConcepts, listConcepts } from "../lib/index.mjs";
+import { filterConcepts, listConceptHeads } from "../lib/index.mjs";
+import { withBundleMeta } from "../lib/meta-cache.mjs";
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { filterByWindow, pageMeta, parseDateWindow, parsePaging, timeFields } from "../lib/paging.mjs";
 
@@ -58,12 +59,14 @@ export function cmdList(args, io = {}) {
   const tag = typeof args.flags?.tag === "string" ? args.flags.tag : undefined;
   const kind = typeof args.flags?.kind === "string" ? args.flags.kind : undefined;
   const rows = [];
-  for (const t of scope.targets) {
-    if (!t.root) continue;
-    for (const c of filterByWindow(filterConcepts(listConcepts(t.root), { type, status, tag, kind }), win)) {
-      rows.push(summarize(c, t.id ?? null));
+  withBundleMeta({ home, env: args.env ?? process.env }, () => {
+    for (const t of scope.targets) {
+      if (!t.root) continue;
+      for (const c of filterByWindow(filterConcepts(listConceptHeads(t.root), { type, status, tag, kind }), win)) {
+        rows.push(summarize(c, t.id ?? null));
+      }
     }
-  }
+  });
   const items = rows.slice(paging.offset, paging.offset + paging.limit);
   const meta = pageMeta({
     total: rows.length,

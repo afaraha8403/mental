@@ -25,7 +25,7 @@ export function cmdPulse(args, io = {}) {
     return 1;
   }
 
-  const projects = collectPulseProjects(home);
+  const projects = collectPulseProjects(home, env);
   const resolved = resolveBundle({
     cwd,
     home,

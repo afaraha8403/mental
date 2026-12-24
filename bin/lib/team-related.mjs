@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import { writeAtomic } from "./atomic.mjs";
 import { loadBindings } from "./bindings.mjs";
 import { runGit, gitAvailable } from "./git.mjs";
-import { indexPath, loadDatabaseSync } from "./index.mjs";
+import { syncDbPath, loadDatabaseSync } from "./index.mjs";
 import { parseFrontmatter } from "./okf.mjs";
 import { isSafeId, listPeerKeys, projectCacheDir, readProjectInfo } from "./pro-team.mjs";
 import { readSyncState } from "./pro-sync.mjs";
@@ -253,7 +253,7 @@ export function words(text) {
  */
 export function clearTeamIndex(home, localId, env) {
   const DatabaseSync = loadDatabaseSync();
-  const file = indexPath(home, localId, env);
+  const file = syncDbPath(home, localId, env);
   if (!DatabaseSync || !existsSync(file)) return;
   try {
     const db = new DatabaseSync(file);
@@ -296,7 +296,7 @@ function textMatches(tc, docs, sig, query) {
   const DatabaseSync = loadDatabaseSync();
   if (DatabaseSync) {
     try {
-      const file = indexPath(tc.home, tc.localId, tc.env);
+      const file = syncDbPath(tc.home, tc.localId, tc.env);
       mkdirSync(dirname(file), { recursive: true });
       const db = new DatabaseSync(file);
       try {

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { indexPath } from "../bin/lib/index.mjs";
+import { syncDbPath } from "../bin/lib/index.mjs";
 import { loadBindings, resolveOrCreateBinding } from "../bin/lib/bindings.mjs";
 import { listLocalHops, syncHops } from "../bin/lib/pro-sync.mjs";
 import { ProError } from "../bin/lib/pro-client.mjs";
@@ -111,7 +111,7 @@ test("deleting the sqlite cache then syncing produces zero duplicates", async ()
     const keys = b.keys();
     const bytes = readJournalBytes(b.bundle);
     const records = fake.recordCount(server);
-    for (const d of [b, a]) rmSync(indexPath(d.home, d.id, { XDG_CACHE_HOME: join(d.home, ".cache") }), { force: true });
+    for (const d of [b, a]) rmSync(syncDbPath(d.home, d.id, { XDG_CACHE_HOME: join(d.home, ".cache") }), { force: true });
     const r = envelope(await b.sync());
     assert.equal(r.ok, true);
     assert.equal(r.data.pulled, 0, "everything pulled again is already local");
@@ -191,7 +191,7 @@ test("an unreachable-from-here secret in a pulled hop is not rewritten; held hop
     const a = await device(fake);
     writeHopFile(a.bundle, "2026-04-02", [{ time: "09:00", title: "leak", body: "key sk-abcdefghijklmnop1234" }]);
     await a.sync();
-    rmSync(indexPath(a.home, a.id, { XDG_CACHE_HOME: join(a.home, ".cache") }), { force: true });
+    rmSync(syncDbPath(a.home, a.id, { XDG_CACHE_HOME: join(a.home, ".cache") }), { force: true });
     await a.sync();
     assert.equal(fake.sawText("sk-abcdefghijklmnop1234"), false);
   } finally {

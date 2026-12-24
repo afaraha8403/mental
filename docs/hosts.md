@@ -43,7 +43,7 @@ Claude Desktop shows the panel in the **Code** tab for local sessions. It does n
 
 ### What it reads
 
-The panel runs `mental heartbeat --json --passive`. `--passive` does not refresh a running time clock. When the Desktop pane is open, the panel also runs `mental brief --json --hops 8`. The browser uses `mental list` and `mental show`.
+The panel runs `mental heartbeat --json --passive`. `--passive` does not refresh a running time clock. One timer plans the next read, and a quiet session reads less often. When the Desktop pane is open, the panel also runs `mental brief --json --hops 8`. The browser uses `mental list` and `mental show`.
 
 ### Buttons
 

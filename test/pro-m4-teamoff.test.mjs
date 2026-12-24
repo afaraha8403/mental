@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { gitEnv, git, initRepo, mental, tempHome } from "./helpers.mjs";
-import { indexPath } from "../bin/lib/index.mjs";
+import { syncDbPath } from "../bin/lib/index.mjs";
 import { hookLine } from "../bin/lib/team-related.mjs";
 import { redactPresenceText, safeRepoPath, validatePresence, normalizeTags } from "../bin/lib/team-presence.mjs";
 import { sessionStartContext } from "../bin/lib/hooks.mjs";
@@ -82,7 +82,7 @@ test("the peer text index is an FTS5 table in the cache sqlite and is rebuilt on
     await t.ali.pull();
     await t.ali.focus("rework restore merge");
     const read = () => {
-      const db = new DatabaseSync(indexPath(t.ali.home, t.ali.id, { XDG_CACHE_HOME: join(t.ali.home, ".cache") }));
+      const db = new DatabaseSync(syncDbPath(t.ali.home, t.ali.id, { XDG_CACHE_HOME: join(t.ali.home, ".cache") }));
       try {
         return { rows: db.prepare("SELECT ref, text FROM team_fts").all(), sig: db.prepare("SELECT sig FROM team_fts_meta").get().sig };
       } finally {

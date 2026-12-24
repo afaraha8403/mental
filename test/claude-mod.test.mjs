@@ -22,7 +22,7 @@ import {
   RECEIPT_MS,
 } from "../claude-mod/lib/model.mjs";
 import { renderBand, renderPane, renderRoute } from "../claude-mod/lib/views.mjs";
-import { heartbeatArgvs, heartbeatOf, register, versionAtLeast } from "../claude-mod/mental-mod.mjs";
+import { heartbeatArgvs, heartbeatOf, refreshDelayOf, skewNoticeOf, register, versionAtLeast } from "../claude-mod/mental-mod.mjs";
 
 // Fake element constructors: plain `{ type, props }` trees, like `$.ui.resolve(e)`.
 const el = {
@@ -497,7 +497,12 @@ function fakeEngine({ hb = heartbeat(), fail = false, surfaces, version, store =
   }
   const flush = () => new Promise((r) => setTimeout(r, 0));
   const catchesOf = (event) => hooks.filter((h) => h.event === event).map((h) => h.onError);
-  return { hooks, calls, timers, fire, flush, catchesOf };
+  const pending = () => timers.filter((t) => !t.cancelled && !t.fired);
+  const tick = (t) => {
+    t.fired = t.once;
+    t.fn();
+  };
+  return { hooks, calls, timers, pending, tick, fire, flush, catchesOf };
 }
 
 test("register wires session.start, band, pane, receipts and cleanup", async () => {
@@ -509,7 +514,7 @@ test("register wires session.start, band, pane, receipts and cleanup", async () 
   const run = eng.calls.find((c) => c[0] === "run");
   assert.deepEqual(run[1], ["node", "/plugins/mental/bin/cli.mjs", "heartbeat", "--json", "--passive"]);
   assert.equal(run[2].cwd, "/repo");
-  assert.ok(eng.timers.some((t) => !t.once && t.ms === 60_000), "polls every minute");
+  assert.ok(eng.pending().some((t) => t.ms >= 48_000 && t.ms <= 72_000), "reads again in about a minute");
 
   const band = await eng.fire("ui.render", { component: "AbovePrompt", surface: "terminal", props: { hasSurvey: false, isWorking: false, maxRows: 4, bodyColumns: 120 } }, "PASSED");
   assertValidTree(band);
@@ -546,7 +551,7 @@ test("register wires session.start, band, pane, receipts and cleanup", async () 
   assert.ok(eng.timers.some((t) => t.once && t.ms === 1500), "refreshes soon after a write");
 
   await eng.fire("session.end", { reason: "prompt_input_exit" });
-  assert.ok(eng.timers.filter((t) => !t.once).every((t) => t.cancelled), "intervals cancelled at session end");
+  assert.deepEqual(eng.pending(), [], "every timer is cancelled at session end");
 });
 
 test("Claude Desktop: footer opener, rich card pane, silent /mental, remembered open", async () => {
@@ -733,19 +738,64 @@ test("Claude Desktop: open pane re-reads Mental on a beat, never repaints idle, 
   walk(footer, (n) => n.type === "Button" && n.props.key === "mental-toggle" && (press = n.props.onPress));
   press();
   await eng.flush();
-  const live = eng.timers.find((t) => !t.once && t.ms === 5000);
-  assert.ok(live && !live.cancelled, "5s live tick starts with the pane");
+  await eng.flush();
+  const [beat, ...extra] = eng.pending();
+  assert.ok(beat.ms >= 16_000 && beat.ms <= 24_000, "an open pane reads again in about 20 seconds");
+  assert.deepEqual(extra, [], "one deadline, not one timer per trigger");
   const pane = await eng.fire("ui.render", { component: "Pane", requestId: "mental", surface: "desktop", props: { bodyColumns: 48 } });
   walk(pane, (n) => n.type === "Svg" && [...n.props.source.matchAll(/dur="([d.]+)s"/g)].forEach((d) => assert.ok(Number(d[1]) >= 1.8, "motion is slow and ambient, inside the drawing")));
   assert.match(textOf(pane), /Updated just now/);
   const before = eng.calls.filter((c) => c[0] === "invalidate").length;
-  live.fn();
-  await eng.flush();
-  assert.equal(eng.calls.filter((c) => c[0] === "invalidate").length, before, "an idle tick never repaints (no scroll fight)");
-  const close = eng.calls.length;
+  const probes = () => eng.calls.filter((c) => c[0] === "run" && c[1][2] === "probe").length;
+  const probed = probes();
+  eng.tick(beat);
+  for (let i = 0; i < 3; i++) await eng.flush();
+  assert.equal(eng.calls.filter((c) => c[0] === "invalidate").length, before, "an idle read never repaints (no scroll fight)");
+  assert.equal(probes(), probed + 1);
   await eng.fire("ui.close", { id: "mental" }, {});
-  assert.ok(live.cancelled, "tick stops when the pane closes");
-  assert.ok(eng.calls.length >= close);
+  eng.tick(eng.pending()[0]);
+  for (let i = 0; i < 3; i++) await eng.flush();
+  assert.equal(probes(), probed + 1, "a closed pane does not look for the dashboard");
+  assert.ok(eng.pending()[0].ms >= 48_000, "a closed pane reads less often");
+});
+
+test("the pane names the plugin's old version and the command that updates it", () => {
+  const hb = { ok: true, data: { id: "p", name: "Mental" }, update: { current: "0.13.3", latest: "0.17.1", hint: "npm" } };
+  const notice = skewNoticeOf(hb, "/plugins/mental");
+  assert.match(notice, /plugin 0\.13\.3 · 0\.17\.1 is out.*claude plugin update mental@mental/);
+  assert.match(skewNoticeOf(hb, ""), /npm i -g @balacode\/mental/);
+  assert.equal(skewNoticeOf({ ok: true }, "/plugins/mental"), "");
+  assert.equal(skewNoticeOf(null, ""), "");
+  const model = paneModelOf({ vm: viewModelOf(hb, NOW), s: newSession(NOW), now: NOW, notice });
+  const on = new Proxy({}, { get: () => () => undefined });
+  for (const look of [{ typography: true }, { rich: true, typography: true, columns: 60, now: NOW }, { columns: 60 }]) assert.ok(textOf(renderPane(el, model, on, look)).includes("0.17.1 is out"));
+});
+
+test("refreshDelayOf slows down in a quiet session and spreads sessions apart", () => {
+  const at = (isOpen, minutes, random = 0.5) => refreshDelayOf({ isOpen, quietMs: minutes * 60_000, random }) / 1000;
+  assert.deepEqual([at(false, 0), at(false, 10), at(false, 600)], [60, 300, 900]);
+  assert.deepEqual([at(true, 0), at(true, 10), at(true, 600)], [20, 60, 300]);
+  assert.deepEqual([at(false, 0, 0), at(false, 0, 1)], [48, 72]);
+});
+
+test("a read that outlives its session changes nothing and plans nothing; a later turn starts the panel again", async () => {
+  const eng = fakeEngine();
+  await eng.fire("session.start", { cwd: "/repo" }, { cwd: "/repo" });
+  await eng.flush();
+  eng.tick(eng.pending()[0]);
+  const drawn = eng.calls.filter((c) => c[0] === "invalidate").length;
+  await eng.fire("session.end", { reason: "other" });
+  await eng.flush();
+  assert.deepEqual(eng.pending(), []);
+  assert.equal(eng.calls.filter((c) => c[0] === "invalidate").length, drawn);
+  const runs = () => eng.calls.filter((c) => c[0] === "run").length;
+  const before = runs();
+  await eng.fire("turn.start", {});
+  await eng.fire("turn.complete", {});
+  assert.equal(eng.pending().filter((t) => t.once).length, 1);
+  eng.tick(eng.pending().find((t) => t.once));
+  await eng.flush();
+  assert.equal(runs(), before + 1);
 });
 
 test("Claude Desktop: a band render without isWorking never repaints (no scroll snap-back loop)", async () => {
@@ -982,17 +1032,17 @@ test("register: /clear and /resume keep the timers; the next poll still fires", 
   for (const reason of ["clear", "resume"]) {
     await eng.fire("session.end", { reason });
     await eng.flush();
-    const polls = eng.timers.filter((t) => !t.once && t.ms === 60_000 && !t.cancelled);
-    assert.equal(polls.length, 1, `one live poll after /${reason}`);
+    const polls = eng.pending();
+    assert.equal(polls.length, 1, `one planned read after /${reason}`);
     const before = eng.calls.filter((c) => c[0] === "run").length;
-    polls[0].fn();
+    eng.tick(polls[0]);
     await eng.flush();
     assert.equal(eng.calls.filter((c) => c[0] === "run").length, before + 1, `the poll re-reads Mental after /${reason}`);
   }
   const band = await eng.fire("ui.render", { component: "AbovePrompt", surface: "terminal", props: { hasSurvey: false, isWorking: false, maxRows: 4, bodyColumns: 120 } });
   assert.doesNotMatch(textOf(band), /1 file/, "the new conversation starts with fresh stats");
   await eng.fire("session.end", { reason: "logout" });
-  assert.ok(eng.timers.every((t) => t.once || t.cancelled), "a real end stops the poll");
+  assert.deepEqual(eng.pending(), [], "a real end stops the reads");
 });
 
 test("register: subagent turns do not count as session turns", async () => {
