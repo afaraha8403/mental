@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
@@ -1082,6 +1082,8 @@ test("with Track on for no project, a hook ping stops before it resolves the pro
   assert.equal(existsSync(marker), false, "Track is on nowhere, so nothing needs the project");
 
   enableTrack(home, root);
+  // A stored answer would make the git call unnecessary.
+  rmSync(join(home, ".cache"), { recursive: true, force: true });
   ping(home, "claude-code", "prompt", { cwd: root }, withStub);
   assert.equal(existsSync(marker), true, "the stub works: once Track is on, the project is resolved with git");
 });

@@ -4,7 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gitFacts } from "../bin/lib/git-facts.mjs";
-import { CLI, git, gitEnv, initRepo, mental, tempDir, tempHome } from "./helpers.mjs";
+import { CLI, git, gitEnv, initRepo, mental, tempHome } from "./helpers.mjs";
 
 const COUNTER = new URL("./io-counter.mjs", import.meta.url).href;
 const GLANCES = [
@@ -14,14 +14,6 @@ const GLANCES = [
   ["list", "--json", "--type", "Decision"],
   ["pulse", "--json"],
 ];
-
-/** The test environment without the git overrides a person does not have; those turn the git cache off. */
-function userEnv(home) {
-  const env = gitEnv(home);
-  delete env.GIT_CONFIG_GLOBAL;
-  delete env.GIT_CONFIG_NOSYSTEM;
-  return env;
-}
 
 const md = (type, title, fields, body) =>
   `---\ntype: ${type}\ntitle: "${title}"\ntags: [perf]\n${Object.entries(fields).map(([k, v]) => `${k}: ${v}`).join("\n")}\n---\n${body}\n`;
@@ -58,11 +50,11 @@ function project({ files = 30 } = {}) {
 
 /** Runs one command in a new process and reports its output and its I/O. */
 function run({ home, repo }, args, { now = Date.now() + 10_000, env = {} } = {}) {
-  const out = join(tempDir("mental-io-"), "io.json");
+  const out = join(tempHome("mental-io-"), "io.json");
   const r = spawnSync(process.execPath, ["--import", COUNTER, CLI, ...args], {
     encoding: "utf8",
     cwd: repo,
-    env: { ...userEnv(home), MENTAL_TEST_IO_OUT: out, MENTAL_TEST_NOW: String(now), ...env },
+    env: { ...gitEnv(home), MENTAL_TEST_IO_OUT: out, MENTAL_TEST_NOW: String(now), ...env },
     input: "",
   });
   assert.equal(r.status, 0, `${args.join(" ")}: ${r.stderr || r.stdout}`);
@@ -84,6 +76,19 @@ test("a new process reads no bundle file when nothing changed", () => {
     assert.equal(io.locks, 0, args[0]);
     assert.ok(io.git.length <= 2, `${args[0]}: ${io.git.join(" | ")}`);
   }
+});
+
+test("git settings from an agent's shell do not turn the git cache off, and are not written to it", () => {
+  const p = project();
+  const env = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader", GIT_CONFIG_VALUE_0: "Authorization: secret-value" };
+  const dir = join(p.home, ".cache", "mental");
+  const old = join(dir, "git-0123456789abcdef01234567.v1.json");
+  put(dir, "git-0123456789abcdef01234567.v1.json", "{}");
+  utimesSync(old, new Date(0), new Date(0));
+  run(p, GLANCES[0], { env });
+  assert.equal(existsSync(old), false, "answers nobody used for a day are removed");
+  assert.ok(run(p, GLANCES[0], { env }).io.git.length <= 2);
+  for (const f of readdirSync(dir).filter((n) => n.startsWith("git-"))) assert.doesNotMatch(readFileSync(join(dir, f), "utf8"), /secret-value/);
 });
 
 test("session start reads nothing, writes nothing and never rebuilds the index", () => {
@@ -169,7 +174,7 @@ test("cached output equals uncached output across midnight, clock changes and st
     for (const args of commands) {
       const mark = join(p.home, ".cache", "mental");
       // `heartbeat --json` moves the watermark, so both runs start from the same cache folder.
-      const uncachedHome = tempDir("mental-cold-");
+      const uncachedHome = tempHome("mental-cold-");
       for (const f of readdirSync(mark)) {
         if (!/\.meta\.v|^git-|\.sqlite/.test(f) && statSync(join(mark, f)).isFile()) put(uncachedHome, `mental/${f}`, readFileSync(join(mark, f), "utf8"));
       }
@@ -208,13 +213,20 @@ test("a new remote, a worktree and GIT_DIR are seen at once", () => {
   const home = tempHome();
   const { root: repo } = initRepo(home);
   const side = join(home, "work", "side");
-  const originOf = (cwd, extra = {}) => gitFacts(cwd, { home, env: { ...userEnv(home), ...extra } }).origin;
+  const originOf = (cwd, extra = {}) => gitFacts(cwd, { home, env: { ...gitEnv(home), ...extra } }).origin;
   assert.match(originOf(repo), /afaraha8403\/mental/);
   git(repo, ["worktree", "add", "-q", "-b", "side", side], home);
   assert.match(originOf(side), /afaraha8403\/mental/);
   git(repo, ["remote", "set-url", "origin", "git@github.com:someone/else.git"], home);
   assert.match(originOf(repo), /someone\/else/);
   assert.match(originOf(side), /someone\/else/, "a worktree shares the config of its repository");
+  const setting = (url) => ({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${url}.insteadOf`, GIT_CONFIG_VALUE_0: "git@github.com:" });
+  assert.match(originOf(repo, setting("https://one.test/")), /one\.test\/someone\/else/);
+  assert.match(originOf(repo, setting("https://two.test/")), /two\.test\/someone\/else/, "each set of git settings has its own answer");
+  assert.match(originOf(repo), /github\.com:someone\/else/);
+  writeFileSync(join(home, ".gitconfig"), '[url "https://three.test/"]\n\tinsteadOf = git@github.com:\n');
+  assert.match(originOf(repo), /three\.test/, "an edit of the file GIT_CONFIG_GLOBAL names is seen");
+  rmSync(join(home, ".gitconfig"));
   const { root: other } = initRepo(home, { origin: "git@github.com:someone/third.git", name: "third" });
   assert.match(originOf(repo, { GIT_DIR: join(other, ".git"), GIT_WORK_TREE: other }), /someone\/third/);
   assert.match(originOf(repo), /someone\/else/);
@@ -252,10 +264,10 @@ function together(p, commands) {
     commands.map(
       (args) =>
         new Promise((resolve) => {
-          const out = join(tempDir("mental-io-"), "io.json");
+          const out = join(tempHome("mental-io-"), "io.json");
           const child = spawn(process.execPath, ["--import", COUNTER, CLI, ...args], {
             cwd: p.repo,
-            env: { ...userEnv(p.home), MENTAL_TEST_IO_OUT: out, MENTAL_TEST_NOW: String(Date.now() + 10_000) },
+            env: { ...gitEnv(p.home), MENTAL_TEST_IO_OUT: out, MENTAL_TEST_NOW: String(Date.now() + 10_000) },
             stdio: ["ignore", "pipe", "pipe"],
           });
           let text = "";
