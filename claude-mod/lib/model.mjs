@@ -433,9 +433,9 @@ export function bandModelOf({ vm, s, now, dismissed, error = "" }) {
 /**
  * The pane, as data every surface draws: the resume point and what needs you
  * above the fold, then this session, the clock and ways to read more.
- * @param {{ vm: any, s: SessionStats, now: number, error?: string, updatedAt?: number | null }} input
+ * @param {{ vm: any, s: SessionStats, now: number, error?: string, updatedAt?: number | null, brief?: any, notice?: string }} input
  */
-export function paneModelOf({ vm, s, now, error = "", updatedAt = null, brief = null }) {
+export function paneModelOf({ vm, s, now, error = "", updatedAt = null, brief = null, notice = "" }) {
   const status = statusOf(vm, s, now);
   const linked = !!vm?.linked;
   const ago = (ms) => (ageOf(ms) === "now" ? "just now" : `${ageOf(ms)} ago`);
@@ -452,6 +452,7 @@ export function paneModelOf({ vm, s, now, error = "", updatedAt = null, brief = 
       header,
       message: error ? "Mental couldn't be read here." : vm ? "This folder isn't linked to a Mental project." : "Reading the thread…",
       hint: !error && vm ? "Run `mental link`, or park once, to start keeping its thread." : "",
+      notice,
       updated,
     };
   }
@@ -491,6 +492,7 @@ export function paneModelOf({ vm, s, now, error = "", updatedAt = null, brief = 
     activity,
     time: timeModelOf(vm.track, now),
     handoffFile: vm.handoffFile || "",
+    notice,
     updated,
   };
 }
