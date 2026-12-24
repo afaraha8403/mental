@@ -37,15 +37,38 @@ function globalCli() {
 }
 
 const clis = values.cli?.map((p) => resolve(p)) ?? [globalCli(), HERE].filter(Boolean);
-const where = spawnSync(process.execPath, [HERE, "where", "--json"], { cwd, encoding: "utf8" });
+
+const temp = realpathSync(mkdtempSync(join(tmpdir(), "mental-bench-")));
+process.on("exit", () => {
+  try {
+    rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch {
+    console.error(`Could not delete ${temp}. Delete that folder yourself.`);
+  }
+});
+let stopping = false;
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  process.on(signal, () => {
+    stopping = true;
+    // The running commands stop too. Deleting before they end would let them write the folder again.
+    setTimeout(() => process.exit(130), 1000);
+  });
+}
+
+/** No first-run setup, no npm check, no background sync, and git does not refresh its index file. */
+const QUIET = { MENTAL_AUTO_SETUP: "off", MENTAL_SKIP_UPDATE_CHECK: "1", GIT_OPTIONAL_LOCKS: "0" };
+
+// The only step that sees the real home folder. It reads the project's location; its cache goes to the temporary folder.
+const where = spawnSync(process.execPath, [HERE, "where", "--json"], {
+  cwd,
+  encoding: "utf8",
+  env: { ...process.env, ...QUIET, XDG_CACHE_HOME: join(temp, "where") },
+});
 const found = JSON.parse(where.stdout || "{}").data;
 if (found?.mode !== "home" || !found.root) {
   console.error(`No Mental project in the home store for ${cwd}`);
   process.exit(1);
 }
-
-const temp = realpathSync(mkdtempSync(join(tmpdir(), "mental-bench-")));
-process.on("exit", () => rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
 /** A separate home per CLI, so neither one warms the other's cache. */
 function homeFor(index) {
@@ -55,6 +78,8 @@ function homeFor(index) {
   cpSync(found.root, join(store, "projects", basename(found.root)), {
     recursive: true,
     preserveTimestamps: true,
+    // A copied link would still point into the real project.
+    dereference: true,
     filter: (src) => !basename(src).startsWith("time.sqlite"),
   });
   cpSync(join(dirname(dirname(found.root)), "bindings.json"), join(store, "bindings.json"));
@@ -65,7 +90,7 @@ function homeFor(index) {
 }
 
 const envFor = (home, extra = {}) => {
-  const env = { ...process.env, HOME: home, USERPROFILE: home, MENTAL_SKIP_UPDATE_CHECK: "1", MENTAL_AUTO_SETUP: "off", ...extra };
+  const env = { ...process.env, HOME: home, USERPROFILE: home, ...QUIET, ...extra };
   for (const key of ["XDG_CACHE_HOME", "XDG_CONFIG_HOME", "CLAUDE_CONFIG_DIR", "MENTAL_DIR"]) delete env[key];
   return env;
 };
@@ -91,7 +116,7 @@ function medianMs(cli, home, args) {
 async function overlap(cli, home) {
   let failed = 0;
   const start = performance.now();
-  for (let round = 0; round < 5; round++) {
+  for (let round = 0; round < 5 && !stopping; round++) {
     const runs = Array.from({ length: 12 }, () =>
       new Promise((done) => {
         const child = spawn(process.execPath, [cli, "status", "--json"], { cwd, env: envFor(home), stdio: ["ignore", "pipe", "pipe"] });
@@ -125,5 +150,6 @@ for (const [index, cli] of clis.entries()) {
   console.log(`First heartbeat: ${cold.md.length} md reads. After that:`);
   console.table(rows);
   const { failed, ms } = await overlap(cli, home);
+  if (stopping) break;
   console.log(`12 at once, 5 rounds: ${failed} of 60 failed, ${ms} ms`);
 }
