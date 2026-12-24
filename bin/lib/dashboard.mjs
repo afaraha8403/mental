@@ -431,8 +431,8 @@ function fileStamp(abs) {
  * Pulse rows plus when each project last handed off. Dashboard-only; `mental pulse` stays compact.
  * @param {string | null} home
  */
-function dashboardProjects(home) {
-  const projects = collectPulseProjects(home);
+function dashboardProjects(home, env) {
+  const projects = collectPulseProjects(home, env);
   if (!home || projects.length === 0) return projects;
   let bindings = [];
   try {
@@ -644,7 +644,7 @@ function projectsPayload(base) {
       }
       return [stamp(), ...bindings.map((b) => treeSignature(pulseRootForBinding(base.home, b)))].join("|");
     },
-    () => dashboardProjects(base.home),
+    () => dashboardProjects(base.home, base.env),
   );
   const activeId = memo(base.memo, "active", stamp, () => {
     const resolved = resolveBundle({ cwd: base.cwd, home: base.home, env: base.env, dir: base.dir, write: false });

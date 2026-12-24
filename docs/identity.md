@@ -103,5 +103,5 @@ Rules for your data on disk:
 The search cache can be rebuilt at any time. It is never the [source of truth](./why.md#source-of-truth "The Markdown files are the record; Mental can rebuild everything else from them."):
 
 ```text
-${XDG_CACHE_HOME:-~/.cache}/mental/<uuid>.sqlite
+${XDG_CACHE_HOME:-~/.cache}/mental/<uuid>.index-v7.sqlite
 ```

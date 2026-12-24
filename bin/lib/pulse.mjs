@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { loadBindings, projectSliceDir } from "./bindings.mjs";
 import { isOptedInLocal } from "./import-legacy.mjs";
+import { primeGlance, withBundleMeta } from "./meta-cache.mjs";
 import { latestJournalHandoff, listOpenAttention, listOpenDecisions, splitAttention } from "./okf.mjs";
 import { collectDelta, PULSE_TITLE_CAP } from "./delta.mjs";
 import { readWatermark } from "./watermark.mjs";
@@ -32,9 +33,10 @@ export function pulseRootForBinding(home, binding) {
 
 /**
  * @param {string} home
+ * @param {NodeJS.ProcessEnv} [env]
  * @returns {Array<{ id: string, name: string, resume: string, attentionCount: number, needYouCount: number, openDecisionCount: number }>}
  */
-export function collectPulseProjects(home) {
+export function collectPulseProjects(home, env = process.env) {
   if (!home) return [];
   let data;
   try {
@@ -42,9 +44,10 @@ export function collectPulseProjects(home) {
   } catch {
     return [];
   }
-  return data.bindings.map((b) => {
+  return withBundleMeta({ home, env }, () => data.bindings.map((b) => {
     const root = pulseRootForBinding(home, b);
     const has = Boolean(root);
+    if (root) primeGlance(root);
     const handoff = has
       ? latestJournalHandoff(root)
       : { resume: null, outcome: null, file: null, when: null, against: null };
@@ -58,7 +61,7 @@ export function collectPulseProjects(home) {
       needYouCount: splitAttention(attention).needYou,
       openDecisionCount: decisions.length,
     };
-  });
+  }));
 }
 
 /**
@@ -75,7 +78,10 @@ export function pulseDeltaFor(root, home, id, env = process.env) {
   if (!root || !wm) {
     return { since, writes: 0, attention: 0, decisions: 0, parks: 0, titles: [] };
   }
-  return collectDelta(root, wm.at, { titleLimit: PULSE_TITLE_CAP });
+  return withBundleMeta({ home, env }, () => {
+    primeGlance(root);
+    return collectDelta(root, wm.at, { titleLimit: PULSE_TITLE_CAP });
+  });
 }
 
 /**

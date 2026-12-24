@@ -9,7 +9,7 @@
  */
 import { statSync } from "node:fs";
 import { dirname, join, parse, resolve } from "node:path";
-import { findGitRoot, getRemoteUrl } from "./git.mjs";
+import { gitFacts } from "./git-facts.mjs";
 import {
   projectSliceDir,
   recordLegacyImport,
@@ -84,22 +84,13 @@ export function findLocalMental(cwd, { home, gitRoot }) {
 
 /**
  * @param {{
- *   gitRoot: string,
+ *   facts: import("./git-facts.mjs").GitFacts & { gitRoot: string },
  *   home: string,
- *   env: NodeJS.ProcessEnv,
  *   write: boolean,
  * }} opts
  */
-function bindGit({ gitRoot, home, env, write }) {
-  const origin = getRemoteUrl(gitRoot, "origin", { env });
-  const upstream = getRemoteUrl(gitRoot, "upstream", { env });
-  return resolveOrCreateBinding({
-    gitRoot,
-    origin,
-    upstream,
-    home,
-    write,
-  });
+function bindGit({ facts, home, write }) {
+  return resolveOrCreateBinding({ ...facts, home, write });
 }
 
 /**
@@ -152,7 +143,8 @@ export function resolveBundle({
   dir = null,
   write = true,
 } = {}) {
-  const gitRoot = findGitRoot(cwd, { env });
+  const facts = gitFacts(cwd, { home, env });
+  const { gitRoot } = facts;
 
   const dirOverride = dir || env.MENTAL_DIR || null;
   if (dirOverride) {
@@ -196,7 +188,7 @@ export function resolveBundle({
     let reason = `walk-up found opted-in ${leftover}`;
     if (gitRoot) {
       try {
-        const bound = bindGit({ gitRoot, home, env, write });
+        const bound = bindGit({ facts: { ...facts, gitRoot }, home, write });
         if (!bound.ok) {
           return { ok: false, error: { code: bound.code, message: bound.message } };
         }
@@ -228,7 +220,7 @@ export function resolveBundle({
 
   if (gitRoot) {
     try {
-      const bound = bindGit({ gitRoot, home, env, write });
+      const bound = bindGit({ facts: { ...facts, gitRoot }, home, write });
       if (!bound.ok) {
         return { ok: false, error: { code: bound.code, message: bound.message } };
       }

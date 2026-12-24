@@ -13,6 +13,7 @@ import {
   updateDecision,
   writeDecision,
 } from "../lib/okf.mjs";
+import { withBundleMeta } from "../lib/meta-cache.mjs";
 import { refreshIndex } from "../lib/index.mjs";
 import { printResult, kindLine, EXIT_USAGE } from "../lib/output.mjs";
 import { VIA_USAGE, VIA_HINT, viaFromFlags } from "../lib/via.mjs";
@@ -59,10 +60,9 @@ export function cmdDecide(args, io = {}) {
     name: bundleName(resolved.data.root, resolved.data.id || "project"),
   });
 
-  const existing = findDecision(resolved.data.root, {
-    path: path || undefined,
-    title: title || undefined,
-  });
+  const existing = withBundleMeta({ home: args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null, env: args.env ?? process.env }, () =>
+    findDecision(resolved.data.root, { path: path || undefined, title: title || undefined }),
+  );
 
   if (path && !existing) {
     printResult(stdout, args, false, undefined, {
