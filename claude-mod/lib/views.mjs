@@ -143,7 +143,7 @@ export function renderPane(E, m, on, look) {
   const sections = [headerOf(E, look, m.header)];
   if (!m.linked) {
     sections.push(column(E, "absent", [say(E, look, m.message), m.hint ? say(E, look, m.hint, { tone: "muted" }) : null]));
-    sections.push(footerOf(E, look, m, on));
+    sections.push(noticeOf(E, look, m), footerOf(E, look, m, on));
     return column(E, "pane", sections, 1);
   }
 
@@ -208,7 +208,7 @@ export function renderPane(E, m, on, look) {
     ]),
   );
 
-  sections.push(footerOf(E, look, m, on));
+  sections.push(noticeOf(E, look, m), footerOf(E, look, m, on));
   return column(E, "pane", sections, 1);
 }
 
@@ -235,7 +235,7 @@ function renderConsole(E, m, on, look) {
   const working = m.header.status.state === "working";
   const sections = [picture(heroSvg(m, { width, now, working }))];
   if (!m.linked) {
-    sections.push(footerOf(E, look, m, on));
+    sections.push(noticeOf(E, look, m), footerOf(E, look, m, on));
     return column(E, "pane", sections, 1);
   }
 
@@ -318,6 +318,7 @@ function renderConsole(E, m, on, look) {
   if (dash) sections.push(column(E, "dashboard", [head("Dashboard", look.dash?.state === "running" ? "live" : "", "emerald"), dash], 1));
 
   sections.push(
+    noticeOf(E, look, m),
     E.Box({
       key: "foot",
       flexDirection: "row",
@@ -383,6 +384,11 @@ function dashboardOf(E, look, on) {
   }
   if (dash.state === "starting") return say(E, look, "Starting the dashboard — it opens in your browser…", { tone: "muted" });
   return button(E, look, { key: "dashboard", label: "Start the dashboard", onPress: on.onDashboard });
+}
+
+/** An old plugin keeps running its own old CLI, so the pane says so where the person looks last. */
+function noticeOf(E, look, m) {
+  return m.notice ? say(E, look, m.notice, { tone: "warn" }) : null;
 }
 
 function footerOf(E, look, m, on) {
