@@ -32,6 +32,7 @@ export function cmdReindex(args, io = {}) {
       id: resolved.data.id,
       home: args.home ?? process.env.HOME ?? process.env.USERPROFILE,
       env: args.env ?? process.env,
+      full: true,
     });
   printResult(
     stdout,

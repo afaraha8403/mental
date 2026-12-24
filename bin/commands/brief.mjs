@@ -6,8 +6,9 @@ import { resolveBundle } from "../lib/resolve.mjs";
 import { collectHeartbeat, catalogRoot, formatWhen } from "../lib/heartbeat.mjs";
 import { getJev } from "../lib/jev.mjs";
 import { buildBrief, formatBrief, DEFAULT_HOPS, MAX_HOPS } from "../lib/brief.mjs";
+import { withBundleMeta } from "../lib/meta-cache.mjs";
 import { printResult } from "../lib/output.mjs";
-import { getRemoteUrl } from "../lib/git.mjs";
+import { gitFacts } from "../lib/git-facts.mjs";
 import { T3_RESUME_PROMPT, t3Installed, t3PromptUrl, t3RepoParam } from "../lib/t3.mjs";
 
 export async function cmdBrief(args, io = {}) {
@@ -37,19 +38,21 @@ export async function cmdBrief(args, io = {}) {
     printResult(stdout, args, false, undefined, { code: "not-found", message: "no Mental bundle yet (home mode without a UUID)" });
     return 1;
   }
-  const hb = collectHeartbeat(args, { pingTrack: false, where: resolved.data });
-  if (!hb.ok) {
-    printResult(stdout, args, false, undefined, hb.error);
-    return 1;
-  }
-
   let jev = args.flags?.["no-rank"] === true ? null : getJev(home, env);
   if (jev && resolved.data.mode === "personal" && !jev.personal) jev = null;
 
-  const data = await buildBrief({ root, hb: hb.data, jev, hops, find, since });
+  const built = withBundleMeta({ home, env }, () => {
+    const hb = collectHeartbeat(args, { pingTrack: false, where: resolved.data });
+    return hb.ok ? buildBrief({ root, hb: hb.data, jev, hops, find, since }) : hb;
+  });
+  if ("error" in built) {
+    printResult(stdout, args, false, undefined, built.error);
+    return 1;
+  }
+  const data = await built;
   const gitRoot = resolved.data.gitRoot;
   const t3 = t3Installed(env, home)
-    ? { resumeLink: t3PromptUrl({ prompt: T3_RESUME_PROMPT, repo: gitRoot ? t3RepoParam(getRemoteUrl(gitRoot, "origin", { env })) : null }) }
+    ? { resumeLink: t3PromptUrl({ prompt: T3_RESUME_PROMPT, repo: gitRoot ? t3RepoParam(gitFacts(gitRoot, { home, env }).origin) : null }) }
     : null;
   printResult(stdout, args, true, { id: resolved.data.id ?? null, ...data, ...(t3 ? { t3 } : {}) }, undefined, (d) => formatBrief(d, (w) => formatWhen(w)));
   return 0;

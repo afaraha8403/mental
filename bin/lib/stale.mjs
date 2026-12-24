@@ -4,7 +4,8 @@
  */
 import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
-import { listMarkdownRecursive, parseFrontmatter, readUtf8 } from "./okf.mjs";
+import { tryReadConcept } from "./meta-cache.mjs";
+import { listMarkdownRecursive } from "./okf.mjs";
 import { conceptTimeMs } from "./delta.mjs";
 
 export const STALE_DAYS_DEFAULT = 14;
@@ -33,17 +34,11 @@ function scanDir(root, dir, keep, cutoffMs) {
   const out = [];
   const files = listMarkdownRecursive(absDir);
   for (const file of files) {
-    const abs = join(absDir, file);
-    let text;
-    try {
-      text = readUtf8(abs);
-    } catch {
-      continue;
-    }
-    const { data } = parseFrontmatter(text);
+    const data = tryReadConcept(root, `${dir}/${file}`)?.data;
+    if (!data) continue;
     const status = String(data.status || "open");
     if (!keep(status)) continue;
-    const ageMs = conceptTimeMs(abs, data);
+    const ageMs = conceptTimeMs(join(absDir, file), data);
     if (!ageMs || ageMs > cutoffMs) continue;
     out.push({
       path: `${dir}/${file}`,

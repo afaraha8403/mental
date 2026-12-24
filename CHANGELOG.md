@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixes
+- Mental no longer reads every Markdown file of a project on every command. On Windows, where a virus scanner checks each read, a large project with several open agent sessions could keep the CPU busy. `heartbeat`, `status`, `brief`, `list`, `pulse` and the session-start hook now read only the files that changed since the last command, and start at most two git processes instead of up to nine.
+- Several Mental processes at the same time no longer fail with `database is locked`, or with `EPERM` and `EBUSY` on Windows. Reads take no lock, writes wait for each other, and a file that Windows reports as in use is tried again.
+- A `bindings.json` that exists but cannot be read is now an error. Before, it could count as an empty list.
+- An older Mental plugin next to a newer CLI no longer makes both rebuild the search index on every command.
+- The Claude Code panel reads Mental less often in a quiet session, no longer looks for the dashboard while it is closed, and stops completely when the session ends. A dozen open sessions no longer read at the same moment.
+- A tool-call activity hook inside the 20-second window now answers from one small file, without git or the time database.
+- `mental doctor` reports every copy of the Claude Code plugin, in each scope and each profile, with the update command for each old one. Before, it checked only the first copy.
+- When the daily npm version check is due, one process runs `npm view`, not every process that starts at that moment.
+
+### Changes
+- The session-start hook only reads. It no longer creates a project for a repository that Mental has not seen, and no longer updates the search index or `status/current.md`. The first write or `mental status` does.
+- The search index moved to `<uuid>.index-v7.sqlite` in the cache folder and updates only the files that changed. It builds itself on the first search or write. The old `<uuid>.sqlite` is no longer used by this version.
+- The Claude Code panel shows a line with the update command when its plugin is older than the released version.
+
 ## [0.17.1] - 2026-12-22
 
 ### Fixes

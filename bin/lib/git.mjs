@@ -8,22 +8,28 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 
+/** Whether git runs on this machine. Undefined until the first git call answers it. */
+let gitOk;
+
 /**
  * @param {string} cwd
  * @param {string[]} args
  * @param {{ env?: NodeJS.ProcessEnv }} [opts]
  */
 export function runGit(cwd, args, { env = process.env } = {}) {
-  return spawnSync("git", ["-C", cwd, ...args], {
+  const r = spawnSync("git", ["-C", cwd, ...args], {
     encoding: "utf8",
-    env,
+    // Mental only looks. Without this, `git status` takes `index.lock` to refresh the index and an
+    // agent's own git command can fail. A git too old to know the variable ignores it.
+    env: { ...env, GIT_OPTIONAL_LOCKS: "0" },
     // A detached process (the dashboard) has no console; without this each git call opens a window.
     windowsHide: true,
   });
+  if (!r.error) gitOk = true;
+  return r;
 }
 
-/** One `git --version` per process. Heartbeat used to spawn it on every resolve. */
-let gitOk;
+/** True when git runs. Any earlier git call in this process has already answered it. */
 export function gitAvailable() {
   if (gitOk !== undefined) return gitOk;
   const r = spawnSync("git", ["--version"], { encoding: "utf8", windowsHide: true });
@@ -193,7 +199,7 @@ export function isInsideDir(parent, child) {
  * @param {string} start
  * @returns {string | null}
  */
-function walkUpGit(start) {
+export function walkUpGit(start) {
   let dir = start;
   const { root } = parse(dir);
   while (true) {
@@ -226,16 +232,12 @@ function walkUpGit(start) {
 export function findGitRoot(cwd, { env = process.env } = {}) {
   const start = resolve(cwd);
   const walked = walkUpGit(start);
-  if (gitAvailable()) {
-    const r = runGit(start, ["rev-parse", "--show-toplevel"], { env });
-    if (r.status === 0) {
-      const top = (r.stdout || "").trim();
-      if (top) {
-        const gitTop = canonicalPath(top);
-        if (walked && sameIdentity(walked, gitTop)) return canonicalPath(walked);
-        return gitTop;
-      }
-    }
+  const r = runGit(start, ["rev-parse", "--show-toplevel"], { env });
+  const top = r.status === 0 ? (r.stdout || "").trim() : "";
+  if (top) {
+    const gitTop = canonicalPath(top);
+    if (walked && sameIdentity(walked, gitTop)) return canonicalPath(walked);
+    return gitTop;
   }
   return walked ? canonicalPath(walked) : null;
 }
@@ -261,7 +263,7 @@ export function getRemoteUrl(cwd, name = "origin", { env = process.env } = {}) {
  * @returns {{ head: string, paths: string[] } | null}
  */
 export function gitAnchor(gitRoot, { env = process.env, cap = 50 } = {}) {
-  if (!gitRoot || !gitAvailable()) return null;
+  if (!gitRoot) return null;
   const headR = runGit(gitRoot, ["rev-parse", "HEAD"], { env });
   if (headR.status !== 0) return null;
   const head = (headR.stdout || "").trim();
@@ -292,7 +294,7 @@ export function gitAnchor(gitRoot, { env = process.env, cap = 50 } = {}) {
  * @param {NodeJS.ProcessEnv} [env]
  */
 export function blameLine(gitRoot, file, line, env = process.env) {
-  if (!gitRoot || !gitAvailable() || !Number.isInteger(line) || line < 1) return null;
+  if (!gitRoot || !Number.isInteger(line) || line < 1) return null;
   const r = runGit(gitRoot, ["blame", "-L", `${line},${line}`, "--porcelain", "--", file], { env });
   if (r.status !== 0) return null;
   const sha = (r.stdout || "").split(/\s/)[0] || "";
@@ -320,11 +322,11 @@ export function isAncestor(gitRoot, ancestor, descendant, env = process.env) {
  * @param {{ env?: NodeJS.ProcessEnv }} [opts]
  */
 export function gitSnapshot(gitRoot, { env = process.env } = {}) {
-  if (!gitRoot || !gitAvailable()) {
-    return { branch: null, dirty: false, porcelain: "", recent: [] };
-  }
+  const none = { branch: null, dirty: false, porcelain: "", recent: [] };
+  if (!gitRoot) return none;
   // One status call carries the branch line and the porcelain. `rev-parse` is not a third spawn.
   const st = runGit(gitRoot, ["status", "-sb", "--porcelain"], { env });
+  if (/** @type {any} */ (st.error)?.code === "ENOENT") return none;
   let branch = null;
   let porcelain = "";
   if (st.status === 0) {

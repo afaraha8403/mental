@@ -4,7 +4,8 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { journalHops, parseFrontmatter, listOpenAttention, listOpenDecisions, listDecidedGuardrails } from "./okf.mjs";
+import { hopRows, readConcept } from "./meta-cache.mjs";
+import { parseFrontmatter, listOpenAttention, listOpenDecisions, listDecidedGuardrails } from "./okf.mjs";
 import { THRESHOLDS, score } from "./jev.mjs";
 import { oneLine, redact } from "./jev-assist.mjs";
 
@@ -12,7 +13,6 @@ export const DEFAULT_HOPS = 3;
 export const MAX_HOPS = 10;
 const CAPS = { eyes: 5, air: 5, later: 3, decisions: 5, guardrails: 5 };
 const MAX_RANKED = 24;
-const EXCERPT_CHARS = 280;
 const LEVELS = ["unrelated", "background", "relevant", "urgent"];
 
 /**
@@ -33,36 +33,18 @@ export function recentHops(root, { limit = DEFAULT_HOPS, find = "", since = "" }
   const out = [];
   for (const file of files) {
     if (out.length >= limit) break;
-    let text;
+    const rel = `journal/${file}`;
+    let rows;
     try {
-      text = readFileSync(join(dir, file), "utf8");
+      rows = readConcept(root, rel).hops ?? hopRows(parseFrontmatter(readFileSync(join(root, rel), "utf8")).body);
     } catch {
       continue;
     }
-    const hops = journalHops(parseFrontmatter(text).body).reverse();
-    for (const h of hops) {
+    for (const { fragment, ...h } of [...rows].reverse()) {
       if (out.length >= limit) break;
-      const resume = h.body.match(/^Resume:\s*(.+)$/m)?.[1]?.trim();
-      if (!resume) continue;
-      const kind = /^Hop:\s*park\b/im.test(h.body) ? "park" : "handoff";
-      if (since && kind !== since) continue;
-      if (needle && !`${h.title} ${resume}`.toLowerCase().includes(needle)) continue;
-      const prose = h.body
-        .split(/\r?\n/)
-        .filter((l) => !/^(Resume|Via|Against|Plan|Head|Paths|Ref):/.test(l))
-        .join(" ");
-      out.push({
-        date: file.slice(0, 10),
-        time: h.heading.match(/^(\d{1,2}:\d{2})/)?.[1] ?? null,
-        title: h.title,
-        resume,
-        via: h.body.match(/^Via:\s*(.+)$/m)?.[1]?.trim() ?? null,
-        kind,
-        against: h.body.match(/^(?:Against|Plan):\s*(.+)$/m)?.[1]?.trim() ?? null,
-        path: `journal/${file}#${h.fragment}`,
-        excerpt: redact(prose).slice(0, EXCERPT_CHARS),
-        refs: [...h.body.matchAll(/^Ref:\s*(.+)$/gm)].map((m) => m[1].trim()).filter(Boolean),
-      });
+      if (since && h.kind !== since) continue;
+      if (needle && !`${h.title} ${h.resume}`.toLowerCase().includes(needle)) continue;
+      out.push({ date: file.slice(0, 10), ...h, path: `${rel}#${fragment}` });
     }
   }
   return out;
@@ -138,6 +120,8 @@ export async function buildBrief({ root, hb, jev, hops = DEFAULT_HOPS, find = ""
   const attention = listOpenAttention(root);
   const decisions = listOpenDecisions(root);
   const guardrails = listDecidedGuardrails(root);
+  // Every file is read before the first `await`: the caller's metadata scope ends there.
+  const trail = recentHops(root, { limit: Math.max(1, Math.min(MAX_HOPS, hops)), find, since });
   const git = hb.git || {};
   const changed = changedNames(git.porcelain);
 
@@ -173,7 +157,6 @@ export async function buildBrief({ root, hb, jev, hops = DEFAULT_HOPS, find = ""
   const laterV = visible(later, CAPS.later);
   const decV = visible(dec, CAPS.decisions);
 
-  const trail = recentHops(root, { limit: Math.max(1, Math.min(MAX_HOPS, hops)), find, since });
   return {
     branch: git.branch ?? null,
     dirty: Boolean(git.dirty),

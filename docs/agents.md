@@ -242,7 +242,7 @@ mental hooks on         # session-start + Track activity hooks for Cursor and Cl
 mental hooks off
 ```
 
-The session-start hook runs `mental hooks session-start <host>`. That command reads `mental status --json` and prints it as the session's added context.
+The session-start hook runs `mental hooks session-start <host>`. That command prints a short summary of the project as the session's added context. It only reads. It does not update the search index or `status/current.md`, and it does not create a project in a new repository. The first write or `mental status` does.
 
 The activity hooks run `mental hooks activity <host> <source>` on a prompt, a tool call, a subagent start or end, and a stop. They add an event to a Track clock that already runs, so Track can tell your own time from the agent's unattended runtime. Mental writes them only while Track is on for some project; `mental option track on|off` adds or removes them when hooks are on. See [What time tracking can and cannot do](./track.md). Claude Code, Cursor, Copilot, Antigravity and OpenCode get them; the last three only when they are installed. They print nothing for Claude Code. They do nothing when Track is off.
 

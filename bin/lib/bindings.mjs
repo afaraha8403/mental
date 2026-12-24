@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { writeAtomic, withFileLock } from "./atomic.mjs";
+import { retryTransient, writeAtomic, withFileLock } from "./atomic.mjs";
 import { normalizeOrigin } from "./git.mjs";
 
 export const BINDINGS_VERSION = 1;
@@ -52,12 +52,18 @@ export function isPortableSliceId(id) {
  */
 export function loadBindings(home) {
   const file = bindingsPath(home);
-  if (!existsSync(file)) {
-    return { version: BINDINGS_VERSION, bindings: [] };
+  let text;
+  try {
+    text = retryTransient(() => readFileSync(file, "utf8"));
+  } catch (err) {
+    // Only a missing file means "no bindings". Reading any other failure that way would send
+    // a read to the wrong bundle and let a write mint a second identity for a known project.
+    if (/** @type {any} */ (err)?.code === "ENOENT") return { version: BINDINGS_VERSION, bindings: [] };
+    throw err;
   }
   let parsed;
   try {
-    parsed = JSON.parse(readFileSync(file, "utf8"));
+    parsed = JSON.parse(text);
   } catch {
     throw new Error(`Corrupt bindings file: ${file}`);
   }
@@ -217,8 +223,18 @@ function matchesPath(binding, absPath) {
  * }}
  */
 export function resolveOrCreateBinding(opts) {
-  return withFileLock(bindingsLock(opts.home), () => resolveOrCreateBindingInner(opts));
+  // `bindings.json` is replaced atomically, so a read needs no lock. A write takes it only when
+  // there is something to store, and then decides again from the file as it is under the lock.
+  const seen = resolveOrCreateBindingInner({ ...opts, write: false });
+  if (opts.write === false || (seen.ok && seen.id && !seen.pending)) return withoutPending(seen);
+  return withoutPending(withFileLock(bindingsLock(opts.home), () => resolveOrCreateBindingInner(opts)));
 }
+
+/** `pending` is internal: a match whose path or origin is not stored yet. */
+function withoutPending({ pending, ...result }) {
+  return result;
+}
+
 function resolveOrCreateBindingInner({
   gitRoot,
   origin = null,
@@ -242,7 +258,7 @@ function resolveOrCreateBindingInner({
     if (hit) {
       const changed = appendHints(hit, { origin: originN, path: absRoot, now });
       if (write && changed) saveBindings(home, data);
-      return { ok: true, id: hit.id, created: false, reason: "matched .mental-id", binding: hit };
+      return { ok: true, id: hit.id, created: false, reason: "matched .mental-id", binding: hit, pending: changed };
     }
     // Stale .mental-id that matches nothing: fall through rather than inventing
     // a binding for a dead uuid (user can remap). Continue other heuristics.
@@ -269,6 +285,7 @@ function resolveOrCreateBindingInner({
         created: false,
         reason: here.length === 1 ? `matched origin ${originN} at path` : `matched origin ${originN}`,
         binding: hit,
+        pending: changed || reclaimed,
       };
     }
   }
@@ -291,6 +308,7 @@ function resolveOrCreateBindingInner({
       created: false,
       reason: "matched path",
       binding: hit,
+      pending: changed,
     };
   }
 

@@ -2,8 +2,11 @@
  * `mental status` — derive git + latest Resume + open/deferred decisions + notes.
  * Writes `status/current.md` as a disposable cache. OKF files remain SoT.
  */
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeAtomic } from "../lib/atomic.mjs";
+import { catalogRoot } from "../lib/heartbeat.mjs";
+import { primeGlance, withBundleMeta } from "../lib/meta-cache.mjs";
 import { resolveBundle } from "../lib/resolve.mjs";
 import { refreshIndex } from "../lib/index.mjs";
 import { gitSnapshot } from "../lib/git.mjs";
@@ -18,6 +21,8 @@ import {
   renderStatus,
 } from "../lib/okf.mjs";
 import { printResult } from "../lib/output.mjs";
+
+const STATUS_FILE = "status/current.md";
 
 function formatGit(git, gitRoot) {
   if (!gitRoot) return "Not a git repository.";
@@ -63,18 +68,88 @@ function formatHuman(data) {
 }
 
 /**
+ * Everything `mental status` reports, without writing anything.
+ * @param {{ where: import("../lib/resolve.mjs").WhereData, home: string | null, env: NodeJS.ProcessEnv }} ctx
+ */
+function readStatus({ where, home, env }) {
+  const root = catalogRoot(where);
+  const git = gitSnapshot(where.gitRoot, { env });
+  const okf = withBundleMeta({ home, env }, () => {
+    if (!root) return { name: "", handoff: null, openDecisions: [], attention: [], notes: [] };
+    primeGlance(root);
+    return {
+      name: bundleName(root, where.id || "project"),
+      handoff: latestJournalHandoff(root),
+      openDecisions: listOpenDecisions(root),
+      attention: listOpenAttention(root),
+      notes: listNotes(root),
+    };
+  });
+  // One structured line for the session hook; never any teammate free text.
+  let teamLine = null;
+  try {
+    teamLine = hookLine(teamSummary({ where, home, env, git, related: false }));
+  } catch {
+    teamLine = null;
+  }
+  return {
+    name: okf.name,
+    git: { branch: git.branch, dirty: git.dirty, recent: git.recent },
+    resume: okf.handoff?.resume || "No journal yet — start work, then `mental journal` at the task boundary.",
+    latestOutcome: okf.handoff?.outcome || "No journal sections yet.",
+    against: okf.handoff?.against || null,
+    attention: okf.attention,
+    openDecisions: okf.openDecisions,
+    notes: okf.notes,
+    teamLine,
+  };
+}
+
+/** @param {object} where @param {object | undefined} indexed @param {ReturnType<typeof readStatus>} status */
+function statusPayload(where, indexed, { name, teamLine, ...status }) {
+  return { ...where, ...(indexed ? { indexed } : {}), ...status, statusFile: STATUS_FILE, ...(teamLine ? { teamLine } : {}) };
+}
+
+/**
+ * Prints the `mental status` JSON for the session-start hook. It is read-only: hosts run that hook
+ * for every session and some people run it for every subagent, so it must not create a binding,
+ * write `status/current.md` or touch the search index.
+ * @param {{ dir?: string | null, cwd?: string, home?: string | null, env?: NodeJS.ProcessEnv }} args
+ * @param {{ write: (chunk: string) => unknown }} stdout
+ */
+export function printSessionStatus(args, stdout) {
+  const home = args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
+  const env = args.env ?? process.env;
+  const asJson = { ...args, json: true };
+  const resolved = resolveBundle({ cwd: args.cwd ?? process.cwd(), home, env, dir: args.dir ?? null, write: false });
+  if (!resolved.ok) return printResult(stdout, asJson, false, undefined, resolved.error);
+  const { data: where } = resolved;
+  printResult(stdout, asJson, true, statusPayload(where, undefined, readStatus({ where, home, env })));
+}
+
+/** Writes the snapshot unless only its timestamp would change, so repeated calls do not churn a synced file. */
+function writeSnapshot(root, render, now) {
+  const file = join(root, STATUS_FILE);
+  let current = "";
+  try {
+    current = readFileSync(file, "utf8");
+  } catch {
+    // first snapshot
+  }
+  const written = current.match(/^timestamp: "?([^"\r\n]+)"?$/m)?.[1];
+  if (written && render(written) === current) return;
+  writeAtomic(file, render(now.toISOString()));
+}
+
+/**
  * @param {{ json: boolean, dir?: string, cwd?: string, home?: string, env?: NodeJS.ProcessEnv }} args
  * @returns {number}
  */
 export function cmdStatus(args, io = {}) {
   const stdout = io.stdout ?? process.stdout;
-  const resolved = resolveBundle({
-    cwd: args.cwd ?? process.cwd(),
-    home: args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null,
-    env: args.env ?? process.env,
-    dir: args.dir ?? null,
-    write: true,
-  });
+  const home = args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
+  const env = args.env ?? process.env;
+  const resolved = resolveBundle({ cwd: args.cwd ?? process.cwd(), home, env, dir: args.dir ?? null, write: true });
   if (!resolved.ok) {
     printResult(stdout, args, false, undefined, resolved.error);
     return 1;
@@ -82,62 +157,28 @@ export function cmdStatus(args, io = {}) {
 
   const { data: where } = resolved;
   const now = new Date();
-  ensureSkeleton(where.root, { name: bundleName(where.root, where.id || "project"), now });
-  const git = gitSnapshot(where.gitRoot, { env: args.env ?? process.env });
-  const handoff = latestJournalHandoff(where.root);
-  const openDecisions = listOpenDecisions(where.root);
-  const attention = listOpenAttention(where.root);
-  const notes = listNotes(where.root);
-  const name = bundleName(where.root, where.id || "project");
-  const inFlight = formatGit(git, where.gitRoot);
-  const resume = handoff.resume || "No journal yet — start work, then `mental journal` at the task boundary.";
-  const latestOutcome = handoff.outcome || "No journal sections yet.";
-  const against = handoff.against || null;
-
-  writeFileSync(
-    join(where.root, "status", "current.md"),
-    renderStatus({
-      name,
-      date: localDate(now),
-      ts: now.toISOString(),
-      now: latestOutcome,
-      inFlight,
-      decisions: openDecisions.map((d) => ({
-        title: d.title,
-        file: d.file,
-        status: d.status,
-      })),
-      attention: attention.map((a) => ({
-        title: a.title,
-        file: a.file,
-        status: a.status,
-        kind: a.kind,
-      })),
-      notes: notes.map((n) => ({
-        title: n.title,
-        file: n.file,
-        status: n.status,
-        description: n.description,
-      })),
-      resume,
-      against,
-    }),
+  // `bundleName` reads index.md, so it runs only for a bundle that still needs its first files.
+  if (!existsSync(join(where.root, "index.md")) || !existsSync(join(where.root, STATUS_FILE))) {
+    ensureSkeleton(where.root, { name: bundleName(where.root, where.id || "project"), now });
+  }
+  const status = readStatus({ where, home, env });
+  writeSnapshot(
+    where.root,
+    (ts) =>
+      renderStatus({
+        name: status.name,
+        date: localDate(now),
+        ts,
+        now: status.latestOutcome,
+        inFlight: formatGit(status.git, where.gitRoot),
+        decisions: status.openDecisions.map((d) => ({ title: d.title, file: d.file, status: d.status })),
+        attention: status.attention.map((a) => ({ title: a.title, file: a.file, status: a.status, kind: a.kind })),
+        notes: status.notes.map((n) => ({ title: n.title, file: n.file, status: n.status, description: n.description })),
+        resume: status.resume,
+        against: status.against,
+      }),
+    now,
   );
-
-  const home = args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
-  const indexed = refreshIndex(where, home, args.env ?? process.env);
-  const payload = {
-    ...where,
-    indexed,
-    git: { branch: git.branch, dirty: git.dirty, recent: git.recent },
-    resume,
-    latestOutcome,
-    against,
-    attention,
-    openDecisions,
-    notes,
-    statusFile: "status/current.md",
-  };
-  printResult(stdout, args, true, payload, undefined, formatHuman);
+  printResult(stdout, args, true, statusPayload(where, refreshIndex(where, home, env), status), undefined, formatHuman);
   return 0;
 }

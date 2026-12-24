@@ -124,7 +124,7 @@ The heartbeat never writes the pulse watermark. With time tracking on, it update
 | --- | --- |
 | `mental why <path\|sha\|path:line>` | Decisions and hops that explain a path or a commit, plus `Mental-Decision` trailers. It reads anchors stored at write time. JSON matches `search`: hits with path, type, title and head. |
 | `mental where` | The active [bundle](./why.md#bundle "Your Mental folder for one project, usually ~/.mental/projects/<id>/."): `root`, `id`, `mode`, `reason`, `gitRoot`. Read-only. It does not create an identity. |
-| `mental status` | Heartbeat plus notes. It writes `status/current.md`. The first write may create the identity. Use it when you need notes, not on every turn. |
+| `mental status` | Heartbeat plus notes. It writes `status/current.md` when its content changed. The first write may create the identity. Use it when you need notes, not on every turn. |
 | `mental pulse` | One compact row per project from `bindings.json`: id, name, resume, `attentionCount`, `openDecisionCount`. No journal bodies. It writes the watermark for the active bundle. |
 | `mental list` | List files by type with no query. Filters: `--type`, `--status`, `--tag`, `--kind`, `--since`, `--on`. Pages of 50 with `--limit`, `--offset` or `--all`. `--project <id\|name>` reads one other project. `--all-projects` reads every one, and rows carry `project`. JSON has `total`, `returned`, `truncated` and `nextOffset`. |
 | `mental show <path>` | One [OKF](./why.md#okf "The file format Mental writes: plain Markdown files with a short YAML header.") file, relative to the bundle root, with `backlinks`. With a decision-model key, it also returns `suggestedLinks`, and `flags` for text aimed at agents. Writes may add an advisory `data.guard`. |
@@ -218,7 +218,7 @@ A [binding](./why.md#binding "The link from a git clone to its Mental folder, ke
 | `mental serve` | Optional MCP server over stdio, with the session commands (heartbeat, journal, park and others). Identity and setup commands stay in the CLI. |
 | `mental dashboard` | Optional read-only page on `127.0.0.1:3847`. A busy port falls back to another port unless you set `--port`. Views: Today, Attention, Library, Decisions, Map, Sit-downs (with Track on), All projects. `--no-open` prints the URL. `--idle-exit <minutes>` quits after that many idle minutes. Loopback only, GET and HEAD only, no CORS. Agents still use `--json`. Full page: [Dashboard](./dashboard.md). |
 | `mental doctor` | Check the install and the data, and print the next command to run. See [doctor](#doctor). |
-| `mental reindex` | Rebuild the search index `${XDG_CACHE_HOME:-~/.cache}/mental/<uuid>.sqlite` from the OKF files. |
+| `mental reindex` | Rebuild the whole search index from the OKF files. You rarely need it: `search`, `status` and every write update the index for the files that changed. |
 | `mental completion bash\|zsh\|fish` | Print a shell completion script. It never writes your shell startup files. |
 
 #### Options
@@ -320,7 +320,9 @@ time.sqlite                # optional hours (off until `mental option track on`;
 
 The Markdown files are the [source of truth](./why.md#source-of-truth "The Markdown files are the record; Mental can rebuild everything else from them."). Mental can rebuild everything else:
 
-- **Search index:** `${XDG_CACHE_HOME:-~/.cache}/mental/<uuid>.sqlite`. Hours are not in the index. They stay in the bundle's `time.sqlite`.
+- **Search index:** `${XDG_CACHE_HOME:-~/.cache}/mental/<uuid>.index-v7.sqlite`. The number is the index version, so two Mental versions on one machine (for example an old plugin and a new CLI) never rebuild each other's index. Hours are not in the index. They stay in the bundle's `time.sqlite`.
+- **Frontmatter cache:** `<key>.meta.v1.json` in the same folder. It holds the titles, statuses and short excerpts that `heartbeat`, `status`, `brief`, `list` and `pulse` show, so a new process reads only the files that changed. A damaged or read-only cache costs time, never a wrong answer.
+- **Git cache:** `git-<key>.v1.json` holds the git root and remote URLs of a working folder. It is refreshed when the git config changes, and at least every hour.
 - **Pulse watermark:** `${XDG_CACHE_HOME:-~/.cache}/mental/<uuid>.pulse.json`, with `{ at: iso }`. Pulse, park and handoff write it after they compute the delta. The heartbeat never writes it.
 
 ## Related pages

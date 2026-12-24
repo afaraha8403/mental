@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, cpSync, rmSync, statS
 import { basename, dirname, join, relative, resolve as resolvePath, sep } from "node:path";
 import { writeAtomic, withFileLock } from "./atomic.mjs";
 import { loadEnvSecretValues, redactText } from "./redact.mjs";
+import { readConcept, primeBundleMeta, tryReadConcept } from "./meta-cache.mjs";
 import { backupTimeDb, isTimeSidecarName, TIME_DB } from "./time.mjs";
 
 export const CONCEPT_DIRS = ["journal", "decisions", "notes", "attention", "status"];
@@ -99,34 +100,6 @@ export function localDate(d = new Date()) {
  */
 export function localTime(d = new Date()) {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-
-/** Process-local cache so one heartbeat reads each OKF file once. */
-let bundleReadCache = null;
-
-/**
- * @template T
- * @param {() => T} fn
- * @returns {T}
- */
-export function withBundleReadCache(fn) {
-  const prev = bundleReadCache;
-  bundleReadCache = new Map();
-  try {
-    return fn();
-  } finally {
-    bundleReadCache = prev;
-  }
-}
-
-/**
- * @param {string} abs
- */
-export function readUtf8(abs) {
-  if (bundleReadCache?.has(abs)) return bundleReadCache.get(abs);
-  const text = readFileSync(abs, "utf8");
-  if (bundleReadCache) bundleReadCache.set(abs, text);
-  return text;
 }
 
 /**
@@ -445,8 +418,18 @@ export function latestJournalHandoff(root) {
   const files = dated.length ? dated : all.sort();
   if (files.length === 0) return empty;
   const file = files[files.length - 1];
-  const text = readUtf8(join(dir, file));
-  const { body } = parseFrontmatter(text);
+  const { time, ...handoff } = readConcept(root, `journal/${file}`).handoff;
+  const date = file.match(/^(\d{4}-\d{2}-\d{2})\.md$/)?.[1] ?? null;
+  return { ...empty, ...handoff, file: `journal/${file}`, when: date ? { date, time } : null };
+}
+
+/**
+ * The handoff fields of one journal file: its last section, with older `Plan:` and file-level
+ * `Resume:` lines as fallbacks.
+ * @param {Record<string, string | string[]>} data
+ * @param {string} body
+ */
+export function journalHandoff(data, body) {
   const sections = body.split(/^## /m).filter(Boolean);
   const last = sections[sections.length - 1] || body;
   const resumeM = last.match(/^Resume:\s*(.+)$/m) || body.match(/^Resume:\s*(.+)$/m);
@@ -454,17 +437,23 @@ export function latestJournalHandoff(root) {
   const viaM = last.match(/^Via:\s*(.+)$/m);
   const headingM = last.match(/^([^\n]+)/);
   const heading = headingM ? headingM[1] : "";
-  const outcome = heading.replace(/^\d{1,2}:\d{2}\s+—\s+/, "").trim() || null;
-  const date = file.match(/^(\d{4}-\d{2}-\d{2})\.md$/)?.[1] ?? null;
-  const timeM = heading.match(/^(\d{1,2}:\d{2})/);
   return {
     resume: resumeM ? resumeM[1].trim() : null,
-    outcome,
-    file: `journal/${file}`,
-    when: date ? { date, time: timeM ? timeM[1] : null } : null,
+    outcome: heading.replace(/^\d{1,2}:\d{2}\s+—\s+/, "").trim() || null,
+    time: heading.match(/^(\d{1,2}:\d{2})/)?.[1] ?? null,
     against: againstM ? againstM[1].trim() : null,
     via: viaM ? viaM[1].trim() : null,
   };
+}
+
+/**
+ * True for a journal section `mental park` wrote. Older files have no `Hop:` line, only the title.
+ * @param {string} heading
+ * @param {string} section the whole section, heading included
+ */
+export function isParkSection(heading, section) {
+  if (/^Hop:\s*park\s*$/m.test(section)) return true;
+  return heading.replace(/^\d{1,2}:\d{2}\s+—\s+/, "").trim() === "Parked";
 }
 
 /**
@@ -528,7 +517,7 @@ export function recentJournalSections(root, limit = 8) {
     if (out.length >= limit) break;
     let text;
     try {
-      text = readUtf8(join(dir, file));
+      text = readFileSync(join(dir, file), "utf8");
     } catch {
       continue;
     }
@@ -581,8 +570,8 @@ export function listDecidedGuardrails(root) {
   if (!existsSync(dir)) return [];
   const out = [];
   for (const file of listMarkdownRecursive(dir)) {
-    const text = readUtf8(join(dir, file));
-    const { data } = parseFrontmatter(text);
+    const data = tryReadConcept(root, `decisions/${file}`)?.data;
+    if (!data) continue;
     if (String(data.status || "") !== "decided") continue;
     out.push({
       path: `decisions/${file}`,
@@ -615,8 +604,8 @@ export function listOpenDecisions(root) {
   if (!existsSync(dir)) return [];
   const out = [];
   for (const file of listMarkdownRecursive(dir)) {
-    const text = readUtf8(join(dir, file));
-    const { data } = parseFrontmatter(text);
+    const data = tryReadConcept(root, `decisions/${file}`)?.data;
+    if (!data) continue;
     const status = String(data.status || "open");
     if (status === "open" || status === "deferred") {
       out.push({
@@ -657,11 +646,14 @@ export function findDecision(root, { path, title } = {}) {
   }
   if (!title) return null;
   const matches = [];
-  for (const file of readdirSync(dir).filter((f) => f.endsWith(".md"))) {
-    const text = readUtf8(join(dir, file));
-    const parsed = parseFrontmatter(text);
-    const t = String(parsed.data.title || basename(file, ".md"));
+  const files = readdirSync(dir).filter((f) => f.endsWith(".md"));
+  primeBundleMeta(root, files.map((f) => `decisions/${f}`));
+  for (const file of files) {
+    const head = tryReadConcept(root, `decisions/${file}`)?.data;
+    if (!head) continue;
+    const t = String(head.title || basename(file, ".md"));
     if (t === title) {
+      const parsed = parseFrontmatter(readFileSync(join(dir, file), "utf8"));
       matches.push({
         path: `decisions/${file}`,
         file,
@@ -681,7 +673,7 @@ export function findDecision(root, { path, title } = {}) {
  * @param {Record<string, string | string[]>} data
  * @param {string} body
  */
-function noteBlurb(data, body) {
+export function noteBlurb(data, body) {
   if (data.description) return String(data.description);
   const stripped = body.replace(/^#\s+.+$/m, "").trim();
   const para = stripped.split(/\n\s*\n/)[0] || stripped;
@@ -698,8 +690,9 @@ export function listNotes(root) {
   if (!existsSync(dir)) return [];
   const out = [];
   for (const file of readdirSync(dir).filter((f) => f.endsWith(".md")).sort()) {
-    const text = readUtf8(join(dir, file));
-    const { data, body } = parseFrontmatter(text);
+    const concept = tryReadConcept(root, `notes/${file}`);
+    if (!concept) continue;
+    const { data, blurb } = concept;
     const status = String(data.status || "active");
     if (status === "superseded" || status === "obsolete") continue;
     out.push({
@@ -707,7 +700,7 @@ export function listNotes(root) {
       file,
       title: String(data.title || basename(file, ".md")),
       status,
-      description: noteBlurb(data, body),
+      description: blurb ?? "",
     });
   }
   return out;
@@ -722,8 +715,9 @@ export function listOpenAttention(root) {
   if (!existsSync(dir)) return [];
   const out = [];
   for (const file of listMarkdownRecursive(dir)) {
-    const text = readUtf8(join(dir, file));
-    const { data, body } = parseFrontmatter(text);
+    const concept = tryReadConcept(root, `attention/${file}`);
+    if (!concept) continue;
+    const { data, blurb } = concept;
     const status = String(data.status || "open");
     if (status !== "open" && status !== "later") continue;
     out.push({
@@ -734,7 +728,7 @@ export function listOpenAttention(root) {
       kind: data.kind ? String(data.kind) : "",
       from: data.from ? String(data.from) : "",
       against: data.against ? String(data.against) : "",
-      description: noteBlurb(data, body),
+      description: blurb ?? "",
       timestamp: data.timestamp ? String(data.timestamp) : "",
     });
   }
@@ -800,11 +794,14 @@ export function findAttention(root, { path, title } = {}) {
   }
   if (!title) return null;
   const matches = [];
-  for (const file of readdirSync(dir).filter((f) => f.endsWith(".md"))) {
-    const text = readUtf8(join(dir, file));
-    const parsed = parseFrontmatter(text);
-    const t = String(parsed.data.title || basename(file, ".md"));
+  const files = readdirSync(dir).filter((f) => f.endsWith(".md"));
+  primeBundleMeta(root, files.map((f) => `attention/${f}`));
+  for (const file of files) {
+    const head = tryReadConcept(root, `attention/${file}`)?.data;
+    if (!head) continue;
+    const t = String(head.title || basename(file, ".md"));
     if (t === title) {
+      const parsed = parseFrontmatter(readFileSync(join(dir, file), "utf8"));
       matches.push({
         path: `attention/${file}`,
         file,
@@ -1136,9 +1133,8 @@ export function writeNote(root, opts) {
 }
 
 export function bundleName(root, fallback = "project") {
-  const index = join(root, "index.md");
-  if (existsSync(index)) {
-    const { data } = parseFrontmatter(readFileSync(index, "utf8"));
+  if (existsSync(join(root, "index.md"))) {
+    const { data } = readConcept(root, "index.md");
     if (data.title) return String(data.title).replace(/\s+—\s+\.mental index$/i, "");
   }
   return basename(root) === ".mental" ? basename(dirname(root)) : fallback;

@@ -334,6 +334,8 @@ export function peekUpdateNotice(opts = {}) {
   const backoff = !pinnedLatest(env) && inFailureBackoff(cached, now);
   let latest = cached?.latest ?? null;
   if (stale && !backoff) {
+    // Claim the check first: processes that start while npm answers must not start npm as well.
+    if (!pinnedLatest(env)) markUpdateCheckFailed(env, now);
     const upd = checkForUpdate({
       env,
       timeoutMs: opts.timeoutMs ?? UPDATE_REFRESH_TIMEOUT_MS,

@@ -3,6 +3,8 @@
  * `mental hooks session-start [claude-code|cursor]` — what the session-start hooks run.
  * `mental hooks activity <claude-code|cursor> <source>` — what the activity hooks run.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   activityOutput,
   disableHooks,
@@ -22,7 +24,10 @@ import { printResult, EXIT_USAGE } from "../lib/output.mjs";
 import { resolveBundle } from "../lib/resolve.mjs";
 import { assertLocalIgnorable } from "../lib/ignore.mjs";
 import { HOOK_SOURCES } from "../lib/track-durations.mjs";
-import { canWriteTime, recordHookActivity } from "../lib/time.mjs";
+import { canWriteTime, recordHookActivity, TOOL_PING_DEBOUNCE_MS } from "../lib/time.mjs";
+import { writeAtomic } from "../lib/atomic.mjs";
+import { pathKey } from "../lib/file-stamp.mjs";
+import { cacheMentalDir } from "../lib/watermark.mjs";
 
 /** How long a host-less run waits for the hook payload on stdin. */
 const STDIN_WAIT_MS = 500;
@@ -72,7 +77,7 @@ export async function cmdHooks(args, io = {}) {
 }
 
 /**
- * Print status as the host's hook output. Always exits 0: a failing hook must
+ * Print status as the host's hook output. It writes nothing to the bundle. Always exits 0: a failing hook must
  * never block the host's session from starting.
  */
 async function runSessionStart(args, io) {
@@ -92,8 +97,8 @@ async function runSessionStart(args, io) {
   try {
     const sink = { write: (chunk) => ((statusText += String(chunk)), true) };
     // Loaded here, not at the top: `hooks activity` runs on every tool call and needs none of it.
-    const { cmdStatus } = await import("./status.mjs");
-    cmdStatus({ ...args, json: true, rest: [] }, { ...io, stdout: sink });
+    const { printSessionStatus } = await import("./status.mjs");
+    printSessionStatus(args, sink);
   } catch {
     statusText = "";
   }
@@ -140,6 +145,10 @@ async function recordFromHook(args, io, host, source) {
 
   const { dir, agentId, durationMs, injected, transcriptPath } = hookPayloadContext(stdinText, env);
   const cwd = dir || args.cwd || process.cwd();
+  // Nearly every tool ping lands inside the debounce. Answer those from one small file, before git
+  // and the database. The database still has the last word on a ping that gets past it.
+  const stamp = join(cacheMentalDir(home, env), `ping-${pathKey(cwd)}`);
+  if (source === "tool" && isFreshPing(stamp)) return;
   const resolved = resolveBundle({ cwd, home, env, dir: args.dir ?? null, write: false });
   if (!resolved.ok || !canWriteTime(resolved.data) || !isFeatureOn(home, "track", resolved.data.id || null)) return;
   // Same gate as `mental track`: hours never land in a git-tracked project folder.
@@ -147,7 +156,18 @@ async function recordFromHook(args, io, host, source) {
   const stored = source === "prompt" && injected ? "notify" : source;
   const notifyPromptAt =
     host === HOST_VIA.claudeCode && source === "stop" && !agentId ? systemPromptAt(transcriptPath) : null;
-  recordHookActivity(resolved.data.root, { source: stored, agentId, spanMs: durationMs, notifyPromptAt });
+  const result = recordHookActivity(resolved.data.root, { source: stored, agentId, spanMs: durationMs, notifyPromptAt });
+  if (result.ok && result.recorded) writeAtomic(stamp, String(Date.now()), { waitMs: 0 });
+}
+
+/** True when a ping from this folder was stored less than one debounce ago. */
+function isFreshPing(stamp) {
+  try {
+    const age = Date.now() - Number(readFileSync(stamp, "utf8") || NaN);
+    return age >= 0 && age < TOOL_PING_DEBOUNCE_MS;
+  } catch {
+    return false;
+  }
 }
 
 /**

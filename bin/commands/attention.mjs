@@ -18,6 +18,7 @@ import {
   updateAttention,
   writeAttention,
 } from "../lib/okf.mjs";
+import { withBundleMeta } from "../lib/meta-cache.mjs";
 import { refreshIndex } from "../lib/index.mjs";
 import { printResult, kindLine, EXIT_USAGE } from "../lib/output.mjs";
 import { VIA_USAGE, VIA_HINT, viaFromFlags } from "../lib/via.mjs";
@@ -33,6 +34,7 @@ function flagString(flags, key) {
 
 export function cmdAttention(args, io = {}) {
   const stdout = io.stdout ?? process.stdout;
+  const metaScope = { home: args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null, env: args.env ?? process.env };
   const title = flagString(args.flags, "title");
   const path = flagString(args.flags, "path");
   if (!title && !path) {
@@ -61,7 +63,9 @@ export function cmdAttention(args, io = {}) {
       write: false,
     });
     const srcRoot = src.ok ? catalogRoot(src.data) : null;
-    const item = srcRoot ? findAttention(srcRoot, { path: path || undefined, title: title || undefined }) : null;
+    const item = srcRoot
+      ? withBundleMeta(metaScope, () => findAttention(srcRoot, { path: path || undefined, title: title || undefined }))
+      : null;
     if (!item) {
       printResult(stdout, args, false, undefined, {
         code: "not-found",
@@ -110,10 +114,9 @@ export function cmdAttention(args, io = {}) {
     name: bundleName(resolved.data.root, resolved.data.id || "project"),
   });
 
-  const existing = findAttention(resolved.data.root, {
-    path: path || undefined,
-    title: title || undefined,
-  });
+  const existing = withBundleMeta(metaScope, () =>
+    findAttention(resolved.data.root, { path: path || undefined, title: title || undefined }),
+  );
 
   if (path && !existing) {
     printResult(stdout, args, false, undefined, {
