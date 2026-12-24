@@ -356,7 +356,7 @@ The Markdown files are the [source of truth](./why.md#source-of-truth "The Markd
 
 - **Search index:** `${XDG_CACHE_HOME:-~/.cache}/mental/<uuid>.index-v7.sqlite`. The number is the index version, so two Mental versions on one machine (for example an old plugin and a new CLI) never rebuild each other's index. Hours are not in the index. They stay in the bundle's `time.sqlite`.
 - **Frontmatter cache:** `<key>.meta.v1.json` in the same folder. It holds the titles, statuses and short excerpts that `heartbeat`, `status`, `brief`, `list` and `pulse` show, so a new process reads only the files that changed. A damaged or read-only cache costs time, never a wrong answer.
-- **Git cache:** `git-<key>.v1.json` holds the git root and remote URLs of a working folder. It is refreshed when the git config changes, and at least every hour.
+- **Git cache:** `git-<key>.v1.json` holds the git root and remote URLs of a working folder. It is refreshed when the git config changes, and at least every hour. Each set of `GIT_CONFIG_*` variables has its own file. Their values are not stored.
 - **Sync state:** `<uuid>.sqlite` holds the [Mental Pro](./pro.md) sync state. Do not delete it while a project syncs. The next sync would have to compare every file again.
 - **Pulse watermark:** `${XDG_CACHE_HOME:-~/.cache}/mental/<uuid>.pulse.json`, with `{ at: iso }`. Pulse, park and handoff write it after they compute the delta. The heartbeat never writes it.
 

@@ -8,8 +8,8 @@
  * Only git's answers are stored. Which project they belong to is decided on every call, so
  * `.mental-id`, `mental remap` and a new binding take effect at once.
  */
-import { readFileSync, statSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { readFileSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { writeAtomic } from "./atomic.mjs";
 import { pathKey } from "./file-stamp.mjs";
 import { cacheMentalDir } from "./watermark.mjs";
@@ -18,8 +18,12 @@ import { findGitRoot, getRemoteUrl, runGit, sameIdentity, walkUpGit } from "./gi
 const FACTS_VERSION = 1;
 /** Covers what the stamps cannot see: the system git config and files a config includes. */
 const MAX_AGE_MS = 60 * 60 * 1000;
-/** These change which repository or config git uses, so the stored answer may not apply. */
-const GIT_REDIRECT = /^GIT_(DIR|WORK_TREE|COMMON_DIR|CEILING_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM|CONFIG(_.*)?)$/i;
+/** These point git at another repository, so its answer is never stored. */
+const GIT_REDIRECT = /^GIT_(DIR|WORK_TREE|COMMON_DIR)$/i;
+/** These change git's answer for the same folder. Agent apps often set `GIT_CONFIG_*` in their shells. */
+const GIT_SETTING = /^GIT_(CONFIG(_.*)?|CEILING_DIRECTORIES|DISCOVERY_ACROSS_FILESYSTEM)$/i;
+/** Settings that name a config file, which can change on its own. */
+const GIT_CONFIG_FILE = /^GIT_CONFIG_(GLOBAL|SYSTEM)$/i;
 
 /**
  * @typedef {{ gitRoot: string | null, origin: string | null, upstream: string | null }} GitFacts
@@ -38,7 +42,11 @@ export function gitFacts(cwd, { home = null, env = process.env } = {}) {
   if (!walked && !redirected) return { gitRoot: null, origin: null, upstream: null };
   if (!walked || redirected || !home) return askGit(cwd, env).facts;
 
-  const file = join(cacheMentalDir(home, env), `git-${pathKey(walked)}.v${FACTS_VERSION}.json`);
+  // Each set of git settings has its own file, so an agent's shell and a plain one do not replace
+  // each other's answer. A setting can hold a token, so only its hash is used.
+  const settings = Object.entries(env).filter(([k]) => GIT_SETTING.test(k)).sort(([a], [b]) => (a < b ? -1 : 1));
+  const key = pathKey(settings.length ? JSON.stringify([walked, settings]) : walked);
+  const file = join(cacheMentalDir(home, env), `git-${key}.v${FACTS_VERSION}.json`);
   const stamps = JSON.stringify(configFiles(walked, home, env).map(stampOf));
   const stored = load(file);
   if (stored?.for === walked && stored.stamps === stamps && Math.abs(Date.now() - stored.at) < MAX_AGE_MS) {
@@ -49,11 +57,21 @@ export function gitFacts(cwd, { home = null, env = process.env } = {}) {
   if (trusted && facts.gitRoot && sameIdentity(walked, facts.gitRoot)) {
     try {
       writeAtomic(file, JSON.stringify({ for: walked, stamps, at: Date.now(), ...facts }), { mode: 0o600, waitMs: 150 });
+      removeExpired(dirname(file));
     } catch {
       // read-only cache folder: ask git again next time
     }
   }
   return facts;
+}
+
+/** Settings that differ in every session would otherwise leave a file behind each time. */
+function removeExpired(dir) {
+  for (const name of readdirSync(dir)) {
+    if (!/^git-[0-9a-f]+\.v\d+\.json$/.test(name)) continue;
+    const file = join(dir, name);
+    if (Date.now() - statSync(file).mtimeMs > 24 * MAX_AGE_MS) unlinkSync(file);
+  }
 }
 
 /** `trusted` is false when git is missing or refused the folder: that can change without a config edit. */
@@ -82,6 +100,7 @@ function configFiles(walked, home, env) {
     join(gitDir, "config.worktree"),
     join(home, ".gitconfig"),
     join(xdg, "git", "config"),
+    ...Object.entries(env).flatMap(([k, file]) => (file && GIT_CONFIG_FILE.test(k) ? [file] : [])),
   ];
 }
 
