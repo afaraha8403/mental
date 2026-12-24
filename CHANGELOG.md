@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.2] - 2026-12-24
+
 ### Fixes
 - Mental no longer reads every Markdown file of a project on every command. On Windows, where a virus scanner checks each read, a large project with several open agent sessions could keep the CPU busy. `heartbeat`, `status`, `brief`, `list`, `pulse` and the session-start hook now read only the files that changed since the last command, and start at most two git processes instead of up to nine.
 - Several Mental processes at the same time no longer fail with `database is locked`, or with `EPERM` and `EBUSY` on Windows. Reads take no lock, writes wait for each other, and a file that Windows reports as in use is tried again.
