@@ -194,7 +194,7 @@ test("e2e: second start same day is ensure-running; wall stays one clock", () =>
   assert.equal(glance.data.running[0].id, a.data.id);
 });
 
-test("e2e: leftover overnight flags stale_stop and keeps full wall, not last_seen clip", () => {
+test("e2e: leftover overnight flags stale_stop and ends wall at the last activity", () => {
   const home = tempHome();
   const { root } = initRepo(home);
   enableTrack(home, root);
@@ -215,8 +215,10 @@ test("e2e: leftover overnight flags stale_stop and keeps full wall, not last_see
   assert.equal(row.stale_stop, true);
   assert.equal(row.needs_user, false);
   assert.equal(row.user, row.wall);
-  assert.ok((row.wall_minutes || 0) >= 13 * 60 - 1, `wall was ${row.wall_minutes}`);
-  assert.notEqual(row.user, "1:00");
+  assert.equal(row.wall_minutes, 60, `wall was ${row.wall_minutes}`);
+  assert.equal(row.wall_seconds, 3600);
+  assert.equal(row.stopped, lastSeen);
+  assert.ok(Date.parse(row.closed_at) > Date.parse(lastSeen) + 11 * 3600 * 1000, "closed_at keeps the real close time");
 });
 
 test("e2e: heartbeat unclocked then report commit-gap days", () => {

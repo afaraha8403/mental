@@ -23,6 +23,9 @@ import { searchBundle, reindexBundle, indexPath } from "../bin/lib/index.mjs";
 import { stringifyFrontmatter } from "../bin/lib/okf.mjs";
 import { VERSION } from "../bin/lib/pkg.mjs";
 
+/** Mental reads a file again while it is under two seconds old. Search is timed after that window. */
+const SETTLE_MS = 2500;
+
 const CLI = fileURLToPath(new URL("../bin/cli.mjs", import.meta.url));
 const require = createRequire(import.meta.url);
 
@@ -257,6 +260,7 @@ function runSuite(opts) {
     const searchSizes = [];
     for (const n of opts.sizes) {
       seedNotes(bundle, n);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, SETTLE_MS);
       const re = reindexBundle({ root: bundle, id, home, env });
       const q = "needleword";
       const cliSearch = measure(opts.iters, opts.warmup, () => {

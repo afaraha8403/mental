@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="assets/logo.png" alt="Mental CLI" width="160" height="160">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png">
+    <img src="assets/logo.png" alt="Mental CLI" width="160" height="160">
+  </picture>
 </p>
 
 <h1 align="center">Mental CLI</h1>
@@ -197,7 +200,7 @@ Every extra is **off** until you turn it on.
 | --- | --- | --- |
 | [Decision model](docs/decide.md) | Better search when nothing matches, warnings about near-duplicates, link and tag suggestions, stale-item checks in `doctor` | `mental option decide key <KEY>` (Cloudflare Clef has a free tier) |
 | [Time tracking](docs/track.md) | Wall and billable hours with private and client-ready descriptions, and a dated client export | `mental option track on` |
-| Session hooks | A new chat loads the Mental status by itself | `mental option hooks on` |
+| Session hooks | A new chat loads the Mental status by itself, and Track can tell your time from the agent's | `mental option hooks on` |
 | MCP server | Mental as tools, for agents that cannot run a shell | `mental option mcp on` |
 
 While no decision-model key is set, `mental install` and `mental doctor` show a box with the setup commands. `mental option decide off` hides it.
@@ -248,8 +251,8 @@ Mental is the cue that gets you back on track. Sources and what we do not claim:
 | ---: | --- |
 | **0** | runtime dependencies (Node.js `>=22.13` is all you need) |
 | **~50 ms** | `mental heartbeat --json`, fresh process (p50) |
-| **~11 ms** | the same pulse in-process, through MCP |
-| **~46 ms** | search over 2,000 notes |
+| **~6 ms** | the same pulse in-process, through MCP |
+| **~72 ms** | search over 2,000 notes |
 | **970+** | automated tests on Linux, macOS, and Windows |
 
 Method and hardware: [Benchmarks](docs/benchmarks.md). Run them yourself with `npm run bench`.
@@ -304,7 +307,7 @@ npm test                    # the full test suite, no network
 npm run mental -- doctor    # run the CLI from this checkout
 ```
 
-Releases go through GitHub Actions. `package.json` holds the version. `node scripts/bump-version.mjs X.Y.Z` sets it, and the tag is `vX.Y.Z`. A release is done only when `npm view @balacode/mental version` shows the same string. Details: [`.cursor/rules/release.mdc`](.cursor/rules/release.mdc).
+Releases go through GitHub Actions. `package.json` holds the version. `node scripts/bump-version.mjs X.Y.Z` sets it, and the tag is `vX.Y.Z`. A release is done only when `npm view @balacode/mental version` shows the same string. Details: [`.cursor/rules/mental-release.mdc`](.cursor/rules/mental-release.mdc).
 
 ---
 

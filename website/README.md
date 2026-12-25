@@ -28,7 +28,7 @@ npm run preview
 
 Canonical host: **https://getmental.dev** (apex). `www.getmental.dev` 301s to the apex (see `worker.js`). `*.workers.dev` preview stays enabled.
 
-Production deploys run in GitHub Actions (`.github/workflows/deploy-website.yml`), not from a laptop. The workflow builds `website/` and runs `wrangler deploy` when `website/` changes on `main`, when a GitHub Release is published, or when someone runs the workflow by hand. It authenticates with the repo secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The token is the Cloudflare "Edit Cloudflare Workers" template, scoped to this account and the `getmental.dev` zone. Do not commit either value.
+Production deploys run in GitHub Actions (`.github/workflows/deploy-website.yml`), not from a laptop. The workflow builds `website/` and runs `wrangler deploy` when `website/`, `docs/` or `assets/dashboard/` changes on `main`, when a GitHub Release is published, or when someone runs the workflow by hand. It authenticates with the repo secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The token is the Cloudflare "Edit Cloudflare Workers" template, scoped to this account and the `getmental.dev` zone. Do not commit either value.
 
 `npm run deploy` (`npm run build && wrangler deploy`) is only for a local check against an account you are already logged into. It is not how getmental.dev ships.
 

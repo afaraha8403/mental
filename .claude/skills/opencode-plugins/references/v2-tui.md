@@ -1,6 +1,6 @@
 # OpenCode v2 TUI (CLI) plugins
 
-Source: `https://opencode.ai/v2/docs/build/plugins/cli`. This is OpenCode's UI mechanism: terminal only, no MCP. The page was truncated after the "Model" section during research, so slot APIs are unverified.
+Source: `https://opencode.ai/docs/build/plugins/cli` (the old `opencode.ai/v2/docs/...` URL redirects there). Checked 2026-12-16. A TUI plugin is the `./tui` part of a plugin package. Terminal only, no MCP. For OpenCode Desktop, see the GUI part: `https://opencode.ai/docs/build/plugins/gui`.
 
 ```tsx
 import { Plugin } from "@opencode/plugin/tui";
@@ -34,9 +34,14 @@ The import resolves at runtime; do not use an absolute path.
 
 A Solid/OpenTUI JSX `usePlugin()` hook is available for components.
 
+## Slots
+
+`context.ui.slot({ <placement>: "<slot>", render })` inserts or replaces JSX. Placements: `prepend`, `append`, `before`, `after`, `replace`. Slots: `app`, `home.footer`, `home.footer.status`, `prompt.footer`, `prompt.footer.status`, `prompt.footer.file`, `session.composer.top`, `sidebar.content`, `sidebar.footer`. A `session.panel` contribution adds a session panel that a command opens.
+
 ## Rules
 
 - Do not bind `ctrl+n` or `ctrl+p` inside dialogs.
 - Return or call every unsubscribe function you receive.
-- Config lives in `cli.json` under `plugins`. A `-id` or `-wildcard` prefix disables a plugin. Plugins in `opencode.json(c)` that expose a TUI component also load automatically.
-- Discovery: `<global-config>/plugins/<name>/{index.ts,tui.ts}` and `<project>/.opencode/plugins/<name>/`.
+- The TUI loads the `./tui` parts of the plugins its server loads from `opencode.json(c)`. A TUI-only package goes in `cli.json` under `plugins` and stays active against remote servers.
+- Publish: export `./tui`; add `@opentui/core`, `@opentui/solid` and `solid-js` as peers when the plugin renders JSX.
+- Discovery: `.opencode/plugins/` and `~/.config/opencode/plugins/`. A folder without `package.json` exports uses a root `tui.ts`, `tui.tsx` or `tui.js`.

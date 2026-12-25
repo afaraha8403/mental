@@ -38,6 +38,63 @@ await joinSession({
 
 Passed to `joinSession({ hooks })`. Examples: `onUserPromptSubmitted`, `onPreToolUse`, `onPostToolUse`. `agent-author.md` lists the full set. `onPreToolUse` can allow or deny a call, which is the right place for guardrails.
 
+## Hook files
+
+Sources: `https://docs.github.com/en/copilot/reference/hooks-reference`, `https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/use-hooks`, `https://code.visualstudio.com/docs/agent-customization/hooks`. Checked 2026-12-16.
+
+These are JSON files of shell commands, separate from `joinSession({ hooks })`.
+
+### Where they load
+
+Copilot CLI loads policy, then user, then project, then plugin hooks, and runs every entry from every source:
+
+| Source | Path |
+| --- | --- |
+| Policy | JSON files in the platform policy folder (cannot be turned off by `disableAllHooks`) |
+| Repo files | `.github/hooks/*.json` at the repo root |
+| User files | `~/.copilot/hooks/*.json`, `%USERPROFILE%\.copilot\hooks\` on Windows, or `$COPILOT_HOME/hooks/` |
+| Repo inline | `hooks` in `.github/copilot/settings.json`, `.github/copilot/settings.local.json`, and the cross-tool `.claude/settings.json` and `.claude/settings.local.json` |
+| User inline | `hooks` in `~/.copilot/settings.json` (not `config.json`) |
+| Plugins | the plugin's `hooks.json` or `hooks/hooks.json` |
+
+- The CLI loads hook changes when it starts.
+- Copilot in the cloud reads only `.github/hooks/*.json` from the cloned repo. It honors `bash` (or `command`) and ignores `powershell`.
+- VS Code, the GitHub Copilot app and Copilot CLI share this harness and format. In VS Code, repo hooks need a trusted folder. `chat.useHooks: false` in User settings turns off repo and custom-agent hooks only; user, policy and plugin hooks still run.
+
+### Entry shape
+
+```json
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      { "type": "command", "bash": "./scripts/guard.sh", "powershell": "./scripts/guard.ps1", "cwd": ".", "env": { "LOG_LEVEL": "INFO" }, "timeoutSec": 30 }
+    ]
+  }
+}
+```
+
+- Default `timeoutSec` is 30. The CLI also accepts `exec` and `args` (no shell), HTTP hooks (`url`) and prompt hooks.
+- `"disableAllHooks": true` in a file skips that file's hooks.
+
+### Events
+
+`sessionStart`, `sessionEnd`, `userPromptSubmitted`, `userPromptTransformed`, `preToolUse`, `postToolUse`, `postToolUseFailure`, `agentStop`, `subagentStart`, `subagentStop`, `errorOccurred`, `preCompact`. CLI only: `notification`, `permissionRequest`. Under the cloud agent, `preCompact` fires only with `trigger: "auto"`, and a `preToolUse` `"ask"` counts as `"deny"`.
+
+### Payload
+
+- camelCase event names give camelCase input: `sessionId`, `timestamp` (Unix milliseconds), `cwd`, plus event fields (`preToolUse` has `toolName` and `toolArgs`).
+- Hooks that fire inside a subagent add `agentId`, `agentType` and `parentAgentId`.
+- PascalCase event names (`PreToolUse`) select the VS Code compatible payload with snake_case fields.
+
+### Blocking and failure
+
+- `preToolUse` output: `permissionDecision` (`allow`, `deny`, `ask`) and `permissionDecisionReason` (required for `deny`).
+- `preToolUse` command hooks fail closed: exit `2`, a crash or any other non-zero exit denies the tool call, even if stdout says `allow`.
+- Timeouts fail open for every event, `preToolUse` and policy hooks included.
+- `permissionRequest` (CLI only): exit `2` denies.
+- Other events: a non-zero exit is logged and the run continues.
+
 ## Canvases
 
 | Piece | Notes |

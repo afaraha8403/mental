@@ -1,12 +1,14 @@
 /**
  * Bundle `time.sqlite` — optional hours SoT (not the FTS index, never git).
- * Minutes are source of truth; `h:mm` is render. Migrate in place; never DROP.
+ * Raw `activity` events are the source of truth for active, agent-busy and wall
+ * seconds; `h:mm` minutes are derived for older readers. Migrate in place; never DROP.
  */
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { canonicalPath, commitShortDates, isInsideDir } from "./git.mjs";
+import { DEFAULT_IDLE_SECONDS, HOOK_SOURCES, computeDurations, formatHms } from "./track-durations.mjs";
 
 function isBundleRoot(where) {
   if (where.mode === "env" || where.mode === "local" || where.mode === "personal") return true;
@@ -14,12 +16,18 @@ function isBundleRoot(where) {
 }
 
 export const TIME_DB = "time.sqlite";
-export const TIME_SCHEMA_VERSION = 2;
+export const TIME_SCHEMA_VERSION = 3;
 export const STALE_LAST_SEEN_MS = 2 * 60 * 60 * 1000;
 export const STALE_STARTED_MS = 12 * 60 * 60 * 1000;
 /** Wall shorter than this is a false start (0:00 minutes), not last_seen ≈ started. */
 export const NEVER_STARTED_MS = 120 * 1000;
 export const HEARTBEAT_RUNNING_CAP = 7;
+/** Tool pings closer together than this are dropped: a burst of tool calls is one burst of activity. */
+export const TOOL_PING_DEBOUNCE_MS = 20_000;
+/** Longest a hook ping waits on a locked database. The host never waits longer. */
+export const HOOK_PING_BUSY_MS = 250;
+/** How far a transcript's prompt time may be from the `prompt` row that the same prompt wrote. */
+const PROMPT_MATCH_MS = 10_000;
 export const PROJECT_NAME_MAX = 80;
 /** Default --title-internal when omitted. Start is ensure-running; a name is optional. */
 export const DEFAULT_TITLE_INTERNAL = "Session";
@@ -235,11 +243,36 @@ const SCHEMA_SQL = `
     stale_stop INTEGER NOT NULL DEFAULT 0,
     discarded INTEGER NOT NULL DEFAULT 0,
     needs_user INTEGER NOT NULL DEFAULT 0,
-    needs_external INTEGER NOT NULL DEFAULT 0
+    needs_external INTEGER NOT NULL DEFAULT 0,
+    active_seconds INTEGER,
+    wall_seconds INTEGER,
+    agent_busy_seconds INTEGER,
+    first_active_at TEXT,
+    last_active_at TEXT,
+    closed_at TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_intervals_task ON intervals(task_id);
   CREATE INDEX IF NOT EXISTS idx_intervals_status ON intervals(status);
+  CREATE TABLE IF NOT EXISTS activity (
+    id INTEGER PRIMARY KEY,
+    interval_id TEXT NOT NULL,
+    ts_ms INTEGER NOT NULL,
+    source TEXT NOT NULL,
+    span_start_ms INTEGER,
+    agent_id TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_activity_interval ON activity(interval_id, ts_ms);
 `;
+
+/** Second-precision columns added in schema 3. Rows stopped before then keep them null. */
+const V3_INTERVAL_COLUMNS = [
+  ["active_seconds", "INTEGER"],
+  ["wall_seconds", "INTEGER"],
+  ["agent_busy_seconds", "INTEGER"],
+  ["first_active_at", "TEXT"],
+  ["last_active_at", "TEXT"],
+  ["closed_at", "TEXT"],
+];
 
 /**
  * @param {import("node:sqlite").DatabaseSync} db
@@ -258,6 +291,12 @@ function migrate(db) {
            billable_minutes = COALESCE(billable_minutes, user_minutes)`,
     );
   }
+  if (!Number.isFinite(current) || current < 3) {
+    const columns = new Set(db.prepare("PRAGMA table_info(intervals)").all().map((column) => column.name));
+    for (const [name, type] of V3_INTERVAL_COLUMNS) {
+      if (!columns.has(name)) db.exec(`ALTER TABLE intervals ADD COLUMN ${name} ${type}`);
+    }
+  }
   if (!Number.isFinite(current) || current < TIME_SCHEMA_VERSION) {
     db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run("schema", String(TIME_SCHEMA_VERSION));
   }
@@ -265,9 +304,9 @@ function migrate(db) {
 
 /**
  * @param {string} file
- * @param {{ write?: boolean }} [opts]
+ * @param {{ write?: boolean, busyMs?: number }} [opts] busyMs: how long to wait on a lock before failing
  */
-export function openTimeDb(file, { write = true } = {}) {
+export function openTimeDb(file, { write = true, busyMs = 5000 } = {}) {
   const DatabaseSync = loadDatabaseSync();
   if (!DatabaseSync) return { ok: false, error: SQLITE_MISSING };
   if (write) mkdirSync(dirname(file), { recursive: true });
@@ -275,8 +314,9 @@ export function openTimeDb(file, { write = true } = {}) {
   let db;
   try {
     db = new DatabaseSync(file);
+    // The timeout goes first so the journal-mode switch and the migration obey it too.
+    db.exec(`PRAGMA busy_timeout = ${Math.max(0, Math.floor(Number(busyMs) || 0))}`);
     db.exec("PRAGMA journal_mode = WAL");
-    db.exec("PRAGMA busy_timeout = 5000");
     if (write) migrate(db);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -388,6 +428,180 @@ function mapRow(row) {
     discarded: Boolean(row.discarded),
     needs_user: Boolean(row.needs_user),
     needs_external: Boolean(row.needs_external),
+    ...secondsFields(row),
+  };
+}
+
+/**
+ * Second-precision fields. `active_seconds` is the person's active time, not the agent's runtime
+ * (that is `agent_busy_seconds`); `human_active_*` repeats it under its explicit name.
+ * A row stopped before schema 3 has no `wall_seconds`:
+ * it is derived from whole minutes and marked `precision: "minute"`, never padded with fake seconds.
+ */
+function secondsFields(row) {
+  const toNum = (v) => (v == null ? null : Number(v));
+  let wall = toNum(row.wall_seconds);
+  let precision = "second";
+  if (wall == null && row.status === "stopped" && row.wall_minutes != null) {
+    wall = Number(row.wall_minutes) * 60;
+    precision = "minute";
+  }
+  const active = toNum(row.active_seconds);
+  const busy = toNum(row.agent_busy_seconds);
+  return {
+    active_seconds: active,
+    human_active_seconds: active,
+    wall_seconds: wall,
+    agent_busy_seconds: busy,
+    active_hms: formatHms(active),
+    human_active_hms: formatHms(active),
+    wall_hms: formatHms(wall),
+    agent_busy_hms: formatHms(busy),
+    first_active_at: row.first_active_at || null,
+    last_active_at: row.last_active_at || null,
+    closed_at: row.closed_at || null,
+    precision,
+  };
+}
+
+/**
+ * Activity events for one interval, plus `last_seen_at` as a heartbeat point so a clock
+ * that started before schema 3 still has its last agent call. A database that a read-only
+ * open has not migrated yet has no `activity` table: that reads as no events.
+ */
+function eventsFor(db, row) {
+  /** @type {Array<{ ts_ms: number, source: string, span_start_ms?: number | null, agent_id?: string | null }>} */
+  let events = [];
+  try {
+    events = db
+      .prepare("SELECT ts_ms, source, span_start_ms, agent_id FROM activity WHERE interval_id = ? ORDER BY ts_ms")
+      .all(row.id)
+      .map((e) => ({
+        ts_ms: Number(e.ts_ms),
+        source: e.source,
+        span_start_ms: e.span_start_ms == null ? null : Number(e.span_start_ms),
+        agent_id: e.agent_id || null,
+      }));
+  } catch {
+    events = [];
+  }
+  const lastSeen = Date.parse(row.last_seen_at);
+  if (Number.isFinite(lastSeen)) events.push({ ts_ms: lastSeen, source: "heartbeat" });
+  return events;
+}
+
+/**
+ * Append one activity event. Only call inside a write transaction.
+ * @param {import("node:sqlite").DatabaseSync} db
+ * @param {string} intervalId
+ * @param {string} source
+ * @param {Date} at
+ */
+function recordActivity(db, intervalId, source, at) {
+  db.prepare("INSERT INTO activity (interval_id, ts_ms, source) VALUES (?, ?, ?)").run(intervalId, at.getTime(), source);
+}
+
+/**
+ * Record one host hook event (prompt, tool, subagent start or end, stop) on the focused running clock.
+ *
+ * Built for hooks: it never starts, stops or reopens a clock, and it gives up quickly instead of
+ * waiting on a locked database. A skipped ping is `{ ok: true, recorded: false, skipped }`:
+ * `no-clock` (no database, no focused running clock, or one that cannot continue) or `debounced`
+ * (a `tool` ping within `debounceMs` of the last activity). A recorded ping also refreshes
+ * `last_seen_at`, so a long unattended run does not make a live clock look stale.
+ * `spanMs` is how long a finished subagent ran; on a `subagent_end` it is stored as the run's start,
+ * so the end event alone gives a busy span. Other sources ignore it.
+ * `notifyPromptAt` is the time a host-sent prompt opened the turn that this `stop` ends. The
+ * main-thread `prompt` row closest to it, within `PROMPT_MATCH_MS`, becomes `notify`, because the
+ * host could not say at prompt time that no person typed it. Other sources ignore it.
+ * @param {string} root bundle directory
+ * @param {{ source: string, agentId?: string | null, spanMs?: number | null, notifyPromptAt?: number | null, now?: Date, debounceMs?: number, busyMs?: number }} opts
+ */
+export function recordHookActivity(
+  root,
+  {
+    source,
+    agentId = null,
+    spanMs = null,
+    notifyPromptAt = null,
+    now = new Date(),
+    debounceMs = TOOL_PING_DEBOUNCE_MS,
+    busyMs = HOOK_PING_BUSY_MS,
+  },
+) {
+  if (!HOOK_SOURCES.has(source)) {
+    return { ok: false, error: { code: "usage", message: `unknown activity source ${source}` } };
+  }
+  const file = timeDbPath(root);
+  if (!existsSync(file)) return { ok: true, recorded: false, skipped: "no-clock" };
+  const opened = openTimeDb(file, { write: true, busyMs });
+  if (!opened.ok) return opened;
+  const { db } = opened;
+  try {
+    const focused = mapRow(
+      db.prepare("SELECT * FROM intervals WHERE focused = 1 AND status = 'running' AND discarded = 0").get(),
+    );
+    if (!focused || !canContinueRunner(focused, now)) return { ok: true, recorded: false, skipped: "no-clock" };
+    if (source === "tool") {
+      const last = db.prepare("SELECT MAX(ts_ms) AS ts FROM activity WHERE interval_id = ?").get(focused.id);
+      if (last?.ts != null && now.getTime() - Number(last.ts) < debounceMs) {
+        return { ok: true, recorded: false, skipped: "debounced" };
+      }
+    }
+    const recorded = withImmediateTxn(db, () => {
+      const ts = isoWithOffset(now);
+      // The status guard makes a clock that stopped since the read above a no-op, not a stray event.
+      const touched = db
+        .prepare("UPDATE intervals SET last_seen_at = ?, timestamp = ? WHERE id = ? AND status = 'running'")
+        .run(ts, ts, focused.id);
+      if (!touched.changes) return false;
+      const spanStart = source === "subagent_end" && spanMs != null ? now.getTime() - spanMs : null;
+      db.prepare("INSERT INTO activity (interval_id, ts_ms, source, agent_id, span_start_ms) VALUES (?, ?, ?, ?, ?)").run(
+        focused.id,
+        now.getTime(),
+        source,
+        agentId,
+        spanStart,
+      );
+      if (source === "stop" && !agentId && Number.isFinite(notifyPromptAt)) {
+        const prompt = db
+          .prepare(
+            "SELECT id FROM activity WHERE interval_id = ? AND source = 'prompt' AND agent_id IS NULL AND ts_ms BETWEEN ? AND ? ORDER BY ABS(ts_ms - ?) LIMIT 1",
+          )
+          .get(focused.id, notifyPromptAt - PROMPT_MATCH_MS, notifyPromptAt + PROMPT_MATCH_MS, notifyPromptAt);
+        if (prompt) db.prepare("UPDATE activity SET source = 'notify' WHERE id = ?").run(prompt.id);
+      }
+      return true;
+    });
+    return { ok: true, recorded, interval_id: focused.id };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { ok: false, error: { code: "busy", message } };
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Live durations for a running row (no close yet).
+ * @param {import("node:sqlite").DatabaseSync} db
+ */
+function liveSeconds(db, row) {
+  const startedMs = Date.parse(row.started);
+  if (!Number.isFinite(startedMs)) return {};
+  const d = computeDurations({ startedMs, events: eventsFor(db, row), idleSeconds: DEFAULT_IDLE_SECONDS });
+  return {
+    active_seconds: d.active_seconds,
+    human_active_seconds: d.human_active_seconds,
+    wall_seconds: d.wall_seconds,
+    agent_busy_seconds: d.agent_busy_seconds,
+    active_hms: formatHms(d.active_seconds),
+    human_active_hms: formatHms(d.human_active_seconds),
+    wall_hms: formatHms(d.wall_seconds),
+    agent_busy_hms: formatHms(d.agent_busy_seconds),
+    first_active_at: isoWithOffset(new Date(d.first_active_ms)),
+    last_active_at: isoWithOffset(new Date(d.last_active_ms)),
+    precision: "second",
   };
 }
 
@@ -413,13 +627,20 @@ function clearFocus(db) {
   db.prepare("UPDATE intervals SET focused = 0 WHERE focused = 1").run();
 }
 
-function annotate(row, now) {
+/**
+ * @param {ReturnType<typeof mapRow>} row
+ * @param {Date} now
+ * @param {import("node:sqlite").DatabaseSync | null} [db] pass it to fill live seconds on a running row
+ */
+function annotate(row, now, db = null) {
+  const live = db && row.status === "running" ? liveSeconds(db, row) : {};
   const neverStarted = row.status === "running" && isNeverStarted(row.started, row.last_seen_at, now);
   const stale = row.status === "running" && isStaleRow(row, now);
   const liveWall = liveWallMinutes(row, now);
   const suggested = row.status === "running" ? suggestedUserMinutes(row) : row.user_minutes;
   return {
     ...row,
+    ...live,
     neverStarted,
     stale,
     live_wall: formatHmm(liveWall),
@@ -474,6 +695,7 @@ function customerCopyReview(rows) {
  *   started?: string,
  *   forceNew?: boolean,
  *   now?: Date,
+ *   billableBasis?: "wall" | "active",
  * }} opts
  */
 export function startInterval(root, opts) {
@@ -504,7 +726,7 @@ export function startInterval(root, opts) {
       }
       for (const prior of runningRows(db)) {
         if (!canContinueRunner(prior, now)) {
-          applyStopRow(db, prior, { now, stoppedAt: prior.last_seen_at, userMinutes: null });
+          applyStopRow(db, prior, { now, autoClose: true, userMinutes: null, billableBasis: opts.billableBasis });
         }
       }
       const live = runningRows(db);
@@ -557,7 +779,7 @@ export function startInterval(root, opts) {
         for (const extra of live) {
           if (extra.id === continuable.id) continue;
           if (extra.task_id === continuable.task_id) {
-            applyStopRow(db, extra, { now, stoppedAt: extra.last_seen_at, userMinutes: null });
+            applyStopRow(db, extra, { now, autoClose: true, userMinutes: null, billableBasis: opts.billableBasis });
           }
         }
         const ts = isoWithOffset(now);
@@ -578,12 +800,13 @@ export function startInterval(root, opts) {
              last_seen_at = ?, timestamp = ?, focused = 1
            WHERE id = ?`,
         ).run(nextTitle, nextBody || "", nextExt || "", nextBodyExt || "", ts, ts, continuable.id);
+        recordActivity(db, continuable.id, "manual", now);
         return { row: getById(db, continuable.id), ensured: true };
       }
 
       return insert();
     });
-    return { ok: true, data: { ...annotate(result.row, now), ensured: result.ensured } };
+    return { ok: true, data: { ...annotate(result.row, now, db), ensured: result.ensured } };
   } catch (err) {
     const code = /** @type {{ code?: string }} */ (err).code || "write";
     const message = err instanceof Error ? err.message : String(err);
@@ -610,9 +833,10 @@ export function focusInterval(root, { id, now = new Date() }) {
       clearFocus(db);
       const ts = isoWithOffset(now);
       db.prepare("UPDATE intervals SET focused = 1, last_seen_at = ?, timestamp = ? WHERE id = ?").run(ts, ts, id);
+      recordActivity(db, id, "manual", now);
       return getById(db, id);
     });
-    return { ok: true, data: annotate(row, now) };
+    return { ok: true, data: annotate(row, now, db) };
   } catch (err) {
     const code = /** @type {{ code?: string }} */ (err).code || "write";
     const message = err instanceof Error ? err.message : String(err);
@@ -622,14 +846,28 @@ export function focusInterval(root, { id, now = new Date() }) {
   }
 }
 
+/**
+ * Stop one running row. `stopped` is the effective end from `computeDurations`:
+ * the last activity, or the close time when the close counts. `closed_at` keeps
+ * when the close actually ran, for audit.
+ * Billable defaults to wall time. A project on `track-billable active` bills the person's active
+ * time (never unattended agent runtime) when hooks measured it, otherwise wall.
+ * @param {import("node:sqlite").DatabaseSync} db
+ * @param {ReturnType<typeof mapRow>} row
+ * @param {{ now: Date, autoClose?: boolean, userMinutes?: number | null, useSuggested?: boolean,
+ *   acceptStale?: boolean, titleInternal?: string, bodyInternal?: string, titleExternal?: string,
+ *   bodyExternal?: string, projectName?: string }} opts autoClose: a stale runner closed by
+ *   another command, so the close never extends the task
+ */
 function applyStopRow(
   db,
   row,
   {
     now,
-    stoppedAt,
+    autoClose = false,
     userMinutes,
     useSuggested = false,
+    billableBasis = "wall",
     acceptStale: _acceptStale,
     titleInternal,
     bodyInternal,
@@ -638,14 +876,24 @@ function applyStopRow(
     projectName,
   },
 ) {
-  let stopped = isoWithOffset(now);
-  if (stoppedAt) {
-    const ms = Date.parse(String(stoppedAt));
-    if (Number.isFinite(ms)) stopped = String(stoppedAt);
-  }
-  const wallMin = elapsedMinutes(row.started, stopped);
   const stale = isStaleRow(row, now);
-  let userMin = wallMin;
+  const startedMs = Date.parse(row.started);
+  const d = computeDurations({
+    startedMs,
+    events: eventsFor(db, row),
+    idleSeconds: DEFAULT_IDLE_SECONDS,
+    // An automatic close is not activity on this clock, so it never extends the task.
+    close: autoClose ? null : { ms: now.getTime(), trusted: !stale },
+  });
+  // Reuse a stored string when the end lands on it, so the row keeps the offset it was written with.
+  const stopped =
+    [row.last_seen_at, row.started].find((iso) => Date.parse(iso) === d.last_active_ms) ||
+    isoWithOffset(new Date(d.last_active_ms));
+  const wallMin = Math.floor(d.wall_seconds / 60);
+  // Wall time is the default billable. A project that set `option track-billable active` bills the
+  // person's measured active time, not agent_busy_seconds; with no hook events it is unknown and
+  // wall time is used.
+  let userMin = billableBasis === "active" && d.active_seconds != null ? Math.floor(d.active_seconds / 60) : wallMin;
   const needsUser = 0;
   const staleStop = stale ? 1 : 0;
   if (useSuggested) {
@@ -672,7 +920,9 @@ function applyStopRow(
       wall = ?, wall_minutes = ?, "user" = ?, user_minutes = ?,
       billable = ?, billable_minutes = ?,
       stale_stop = ?, needs_user = ?, needs_external = ?,
-      title_external = ?, body_external = ?, project_name = ?, timestamp = ?
+      title_external = ?, body_external = ?, project_name = ?, timestamp = ?,
+      active_seconds = ?, wall_seconds = ?, agent_busy_seconds = ?,
+      first_active_at = ?, last_active_at = ?, closed_at = ?
      WHERE id = ?`,
   ).run(
     stopped,
@@ -690,6 +940,12 @@ function applyStopRow(
     ext || "",
     bodyExt || "",
     proj || "",
+    ts,
+    d.active_seconds,
+    d.wall_seconds,
+    d.agent_busy_seconds,
+    isoWithOffset(new Date(d.first_active_ms)),
+    stopped,
     ts,
     row.id,
   );
@@ -710,6 +966,7 @@ function applyStopRow(
  *   bodyExternal?: string,
  *   projectName?: string,
  *   now?: Date,
+ *   billableBasis?: "wall" | "active",
  * }} opts
  */
 export function stopIntervals(root, opts = {}) {
@@ -760,6 +1017,7 @@ export function stopIntervals(root, opts = {}) {
             titleExternal: opts.titleExternal,
             bodyExternal: opts.bodyExternal,
             projectName: proj.name,
+            billableBasis: opts.billableBasis,
           }),
           now,
         ),
@@ -789,6 +1047,7 @@ export function stopIntervals(root, opts = {}) {
  *   bodyExternal?: string,
  *   projectName?: string,
  *   billableHmm?: string,
+ *   billableBasis?: "wall" | "active",
  * }} [opts]
  */
 export function stopFocusedForPark(root, opts = {}) {
@@ -819,6 +1078,7 @@ export function stopFocusedForPark(root, opts = {}) {
         titleExternal: opts.titleExternal,
         bodyExternal: opts.bodyExternal,
         projectName: project.name,
+        billableBasis: opts.billableBasis,
       };
       const focused = mapRow(
         db.prepare("SELECT * FROM intervals WHERE focused = 1 AND discarded = 0 AND status = 'running'").get(),
@@ -864,8 +1124,9 @@ export function discardInterval(root, { id, now = new Date() } = {}) {
         `UPDATE intervals SET discarded = 1, status = 'stopped', focused = 0,
           wall = '0:00', wall_minutes = 0, "user" = '0:00', user_minutes = 0,
           billable = '0:00', billable_minutes = 0,
-          stopped = ?, timestamp = ? WHERE id = ?`,
-      ).run(ts, ts, target.id);
+          active_seconds = 0, wall_seconds = 0, agent_busy_seconds = 0,
+          stopped = ?, closed_at = ?, timestamp = ? WHERE id = ?`,
+      ).run(ts, ts, ts, target.id);
       return getById(db, target.id);
     });
     return { ok: true, data: row };
@@ -967,6 +1228,7 @@ export function pingFocusedLastSeen(root, { now = new Date() } = {}) {
       if (!focused || !canContinueRunner(focused, now)) return;
       const ts = isoWithOffset(now);
       db.prepare("UPDATE intervals SET last_seen_at = ?, timestamp = ? WHERE id = ?").run(ts, ts, focused.id);
+      recordActivity(db, focused.id, "heartbeat", now);
     });
     return { ok: true };
   } catch (err) {
@@ -1069,7 +1331,7 @@ export function runningHealth(root, { now = new Date() } = {}) {
   const opened = openTimeDb(file, { write: false });
   if (!opened.ok) return { count: 0, staleCount: 0, idleMinutes: 0 };
   try {
-    const rows = runningRows(opened.db).map((r) => annotate(r, now));
+    const rows = runningRows(opened.db).map((r) => annotate(r, now, opened.db));
     const stale = rows.filter((r) => r.stale);
     let idleMinutes = 0;
     const nowIso = isoWithOffset(now);
@@ -1139,7 +1401,7 @@ export function listSessions(root, { now = new Date(), limit = 40, id } = {}) {
   const opened = openTimeDb(file, { write: false });
   if (!opened.ok) return opened;
   try {
-    let rows = allIntervals(opened.db).map((row) => annotate(row, now));
+    let rows = allIntervals(opened.db).map((row) => annotate(row, now, opened.db));
     if (id) rows = rows.filter((row) => row.id === id);
     else {
       rows.sort((a, b) => Date.parse(b.started) - Date.parse(a.started));
@@ -1154,8 +1416,15 @@ export function listSessions(root, { now = new Date(), limit = 40, id } = {}) {
           status: row.status,
           started: row.started,
           stopped: row.stopped,
+          closed_at: row.closed_at,
           wall: row.status === "running" ? row.live_wall : row.wall || "0:00",
           billable: row.billable || "0:00",
+          active_seconds: row.active_seconds,
+          human_active_seconds: row.human_active_seconds,
+          wall_seconds: row.wall_seconds,
+          active_hms: row.active_hms,
+          human_active_hms: row.human_active_hms,
+          wall_hms: row.wall_hms,
           focused: Boolean(row.focused),
           via: row.via || "",
         })),
@@ -1203,7 +1472,7 @@ export function reportTime(root, opts = {}) {
   const opened = openTimeDb(file, { write: false });
   if (!opened.ok) return opened;
   try {
-    const all = allIntervals(opened.db).map((r) => annotate(r, now));
+    const all = allIntervals(opened.db).map((r) => annotate(r, now, opened.db));
     for (const r of all) {
       const d = calendarDateFromIso(r.started);
       if (d) clockedDays.add(d);
@@ -1306,6 +1575,15 @@ const GLANCE_CLOCK_KEYS = [
   "suggested_billable_minutes",
   "wall",
   "billable",
+  "active_seconds",
+  "human_active_seconds",
+  "wall_seconds",
+  "agent_busy_seconds",
+  "active_hms",
+  "human_active_hms",
+  "agent_busy_hms",
+  "wall_hms",
+  "precision",
   "title_internal",
 ];
 
@@ -1353,7 +1631,7 @@ export function glanceTime(root, { now = new Date(), since, until, history = fal
   if (!opened.ok) return opened;
   try {
     const today = calendarDateFromIso(isoWithOffset(now));
-    const rows = allIntervals(opened.db).map((r) => annotate(r, now));
+    const rows = allIntervals(opened.db).map((r) => annotate(r, now, opened.db));
     const runningAll = rows
       .filter((r) => r.status === "running")
       .sort((a, b) => Number(b.neverStarted) - Number(a.neverStarted) || Number(b.stale) - Number(a.stale));

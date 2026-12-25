@@ -39,7 +39,7 @@ export function cmdFocus(args, io = {}) {
   let via;
   if (args.flags?.via !== undefined) {
     via = sanitizeVia(args.flags.via);
-    if (via === null) return usage("--via must be a short client token (cursor, claude-code, copilot, codex, opencode, mcp, cli)");
+    if (via === null) return usage("--via must be a short client token (cursor, claude-code, copilot, codex, opencode, antigravity, mcp, cli)");
   }
 
   const home = args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;

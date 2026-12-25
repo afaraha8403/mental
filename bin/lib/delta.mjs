@@ -5,7 +5,7 @@
  */
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { parseFrontmatter, readUtf8 } from "./okf.mjs";
+import { tryReadConcept } from "./meta-cache.mjs";
 
 const DELTA_DIRS = ["journal", "attention", "decisions", "notes"];
 
@@ -59,12 +59,6 @@ function journalFileMayContain(file, sinceMs) {
   return start + 86400000 > sinceMs;
 }
 
-function isParkSection(heading, body) {
-  if (/^Hop:\s*park\s*$/m.test(body)) return true;
-  const title = heading.replace(/^\d{1,2}:\d{2}\s+—\s+/, "").trim();
-  return title === "Parked";
-}
-
 /**
  * Park hops after `sinceMs` (exclusive). SoT is journal sections.
  * @param {string | null} root
@@ -83,17 +77,7 @@ export function countParkHopsSinceMs(root, sinceMs) {
   let n = 0;
   for (const file of files) {
     if (!journalFileMayContain(file, sinceMs)) continue;
-    let text;
-    try {
-      text = readUtf8(join(dir, file));
-    } catch {
-      continue;
-    }
-    const { body } = parseFrontmatter(text);
-    const sections = body.split(/^## /m).filter(Boolean);
-    for (const section of sections) {
-      const heading = (section.split(/\r?\n/, 1)[0] || "").trim();
-      if (!isParkSection(heading, section)) continue;
+    for (const heading of tryReadConcept(root, `journal/${file}`)?.parks ?? []) {
       if (sectionTimeMs(file, heading) > sinceMs) n += 1;
     }
   }
@@ -141,15 +125,9 @@ export function collectDelta(root, sinceIso, { titleLimit = 0 } = {}) {
       continue;
     }
     for (const file of files) {
-      const abs = join(absDir, file);
-      let text;
-      try {
-        text = readUtf8(abs);
-      } catch {
-        continue;
-      }
-      const { data } = parseFrontmatter(text);
-      if (conceptTimeMs(abs, data) <= sinceMs) continue;
+      const data = tryReadConcept(root, `${dir}/${file}`)?.data;
+      if (!data) continue;
+      if (conceptTimeMs(join(absDir, file), data) <= sinceMs) continue;
       out.writes += 1;
       if (dir === "attention") out.attention += 1;
       if (dir === "decisions") out.decisions += 1;

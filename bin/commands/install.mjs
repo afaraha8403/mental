@@ -5,14 +5,13 @@
 import { resolveBundle } from "../lib/resolve.mjs";
 import { userMentalDir } from "../lib/bindings.mjs";
 import { ensureSkeleton } from "../lib/okf.mjs";
-import { installSkills } from "../lib/install-skills.mjs";
+import { claudeDirFlags, copyTrackSkills, installSkills } from "../lib/install-skills.mjs";
 import { enableHooks, hooksNeedRewrite } from "../lib/hooks.mjs";
-import { enableMcp } from "../lib/mcp-hosts.mjs";
+import { enableMcp, mcpNeedsSync } from "../lib/mcp-hosts.mjs";
 import { CMD } from "../lib/pkg.mjs";
 import { printResult, brandLine, EXIT_IO, useAsciiBrand } from "../lib/output.mjs";
 import { FEATURES, featureOn, listOptionals, loadConfig, markOptionalSeen, setFeature } from "../lib/config.mjs";
 import { formatDecideCallout, formatOptionalsTable } from "./option.mjs";
-import { copyTrackSkills } from "../lib/install-skills.mjs";
 import { purgeBalakitMental } from "../lib/legacy-balakit.mjs";
 import { ensureMentalExcluded } from "../lib/ignore.mjs";
 import { writeSetupStamp } from "../lib/auto-setup.mjs";
@@ -41,6 +40,8 @@ export function cmdInstall(args, io = {}) {
   const track = Boolean(args.flags?.track);
   const cwd = args.cwd ?? process.cwd();
   const env = args.env ?? process.env;
+  const extraDirs = claudeDirFlags(args);
+  const profileOpts = { extraDirs };
 
   const legacy = purgeBalakitMental({
     home,
@@ -52,6 +53,7 @@ export function cmdInstall(args, io = {}) {
     homeInstall: !projectOnly,
     force,
     env,
+    extraDirs,
   });
   const personal = userMentalDir(home);
   if (!projectOnly) ensureSkeleton(personal, { name: "personal" });
@@ -66,15 +68,18 @@ export function cmdInstall(args, io = {}) {
 
   if (!projectOnly) {
     if (hooks) {
-      hookResult = enableHooks(home, { env });
+      hookResult = enableHooks(home, { env, extraDirs });
       setFeature(home, "hooks", "on", { all: true });
-    } else if (featureOn(loadConfig(home).features.hooks, null) && hooksNeedRewrite(home, env)) {
+    } else if (featureOn(loadConfig(home).features.hooks, null) && hooksNeedRewrite(home, env, profileOpts)) {
       // Hooks were already consented to; rewrite old `.sh` entries and fill in a new Claude profile.
-      hookResult = enableHooks(home, { env });
+      hookResult = enableHooks(home, { env, extraDirs });
     }
     if (mcp) {
-      mcpResult = enableMcp(home, env);
+      mcpResult = enableMcp(home, env, profileOpts);
       setFeature(home, "mcp", "on", { all: true });
+    } else if (featureOn(loadConfig(home).features.mcp, null) && mcpNeedsSync(home, env, profileOpts)) {
+      // MCP was already consented to; fill in any newly discovered Claude profile.
+      mcpResult = enableMcp(home, env, profileOpts);
     }
     resolved = resolveBundle({
       cwd,
@@ -86,7 +91,7 @@ export function cmdInstall(args, io = {}) {
     imported = resolved.ok ? resolved.data.imported : null;
     if (track && resolved.ok && resolved.data.id) {
       trackResult = setFeature(home, "track", "on", { uuid: resolved.data.id });
-      if (trackResult.ok) copyTrackSkills(home, { force });
+      if (trackResult.ok) copyTrackSkills(home, { force, env, extraDirs });
     }
     optionals = listOptionals(home, resolved.ok ? resolved.data.id : null);
     for (const id of FEATURES) markOptionalSeen(home, id);

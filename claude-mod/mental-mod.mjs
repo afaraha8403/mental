@@ -46,11 +46,18 @@ const BAND_SURFACES = ["terminal", "desktop"];
 // `mobile` is left alone: the host draws its own.
 const RICH_SURFACES = ["desktop", "vscode"];
 const DEBOUNCE_MS = 15_000;
-const POLL_MS = 60_000;
+const TURN_REFRESH_MS = 1_500;
 const FRAME_MS = 600;
-// While the pane is open: redraw this often (clocks, "ago"), re-read Mental this often.
-const LIVE_MS = 5_000;
-const REFRESH_MS = 20_000;
+// How long until Mental is read again, by how long the session has been quiet. Each read starts
+// processes, and people leave a dozen sessions open, so a quiet session slows down. A new turn, a
+// Mental write or opening the pane reads again at once.
+const PACE = [
+  { quietMs: 5 * 60_000, open: 20_000, closed: 60_000 },
+  { quietMs: 30 * 60_000, open: 60_000, closed: 5 * 60_000 },
+  { quietMs: Infinity, open: 5 * 60_000, closed: 15 * 60_000 },
+];
+// Sessions opened together must not all read at the same moment.
+const JITTER = 0.2;
 const HEARTBEAT_TIMEOUT_MS = 10_000;
 const STORE_OPEN_KEY = "open";
 const STORE_DISMISSED_KEY = "dismissed";
@@ -120,6 +127,28 @@ export function versionAtLeast(version, min) {
   if (a.length !== 3) return false;
   for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
   return true;
+}
+
+/**
+ * Milliseconds until the next read of Mental.
+ * @param {{ isOpen: boolean, quietMs: number, random?: number }} o random: 0 to 1
+ */
+export function refreshDelayOf({ isOpen, quietMs, random = Math.random() }) {
+  const pace = PACE.find((p) => quietMs < p.quietMs) || PACE[PACE.length - 1];
+  return Math.round((isOpen ? pace.open : pace.closed) * (1 - JITTER + 2 * JITTER * random));
+}
+
+/**
+ * One line when this panel's CLI is behind the released version, else "". The plugin runs its own
+ * copy of the CLI, so updating the global one does not change it.
+ * @param {any} hb heartbeat envelope
+ * @param {string} root plugin folder, or "" when the global CLI runs
+ */
+export function skewNoticeOf(hb, root) {
+  const { current, latest } = hb?.update ?? {};
+  if (typeof current !== "string" || typeof latest !== "string") return "";
+  const fix = root ? "claude plugin update mental@mental" : "npm i -g @balacode/mental";
+  return `Mental ${root ? "plugin" : "CLI"} ${current} · ${latest} is out. Run \`${fix}\``;
 }
 
 /** @param {string} root */
@@ -206,18 +235,18 @@ export const register = (on) => {
   let frame = 0;
   let inFlight = false;
   let queued = false;
-  /** @type {{ cancel: () => void } | null} */
-  let debounce = null;
-  /** @type {{ cancel: () => void } | null} */
-  let poll = null;
+  let notice = "";
+  /** The one pending read of Mental. Every trigger moves this deadline earlier or leaves it. */
+  /** @type {{ at: number, cancel: () => void } | null} */
+  let due = null;
+  /** Counts session starts and ends, so a read that outlives its session changes nothing. */
+  let epoch = 0;
+  let hasEnded = false;
+  let lastActiveAt = Date.now();
   /** @type {{ cancel: () => void } | null} */
   let breath = null;
   /** @type {{ cancel: () => void } | null} */
   let receiptTimer = null;
-  /** @type {{ cancel: () => void } | null} */
-  let live = null;
-  let openedAt = 0;
-  let lastTryAt = 0;
   let lastSig = "";
   /** Needs the person hid from the footer and band (still shown in the panel). */
   let dismissed = new Set();
@@ -288,47 +317,64 @@ export const register = (on) => {
   }
 
   async function refresh() {
-    if (!host) return;
+    if (!host || hasEnded) return;
+    due?.cancel();
+    due = null;
     if (inFlight) {
       queued = true;
       return;
     }
     inFlight = true;
+    const mine = epoch;
     try {
       const { hb, error: err } = await runHeartbeat();
+      if (mine !== epoch) return;
       if (hb) {
         vm = viewModelOf(hb, nowOf());
         projectId = typeof hb.data?.id === "string" ? hb.data.id : null;
         error = "";
+        notice = skewNoticeOf(hb, root);
         updatedAt = nowOf();
       } else {
         error = err;
         if (!vm) vm = { linked: false };
       }
-      if (isRich) await probeDash();
-      if (isRich && isPaneOpen && hb) brief = (await runJson(briefArgvs(root))) || brief;
+      // Only the pane shows the dashboard state and the recent hops.
+      if (isRich && isPaneOpen) await probeDash();
+      if (isRich && isPaneOpen && hb && mine === epoch) brief = (await runJson(briefArgvs(root))) || brief;
     } finally {
-      inFlight = false;
-      lastTryAt = nowOf();
-      pruneDismissed();
-      // Redraw only when something on screen changed, so a refresh never
-      // repaints the pane under a scrolling finger.
-      const sig = signatureOf();
-      if (sig !== lastSig) {
-        lastSig = sig;
-        redraw();
-      }
+      if (mine === epoch) settle();
+    }
+  }
+
+  /** After a read: draw what changed, then plan the next read. */
+  function settle() {
+    inFlight = false;
+    pruneDismissed();
+    // Redraw only when something on screen changed, so a refresh never
+    // repaints the pane under a scrolling finger.
+    const sig = signatureOf();
+    if (sig !== lastSig) {
+      lastSig = sig;
+      redraw();
     }
     if (queued) {
       queued = false;
       void refresh();
+    } else {
+      planRefresh();
     }
+  }
+
+  function planRefresh() {
+    refreshSoon(refreshDelayOf({ isOpen: isRich && isPaneOpen, quietMs: s.working ? 0 : nowOf() - lastActiveAt }));
   }
 
   function signatureOf() {
     return JSON.stringify([
       vm,
       error,
+      notice,
       dash.state,
       brief?.data?.hops?.[0]?.time ?? null,
       Math.floor(nowOf() / 60_000),
@@ -447,6 +493,7 @@ export const register = (on) => {
     redraw();
     const recheck = () =>
       host.after(DASH_RECHECK_MS, async () => {
+        if (hasEnded) return;
         const before = dash.state;
         await probeDash();
         if (dash.state !== before) redraw();
@@ -467,13 +514,22 @@ export const register = (on) => {
     redraw();
   }
 
+  /** Read Mental within `delay`, or sooner when a read is already due sooner. */
   function refreshSoon(delay = DEBOUNCE_MS) {
-    if (!host) return;
-    debounce?.cancel();
-    debounce = host.after(delay, () => {
-      debounce = null;
+    if (!host || hasEnded) return;
+    const at = nowOf() + delay;
+    if (due && due.at <= at) return;
+    due?.cancel();
+    const timer = host.after(delay, () => {
+      due = null;
       void refresh();
     });
+    due = { at, cancel: () => timer.cancel() };
+  }
+
+  /** The person or the agent did something here. */
+  function noteActivity() {
+    lastActiveAt = nowOf();
   }
 
   function setWorking(isWorking) {
@@ -516,31 +572,15 @@ export const register = (on) => {
     }
     isPaneOpen = true;
     rememberOpen(true);
-    startLive();
+    noteActivity();
     void refresh();
     redraw();
     return true;
   }
 
-  /** While the pane is open, keep it breathing: redraw often, re-read Mental on a steady beat. */
-  function startLive() {
-    openedAt = nowOf();
-    if (!isRich || live || !host) return;
-    live = host.every(LIVE_MS, () => {
-      if (!isPaneOpen) return;
-      if (!inFlight && nowOf() - Math.max(lastTryAt, openedAt) >= REFRESH_MS) void refresh();
-    });
-  }
-
-  function stopLive() {
-    live?.cancel();
-    live = null;
-  }
-
   async function closePane() {
     await host.close({ id: PANE_ID }).catch(() => undefined);
     isPaneOpen = false;
-    stopLive();
     clearRoute();
     rememberOpen(false);
     redraw();
@@ -563,18 +603,27 @@ export const register = (on) => {
     if (!ok) host.toast("Claude couldn't place the Mental panel — widen the window and try again");
   }
 
-  /** A fresh conversation after `/clear`, `/resume` or `/branch`: same timers, new stats. */
+  /** A fresh conversation in the same session, after `/clear` or `/resume`: new stats, same panel. */
   function restartSession() {
+    beginSession();
     resetSession();
     clearRoute();
-    if (host && !poll) poll = host.every(POLL_MS, () => void refresh());
     void refresh();
   }
 
-  /** The session is really over: stop every timer. */
+  function beginSession() {
+    epoch += 1;
+    hasEnded = inFlight = queued = false;
+    noteActivity();
+  }
+
+  /** Stop every timer, and make a read that is still running change nothing when it returns. */
   function teardown() {
-    for (const t of [debounce, poll, breath, receiptTimer, live]) t?.cancel();
-    debounce = poll = breath = receiptTimer = live = null;
+    epoch += 1;
+    hasEnded = true;
+    inFlight = queued = false;
+    for (const t of [due, breath, receiptTimer]) t?.cancel();
+    due = breath = receiptTimer = null;
   }
 
   /** Read once per draw: the surface tells us whether Svg cards are available. */
@@ -656,8 +705,9 @@ export const register = (on) => {
     } catch {
       /* a built-in or another plugin holds /mental; the band still works */
     }
-    poll?.cancel();
-    poll = host.every(POLL_MS, () => void refresh());
+    due?.cancel();
+    due = null;
+    beginSession();
     void refresh();
     try {
       const got = await $.session.surfaces();
@@ -765,7 +815,7 @@ export const register = (on) => {
     }
     return renderPane(
       E,
-      paneModelOf({ vm, s, now: nowOf(), error, updatedAt, brief }),
+      paneModelOf({ vm, s, now: nowOf(), error, updatedAt, brief, notice }),
       {
         onPark: ask(PARK_PROMPT, "Asking Claude to park this session…"),
         onHandoff: ask(HANDOFF_PROMPT, "Asking Claude to write the hand-off…"),
@@ -836,7 +886,6 @@ export const register = (on) => {
     const r = await next(e);
     if (!r || r.deny === undefined) {
       isPaneOpen = false;
-      stopLive();
       rememberOpen(false);
       redraw();
     }
@@ -847,6 +896,10 @@ export const register = (on) => {
   // main turn is still running and inflate the session's turn count.
   on("turn.start", ($, e, next) => {
     if (e.agentId) return next(e);
+    // Not every way to leave a conversation is documented. A turn proves the session goes on.
+    if (hasEnded) beginSession();
+    noteActivity();
+    if (nowOf() - (updatedAt ?? 0) > PACE[0].closed) refreshSoon(TURN_REFRESH_MS);
     setWorking(true);
     return next(e);
   });
@@ -855,6 +908,7 @@ export const register = (on) => {
     const r = await next(e);
     if (e.agentId) return r;
     noteTurnComplete(s);
+    noteActivity();
     setWorking(false);
     refreshSoon();
     return r;
@@ -910,8 +964,8 @@ export const register = (on) => {
     return r;
   }).catch(($, e, next) => next(e));
 
-  // `/clear`, `/resume` and `/branch` end the conversation, not the session:
-  // `session.start` does not fire again, so the timers must survive them.
+  // `/clear` and `/resume` end the conversation, not the session: `session.start` does not fire
+  // again, so the panel goes on. Any other end stops it until a turn starts.
   on("session.end", ($, e, next) => {
     if (e.reason === "clear" || e.reason === "resume") restartSession();
     else teardown();

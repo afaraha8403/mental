@@ -5,10 +5,10 @@
 export const VIA_MAX = 24;
 
 export const VIA_USAGE =
-  "--via must be a short client token (cursor, claude-code, copilot, codex, opencode, mcp, cli). No emails, URLs, paths, or session ids.";
+  "--via must be a short client token (cursor, claude-code, copilot, codex, opencode, antigravity, mcp, cli). No emails, URLs, paths, or session ids.";
 
 export const VIA_HINT =
-  "Pass --via with your host's token: claude-code, cursor, codex, copilot, opencode, mcp, or cli. Not a session id.";
+  "Pass --via with your host's token: claude-code, cursor, codex, copilot, opencode, antigravity, mcp, or cli. Not a session id.";
 
 /**
  * The `--via` token each agent host's installed rule and skill tell the agent to pass.
@@ -21,6 +21,7 @@ export const HOST_VIA = Object.freeze({
   codex: "codex",
   copilot: "copilot",
   opencode: "opencode",
+  antigravity: "antigravity",
 });
 
 /**

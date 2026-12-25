@@ -13,13 +13,15 @@ compatibility: Needs the GitHub Copilot desktop app or Copilot CLI with extensio
 metadata:
   author: Ali Farahat
   tags: github-copilot,desktop,extensions,canvas,tools,hooks
-  verified-against: Copilot SDK docs shipped with the app (extensions.md, agent-author.md) and docs.github.com CLI plugin reference
+  verified-against: Copilot SDK docs shipped with the app (extensions.md, agent-author.md), docs.github.com CLI plugin reference, docs.github.com/en/copilot/reference/hooks-reference, docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/use-hooks and code.visualstudio.com/docs/agent-customization/hooks (hooks checked 2026-12-16)
 when_to_use: |
   USE WHEN:
   - The user wants a Copilot desktop or CLI extension, a custom tool, a hook,
     or a canvas (panel UI) and asks what it requires.
   - They mention extension.mjs, joinSession, createCanvas, .github/extensions,
     extensions_reload, extensions_manage, or share_extension.
+  - They write or debug Copilot hook files (.github/hooks/*.json,
+    ~/.copilot/hooks/*.json) for the CLI, the cloud agent or VS Code.
 
   DO NOT USE WHEN:
   - The task is a Copilot plugin (plugin.json, marketplace, skills bundle):
@@ -101,6 +103,17 @@ await joinSession({ canvases: [status] });
 
 Treat that as a shape, not a template: start from the scaffold, which is current. Full API detail: [references/canvas-and-tools.md](references/canvas-and-tools.md).
 
+## Hook files (no extension needed)
+
+`joinSession({ hooks })` registers hooks inside an extension process. Hook **files** are a separate mechanism: JSON files that run shell commands. Copilot CLI and Copilot in the cloud (the cloud agent) read them. VS Code, the GitHub Copilot app and Copilot CLI share one Copilot harness and hook format (`https://code.visualstudio.com/docs/agent-customization/hooks`).
+
+- Repo: `.github/hooks/*.json`. User: `~/.copilot/hooks/*.json` (`%USERPROFILE%\.copilot\hooks\` on Windows, `$COPILOT_HOME/hooks/` when set).
+- Shape: `{"version":1,"hooks":{"<event>":[{"type":"command","bash":"…","powershell":"…","timeoutSec":30}]}}`. Default timeout is 30 seconds.
+- The CLI also reads inline `hooks` in repo `.claude/settings.json` and `.claude/settings.local.json`. A hook in both places runs twice.
+- A `preToolUse` command hook that crashes or exits non-zero **denies** the tool call. A timeout lets it through.
+
+Events, payload, sources and failure rules: [references/canvas-and-tools.md](references/canvas-and-tools.md#hook-files).
+
 ## Sensitive environment variables
 
 The CLI strips secrets such as `GITHUB_TOKEN` from extension processes. An extension asks by name through `requestedEnvironmentVariables`; the user is prompted and the approval is remembered per exact name set. A denial makes `joinSession` reject and the extension does not load. Request only what is needed.
@@ -134,4 +147,5 @@ The CLI strips secrets such as `GITHUB_TOKEN` from extension processes. An exten
 | Need | Where |
 | --- | --- |
 | Tools, hooks, canvas API, debugging | [references/canvas-and-tools.md](references/canvas-and-tools.md) |
+| Hook files: locations, events, payload, blocking | [references/canvas-and-tools.md](references/canvas-and-tools.md#hook-files) |
 | Plugins, sharing, extension dirs in a plugin | [references/plugins-and-sharing.md](references/plugins-and-sharing.md) |

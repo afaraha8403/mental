@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
-import { CLAUDE_PANEL_MIN_VERSION, findMentalPlugin, hostPluginChecks, skipHostPluginCheck } from "../bin/lib/host-plugins.mjs";
+import { CLAUDE_PANEL_MIN_VERSION, findMentalPlugins, hostPluginChecks, skipHostPluginCheck } from "../bin/lib/host-plugins.mjs";
 import { gitEnv, initRepo, mental, tempHome } from "./helpers.mjs";
 import { skillMetadataVersion } from "../bin/lib/lockstep.mjs";
 import { VERSION } from "../bin/lib/pkg.mjs";
@@ -14,14 +14,20 @@ test("skipHostPluginCheck reads MENTAL_SKIP_HOST_PLUGIN_CHECK", () => {
   assert.equal(skipHostPluginCheck({}), false);
 });
 
-test("findMentalPlugin reads claude plugin list --json array", () => {
-  const hit = findMentalPlugin([
+test("findMentalPlugins reads claude plugin list --json array", () => {
+  const hits = findMentalPlugins([
     { id: "mental@mental", version: "0.2.0", enabled: true },
+    { id: "mental@mental", version: "0.1.0", scope: "project", projectPath: "/r" },
+    { id: "mental@mental", version: "0.0.9", enabled: false },
     { id: "other@x", version: "9.0.0" },
   ]);
-  assert.deepEqual(hit, { id: "mental@mental", version: "0.2.0" });
-  assert.equal(findMentalPlugin([]), null);
-  assert.equal(findMentalPlugin({ installed: [{ id: "mental@mental", version: "0.4.1" }] }).version, "0.4.1");
+  assert.deepEqual(hits, [
+    { id: "mental@mental", version: "0.2.0" },
+    { id: "mental@mental", version: "0.1.0", scope: "project", projectPath: "/r" },
+  ]);
+  assert.deepEqual(findMentalPlugins([]), []);
+  assert.deepEqual(findMentalPlugins(null), []);
+  assert.equal(findMentalPlugins({ installed: [{ id: "mental@mental", version: "0.4.1" }] })[0].version, "0.4.1");
 });
 
 test("hostPluginChecks warns when Claude plugin is behind CLI", () => {
@@ -49,6 +55,31 @@ test("hostPluginChecks warns when Claude plugin is behind CLI", () => {
   assert.match(claude.message, /0\.2\.0/);
   assert.match(claude.message, /claude plugin update/);
   assert.equal(checks.some((c) => c.id === "copilot-plugin"), false);
+});
+
+test("hostPluginChecks finds an old plugin in another scope or profile and says how to update it", () => {
+  const home = tempHome();
+  const work = join(home, ".claude-profiles", "Work", "claude-code");
+  mkdirSync(join(work, "plugins"), { recursive: true });
+  const claude = hostPluginChecks({
+    home,
+    version: "0.4.1",
+    env: { ...gitEnv(home), MENTAL_SKIP_HOST_PLUGIN_CHECK: "0" },
+    spawn: (command, args, init) => {
+      if (command !== "claude" || args.includes("--version")) return { status: 127, stdout: "", stderr: "", error: undefined };
+      const list = init.env.CLAUDE_CONFIG_DIR
+        ? [{ id: "mental@mental", version: "0.3.0", scope: "user" }]
+        : [
+            { id: "mental@mental", version: "0.4.1", scope: "user" },
+            { id: "mental@mental", version: "0.2.0", scope: "project", projectPath: "/repo" },
+          ];
+      return { status: 0, stdout: JSON.stringify(list), stderr: "", error: undefined };
+    },
+  }).find((c) => c.id === "claude-plugin");
+  assert.equal(claude.level, "warn");
+  for (const part of ["0.4.1 (user scope)", "0.2.0 (project scope, /repo)", `profile ${work}`, "update mental@mental --scope project` in /repo", `CLAUDE_CONFIG_DIR="${work}"`]) {
+    assert.ok(claude.message.includes(part), `${part} in: ${claude.message}`);
+  }
 });
 
 test("hostPluginChecks is quiet when Claude has no Mental plugin", () => {

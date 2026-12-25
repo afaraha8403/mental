@@ -14,8 +14,8 @@ import {
   splitAttention,
   listOpenDecisions,
   localDate,
-  withBundleReadCache,
 } from "./okf.mjs";
+import { primeGlance, withBundleMeta } from "./meta-cache.mjs";
 import { brandMark } from "./output.mjs";
 import { heartbeatDelta, countParkHopsSinceMs, localDayStartMs } from "./delta.mjs";
 import { readWatermark } from "./watermark.mjs";
@@ -146,7 +146,11 @@ export function collectHeartbeat(args, { pingTrack = true, where: whereOverride 
 
   const git = gitSnapshot(where.gitRoot, { env: args.env ?? process.env });
   const root = isBundleRoot(where) && where.root ? where.root : null;
-  return withBundleReadCache(() => collectHeartbeatBody(args, where, git, root, { pingTrack, team }));
+  const home = args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
+  return withBundleMeta({ home, env: args.env ?? process.env }, () => {
+    if (root) primeGlance(root);
+    return collectHeartbeatBody(args, where, git, root, { pingTrack, team });
+  });
 }
 
 function collectHeartbeatBody(args, where, git, root, { pingTrack, team }) {

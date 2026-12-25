@@ -47,6 +47,7 @@ const STATIC_FILES = {
   "/vendor/mind-map.js": { file: "vendor/mind-map.js", type: "application/javascript; charset=utf-8" },
   "/style.css": { file: "style.css", type: "text/css; charset=utf-8" },
   "/favicon.png": { file: "favicon.png", type: "image/png" },
+  "/favicon.svg": { file: "favicon.svg", type: "image/svg+xml" },
 };
 
 const SECURITY_HEADERS = {
@@ -243,13 +244,16 @@ function hopInstant(day, heading) {
 
 /**
  * Files and journal hops whose time falls inside the sit-down.
- * Two minutes after stop still count, so the closing hop is on the timeline.
+ * Two minutes after the close still count, so the closing hop is on the timeline.
+ * The window ends at `closed_at`, not `stopped`: a stale clock's wall ends at its
+ * last activity, but the hop that closed it was written at close time.
  * @param {ReturnType<typeof listConcepts>} concepts
- * @param {{ started: string, stopped: string | null }} session
+ * @param {{ started: string, stopped: string | null, closed_at?: string | null }} session
  */
 function sessionEvents(concepts, session) {
   const start = Date.parse(session.started);
-  let end = session.stopped ? Date.parse(session.stopped) : Date.now();
+  const close = session.closed_at || session.stopped;
+  let end = close ? Date.parse(close) : Date.now();
   if (!Number.isFinite(end)) end = Date.now();
   end += 2 * 60 * 1000;
   /** @type {Array<{ at: string, path: string, type: string, title: string }>} */
@@ -427,8 +431,8 @@ function fileStamp(abs) {
  * Pulse rows plus when each project last handed off. Dashboard-only; `mental pulse` stays compact.
  * @param {string | null} home
  */
-function dashboardProjects(home) {
-  const projects = collectPulseProjects(home);
+function dashboardProjects(home, env) {
+  const projects = collectPulseProjects(home, env);
   if (!home || projects.length === 0) return projects;
   let bindings = [];
   try {
@@ -640,7 +644,7 @@ function projectsPayload(base) {
       }
       return [stamp(), ...bindings.map((b) => treeSignature(pulseRootForBinding(base.home, b)))].join("|");
     },
-    () => dashboardProjects(base.home),
+    () => dashboardProjects(base.home, base.env),
   );
   const activeId = memo(base.memo, "active", stamp, () => {
     const resolved = resolveBundle({ cwd: base.cwd, home: base.home, env: base.env, dir: base.dir, write: false });

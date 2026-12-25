@@ -29,7 +29,7 @@ try {
   const hub = await page.locator('h1').first().innerText();
   if (!hub.includes('Mental CLI docs')) fail(`hub h1 was ${JSON.stringify(hub)}`);
   const hubLead = (await page.locator('article > p').first().innerText()).trim();
-  if (hubLead !== 'Git records what changed. Mental records the resume. Your agents write it. You type mental.') {
+  if (hubLead !== 'Your AI coding agents forget where you left off. Mental writes it down, so the next chat starts at the next step.') {
     fail(`hub lead was ${JSON.stringify(hubLead)}`);
   }
   const groups = await page.locator('.docs-nav-group .docs-nav-heading').allTextContents();
@@ -49,8 +49,13 @@ try {
     await page.waitForURL((url) => url.pathname.replace(/\/$/, '') === path);
     const body = await page.locator('article').innerText();
     if (!body.includes(needle)) fail(`${path} missing ${JSON.stringify(needle)}`);
-    const session = await page.getByRole('link', {name: 'Session', exact: true}).getAttribute('href');
-    if (session !== '/#session') fail(`${path} Session href was ${JSON.stringify(session)}`);
+    const workflow = await page
+      .locator('[role="banner"]')
+      .getByRole('link', {name: 'How it works', exact: true})
+      .getAttribute('href');
+    if (workflow !== '/#workflow') fail(`${path} workflow href was ${JSON.stringify(workflow)}`);
+    const install = await page.locator('[role="banner"] a[href="/#install"]').count();
+    if (install !== 1) fail(`${path} missing header link to the installer`);
     if (path === '/docs/dashboard') {
       const views = page.locator('a.docs-toc-link[href="#views"]');
       if ((await views.count()) !== 1) fail('dashboard outline missing Views');

@@ -31,8 +31,8 @@ export function DashboardDemo() {
         title="Sample Mental dashboard session, not your files"
       />
       <Text type="supporting" color="secondary">
-        Sample session. Not your files.{' '}
-        <Code size="inherit">mental dashboard</Code> is the localhost page.
+        This example uses sample data, not your files. Run{' '}
+        <Code size="inherit">mental dashboard</Code> to see your own project on your computer.
       </Text>
     </VStack>
   );

@@ -53,7 +53,7 @@ Mental is one product shipped through several channels. **npm is the source chan
 2. `node scripts/bump-version.mjs X.Y.Z`, then `node scripts/bump-version.mjs --check`.
 3. Cut CHANGELOG `[Unreleased]` into `## [X.Y.Z] - YYYY-MM-DD`; commit.
 4. After the user confirms: create a GitHub Release tagged exactly `vX.Y.Z` (mark betas as prerelease).
-5. `release.yml` runs tests on three OSes, checks tag and lockstep, skips if already on npm, then publishes (`--tag beta` for prereleases). The same GitHub Release starts `deploy-website.yml`, which deploys `website/` to Cloudflare. That workflow also runs when `website/` changes on `main`.
+5. `release.yml` runs tests on three OSes, checks tag and lockstep, skips if already on npm, then publishes (`--tag beta` for prereleases). The same GitHub Release starts `deploy-website.yml`, which deploys `website/` to Cloudflare. That workflow also runs when `website/`, `docs/` or `assets/dashboard/` changes on `main`.
 6. Verify: `npm view @balacode/mental version` equals `package.json`. Not done until it does. The site deploy is done when the Deploy website workflow succeeds.
 7. If publish failed or was skipped: fix the workflow and run `workflow_dispatch` against the existing tag. **Never cut a new tag to fix npm.**
 

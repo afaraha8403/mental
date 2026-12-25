@@ -3,10 +3,11 @@
  * Split from the stdio server so option.mjs can import without a cycle.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { CMD } from "./pkg.mjs";
 import { t3UserData } from "./t3.mjs";
 import { writeAtomic } from "./atomic.mjs";
+import { claudeConfigDirs, effectiveClaudeEnv } from "./install-skills.mjs";
 
 /**
  * Cursor user-level MCP config (`mcpServers` at top level).
@@ -22,6 +23,56 @@ export function cursorMcpPath(home) {
  */
 export function claudeMcpPath(home) {
   return join(home, ".claude.json");
+}
+
+/**
+ * Claude Code user-level MCP config files across every managed profile:
+ * `~/.claude.json` for the default `~/.claude` profile, and `<profileDir>/.claude.json`
+ * for every non-default profile returned by `claudeConfigDirs`.
+ * @param {string} home
+ * @param {NodeJS.ProcessEnv} [env]
+ * @param {{ extraDirs?: string[], persist?: boolean, platform?: string }} [opts]
+ */
+export function claudeMcpPaths(home, env, opts) {
+  const platform = opts?.platform ?? process.platform;
+  const [, ...profiles] = claudeConfigDirs(home, env, opts);
+  const first = claudeMcpPath(home);
+  const out = [first];
+  const seen = new Set([platform === "win32" ? resolve(first).toLowerCase() : resolve(first)]);
+  for (const dir of profiles) {
+    const file = join(dir, ".claude.json");
+    const key = platform === "win32" ? resolve(file).toLowerCase() : resolve(file);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(file);
+  }
+  return out;
+}
+
+/**
+ * User-level MCP config files (Cursor and every Claude Code profile) missing Mental's entry.
+ * @param {string} home
+ * @param {NodeJS.ProcessEnv} [env]
+ * @param {{ extraDirs?: string[], persist?: boolean, platform?: string }} [opts]
+ */
+export function missingMcpPaths(home, env, opts) {
+  /** @type {string[]} */
+  const missing = [];
+  for (const file of [cursorMcpPath(home), ...claudeMcpPaths(home, env, opts)]) {
+    const cfg = readJson(file, null);
+    if (!isOwnEntry(cfg?.mcpServers?.[CMD])) missing.push(file);
+  }
+  return missing;
+}
+
+/**
+ * True when consented MCP is missing from Cursor or any managed Claude Code profile.
+ * @param {string} home
+ * @param {NodeJS.ProcessEnv} [env]
+ * @param {{ extraDirs?: string[], persist?: boolean, platform?: string }} [opts]
+ */
+export function mcpNeedsSync(home, env, opts) {
+  return missingMcpPaths(home, env, opts).length > 0;
 }
 
 function readJson(file, fallback) {
@@ -135,21 +186,23 @@ function setT3Mcp(home, env, action) {
 }
 
 /**
- * Register `mental serve` in user-level MCP configs (Cursor, Claude Code,
+ * Register `mental serve` in user-level MCP configs (Cursor, every Claude Code profile,
  * Codex when `~/.codex` exists, and T3 Code when it has run on this machine).
  * @param {string} home
  * @param {NodeJS.ProcessEnv} [env]
+ * @param {{ extraDirs?: string[], persist?: boolean, platform?: string }} [opts]
  */
-export function enableMcp(home, env = process.env) {
+export function enableMcp(home, env, opts) {
   /** @type {string[]} */
   const written = [];
   const entry = mcpEntry();
-  for (const file of [cursorMcpPath(home), claudeMcpPath(home)]) {
+  const resolvedEnv = effectiveClaudeEnv(home, env, opts?.platform);
+  for (const file of [cursorMcpPath(home), ...claudeMcpPaths(home, env, opts)]) {
     const cfg = readJson(file, {});
-    if (!cfg) {
+    if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) {
       return { ok: false, error: { code: "mcp-parse", message: `Could not parse ${file}` }, written };
     }
-    cfg.mcpServers = cfg.mcpServers && typeof cfg.mcpServers === "object" ? cfg.mcpServers : {};
+    cfg.mcpServers = cfg.mcpServers && typeof cfg.mcpServers === "object" && !Array.isArray(cfg.mcpServers) ? cfg.mcpServers : {};
     cfg.mcpServers[CMD] = entry;
     writeJson(file, cfg);
     written.push(file);
@@ -160,7 +213,7 @@ export function enableMcp(home, env = process.env) {
     writeFileSync(codex, `${keep ? `${keep}\n\n` : ""}${codexToml(entry)}`);
     written.push(codex);
   }
-  const t3 = setT3Mcp(home, env, "on");
+  const t3 = setT3Mcp(home, resolvedEnv, "on");
   if (t3.written) written.push(t3.written);
   return { ok: true, written, server: entry, ...(t3.skipped ? { skipped: [t3.skipped] } : {}) };
 }
@@ -169,11 +222,13 @@ export function enableMcp(home, env = process.env) {
  * Remove only Mental's own MCP entry (`command: "mental"`, or `cmd /c mental` on Windows).
  * @param {string} home
  * @param {NodeJS.ProcessEnv} [env]
+ * @param {{ extraDirs?: string[], platform?: string }} [opts]
  */
-export function disableMcp(home, env = process.env) {
+export function disableMcp(home, env, opts) {
   /** @type {string[]} */
   const written = [];
-  for (const file of [cursorMcpPath(home), claudeMcpPath(home)]) {
+  const resolvedEnv = effectiveClaudeEnv(home, env, opts?.platform);
+  for (const file of [cursorMcpPath(home), ...claudeMcpPaths(home, env, { ...opts, persist: false })]) {
     const cfg = readJson(file, null);
     if (!isOwnEntry(cfg?.mcpServers?.[CMD])) continue;
     delete cfg.mcpServers[CMD];
@@ -188,7 +243,7 @@ export function disableMcp(home, env = process.env) {
       written.push(codex);
     }
   }
-  const t3 = setT3Mcp(home, env, "off");
+  const t3 = setT3Mcp(home, resolvedEnv, "off");
   if (t3.written) written.push(t3.written);
   return { ok: true, written, ...(t3.skipped ? { skipped: [t3.skipped] } : {}) };
 }

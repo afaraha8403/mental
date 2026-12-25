@@ -11,7 +11,10 @@ import { userMentalDir } from "./bindings.mjs";
 
 export const CONFIG_VERSION = 1;
 
-export const FEATURES = ["hooks", "mcp", "track", "trailer"];
+export const FEATURES = ["hooks", "mcp", "track", "trailer", "track-billable"];
+
+/** Per-project features: each project can turn them on or off on its own. */
+export const PER_BUNDLE_FEATURES = ["track", "trailer", "track-billable"];
 
 const EMPTY_FEATURE = () => ({ default: "off", on: [], off: [] });
 
@@ -30,6 +33,7 @@ function blankConfig() {
       mcp: EMPTY_FEATURE(),
       track: EMPTY_FEATURE(),
       trailer: EMPTY_FEATURE(),
+      "track-billable": EMPTY_FEATURE(),
     },
     seenOptionals: [],
     decide: blankDecide(),
@@ -224,6 +228,17 @@ export function featureOn(feat, uuid) {
 }
 
 /**
+ * True when a feature is on by default or for at least one project. A cheap "could any project
+ * have this on" check, so a hot path can stop before it works out which project it is in.
+ * @param {string} home
+ * @param {string} id
+ */
+export function isFeatureOnAnywhere(home, id) {
+  const feat = loadConfig(home).features[id];
+  return Boolean(feat) && (feat.default === "on" || feat.on.length > 0);
+}
+
+/**
  * @param {string} home
  * @param {string} id
  * @param {string | null} uuid
@@ -258,7 +273,7 @@ export function setFeature(home, id, action, { all = false, uuid = null } = {}) 
     return { ok: false, error: { code: "config", message: "config.json is corrupt; doctor will warn. Tracking stays off." } };
   }
   const feat = cfg.features[id] || EMPTY_FEATURE();
-  if (id === "track" || id === "trailer") {
+  if (PER_BUNDLE_FEATURES.includes(id)) {
     if (all) {
       feat.default = action;
       if (action === "on") feat.off = [];
@@ -355,7 +370,7 @@ export function listOptionals(home, uuid) {
       enabled: featureOn(cfg.features.hooks, null),
       scope: "user",
       command: "mental option hooks on",
-      summary: "session-start loads mental status --json; does not clock",
+      summary: "session-start loads mental status --json; while Track is on, activity hooks add prompt/tool/stop events to a running clock; does not clock",
       isNew: !cfg.seenOptionals.includes("hooks"),
       needsConsent: true,
     },
@@ -387,6 +402,16 @@ export function listOptionals(home, uuid) {
       needsConsent: true,
     },
     {
+      id: "track-billable",
+      enabled: featureOn(cfg.features["track-billable"], uuid),
+      value: trackBillableBasis(home, uuid),
+      scope: "bundle",
+      command: "mental option track-billable active|wall",
+      summary: "billable time at stop: wall (default) or your own active time when hooks measured it (never unattended agent runtime)",
+      isNew: false,
+      needsConsent: true,
+    },
+    {
       id: "decide",
       enabled: Boolean(decide.key),
       scope: "user",
@@ -397,6 +422,19 @@ export function listOptionals(home, uuid) {
     },
   ];
   return { optionals: rows, corrupt: cfg.corrupt };
+}
+
+/**
+ * Billable basis for a project when a Track clock stops.
+ * Wall time is the default. A project that turns on `track-billable` bills the person's active
+ * time instead, not the agent's unattended runtime.
+ * @param {string | null} home
+ * @param {string | null} uuid
+ * @returns {"wall" | "active"}
+ */
+export function trackBillableBasis(home, uuid) {
+  if (!home) return "wall";
+  return isFeatureOn(home, "track-billable", uuid) ? "active" : "wall";
 }
 
 export const TRACK_OFF_USAGE = "Time tracking is off for this project.";

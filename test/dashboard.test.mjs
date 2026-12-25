@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { openTimeDb, timeDbPath } from "../bin/lib/time.mjs";
 import assert from "node:assert/strict";
 import { createServer, request } from "node:http";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -297,6 +298,11 @@ test("track glance is 404 when tracking is off", async (t) => {
   assert.match(icon.headers.get("content-type") || "", /image\/png/);
   const bytes = Buffer.from(await icon.arrayBuffer());
   assert.equal(bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), true);
+  assert.match(page, /href="\/favicon\.svg"/);
+  const vector = await fetch(`${dash.url}favicon.svg`);
+  assert.equal(vector.status, 200);
+  assert.match(vector.headers.get("content-type") || "", /image\/svg\+xml/);
+  assert.match(await vector.text(), /<svg[^>]*viewBox="0 0 64 64"/);
 });
 
 test("session timeline lists the hop written during that sit-down", async (t) => {
@@ -327,6 +333,34 @@ test("session timeline lists the hop written during that sit-down", async (t) =>
   const timeline = await detail.json();
   assert.equal(detail.status, 200);
   assert.ok(timeline.data.events.some((event) => event.type === "Journal" && event.title === "During sit"));
+});
+
+test("session timeline keeps the closing hop of a stale clock whose wall ends at its last activity", async (t) => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  assert.equal(mental(home, root, ["journal", "--json", "--title", "Seed", "--resume", "Continue"]).status, 0);
+  assert.equal(mental(home, root, ["option", "track", "on", "--json"]).status, 0);
+  const started = mental(home, root, ["track", "start", "--json", "--via", "cli", "--title-internal", "Forgot"]);
+  assert.equal(started.status, 0, started.stderr || started.stdout);
+  const sessionId = JSON.parse(started.stdout).data.id;
+  const slice = JSON.parse(mental(home, root, ["where", "--json"]).stdout).data.root;
+  const opened = openTimeDb(timeDbPath(slice), { write: true });
+  opened.db
+    .prepare("UPDATE intervals SET started = ?, last_seen_at = ? WHERE id = ?")
+    .run(new Date(Date.now() - 4 * 3600 * 1000).toISOString(), new Date(Date.now() - 3 * 3600 * 1000).toISOString(), sessionId);
+  opened.db.close();
+  const closing = mental(home, root, ["journal", "--json", "--title", "Closing hop", "--resume", "Next"]);
+  assert.equal(closing.status, 0, closing.stderr || closing.stdout);
+  const dash = await listenDashboard({ cwd: root, home, env: gitEnv(home), port: 0, open: false });
+  t.after(() => dash.close());
+  const detail = await fetch(`${dash.url}api/sessions?session=${sessionId}`);
+  const timeline = await detail.json();
+  assert.equal(detail.status, 200);
+  assert.ok(Date.parse(timeline.data.session.stopped) < Date.now() - 2 * 3600 * 1000, "wall ends at the last activity");
+  assert.ok(
+    timeline.data.events.some((event) => event.type === "Journal" && event.title === "Closing hop"),
+    JSON.stringify(timeline.data.events.map((e) => e.title)),
+  );
 });
 
 test("activity lists journal hops newest first and caps days", async (t) => {

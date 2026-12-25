@@ -10,18 +10,61 @@ import { randomBytes } from "node:crypto";
 const held = new Map();
 
 const STALE_MS = 30_000;
+/** How long a waiter gives a lock another process holds. */
+const LOCK_WAIT_MS = 5000;
+/** How long one file operation is retried while Windows reports the file in use. */
+const TRANSIENT_WAIT_MS = 1000;
+
+const TRANSIENT_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
+
+/** @param {number} ms */
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
 
 /**
+ * True for the errors Windows raises while another process (an agent, a virus scanner, a sync
+ * client) has the file open. On other systems the same codes mean a real permission problem.
+ * @param {unknown} err
+ * @param {NodeJS.Platform} [platform]
+ */
+export function isTransientFsError(err, platform = process.platform) {
+  return platform === "win32" && TRANSIENT_CODES.has(String(/** @type {any} */ (err)?.code ?? ""));
+}
+
+/**
+ * Runs one file operation again while Windows reports the file in use, then gives up.
+ * @template T
+ * @param {() => T} fn
+ * @param {{ waitMs?: number, platform?: NodeJS.Platform }} [opts]
+ * @returns {T}
+ * @throws The last error, when it is not transient or the wait is over.
+ */
+export function retryTransient(fn, { waitMs = TRANSIENT_WAIT_MS, platform = process.platform } = {}) {
+  const start = Date.now();
+  for (let delay = 5; ; delay = Math.min(delay * 2, 60)) {
+    try {
+      return fn();
+    } catch (err) {
+      if (!isTransientFsError(err, platform) || Date.now() - start >= waitMs) throw err;
+      // Jitter keeps a dozen processes from retrying in step.
+      sleepSync(delay + Math.floor(Math.random() * delay));
+    }
+  }
+}
+
+/**
+ * Write through a temp file and a rename, so a reader sees the old or the new file, never a part.
  * @param {string} file
  * @param {string | Buffer} contents
- * @param {{ mode?: number }} [opts]
+ * @param {{ mode?: number, waitMs?: number }} [opts] waitMs: how long to retry while Windows reports the file in use
  */
 export function writeAtomic(file, contents, opts = {}) {
   mkdirSync(dirname(file), { recursive: true });
   const tmp = join(dirname(file), `.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);
   writeFileSync(tmp, contents, opts.mode != null ? { mode: opts.mode } : undefined);
   try {
-    renameSync(tmp, file);
+    retryTransient(() => renameSync(tmp, file), { waitMs: opts.waitMs });
   } catch (err) {
     try {
       unlinkSync(tmp);
@@ -33,33 +76,40 @@ export function writeAtomic(file, contents, opts = {}) {
 }
 
 /**
- * Takes the lock file and returns its descriptor. Waits up to 5 s; a lock older than 30 s is replaced.
+ * Takes the lock file and returns its descriptor. A lock older than 30 s is replaced.
  * @param {string} lockPath
+ * @param {number} waitMs
+ * @param {number} [deniedMs] how long to retry while Windows denies access to the lock file
  * @returns {number}
  */
-function acquire(lockPath) {
+function acquire(lockPath, waitMs, deniedMs = TRANSIENT_WAIT_MS) {
   mkdirSync(dirname(lockPath), { recursive: true });
   const start = Date.now();
+  let deniedSince = 0;
   for (;;) {
     try {
       return openSync(lockPath, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY);
     } catch (err) {
       const code = err && typeof err === "object" && "code" in err ? String(err.code) : "";
-      if (code !== "EEXIST") throw err;
-      try {
-        const st = statSync(lockPath);
-        if (Date.now() - st.mtimeMs > STALE_MS) {
-          unlinkSync(lockPath);
-          continue;
+      if (isTransientFsError(err)) {
+        // Windows: a lock file that is being deleted reports EPERM until its last handle closes.
+        // A folder nobody may write to reports the same code for good, so this wait is short.
+        deniedSince ||= Date.now();
+        if (Date.now() - deniedSince >= deniedMs) throw err;
+      } else if (code === "EEXIST") {
+        deniedSince = 0;
+        try {
+          if (Date.now() - statSync(lockPath).mtimeMs > STALE_MS) unlinkSync(lockPath);
+        } catch {
+          // released since the open above, or not deletable yet: the next round decides
         }
-      } catch {
-        continue;
+      } else {
+        throw err;
       }
-      if (Date.now() - start > 5000) {
+      if (Date.now() - start >= waitMs) {
         throw Object.assign(new Error(`lock busy: ${lockPath}`), { code: "lock" });
       }
-      const sab = new Int32Array(new SharedArrayBuffer(4));
-      Atomics.wait(sab, 0, 0, 15);
+      sleepSync(15);
     }
   }
 }
@@ -73,7 +123,7 @@ function release(lockPath, fd) {
     // already closed
   }
   try {
-    unlinkSync(lockPath);
+    retryTransient(() => unlinkSync(lockPath));
   } catch {
     // the next waiter treats a stale lock as abandoned
   }
@@ -85,9 +135,12 @@ function release(lockPath, fd) {
  * @template T
  * @param {string} lockPath
  * @param {() => T} fn
+ * @param {{ waitMs?: number, deniedMs?: number }} [opts] waitMs: how long to wait for another holder;
+ *   deniedMs: how long to retry while Windows denies access to the lock file
  * @returns {T}
+ * @throws {Error} With `code: "lock"` when the lock stays busy.
  */
-export function withFileLock(lockPath, fn) {
+export function withFileLock(lockPath, fn, { waitMs = LOCK_WAIT_MS, deniedMs } = {}) {
   const depth = held.get(lockPath) || 0;
   if (depth > 0) {
     held.set(lockPath, depth + 1);
@@ -99,7 +152,7 @@ export function withFileLock(lockPath, fn) {
       else held.set(lockPath, next);
     }
   }
-  const fd = acquire(lockPath);
+  const fd = acquire(lockPath, waitMs, deniedMs);
   held.set(lockPath, 1);
   try {
     writeFileSync(fd, String(process.pid));
@@ -121,7 +174,7 @@ export function withFileLock(lockPath, fn) {
  * @throws {Error} With `code: "lock"` when the lock stays busy for 5 s.
  */
 export async function withFileLockAsync(lockPath, fn) {
-  const fd = acquire(lockPath);
+  const fd = acquire(lockPath, LOCK_WAIT_MS);
   held.set(lockPath, 1);
   try {
     writeFileSync(fd, String(process.pid));

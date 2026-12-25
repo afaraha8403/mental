@@ -19,7 +19,8 @@ import { writeWatermark } from "../lib/watermark.mjs";
 import { printResult, kindLine, EXIT_USAGE } from "../lib/output.mjs";
 import { VIA_USAGE, VIA_HINT, viaFromFlags } from "../lib/via.mjs";
 import { writeExtras } from "../lib/write-meta.mjs";
-import { isFeatureOn } from "../lib/config.mjs";
+import { isFeatureOn, trackBillableBasis } from "../lib/config.mjs";
+import { withBundleMeta } from "../lib/meta-cache.mjs";
 import { isBundleRoot } from "../lib/heartbeat.mjs";
 import { stopFocusedForPark } from "../lib/time.mjs";
 
@@ -31,8 +32,8 @@ function flagString(flags, key) {
  * Same title identity as `mental attention`: update if a file exists, else create.
  * Same-day retry must not throw after the journal is already appended.
  */
-function upsertParkAttention(root, opts) {
-  const existing = findAttention(root, { title: opts.title });
+function upsertParkAttention(root, opts, metaScope) {
+  const existing = withBundleMeta(metaScope, () => findAttention(root, { title: opts.title }));
   const status = existing?.status === "resolved" ? "open" : undefined;
   if (existing) {
     return updateAttention(root, existing.path, { ...opts, status });
@@ -114,6 +115,7 @@ export function cmdPark(args, io = {}) {
   let review = null;
   if (home && isBundleRoot(resolved.data) && isFeatureOn(home, "track", resolved.data.id || null)) {
     const stopped = stopFocusedForPark(resolved.data.root, {
+      billableBasis: trackBillableBasis(home, resolved.data.id || null),
       titleInternal: flagString(args.flags, "title-internal") || undefined,
       bodyInternal: flagString(args.flags, "body-internal") || flagString(args.flags, "body") || undefined,
       titleExternal: flagString(args.flags, "title-external") || undefined,
@@ -174,7 +176,7 @@ export function cmdPark(args, io = {}) {
         gitRoot: resolved.data.gitRoot,
         anchor: extra.anchor,
         refs: extra.refs,
-      });
+      }, { home, env: args.env ?? process.env });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const code = /** @type {{ code?: string }} */ (err).code || "write";

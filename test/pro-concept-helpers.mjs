@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { indexPath } from "../bin/lib/index.mjs";
+import { syncDbPath } from "../bin/lib/index.mjs";
 import { parseFrontmatter } from "../bin/lib/okf.mjs";
 import { NO_BG, envelope, loginHome, makeHome, mentalAsync } from "./pro-helpers.mjs";
 
@@ -80,7 +80,7 @@ export function conceptDevice(fake, opts = {}, accountId) {
   // Conflict copies only. Files moved aside by a delete from another device are listed by `deleted()`.
   h.conflicts = () => Object.keys(readTree(h.bundle, ["conflicts"])).filter((k) => !k.startsWith("conflicts/deleted/")).sort();
   h.deleted = () => Object.keys(readTree(h.bundle, ["conflicts/deleted"])).sort();
-  h.cache = () => indexPath(h.home, h.id, { XDG_CACHE_HOME: join(h.home, ".cache") });
+  h.cache = () => syncDbPath(h.home, h.id, { XDG_CACHE_HOME: join(h.home, ".cache") });
   h.dropCache = () => rmSync(h.cache(), { force: true });
   /** Attention items whose title is `Sync conflict: <path>`. */
   h.conflictItems = (path) =>

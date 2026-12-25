@@ -28,7 +28,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { withFileLock, writeAtomic } from "./atomic.mjs";
 import { getPersonalRestoredAt, getPersonalServerProject, loadBindings, markBindingPurged, markBindingTeamLinked, setBindingServerProject, setPersonalServerProject } from "./bindings.mjs";
-import { indexPath, loadDatabaseSync, reindexBundle } from "./index.mjs";
+import { syncDbPath, loadDatabaseSync, reindexBundle } from "./index.mjs";
 import { hopIdentity, journalHops, parseFrontmatter, stringifyFrontmatter } from "./okf.mjs";
 import {
   STATUS_KEY,
@@ -310,7 +310,7 @@ export function openLedger(home, localId, serverProjectId, env) {
   let db = null;
   if (DatabaseSync) {
     try {
-      const file = indexPath(home, localId, env);
+      const file = syncDbPath(home, localId, env);
       mkdirSync(dirname(file), { recursive: true });
       db = new DatabaseSync(file);
       db.exec("PRAGMA busy_timeout = 5000");
@@ -428,7 +428,7 @@ function malformedSeq(what) {
  */
 export function forgetLedger(home, localId, serverProjectId, env) {
   const DatabaseSync = loadDatabaseSync();
-  const file = indexPath(home, localId, env);
+  const file = syncDbPath(home, localId, env);
   if (!DatabaseSync || !existsSync(file)) return;
   try {
     const db = new DatabaseSync(file);

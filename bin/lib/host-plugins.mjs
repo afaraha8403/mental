@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSyncShim } from "./install-recipe.mjs";
 import { skillMetadataVersion } from "./lockstep.mjs";
-import { userInstallTargets } from "./install-skills.mjs";
+import { claudeConfigDirs, userInstallTargets } from "./install-skills.mjs";
 import { cmpSemver } from "./update.mjs";
 import { CMD } from "./pkg.mjs";
 
@@ -28,30 +28,82 @@ function row(id, ok, message, level = "error") {
 }
 
 /**
+ * Every enabled Mental entry in a host's plugin list. One host can hold several, because each
+ * scope (user, project, local) keeps its own version.
  * @param {unknown} parsed
- * @returns {{ id: string, version: string } | null}
+ * @returns {Array<{ id: string, version: string, scope?: string, projectPath?: string }>}
  */
-export function findMentalPlugin(parsed) {
-  /** @type {unknown[]} */
-  let list = [];
-  if (Array.isArray(parsed)) list = parsed;
-  else if (parsed && typeof parsed === "object") {
-    const o = /** @type {Record<string, unknown>} */ (parsed);
-    if (Array.isArray(o.installed)) list = o.installed;
-    else if (Array.isArray(o.plugins)) list = o.plugins;
-  }
+export function findMentalPlugins(parsed) {
+  const o = /** @type {any} */ (parsed);
+  const list = [o, o?.installed, o?.plugins].find(Array.isArray) ?? [];
+  /** @type {ReturnType<typeof findMentalPlugins>} */
+  const found = [];
   for (const item of list) {
-    if (!item || typeof item !== "object") continue;
-    const rec = /** @type {Record<string, unknown>} */ (item);
-    const id = String(rec.id ?? rec.name ?? rec.pluginId ?? "");
-    const version = typeof rec.version === "string" ? rec.version : "";
+    const id = String(item?.id ?? item?.name ?? item?.pluginId ?? "");
     const needle = id.toLowerCase();
-    if (!version) continue;
-    if (needle === "mental" || needle.startsWith("mental@") || needle.includes("mental@mental")) {
-      return { id: id || "mental", version };
-    }
+    if (needle !== "mental" && !needle.startsWith("mental@") && !needle.includes("mental@mental")) continue;
+    if (typeof item.version !== "string" || !item.version || item.enabled === false) continue;
+    found.push({
+      id,
+      version: item.version,
+      ...(typeof item.scope === "string" ? { scope: item.scope } : {}),
+      ...(typeof item.projectPath === "string" ? { projectPath: item.projectPath } : {}),
+    });
   }
-  return null;
+  return found;
+}
+
+/**
+ * Claude Code keeps plugins per config folder, so each profile is asked on its own.
+ * @param {{ home: string, env: NodeJS.ProcessEnv, extraDirs?: string[], spawn: typeof import("node:child_process").spawnSync }} opts
+ * @returns {Array<ReturnType<typeof findMentalPlugins>[number] & { profile: string | null }>} `profile` is null for `~/.claude`.
+ */
+function claudePlugins({ home, env, extraDirs, spawn }) {
+  const [base, ...profiles] = claudeConfigDirs(home, env, { extraDirs, persist: false });
+  const { CLAUDE_CONFIG_DIR: current, ...baseEnv } = env;
+  // The host CLI can create files in a config folder, so only folders that hold plugins are asked.
+  const asked = [
+    ...(!current || existsSync(join(base, "plugins")) ? [{ profile: null, env: baseEnv }] : []),
+    ...profiles.filter((dir) => existsSync(join(dir, "plugins"))).map((dir) => ({ profile: dir, env: { ...baseEnv, CLAUDE_CONFIG_DIR: dir } })),
+  ];
+  return asked.flatMap(({ profile, env: profileEnv }) => {
+    const listed = spawnJson({ command: "claude", args: ["plugin", "list", "--json"], env: profileEnv, spawn });
+    return listed.ok ? findMentalPlugins(listed.parsed).map((p) => ({ ...p, profile })) : [];
+  });
+}
+
+/**
+ * @param {ReturnType<typeof claudePlugins>} plugins
+ * @param {string} version
+ * @param {string} [platform]
+ */
+function claudePluginRow(plugins, version, platform = process.platform) {
+  const label = (p) => {
+    const where = [p.scope && plugins.length > 1 ? `${p.scope} scope` : "", p.projectPath ?? "", p.profile ? `profile ${p.profile}` : ""].filter(Boolean);
+    return where.length ? `${p.version} (${where.join(", ")})` : p.version;
+  };
+  const listed = [...new Set(plugins.map(label))].join("; ");
+  const old = plugins.filter((p) => cmpSemver(p.version, version) < 0);
+  if (old.length === 0) return row("claude-plugin", true, `Claude plugin ${listed} (CLI ${version})`, "info");
+  const inProfile = (p, command) => {
+    if (!p.profile) return `\`${command}\``;
+    return platform === "win32" ? `\`$env:CLAUDE_CONFIG_DIR="${p.profile}"; ${command}\`` : `\`CLAUDE_CONFIG_DIR="${p.profile}" ${command}\``;
+  };
+  const steps = new Set();
+  for (const p of old) {
+    const scope = p.scope && p.scope !== "user" ? ` --scope ${p.scope}` : "";
+    steps.add(inProfile(p, "claude plugin marketplace update mental"));
+    steps.add(inProfile(p, `claude plugin update mental@mental${scope}`) + (scope && p.projectPath ? ` in ${p.projectPath}` : ""));
+  }
+  const extra = old.some((p) => p.scope && p.scope !== "user")
+    ? " Or remove a copy you do not need with `claude plugin uninstall mental@mental --scope <scope>`."
+    : "";
+  return row(
+    "claude-plugin",
+    false,
+    `Claude plugin ${listed}; CLI ${version}. An old plugin runs its own old CLI. Run ${[...steps].join(" then ")} (restart Claude Code).${extra} \`mental install\` does not refresh that cache.`,
+    "warn",
+  );
 }
 
 /**
@@ -121,6 +173,7 @@ function claudePanelRow(env, spawn) {
  *   home: string,
  *   env?: NodeJS.ProcessEnv,
  *   version: string,
+ *   extraDirs?: string[],
  *   spawn?: typeof import("node:child_process").spawnSync,
  * }} opts
  * @returns {Array<{ id: string, ok: boolean, message: string, level: string }>}
@@ -134,29 +187,8 @@ export function hostPluginChecks(opts) {
 
   const spawn = opts.spawn ?? spawnSyncShim;
 
-  const claude = spawnJson({
-    command: "claude",
-    args: ["plugin", "list", "--json"],
-    env,
-    spawn,
-  });
-  if (claude.ok) {
-    const hit = findMentalPlugin(claude.parsed);
-    if (hit) {
-      const behind = cmpSemver(hit.version, version) < 0;
-      checks.push(
-        row(
-          "claude-plugin",
-          !behind,
-          behind
-            ? `Claude plugin ${hit.version}; CLI ${version}. Run \`claude plugin marketplace update mental\` then \`claude plugin update mental@mental\` (restart Claude Code). \`mental install\` does not refresh that cache.`
-            : `Claude plugin ${hit.version} (CLI ${version})`,
-          behind ? "warn" : "info",
-        ),
-      );
-      checks.push(claudePanelRow(env, spawn));
-    }
-  }
+  const claude = claudePlugins({ home: opts.home, env, extraDirs: opts.extraDirs, spawn });
+  if (claude.length > 0) checks.push(claudePluginRow(claude, version), claudePanelRow(env, spawn));
 
   const copilot = spawnJson({
     command: "copilot",
@@ -165,7 +197,7 @@ export function hostPluginChecks(opts) {
     spawn,
   });
   if (copilot.ok) {
-    const hit = findMentalPlugin(copilot.parsed);
+    const [hit] = findMentalPlugins(copilot.parsed);
     if (hit) {
       const behind = cmpSemver(hit.version, version) < 0;
       checks.push(
@@ -181,7 +213,7 @@ export function hostPluginChecks(opts) {
     }
   }
 
-  const targets = userInstallTargets(opts.home, env).skills;
+  const targets = userInstallTargets(opts.home, opts.env, { extraDirs: opts.extraDirs }).skills;
   /** @type {string | null} */
   let worst = null;
   let seen = false;

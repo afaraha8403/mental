@@ -9,6 +9,7 @@ const FIXABLE = new Set([
   "skills",
   "rule-claude-md",
   "rule-claude-rules",
+  "rule-claude-profile",
   "rule-codex",
   "rule-opencode",
   "rule-cursor-global",

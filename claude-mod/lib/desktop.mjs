@@ -9,7 +9,6 @@
  */
 
 import { clip, fitChars, wrapLines } from "./format.mjs";
-import { LOGO_PNG } from "./logo.mjs";
 
 export const SVG_MAX = 131072;
 const SANS = "Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
@@ -27,9 +26,37 @@ export function esc(value) {
 
 const r1 = (n) => Math.round(n * 10) / 10;
 
-/** The brand logo as a small SVG document (the band's and pane's one accent). */
+/** The brand mark: one brain lobe, mirrored, with the folds cut out by a mask (64-unit box). */
+const LOBE = "M30 12a9 9 0 0 0-17.8-1.7A12 12 0 0 0 5 27a13 13 0 0 0 2.5 21.5A12 12 0 0 0 30 51Z";
+const FOLDS = "M15 16c0 5 3 8 8 8m-12 7c6 0 10 4 10 10v2m-8 4c0-3 2-6 8-6";
+const LOGO_INK = { dark: { a: "#f3f5ff", b: "#9bb5ff" }, light: { a: "#121932", b: "#244bea" } };
+
+/**
+ * Draw the brand mark at (x, y). Each call gets its own mask id, because one drawing can hold several marks.
+ * @param {number} x
+ * @param {number} y
+ * @param {number} size
+ * @param {{ a: string, b: string }} ink fill of the ink lobe and the accent lobe
+ */
+function logoMark(x, y, size, ink) {
+  const id = `mfold${String(r1(x)).replace(/\W/g, "_")}x${String(r1(y)).replace(/\W/g, "_")}s${size}`;
+  return (
+    `<g transform="translate(${r1(x)} ${r1(y)}) scale(${size / 64})">` +
+    `<mask id="${id}" maskUnits="userSpaceOnUse" x="0" y="0" width="64" height="64"><rect width="64" height="64" fill="#fff"/>` +
+    `<path fill="none" stroke="#000" stroke-width="3.5" stroke-linecap="round" d="${FOLDS}"/></mask>` +
+    `<path class="la" fill="${ink.a}" mask="url(#${id})" d="${LOBE}"/>` +
+    `<g transform="translate(64) scale(-1 1)"><path class="lb" fill="${ink.b}" mask="url(#${id})" d="${LOBE}"/></g></g>`
+  );
+}
+
+/** The brand mark as a small SVG document in both themes (dark when styles are ignored). */
 export function logoSvg(size = 18) {
-  return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><image href="${LOGO_PNG}" xlink:href="${LOGO_PNG}" width="${size}" height="${size}"/></svg>`;
+  const { dark, light } = LOGO_INK;
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">` +
+    `<style>@media (prefers-color-scheme:light){.la{fill:${light.a}}.lb{fill:${light.b}}}</style>` +
+    `${logoMark(0, 0, size, dark)}</svg>`
+  );
 }
 
 /*
@@ -47,6 +74,7 @@ export function logoSvg(size = 18) {
  */
 const CONSOLE = {
   dark: {
+    logo: LOGO_INK.dark,
     ink: "#f4f4f5",
     ink2: "#d4d4d8",
     ink3: "#a1a1aa",
@@ -72,6 +100,7 @@ const CONSOLE = {
     other: "#94a3b8",
   },
   light: {
+    logo: LOGO_INK.light,
     ink: "#18181b",
     ink2: "#3f3f46",
     ink3: "#52525b",
@@ -254,7 +283,7 @@ function heroOf(m, { width: W, now, working = false }) {
   const h = m.header;
   const capW = Math.round(h.status.label.length * 6.4 + 30);
   const body = [
-    `<image href="${LOGO_PNG}" xlink:href="${LOGO_PNG}" x="${pad}" y="16" width="26" height="26"/>`,
+    logoMark(pad, 16, 26, C.logo),
     say(pad + 36, 28, clip(h.title, fitChars(inner - capW - 44, 15)), { size: 15, weight: 650 }),
     h.meta ? say(pad + 36, 44, clip(h.meta, fitChars(inner - capW - 44, 11, true)), { size: 11, fill: C.ink3, mono: true }) : "",
     capsule(W - pad, 29, h.status, working),
@@ -463,7 +492,7 @@ function bandOf(b, { width: W, name = "Mental" }) {
   const statusX = 24 + shown.length * 7.3 + 12;
   const msgX = statusX + 12 + b.status.label.length * 6.3 + 16;
   const body = [
-    `<image href="${LOGO_PNG}" xlink:href="${LOGO_PNG}" x="0" y="4" width="16" height="16"/>`,
+    logoMark(0, 4, 16, C.logo),
     say(24, 16.5, shown, { size: 12.5, weight: 650 }),
     b.working ? pulseRing(statusX + 3.5, 12, dot, 8) : "",
     `<circle cx="${r1(statusX + 3.5)}" cy="12" r="3.5" fill="${dot}"/>`,
@@ -585,7 +614,7 @@ function toolCardOf(m, W) {
   const dot = m.tone !== "accent" && !failed ? toneColor(m.tone) : "";
   const body = [
     `<rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" rx="8" fill="none" ${hair(1.3)}/>`,
-    `<image href="${LOGO_PNG}" xlink:href="${LOGO_PNG}" x="${pad}" y="9" width="14" height="14"/>`,
+    logoMark(pad, 9, 14, C.logo),
     say(labelX, 20, clip(m.kind, fitChars(W - labelX - pad, 11, true)), { size: 11, weight: 600, fill: accent, mono: true }),
   ];
   const detail = (x, y, room) => {

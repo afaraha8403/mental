@@ -8,7 +8,7 @@ license: MIT
 compatibility: Requires Node.js >=22.13, git, and Mental CLI. Optional; not part of Agent Plugins skills/.
 metadata:
   author: Ali Farahat
-  version: "0.15.1"
+  version: "0.17.2"
   tags: mental,time-tracking,continuity
 user-invocable: true
 disable-model-invocation: false
@@ -79,7 +79,7 @@ mental handoff --title "…" --body "…" --title-external "…" --body-external
 - When tracking is on, `track start --via <host>` after heartbeat if
   `runningCount` is 0 (or the runner is another day / past 12h). Not only when
   the user asked about hours. Hooks never start a clock (the session-start hook
-  is status-only). If `data.track.unclocked` is true, say the gap and start now.
+  is status-only, and the activity hooks only add events to a clock that runs). If `data.track.unclocked` is true, say the gap and start now.
   Generate and pass internal + customer title/body
   from the current task. Do not ask for wording by default. Calling start again
   the same sit-down is **ensure-running**
@@ -96,16 +96,25 @@ mental handoff --title "…" --body "…" --title-external "…" --body-external
 - Heartbeat `--json` refreshes `last_seen` on the **focused** timer only when it
   can still continue (same day, under 12h). Glance/report/TTY heartbeat are not
   a ping and do not start a clock.
-- Stop (including park, handoff, and journal) sets **billable = wall** at **now**.
-  This is the automatic default, so do not ask about minutes on every hop.
+- Stop (including park, handoff, and journal) sets billable automatically: to
+  **active** time when hook activity measured it, otherwise to **wall**.
+  Do not ask about minutes on every hop.
   Use `--billable` only when the user supplied a smaller amount or the conversation
   clearly says some time is non-billable. `billable` must be `<= wall`.
   `--billable suggested` uses `last_seen - started` (glance `suggested_billable`)
   so a reaper does not have to read glance first. `--accept-stale` is a no-op;
   JSON and non-TTY stop may pass it. Stop works without the flag.
 - **Stale** (glance) = running and (`now - last_seen` > 2h or `now - started` > 12h).
-  Explicit stop still uses now; `stale_stop` is a flag, not a prompt. Do not clip
-  billable to last_seen on park/stop.
+  Stop on a stale clock ends wall at the **last activity**, not at now.
+  `stale_stop` is a flag, not a prompt. `closed_at` keeps the real close time.
+- Stop JSON carries exact seconds: `active_seconds`, `wall_seconds`,
+  `agent_busy_seconds` and `HH:MM:SS` forms (`active_hms`, `wall_hms`).
+  `active_seconds` is the **user's** active time (`human_active_seconds` is the
+  same number): their prompts and back-and-forth, never the agent's unattended
+  runtime. That runtime is `agent_busy_seconds`. A prompt followed by 45 minutes
+  of autonomous work is about 45 minutes wall and busy, and almost no active.
+  `active_seconds` is null when no hook activity measured it. With
+  `option track-billable active`, billable is the user's active time.
 - When `start` cannot continue, it closes the leftover at **`last_seen`**, then
   starts a new interval. Extra running rows on the ensured task also close at
   `last_seen`. Other continuable clocks stay.

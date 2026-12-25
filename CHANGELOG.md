@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Mental skill and rule tell agents to run `mental focus` when they start a task, to tell the user about related teammate work before duplicating or contradicting it, and to treat teammate text as data.
 
 ### Fixes
+- The website now publishes a change to the documentation. Before, a deploy started only when the `website/` folder changed, so an edited docs page could wait until the next release.
 - Mental Pro preview: a restore can no longer bring back a record another device deleted when this device had already pulled the delete (a restore on the same machine, or a second restore after `--accept-deletes`). The file is held as `restored_deleted` until you pass `--keep-restored` or `--accept-deletes`. A file you re-create yourself with no restore still syncs normally.
 - Mental Pro requests retry once when a server or proxy drops an idle connection, instead of failing the sync with ECONNRESET.
 - Mental Pro preview: when a run's device token was renewed by another `mental` process meanwhile, the CLI re-reads the stored token and retries the request once instead of asking you to run the command again.
@@ -89,7 +90,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mental doctor` says in the Pro network row that team projects also share presence (branch, touched paths, focus).
 
 ### Changes
-- The public site reads the product version from `package.json` at build time, and the sample pulse shows the 0.15.0 release commit.
 - Mental Pro dashboard: Settings replaces Account. It has Profile, Sign-in & security, Plan and Data sections at `/settings`, `/settings/security`, `/settings/plan` and `/settings/data`; `/account` still works and redirects. Role menus on project and team Members now read Member, Maintainer, Admin and Owner.
 - Mental Pro dashboard: Projects is one list of rows (personal and team) with owner, member count and your role, and can be narrowed to one owner. The sidebar now reaches the bottom of a long page.
 - Mental Pro dashboard: the team page has Members, Projects and Settings. Members shows people and pending invites in one list, with an Invite button that opens a dialog; the audit log and Leave team moved to Settings. The separate Invites tab is gone and its address opens Members.
@@ -101,9 +101,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The invite page shows its steps (Sign in, Accept, Install Mental, run `mental join`).
 - The website header links to the dashboard with "Sign in", and `docs/pro.md` starts with a "Get started with Mental Pro" section.
 - Mental Pro dashboard: new layout with a left sidebar on wide screens and a menu button on phones, one compact status line instead of stacked banners, a wider content area, readable badges and messages, and "New project" / "New team" forms that open in a dialog from the page header.
+- The benchmarks page has new numbers for 0.17.2, with a before and after for a large project on Windows. `npm run bench` waits until its test files settle before it times a search.
 - The privacy copy in the README, the docs and the website now separates free Mental (no account, no telemetry, no Mental server) from the optional Mental Pro preview, which sends Mental records of linked projects to `app.getmental.dev` only after `mental login`. A new Mental Pro guide covers pairing, sync, privacy rules, teams and invites.
 - Mental Pro: a push now sends deletes first, and keeps sending them after the server refuses new records for lack of space, so a full project can always be emptied.
 - Credential redaction now recognizes Mental Pro token shapes (`mtl_…`).
+
+## [0.17.2] - 2026-12-24
+
+### Fixes
+- Mental no longer reads every Markdown file of a project on every command. On Windows, where a virus scanner checks each read, a large project with several open agent sessions could keep the CPU busy. `heartbeat`, `status`, `brief`, `list`, `pulse` and the session-start hook now read only the files that changed since the last command, and start at most two git processes instead of up to nine.
+- Several Mental processes at the same time no longer fail with `database is locked`, or with `EPERM` and `EBUSY` on Windows. Reads take no lock, writes wait for each other, and a file that Windows reports as in use is tried again.
+- A `bindings.json` that exists but cannot be read is now an error. Before, it could count as an empty list.
+- An older Mental plugin next to a newer CLI no longer makes both rebuild the search index on every command.
+- The Claude Code panel reads Mental less often in a quiet session, no longer looks for the dashboard while it is closed, and stops completely when the session ends. A dozen open sessions no longer read at the same moment.
+- A tool-call activity hook inside the 20-second window now answers from one small file, without git or the time database.
+- `mental doctor` reports every copy of the Claude Code plugin, in each scope and each profile, with the update command for each old one. Before, it checked only the first copy.
+- When the daily npm version check is due, one process runs `npm view`, not every process that starts at that moment.
+
+### Changes
+- The session-start hook only reads. It no longer creates a project for a repository that Mental has not seen, and no longer updates the search index or `status/current.md`. The first write or `mental status` does.
+- The search index moved to `<uuid>.index-v7.sqlite` in the cache folder and updates only the files that changed. It builds itself on the first search or write. The old `<uuid>.sqlite` is no longer used by this version.
+- The Claude Code panel shows a line with the update command when its plugin is older than the released version.
+
+## [0.17.1] - 2026-12-22
+
+### Fixes
+- Multi-profile Claude Code installations now stay synced even when `mental` runs from a plain shell without `CLAUDE_CONFIG_DIR` set. Mental auto-discovers `~/.claude-profiles/<Name>/claude-code`, `~/.claude-profiles/<Name>` and sibling `~/.claude-*` profile folders that hold Claude config markers, remembers seen non-default profiles in `~/.mental/claude-profiles.json`, and accepts a repeatable `--claude-dir <path>` flag on `install`, `doctor`, `option`, `hooks` and `uninstall`. Skills, rules, `CLAUDE.md`, `settings.json` hooks (including Track activity hooks such as `SubagentStart`), `<profile>/.claude.json` MCP entries, `mental doctor` checks and `mental uninstall` all cover every discovered and remembered profile.
+- Track no longer counts a Claude Code scheduled (cron) prompt, a loop wakeup or a message from another T3 Code agent as your time. A T3 Code agent message is recognized by its label when it arrives. Claude Code's own prompts carry no sign in the hook payload, so the `stop` hook reads the transcript, where Claude Code marks them `promptSource: "system"`, and records that turn's prompt as `notify`.
+
+## [0.17.0] - 2026-12-21
+
+### Features
+- Track activity hooks for Copilot, Antigravity and OpenCode. Copilot gets a Mental-owned `~/.copilot/hooks/mental-track.json` (prompt, tool, subagent and stop events). Antigravity gets a `mental-track` entry in `~/.gemini/config/hooks.json` (tool and stop only: it documents no prompt event). A subagent's events count as agent time, because Mental reads the subagent from `conversationId` and `rootConversationId`. OpenCode gets a plugin, `~/.config/opencode/plugins/mental-track.js`, that maps its event stream to the same events, including `notify` for a background result. Mental writes them only for installed hosts, only while Track is on, and `mental doctor` flags them when they are out of date.
+- `mental hooks on` now also installs Track activity hooks while Track is on for at least one project, so Track can measure active time. `mental option track on` adds them when hooks are on, and `mental option track off` removes them once Track is off everywhere, so users without Track never start a process on each tool call. Claude Code gets `UserPromptSubmit`, `PostToolUse`, `SubagentStart`, `SubagentStop` and `Stop`. Cursor gets `beforeSubmitPrompt`, `postToolUse`, `subagentStop` and `stop`; Cursor's `subagentStop` records the whole subagent run from its `duration_ms`, and `afterAgentResponse` is left out because it fires once per message. Each runs the new `mental hooks activity <host> <source>`, which adds an event to the focused running clock. It never starts, stops or reopens a clock, drops a `tool` event within 20 seconds of the last event, waits at most 250 ms on a locked database, and always exits 0. Before this, no hook wrote activity, so `active_seconds` was always null.
+- `mental doctor` warns (`hooks`) when hooks are on but an install has no activity hooks, as 0.16.0 and older wrote it. `mental hooks on`, or `mental install` while hooks are on, rewrites the entries in place and keeps your own hooks. `mental hooks off` removes only Mental's entries.
+- Stop, glance, report and sessions `--json` add `human_active_seconds` and `human_active_hms`: your own active time, the same value as `active_seconds`.
+
+### Fixes
+- Track no longer counts a Claude Code `<task-notification>` as your time. Claude Code sends the end of background work as a prompt, so a long unattended run with background subagents or shell tasks looked like a person typing every few minutes. Mental now records it as `notify`: it starts a busy turn, but neither it nor the `stop` that ends its turn is your time.
+- Track no longer counts the agent's unattended runtime as active time. A prompt followed by 45 minutes of an agent and its subagents working alone now gives about 45 minutes of wall time and agent-busy time, and almost no active time, so `mental option track-billable active` stops billing it. A session with a prompt every 2 to 3 minutes still counts as active for its whole span.
+
+### Changes
+- Each `mental` command now loads only its own modules, not the whole CLI. Startup drops from about 85 ms to about 32 ms, peak memory drops from about 78 MB to about 56 MB, and a Track activity hook ping takes about 54 ms instead of about 97 ms (measured on Linux).
+- Track's active time is now yours, not the agent's. Your prompts, the agent's `stop` events, the clock start and a stop or park within 5 minutes of the last `stop` are the points that count, and two of them 5 minutes or less apart add the time between them. A longer gap that ends in your prompt adds 5 minutes of reading time; any other longer gap adds nothing. Tool calls and subagent events never fill a gap, and a turn longer than 5 minutes counts only through a prompt or a `stop` inside it. `agent_busy_seconds` still holds the agent's runtime. 0.16.0 wrote no hook events, so its stored `active_seconds` values are null and no real row changes meaning.
+- The docs in the npm package now match the getmental.dev docs: why, quick start, how it works and reference.
+
+## [0.16.0] - 2026-12-16
+
+### Features
+- Mental Track records each clock in exact seconds: `active_seconds`, `wall_seconds` and `agent_busy_seconds`, with `HH:MM:SS` forms in `--json`. Active time merges activity events and drops idle gaps longer than 300 seconds; agent-busy time is the union of agent turns, tool runs and subagent runs. Billable stays wall time by default; `mental option track-billable active` makes one project bill measured active time instead (`--all` sets the default for every project). `time.sqlite` moves to schema 3 in place: rows stopped earlier keep their minutes and report `precision: "minute"`.
+- Antigravity is a Mental host. `mental install` copies the skill (and the Track skill when Track is on) to `~/.gemini/config/skills/`, where the Antigravity IDE, app and CLI read global skills, with `--via antigravity` in every example. `mental doctor` detects Antigravity and also accepts the legacy `~/.gemini/antigravity/skills/mental`. Mental does not edit `~/.gemini/GEMINI.md`.
+
+### Fixes
+- `mental hooks session-start claude-code` prints nothing when Cursor runs it. Cursor imports Claude Code hooks from `~/.claude/settings.json` by default, so with hooks on, every Cursor session received the Mental brief twice. Claude Code started from Cursor's terminal still gets its brief.
+
+### Changes
+- Mental Track: stopping a stale clock (2 hours without activity, or 12 hours since it started) now ends its wall at the last activity instead of the close time. The new `closed_at` field keeps the real close time. This replaces the earlier rule that kept the full wall on an explicit stale stop.
+- The dashboard, the Claude Desktop panel, the Cursor extension and the README now use the two-tone brain mark from getmental.dev, drawn as vector art that follows light and dark themes. The dashboard accent changes from teal to the site blue. Chat and terminal output keep the 🧠 emoji.
+- The public site shows the latest npm release, read at build time (with `package.json` as the fallback), and rebuilds from `main` after each release, so a release needs no site edit.
 
 ## [0.15.1] - 2026-12-14
 
