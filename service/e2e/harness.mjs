@@ -64,6 +64,7 @@ export async function startServer() {
         `APP_ORIGIN=${base}`,
         `GITHUB_APP_CLIENT_ID=${FAKE_APP.clientId}`,
         `GITHUB_APP_CLIENT_SECRET=${FAKE_APP.clientSecret}`,
+        "GITHUB_APP_SLUG=mental-e2e",
         `GITHUB_TOKEN_KEY=${randomBytes(32).toString("base64")}`,
         `GITHUB_WEBHOOK_SECRET=${randomBytes(16).toString("hex")}`,
         `GITHUB_WEB_BASE=${github.webBase}`,

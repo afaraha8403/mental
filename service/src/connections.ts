@@ -34,7 +34,7 @@ function tokenKey(env: Env): Promise<CryptoKey> {
   return key;
 }
 
-const signInAgain = () => new ApiError(401, "platform_sign_in_again", "Sign in again to refresh access to your repositories");
+const signInAgain = () => new ApiError(403, "platform_sign_in_again", "Sign in again to refresh access to your repositories");
 
 /** The associated data binds a ciphertext to one connection and one column, so a copied value fails to decrypt. */
 const aad = (k: Key, field: Field) => new TextEncoder().encode(`mtl-conn-v1|${k.accountId}|${k.provider}|${k.host}|${field}`);
@@ -51,7 +51,7 @@ export async function encryptToken(env: Env, key: Key, field: Field, token: stri
   return `v1.${base64url(out)}`;
 }
 
-/** Decrypts a stored platform token. @throws ApiError 401 `platform_sign_in_again` when it cannot be read. */
+/** Decrypts a stored platform token. @throws ApiError 403 `platform_sign_in_again` when it cannot be read. */
 export async function decryptToken(env: Env, key: Key, field: Field, stored: string): Promise<string> {
   const secret = await tokenKey(env);
   try {
@@ -85,7 +85,7 @@ export async function connectionStatement(env: Env, platform: CodePlatform, acco
     `INSERT INTO connections (account_id, provider, host, provider_user_id, login, access_enc, access_expires_at, refresh_enc, refresh_expires_at, updated_at)
      SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND deleted_at IS NULL)
      ON CONFLICT (account_id, provider, host) DO UPDATE SET login = ?5, access_enc = ?6, access_expires_at = ?7, refresh_enc = ?8, refresh_expires_at = ?9,
-       token_version = token_version + 1, refresh_lease_until = NULL, updated_at = ?10`,
+       token_version = token_version + 1, refresh_lease_until = NULL, repositories_at = NULL, updated_at = ?10`,
   ).bind(accountId, provider, host, user.id, user.login, ...(await sealed(env, { accountId, provider, host }, tokens)), Date.now());
 }
 
@@ -104,8 +104,8 @@ interface TokenRow {
  * lease on the row; the others wait and then use the pair it stored. A pair that a sign-in stored in
  * the meantime always wins.
  *
- * @throws ApiError 401 `platform_not_connected` when the account has no connection to this platform or is being deleted.
- * @throws ApiError 401 `platform_sign_in_again` when only a new sign-in can give a token.
+ * @throws ApiError 403 `platform_not_connected` when the account has no connection to this platform or is being deleted.
+ * @throws ApiError 403 `platform_sign_in_again` when only a new sign-in can give a token.
  * @throws PlatformError when the platform cannot be reached. The stored pair is kept.
  */
 export async function userToken(env: Env, platform: CodePlatform, accountId: string): Promise<string> {
@@ -120,7 +120,7 @@ export async function userToken(env: Env, platform: CodePlatform, accountId: str
     )
       .bind(accountId, provider, host)
       .first<TokenRow>();
-    if (!row) throw new ApiError(401, "platform_not_connected", "Sign in with your code platform first");
+    if (!row) throw new ApiError(403, "platform_not_connected", "Sign in with your code platform first");
     if (!row.access_enc) throw signInAgain();
     const now = Date.now();
     if (row.access_expires_at === null || row.access_expires_at - REFRESH_MARGIN_MS > now) return decryptToken(env, key, "access", row.access_enc);
@@ -146,6 +146,30 @@ export async function userToken(env: Env, platform: CodePlatform, accountId: str
     } else {
       await new Promise((resolve) => setTimeout(resolve, POLL_MS));
     }
+  }
+}
+
+/**
+ * Runs a platform call with the account's token. A 401 can also mean that another request refreshed the
+ * pair while this call was on its way, so the call runs once more when the stored token has changed.
+ *
+ * @throws ApiError 403 `platform_sign_in_again` when the platform refuses the token that is stored now.
+ * @throws ApiError, PlatformError as {@link userToken} and `call` do.
+ */
+export async function withUserToken<T>(env: Env, platform: CodePlatform, accountId: string, call: (token: string) => Promise<T>): Promise<T> {
+  const refused = (error: unknown) => error instanceof PlatformError && error.status === 401;
+  const token = await userToken(env, platform, accountId);
+  try {
+    return await call(token);
+  } catch (error) {
+    if (!refused(error)) throw error;
+  }
+  const current = await userToken(env, platform, accountId);
+  if (current === token) throw signInAgain();
+  try {
+    return await call(current);
+  } catch (error) {
+    throw refused(error) ? signInAgain() : error;
   }
 }
 

@@ -10,6 +10,7 @@ export const STATE_COOKIE = "__Host-mtl_ghs";
 const STATE_TTL_MS = 10 * 60 * 1000;
 const VERIFIER_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
 const JOIN_PATH = /^\/join\/mtl_inv_[A-Za-z0-9]{1,64}$/;
+const REPOSITORY_PATH = /^\/repositories\/(?:repo|prj)_[A-Za-z0-9]{1,64}(?:\/(?:plan|settings))?$/;
 
 /** Error codes the callback sends to `/auth/github/done?error=`. The dashboard maps each to its own text. */
 export type SignInError =
@@ -24,7 +25,7 @@ export type SignInError =
  */
 export function safeReturnTo(value: string | null): string {
   if (value === "/" || value === "/device") return value;
-  return value !== null && JOIN_PATH.test(value) ? value : "/";
+  return value !== null && (JOIN_PATH.test(value) || REPOSITORY_PATH.test(value)) ? value : "/";
 }
 
 // SameSite=Lax, not Strict: the callback is a cross-site top-level navigation from the platform,

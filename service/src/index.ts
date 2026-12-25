@@ -4,13 +4,16 @@ import { runCleanup } from "./cleanup";
 import * as dash from "./dash";
 import { dashExport } from "./export";
 import * as device from "./device";
+import { githubWebhook } from "./github-webhook";
 import * as invites from "./invites";
 import * as teams from "./teams";
 import { ApiError, failure, ok } from "./http";
 import { dashRevokeAllDevices, deviceRevokeAll, markNoticeRead } from "./identity";
 import { isDevMode, readOutbox } from "./mail";
 import { github } from "./platform-github";
+import { dashNotes } from "./notes";
 import * as projects from "./projects";
+import { dashRepositories, installApp, refreshRepositories } from "./repositories";
 import { rotate } from "./rotation";
 import { finishSignIn, startSignIn } from "./sign-in";
 import * as spaces from "./spaces";
@@ -42,9 +45,13 @@ const ROUTES: Route[] = [
   { method: "POST", pattern: "/v1/dash/devices/revoke-all", handler: dashRevokeAllDevices },
   { method: "POST", pattern: "/v1/dash/devices/:id/revoke", handler: dash.dashRevoke },
   { method: "POST", pattern: "/v1/dash/devices/:id/rename", handler: dash.dashRename },
+  { method: "GET", pattern: "/v1/dash/repositories", handler: (ctx) => dashRepositories(ctx, github(ctx.env)) },
+  { method: "POST", pattern: "/v1/dash/repositories/refresh", handler: (ctx) => refreshRepositories(ctx, github(ctx.env)) },
+  { method: "GET", pattern: "/v1/dash/repositories/install", handler: (ctx) => installApp(ctx, github(ctx.env)) },
   { method: "GET", pattern: "/v1/dash/projects", handler: projects.dashProjects },
   { method: "POST", pattern: "/v1/dash/projects", handler: projects.dashCreateProject },
   { method: "GET", pattern: "/v1/dash/projects/:id", handler: teams.dashProject },
+  { method: "GET", pattern: "/v1/dash/projects/:id/notes", handler: dashNotes },
   { method: "POST", pattern: "/v1/dash/projects/:id/rename", handler: projects.dashRenameProject },
   { method: "POST", pattern: "/v1/dash/projects/:id/move", handler: teams.moveProject },
   { method: "POST", pattern: "/v1/dash/projects/:id/delete", handler: projects.dashDeleteProject },
@@ -92,6 +99,8 @@ const ROUTES: Route[] = [
   { method: "DELETE", pattern: "/v1/projects/:id/origins", handler: projects.removeOrigin },
   { method: "POST", pattern: "/v1/spaces/:projectId/push", handler: spaces.push },
   { method: "GET", pattern: "/v1/spaces/:projectId/changes", handler: spaces.changes },
+
+  { method: "POST", pattern: "/v1/webhooks/github", handler: githubWebhook },
 
   { method: "GET", pattern: "/v1/health", handler: async () => ok({ service: "mental-pro", protocol: 1 }) },
   { method: "GET", pattern: "/v1/dev/outbox", handler: devOutbox },

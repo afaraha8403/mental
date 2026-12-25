@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { finishStuckDeletes } from "../src/cleanup";
 import { MAX_ORIGINS_PER_PROJECT, MAX_PROJECTS_PER_ACCOUNT } from "../src/projects";
 import type { SyncSpace } from "../src/sync-space";
-import { account, call, change, db, envWith, newProject, pull, push, unique } from "./helpers";
+import { account, call, change, db, envWith, newProject, pull, push, unique, createTeam, createTeamProject } from "./helpers";
 
 const namespace = env.SYNC_SPACE as DurableObjectNamespace<SyncSpace>;
 const spaceOf = (id: string) => namespace.get(namespace.idFromName(id));
@@ -144,6 +144,16 @@ describe("POST /v1/dash/projects/:id/rename", () => {
     expect(back.status).toBe(403);
     expect(await db().prepare("SELECT name FROM projects WHERE id = ?").bind(team).first()).toEqual({ name: "team-app" });
     expect((await names(owner.session.cookie))[0]).not.toBe("hijack");
+  });
+});
+
+describe("a personal delete of a project that a team owns by now", () => {
+  it("is refused and deletes nothing", async () => {
+    const { session } = await account();
+    const id = await createTeamProject(session, await createTeam(session), "shared");
+    const res = await call(`/v1/dash/projects/${id}/delete`, { json: { confirm: "shared", personal: true }, cookie: session.cookie });
+    expect(res.status).toBe(403);
+    expect((await call(`/v1/dash/projects/${id}`, { cookie: session.cookie })).status).toBe(200);
   });
 });
 

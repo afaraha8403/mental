@@ -172,6 +172,9 @@ export async function dashRenameProject(ctx: Ctx): Promise<Response> {
  *    was authorized before the lock and reaches the space only now.
  * 3. Remove: the D1 rows go (origins, members and tickets cascade).
  *
+ * With `personal: true` the call deletes only a project of the account itself: a page that was opened
+ * before the project moved to a team must not delete the notes of the whole team.
+ *
  * A failed wipe unlocks the project so the call can be retried. A crash
  * between 1 and 3 leaves a locked project that the hourly cleanup finishes
  * (and keeps locked while it keeps failing). A team project goes through
@@ -180,7 +183,7 @@ export async function dashRenameProject(ctx: Ctx): Promise<Response> {
 export async function dashDeleteProject(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireSession(ctx);
   const body = await readJson(ctx.request);
-  if (await isTeamProject(ctx.env, ctx.params.id)) return deleteTeamProject(ctx, accountId, body);
+  if (body.personal !== true && (await isTeamProject(ctx.env, ctx.params.id))) return deleteTeamProject(ctx, accountId, body);
   const project = await ownedProject(ctx.env, accountId, ctx.params.id, true);
   if (typeof body.confirm !== "string" || body.confirm !== project.name) {
     throw new ApiError(400, "bad_request", "confirm must be the exact project name");
@@ -279,9 +282,10 @@ export async function removeOrigin(ctx: Ctx): Promise<Response> {
   const origin = ctx.url.searchParams.get("origin");
   if (!origin) throw new ApiError(400, "bad_request", "origin is required");
   await originManager(ctx, accountId);
-  await ctx.env.DB.prepare("DELETE FROM project_origins WHERE project_id = ? AND origin_norm = ?")
-    .bind(ctx.params.id, origin.trim())
-    .run();
+  await ctx.env.DB.batch([
+    ctx.env.DB.prepare("UPDATE projects SET repository_id = NULL, repository_origin = NULL WHERE id = ? AND repository_origin = ?").bind(ctx.params.id, origin.trim()),
+    ctx.env.DB.prepare("DELETE FROM project_origins WHERE project_id = ? AND origin_norm = ?").bind(ctx.params.id, origin.trim()),
+  ]);
   return ok();
 }
 

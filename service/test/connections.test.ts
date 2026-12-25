@@ -156,7 +156,7 @@ describe("stored tokens", () => {
     const p = await dueForRefresh("octo-spent");
     await userToken(env, platform, p.id);
     await p.store({ ...p.tokens, accessExpiresAt: 1 });
-    await expect(userToken(env, platform, p.id)).rejects.toMatchObject({ status: 401, code: "platform_sign_in_again" });
+    await expect(userToken(env, platform, p.id)).rejects.toMatchObject({ status: 403, code: "platform_sign_in_again" });
     expect(await stored(p.id)).toEqual({ login: "octo-spent", access_enc: null, refresh_enc: null, refresh_lease_until: null });
     const before = gh.requests.length;
     await expect(userToken(env, platform, p.id)).rejects.toMatchObject({ code: "platform_sign_in_again" });
@@ -233,6 +233,6 @@ describe("stored tokens", () => {
   });
 
   it("reports an account without a connection", async () => {
-    await expect(userToken(env, platform, "acc_none")).rejects.toMatchObject({ status: 401, code: "platform_not_connected" });
+    await expect(userToken(env, platform, "acc_none")).rejects.toMatchObject({ status: 403, code: "platform_not_connected" });
   });
 });

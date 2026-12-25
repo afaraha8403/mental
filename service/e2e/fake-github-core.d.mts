@@ -4,6 +4,7 @@ export interface FakeGitHubRepo {
   name: string;
   full_name: string;
   private: boolean;
+  archived: boolean;
   owner: { id: number; login: string; type: "Organization" | "User" };
 }
 
@@ -18,7 +19,11 @@ export interface FakeGitHub {
   renameUser(id: number, login: string): void;
   setEmails(id: number, emails: { email: string; primary: boolean; verified: boolean }[]): void;
   addRepo(o: { owner: string; name: string; ownerType?: "Organization" | "User"; private?: boolean }): FakeGitHubRepo;
-  install(owner: string): void;
+  install(owner: string): { id: number };
+  suspend(owner: string, on?: boolean): void;
+  requireSso(owner: string, on?: boolean): void;
+  renameRepo(fullName: string, name: string): void;
+  transferRepo(fullName: string, newOwner: string, ownerType?: "Organization" | "User"): void;
   uninstall(owner: string): void;
   setPermission(fullName: string, login: string, level: "none" | "read" | "triage" | "write" | "maintain" | "admin"): void;
   autoApprove(login: string | null): void;

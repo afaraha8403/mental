@@ -1,7 +1,7 @@
 /**
  * An in-memory fake of the parts of github.com and api.github.com that Mental Pro uses: the GitHub App
- * user web flow (authorize, code exchange with PKCE S256, refresh rotation) and the user, emails and
- * repository endpoints. It uses only Web APIs, so the vitest Worker tests and the Node e2e server share it.
+ * user web flow (authorize, code exchange with PKCE S256, refresh rotation) and the user, emails,
+ * installation and repository endpoints. It uses only Web APIs, so the vitest Worker tests and the Node e2e server share it.
  *
  * It copies GitHub's behaviour where Mental depends on it: token errors are HTTP 200 with an `error`
  * field, codes and refresh tokens work once, a refresh ends the old access token, and API calls without a User-Agent are refused.
@@ -16,7 +16,7 @@ function b64url(buffer) {
 }
 
 const rand = (prefix) => prefix + crypto.randomUUID().replace(/-/g, "");
-const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const PERMISSION_RANK = { none: 0, read: 1, triage: 2, write: 3, maintain: 4, admin: 5 };
 
@@ -30,7 +30,8 @@ export function createFakeGitHub(o) {
   let nextId = 1_000_000 + Math.floor(Math.random() * 1_000_000_000);
   const users = new Map();
   const repos = new Map();
-  const installs = new Set();
+  /** Installations by owner login in lower case. */
+  const installs = new Map();
   const permissions = new Map();
   const codes = new Map();
   const access = new Map();
@@ -39,6 +40,7 @@ export function createFakeGitHub(o) {
   const requests = [];
   const failures = [];
   const holds = [];
+  const ssoOwners = new Set();
   let autoLogin = null;
   let accessTtl = 28_800;
 
@@ -113,7 +115,20 @@ export function createFakeGitHub(o) {
     return json({ message: "Not Found" }, 404);
   }
 
-  function api(path, req) {
+  const levelOf = (repo, user) => permissions.get(`${repo.id}|${user.id}`) ?? "none";
+
+  function shape(repo, user) {
+    const rank = PERMISSION_RANK[levelOf(repo, user)];
+    return { ...repo, permissions: { admin: rank >= 5, maintain: rank >= 4, push: rank >= 3, triage: rank >= 2, pull: rank >= 1 || !repo.private } };
+  }
+
+  function paged(url, key, items) {
+    const size = Math.min(Number(url.searchParams.get("per_page") ?? 30), 100);
+    const page = Number(url.searchParams.get("page") ?? 1);
+    return json({ total_count: items.length, [key]: items.slice((page - 1) * size, page * size) });
+  }
+
+  function api(url, path, req) {
     if (!req.headers.get("User-Agent")) return json({ message: "Request forbidden by administrative rules." }, 403);
     const shown = /^\/users\/([^/]+)$/.exec(path)?.[1].toLowerCase();
     if (shown) {
@@ -126,17 +141,29 @@ export function createFakeGitHub(o) {
     const user = users.get(t.userId);
     if (path === "/user") return json({ id: user.id, login: user.login, type: "User" });
     if (path === "/user/emails") return json(user.emails);
+    const mine = [...repos.values()].filter((r) => levelOf(r, user) !== "none");
+    if (path === "/user/installations") {
+      const seen = [...installs.values()].filter((i) => mine.some((r) => r.owner.id === i.account.id));
+      return paged(url, "installations", seen);
+    }
+    const listed = /^\/user\/installations\/(\d+)\/repositories$/.exec(path);
+    if (listed) {
+      const install = [...installs.values()].find((i) => i.id === Number(listed[1]));
+      if (!install) return json({ message: "Not Found" }, 404);
+      if (ssoOwners.has(install.account.login.toLowerCase())) {
+        return json({ message: "Resource protected by organization SAML enforcement." }, 403, {
+          "X-GitHub-SSO": `required; url=${o.webBase}/orgs/${install.account.login}/sso?authorization_request=fake`,
+        });
+      }
+      // A suspended installation answers like any other.
+      return paged(url, "repositories", mine.filter((r) => r.owner.id === install.account.id).map((r) => shape(r, user)));
+    }
     const m = /^\/repos\/([^/]+)\/([^/]+)$/.exec(path);
     if (m) {
       const repo = repos.get(`${m[1]}/${m[2]}`.toLowerCase());
-      const level = repo ? permissions.get(`${repo.full_name}|${user.login}`.toLowerCase()) ?? "none" : "none";
-      const visible = repo && (installs.has(repo.owner.login.toLowerCase()) || !repo.private) && (!repo.private || PERMISSION_RANK[level] >= 1);
-      if (!visible) return json({ message: "Not Found" }, 404);
-      const rank = PERMISSION_RANK[level];
-      return json({
-        ...repo,
-        permissions: { admin: rank >= 5, maintain: rank >= 4, push: rank >= 3, triage: rank >= 2, pull: rank >= 1 || !repo.private },
-      });
+      const install = repo && installs.get(repo.owner.login.toLowerCase());
+      const visible = repo && ((install && !install.suspended_at && levelOf(repo, user) !== "none") || !repo.private);
+      return visible ? json(shape(repo, user)) : json({ message: "Not Found" }, 404);
     }
     return json({ message: "Not Found" }, 404);
   }
@@ -150,7 +177,7 @@ export function createFakeGitHub(o) {
     requests.push({ method: req.method, path, api: isApi });
     const failure = failures.findIndex((f) => path === f.path);
     if (failure >= 0) return new Response("unavailable", { status: failures.splice(failure, 1)[0].status });
-    const response = await (isApi ? api(path, req) : web(url, req));
+    const response = await (isApi ? api(url, path, req) : web(url, req));
     const held = holds.findIndex((h) => path === h.path);
     if (held >= 0) {
       const [hold] = holds.splice(held, 1);
@@ -180,18 +207,46 @@ export function createFakeGitHub(o) {
     /** Adds a repository; private by default and owned by an organization. */
     addRepo({ owner, name, ownerType = "Organization", private: isPrivate = true }) {
       const full = `${owner}/${name}`;
-      const repo = { id: nextId++, name, full_name: full, private: isPrivate, owner: { id: nextId++, login: owner, type: ownerType } };
+      const known = [...repos.values()].find((r) => r.owner.login === owner)?.owner ?? installs.get(owner.toLowerCase())?.account;
+      const repo = { id: nextId++, name, full_name: full, private: isPrivate, archived: false, owner: known ?? { id: nextId++, login: owner, type: ownerType } };
       repos.set(full.toLowerCase(), repo);
       return repo;
     },
+    /** Installs the app on every repository of an owner that already has one. Returns the installation. */
     install(owner) {
-      installs.add(owner.toLowerCase());
+      const { owner: account } = [...repos.values()].find((r) => r.owner.login === owner);
+      const installation = { id: nextId++, account, repository_selection: "all", suspended_at: null };
+      installs.set(owner.toLowerCase(), installation);
+      return installation;
+    },
+    suspend(owner, on = true) {
+      installs.get(owner.toLowerCase()).suspended_at = on ? new Date().toISOString() : null;
+    },
+    /** Whether the organization asks for a new single sign-on. */
+    requireSso(owner, on = true) {
+      if (on) ssoOwners.add(owner.toLowerCase());
+      else ssoOwners.delete(owner.toLowerCase());
+    },
+    renameRepo(fullName, name) {
+      const repo = repos.get(fullName.toLowerCase());
+      repos.delete(fullName.toLowerCase());
+      Object.assign(repo, { name, full_name: `${repo.owner.login}/${name}` });
+      repos.set(repo.full_name.toLowerCase(), repo);
+    },
+    /** Moves a repository to another owner. Its id and the rights on it stay. */
+    transferRepo(fullName, newOwner, ownerType = "Organization") {
+      const repo = repos.get(fullName.toLowerCase());
+      repos.delete(fullName.toLowerCase());
+      const known = [...repos.values()].find((r) => r.owner.login === newOwner)?.owner;
+      Object.assign(repo, { full_name: `${newOwner}/${repo.name}`, owner: known ?? { id: nextId++, login: newOwner, type: ownerType } });
+      repos.set(repo.full_name.toLowerCase(), repo);
     },
     uninstall(owner) {
       installs.delete(owner.toLowerCase());
     },
     setPermission(fullName, login, level) {
-      permissions.set(`${fullName}|${login}`.toLowerCase(), level);
+      const user = [...users.values()].find((u) => u.login === login);
+      permissions.set(`${repos.get(fullName.toLowerCase()).id}|${user.id}`, level);
     },
     /** Every later authorize request approves as this login at once, like an app the user already authorized. */
     autoApprove(login) {

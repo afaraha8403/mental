@@ -9,6 +9,9 @@
 -- new sign-in can give a token, and the row stays because it is how the person gets back in.
 -- refresh_lease_until is set while one request refreshes the pair. token_version grows with every change
 -- of the pair, so a slow request can never overwrite a newer one.
+-- repositories_at is when the repository list of this person was read, and null makes the next request
+-- read it again. repositories_info is what that list said besides the repositories, as JSON. A list that
+-- was read before repositories_void_at is not stored, because a webhook has reported a change since.
 CREATE TABLE connections (
   account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
   provider TEXT NOT NULL CHECK (provider IN ('github', 'gitlab')),
@@ -21,6 +24,9 @@ CREATE TABLE connections (
   refresh_expires_at INTEGER,
   token_version INTEGER NOT NULL DEFAULT 0,
   refresh_lease_until INTEGER,
+  repositories_at INTEGER,
+  repositories_info TEXT,
+  repositories_void_at INTEGER,
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (account_id, provider, host),
   UNIQUE (provider, host, provider_user_id)
@@ -49,18 +55,22 @@ DROP TABLE account_merges;
 ALTER TABLE accounts DROP COLUMN recovery_hash;
 ALTER TABLE accounts DROP COLUMN merging_at;
 
--- Installations of the Mental app on a platform, kept current by webhooks.
+-- Installations of the Mental app on a platform, kept current by webhooks. A list that was read before
+-- void_at is not stored. The row stays after an uninstall, because a slow list can still name it.
 CREATE TABLE installations (
   provider TEXT NOT NULL CHECK (provider IN ('github', 'gitlab')),
   installation_id TEXT NOT NULL,
   owner_id TEXT NOT NULL,
   owner_login TEXT NOT NULL,
   suspended_at INTEGER,
+  void_at INTEGER,
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (provider, installation_id)
 );
 
 -- A repository is keyed by the platform's own id. The name is for display only.
+-- invalidated_at is set by webhooks. A repo_access row that was checked before it is void, so a slow
+-- request that saves an older answer afterwards gives no right.
 CREATE TABLE repositories (
   id TEXT NOT NULL PRIMARY KEY,
   provider TEXT NOT NULL CHECK (provider IN ('github', 'gitlab')),
@@ -70,10 +80,14 @@ CREATE TABLE repositories (
   owner_id TEXT NOT NULL,
   installation_id TEXT,
   archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
-  frozen_reason TEXT,
+  frozen_reason TEXT CHECK (frozen_reason IN ('new_owner', 'app_removed', 'deleted')),
+  invalidated_at INTEGER,
   updated_at INTEGER NOT NULL,
   UNIQUE (provider, host, provider_repo_id)
 );
+CREATE INDEX repositories_installation ON repositories (provider, installation_id);
+-- The form of lower(project_origins.origin_norm).
+CREATE INDEX repositories_origin ON repositories (host || '/' || lower(full_name));
 
 -- space_generation grows with every new team space, and everyone joins again. After admin_lock only an
 -- admin of the repository turns team sync on again.
@@ -131,7 +145,9 @@ CREATE TABLE checkout_reservations (
   PRIMARY KEY (scope, scope_id)
 );
 
+-- repository_origin is the address that joined the project to its repository. The repository can have a new name since.
 ALTER TABLE projects ADD COLUMN repository_id TEXT REFERENCES repositories (id) ON DELETE SET NULL;
+ALTER TABLE projects ADD COLUMN repository_origin TEXT;
 CREATE INDEX projects_repository ON projects (repository_id);
 
 -- @rebuild

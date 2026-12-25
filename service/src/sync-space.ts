@@ -138,6 +138,18 @@ const COUNTERS = ["last_seq", "stored_bytes", "live_keys", "total_rows", "purged
 /** The running numbers of a space, read once per call and written back once. */
 type Counters = Record<(typeof COUNTERS)[number], number>;
 
+/** The start of a note: enough to read its title, without the whole body. */
+export interface NoteHead {
+  key: string;
+  kind: string;
+  seq: number;
+  updated_at: number;
+  head: string;
+}
+
+/** Characters of a body in a {@link NoteHead}. The frontmatter that the CLI writes is shorter. */
+export const HEAD_LENGTH = 8000;
+
 /** One page of records, oldest change first. */
 type Page = { changes: ChangeRecord[]; last_seq: number; more: boolean };
 
@@ -463,6 +475,20 @@ export class SyncSpace extends DurableObject<Env> {
    */
   exportPage(accountId: string, since: number, limit: number, ownOnly: boolean): Page {
     return this.page(this.live(), accountId, since, limit, ownOnly);
+  }
+
+  /** The newest `limit` notes with `seq < before` that the account itself wrote: no status, no presence, nothing deleted. */
+  noteHeads(accountId: string, before: number, limit: number): NoteHead[] {
+    this.live();
+    return this.ctx.storage.sql
+      .exec<NoteHead & Record<string, SqlStorageValue>>(
+        `SELECT key, kind, seq, updated_at, substr(body, 1, ${HEAD_LENGTH}) AS head FROM records INDEXED BY records_seq
+         WHERE seq < ?1 AND author_id = ?2 AND deleted = 0 AND kind IN ('hop', 'decision', 'attention', 'note') ORDER BY seq DESC LIMIT ?3`,
+        before,
+        accountId,
+        limit,
+      )
+      .toArray();
   }
 
   private page(n: Counters, accountId: string, since: number, limit: number, ownOnly: boolean): Page {

@@ -14,6 +14,7 @@ export default defineConfig(async () => {
             DEV_MODE: "1",
             GITHUB_APP_CLIENT_ID: "Iv1.test",
             GITHUB_APP_CLIENT_SECRET: "test-client-secret",
+            GITHUB_APP_SLUG: "mental-test",
             GITHUB_WEBHOOK_SECRET: "test-webhook-secret",
             // A fixed test key (32 bytes of 0x07). Production uses a Worker secret.
             GITHUB_TOKEN_KEY: "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",

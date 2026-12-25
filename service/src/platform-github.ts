@@ -1,9 +1,24 @@
+import { ApiError } from "./http";
 import { isDevMode } from "./mail";
-import { type CodePlatform, PlatformError, type PlatformUser, type Tokens } from "./platform";
+import {
+  type CodePlatform,
+  type Permission,
+  type PlatformInstallation,
+  type PlatformList,
+  PlatformError,
+  type PlatformRepo,
+  type PlatformUser,
+  type Tokens,
+} from "./platform";
 
 const GITHUB_WEB = "https://github.com";
 const GITHUB_API = "https://api.github.com";
 const TIMEOUT_MS = 10_000;
+const PAGE = 100;
+/** Repositories kept in one list. With the 100 installations read at most, a list takes at most 131 requests. */
+const MAX_REPOSITORIES = 3000;
+/** Requests on their way at one time. A Worker holds back more than 6, and their timeout would already run. */
+const PARALLEL = 5;
 
 /**
  * The GitHub web and API base URLs. `GITHUB_WEB_BASE` and `GITHUB_API_BASE` apply only in DEV_MODE,
@@ -47,8 +62,8 @@ async function tokenRequest(env: Env, op: "exchange" | "refresh", fields: Record
   };
 }
 
-async function apiGet(env: Env, op: PlatformError["op"], path: string, token: string): Promise<unknown> {
-  const res = await githubFetch(op, new URL(path, githubBases(env).api.replace(/\/?$/, "/")).toString(), {
+function apiFetch(env: Env, op: PlatformError["op"], path: string, token: string): Promise<Response> {
+  return githubFetch(op, new URL(path, githubBases(env).api.replace(/\/?$/, "/")).toString(), {
     headers: {
       Accept: "application/vnd.github+json",
       Authorization: `Bearer ${token}`,
@@ -56,10 +71,17 @@ async function apiGet(env: Env, op: PlatformError["op"], path: string, token: st
       "X-GitHub-Api-Version": "2022-11-28",
     },
   });
+}
+
+async function readBody(op: PlatformError["op"], res: Response): Promise<unknown> {
   if (!res.ok) throw new PlatformError(op, res.status);
   return res.json().catch(() => {
     throw new PlatformError(op, 502);
   });
+}
+
+async function apiGet(env: Env, op: PlatformError["op"], path: string, token: string): Promise<unknown> {
+  return readBody(op, await apiFetch(env, op, path, token));
 }
 
 /** The person's primary address when GitHub marks it verified and it can receive mail, else null. */
@@ -81,6 +103,120 @@ async function readUser(env: Env, token: string): Promise<PlatformUser> {
   const body = (await apiGet(env, "user", "user", token)) as { id?: unknown; login?: unknown } | null;
   if (!Number.isSafeInteger(body?.id) || typeof body?.login !== "string") throw new PlatformError("user", 502);
   return { id: String(body.id), login: body.login, email: await primaryEmail(env, token) };
+}
+
+/** One page of a GitHub list that comes as `{ total_count, <key>: [...] }`. */
+function listPage(op: PlatformError["op"], key: string, body: unknown): { total: number; items: any[] } {
+  const { total_count: total, [key]: items } = (body ?? {}) as Record<string, unknown>;
+  if (typeof total !== "number" || !Array.isArray(items)) throw new PlatformError(op, 502);
+  return { total, items };
+}
+
+function permissionOf(p: Record<string, unknown> | undefined): Permission {
+  if (p?.admin === true) return "admin";
+  if (p?.maintain === true || p?.push === true) return "push";
+  return p?.triage === true || p?.pull === true ? "read" : "none";
+}
+
+/** The single sign-on page of an organization from a refused answer, when GitHub names one on its own site. */
+function signInUrl(env: Env, res: Response): string | null {
+  const url = /^required; url=(\S+)$/.exec(res.headers.get("X-GitHub-SSO") ?? "")?.[1];
+  return url?.startsWith(`${githubBases(env).web}/orgs/`) ? url : null;
+}
+
+/** Runs `work` on every item, a few at a time, and returns the results in the order of the items. */
+async function pooled<T, R>(items: T[], work: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await work(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: PARALLEL }, worker));
+  return out;
+}
+
+/** One page of an installation's repositories. `signInUrl` is set when the organization wants a new single sign-on first. */
+type RepoPage = { total: number; items: any[]; gone: boolean; signInUrl: string | null };
+
+async function repoPage(env: Env, token: string, installationId: string, page: number): Promise<RepoPage> {
+  const res = await apiFetch(env, "repositories", `user/installations/${installationId}/repositories?per_page=${PAGE}&page=${page}`, token);
+  const sso = res.status === 403 ? signInUrl(env, res) : null;
+  // 404: the app was removed after GitHub listed the installation.
+  if (sso || res.status === 404) return { total: 0, items: [], gone: !sso, signInUrl: sso };
+  return { ...listPage("repositories", "repositories", await readBody("repositories", res)), gone: false, signInUrl: null };
+}
+
+function repoOf(installationId: string, r: any): PlatformRepo {
+  if (!Number.isSafeInteger(r?.id) || typeof r.full_name !== "string" || !Number.isSafeInteger(r.owner?.id)) throw new PlatformError("repositories", 502);
+  return {
+    id: String(r.id),
+    fullName: r.full_name,
+    ownerId: String(r.owner.id),
+    installationId,
+    archived: r.archived === true,
+    permission: permissionOf(r.permissions),
+  };
+}
+
+async function readList(env: Env, token: string): Promise<PlatformList> {
+  const { total, items } = listPage("installations", "installations", await apiGet(env, "installations", `user/installations?per_page=${PAGE}`, token));
+  const installations = items.map((i): PlatformInstallation => {
+    if (!Number.isSafeInteger(i?.id) || !Number.isSafeInteger(i.account?.id)) throw new PlatformError("installations", 502);
+    const suspendedAt = i.suspended_at ? Date.parse(i.suspended_at) || Date.now() : null;
+    return { id: String(i.id), ownerId: String(i.account.id), ownerLogin: String(i.account.login ?? ""), suspendedAt, signInUrl: null };
+  });
+  // GitHub still lists the repositories of a suspended installation with the person's rights.
+  const readable = installations.filter((i) => i.suspendedAt === null);
+  const firsts = await pooled(readable, (i) => repoPage(env, token, i.id, 1));
+
+  // The room is shared out before the other pages are read, so the same person always gets the same list.
+  let room = MAX_REPOSITORIES;
+  let truncated = total > PAGE;
+  const taken = firsts.map(({ total: all }) => {
+    const take = Math.min(all, room);
+    room -= take;
+    truncated ||= take < all;
+    return take;
+  });
+  const wanted = readable.flatMap((i, at) => Array.from({ length: Math.max(Math.ceil(taken[at] / PAGE) - 1, 0) }, (_, n) => ({ at, id: i.id, page: n + 2 })));
+  const others = await pooled(wanted, (w) => repoPage(env, token, w.id, w.page));
+
+  // By id: a repository can show up on two pages when the list changes between the requests.
+  const repositories = new Map<string, PlatformRepo>();
+  readable.forEach((installation, at) => {
+    const left = MAX_REPOSITORIES - repositories.size;
+    const pages = [firsts[at], ...others.filter((_, n) => wanted[n].at === at)];
+    installation.signInUrl = pages.find((p) => p.signInUrl)?.signInUrl ?? null;
+    if (installation.signInUrl || pages.some((p) => p.gone)) return;
+    for (const r of pages.flatMap((p) => p.items).slice(0, left)) repositories.set(String(r?.id), repoOf(installation.id, r));
+  });
+  return { installations, repositories: [...repositories.values()], truncated };
+}
+
+/** The install page of the app, with one repository selected when the token can see it. */
+async function installPage(env: Env, token: string | null, fullName: string | null): Promise<string> {
+  if (!env.GITHUB_APP_SLUG) throw new ApiError(503, "platform_not_configured", "The install link is not configured");
+  const page = `${githubBases(env).web}/apps/${encodeURIComponent(env.GITHUB_APP_SLUG)}/installations/new`;
+  const [owner, name, more] = (fullName ?? "").split("/");
+  if (!token || !owner || !name || more !== undefined) return page;
+  try {
+    const repo = (await apiGet(env, "repository", `repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`, token)) as any;
+    if (!Number.isSafeInteger(repo?.id) || !Number.isSafeInteger(repo.owner?.id)) return page;
+    // Without this, GitHub selects "All repositories".
+    const url = new URL(`${page}/permissions`);
+    url.searchParams.set("suggested_target_id", String(repo.owner.id));
+    url.searchParams.set("target_id", String(repo.owner.id));
+    url.searchParams.set("target_type", repo.owner.type === "Organization" ? "Organization" : "User");
+    url.searchParams.append("repository_ids[]", String(repo.id));
+    return url.toString();
+  } catch (error) {
+    // A private repository without the app answers 404, also to its owner. A refused token is the caller's to renew.
+    if (error instanceof PlatformError && error.status !== 401) return page;
+    throw error;
+  }
 }
 
 /** github.com, through the Mental GitHub App's user-to-server web flow. */
@@ -105,5 +241,7 @@ export function github(env: Env): CodePlatform {
       return { user: await readUser(env, tokens.access), tokens };
     },
     refresh: (refreshToken) => tokenRequest(env, "refresh", { grant_type: "refresh_token", refresh_token: refreshToken }),
+    repositories: (token) => readList(env, token),
+    installUrl: (token, fullName) => installPage(env, token, fullName),
   };
 }

@@ -61,11 +61,19 @@ describe("GET /auth/github/start", () => {
   });
 
   it("stores only an allowed return path", async () => {
-    for (const bad of ["//evil.com", "https://evil.com", "/\\evil", "/settings/../x", "/projects"]) {
+    for (const bad of ["//evil.com", "https://evil.com", "/\\evil", "/settings/../x", "/projects", "/repositories/repo_a/../x", "/repositories/repo_a/plan?x=1", "/repositories//evil.com"]) {
       const login = `rt-${unique()}`;
       gh.addUser({ login, email: `${login}@example.com` });
       const { cb } = await viaGitHub(login, { returnTo: bad });
       expect(cb.headers.get("Location"), bad).toBe("/");
+    }
+  });
+
+  it("returns to the page of a repository", async () => {
+    for (const good of ["/repositories/repo_abc", "/repositories/prj_abc/settings"]) {
+      const login = `rt-${unique()}`;
+      gh.addUser({ login, email: `${login}@example.com` });
+      expect((await viaGitHub(login, { returnTo: good })).cb.headers.get("Location")).toBe(good);
     }
   });
 
