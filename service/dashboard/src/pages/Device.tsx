@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { api, ApiError, type DeviceRequest, type JoinTarget } from '../api';
 import { describeError, formatTime } from '../hooks';
-import { useSession } from '../session';
+import { accountLabel, useSession } from '../session';
 import { Link } from '../router';
 import { CopyBlock, Notice, PageHeader } from '../ui';
 
@@ -34,10 +34,7 @@ type Phase =
 /** Pairing page: the user types the code shown by `mental login`, then approves or denies. */
 export function DevicePage() {
   const { state, expire, refresh } = useSession();
-  const accountEmail =
-    state.status === 'in'
-      ? (state.me.account.emails.find((m) => m.is_primary) ?? state.me.account.emails[0])?.email
-      : undefined;
+  const signedInAs = accountLabel(state);
   const [input, setInput] = useState('');
   const [phase, setPhase] = useState<Phase>({ step: 'enter' });
   const [busy, setBusy] = useState(false);
@@ -126,9 +123,9 @@ export function DevicePage() {
     return (
       <section className="card">
         <PageHeader crumb={STEP} title="Approve a device" />
-        {accountEmail && (
+        {signedInAs && (
           <p>
-            Signed in as <strong>{accountEmail}</strong>. Approving gives this device access to this account.
+            Signed in as <strong>{signedInAs}</strong>. Approving gives this device access to this account.
           </p>
         )}
         {project && (

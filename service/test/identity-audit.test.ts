@@ -198,7 +198,7 @@ describe("item 8: notice flooding", () => {
   it("cleanup purges unread notices older than 90 days except security kinds", async () => {
     const s = await signIn();
     const old = Date.now() - 91 * DAY;
-    for (const kind of ["email.claim_attempt", "device.revoked_all", "pro.lapsed", "device.cloned", "device.approved_by_device", "device.approved_in_browser"]) {
+    for (const kind of ["device.revoked_all", "pro.lapsed", "device.cloned", "device.approved_by_device", "device.approved_in_browser"]) {
       await insertNotice(s.accountId, kind, old);
     }
     await insertNotice(s.accountId, "device.revoked_all", Date.now() - 10 * DAY);

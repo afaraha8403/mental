@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, ApiError, type AcceptResult, type InviteSummary, type JoinTarget } from '../api';
 import { describeError, formatTime, useAction } from '../hooks';
 import { Link } from '../router';
-import { useSession } from '../session';
+import { accountLabel, useSession } from '../session';
 import { CopyBlock, LoadError, Notice, PageHeader, Steps } from '../ui';
 import { Tabs } from '../widgets';
 import { GitHubSignIn } from './Auth';
@@ -280,8 +280,7 @@ export function JoinPage({ code }: { code: string }) {
   }
 
   if (stage.step === 'mismatch') {
-    const signedInAs =
-      state.status === 'in' ? (state.me.account.emails.find((m) => m.is_primary) ?? state.me.account.emails[0])?.email : undefined;
+    const signedInAs = accountLabel(state);
     return (
       <section className="card narrow">
         {h1}
@@ -333,7 +332,7 @@ export function JoinPage({ code }: { code: string }) {
   }
 
   if (state.status === 'in') {
-    const signedInAs = (state.me.account.emails.find((m) => m.is_primary) ?? state.me.account.emails[0])?.email;
+    const signedInAs = accountLabel(state);
     return (
       <section className="card narrow">
         {h1}

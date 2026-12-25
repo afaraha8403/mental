@@ -84,7 +84,11 @@ function GitHubIdentity({ me }: { me: Me }) {
         <dt>Email for notices</dt>
         <dd>{email ?? 'None'}</dd>
       </dl>
-      <p className="muted">The address is the primary email of your GitHub user.</p>
+      <p className="muted">
+        {email
+          ? 'The address is the primary email of your GitHub user.'
+          : 'Notices show only in this dashboard. To get them by email, verify a primary address on GitHub that is not a noreply address, then sign in again.'}
+      </p>
     </Section>
   );
 }
@@ -231,11 +235,11 @@ export function SettingsPage({ me, section }: { me: Me; section: SettingsSection
       id: 'security',
       label: 'Sign-in & security',
       content: (
-        <>
+        <div className="stack">
           <GitHubIdentity me={me} />
           <SignOutEverywhere />
           <NoticeList notices={me.notices} />
-        </>
+        </div>
       ),
     },
     { id: 'plan', label: 'Plan', content: <PlanSection me={me} /> },
@@ -243,7 +247,7 @@ export function SettingsPage({ me, section }: { me: Me; section: SettingsSection
       id: 'data',
       label: 'Data',
       content: (
-        <>
+        <div className="stack">
           <Section
             title="Your data"
             description="Download everything Mental Pro holds for you: your projects and every record in them, as one JSON file. Large accounts take a moment to start downloading."
@@ -253,7 +257,7 @@ export function SettingsPage({ me, section }: { me: Me; section: SettingsSection
             </a>
           </Section>
           <DeleteAccount />
-        </>
+        </div>
       ),
     },
   ];

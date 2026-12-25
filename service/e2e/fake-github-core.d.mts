@@ -16,6 +16,7 @@ export interface FakeGitHub {
   };
   user(login: string): { id: number; login: string } | undefined;
   renameUser(id: number, login: string): void;
+  setEmails(id: number, emails: { email: string; primary: boolean; verified: boolean }[]): void;
   addRepo(o: { owner: string; name: string; ownerType?: "Organization" | "User"; private?: boolean }): FakeGitHubRepo;
   install(owner: string): void;
   uninstall(owner: string): void;
@@ -23,6 +24,7 @@ export interface FakeGitHub {
   autoApprove(login: string | null): void;
   approve(authorizeUrl: string, login: string): string;
   failNext(path: string, status?: number): void;
+  holdNext(path: string): { reached: Promise<void>; release: () => void };
   setAccessTtl(seconds: number): void;
   expireAccessTokens(): void;
   tokens(): string[];

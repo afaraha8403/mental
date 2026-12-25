@@ -66,6 +66,7 @@ describe("POST /v1/pro/access-request", () => {
     expect(mails.length - before).toBe(1);
     expect(mails[0]!.text).toContain(s.email);
     expect(mails[0]!.text).toContain("please");
+    expect(mails[0]!.text).toContain(`grant --account ${s.accountId} --remote`);
 
     const t = await signIn();
     expect((await call(REQUEST, { json: {}, cookie: t.cookie })).status).toBe(200);

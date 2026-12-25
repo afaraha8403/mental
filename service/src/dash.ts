@@ -15,7 +15,7 @@ import { deleteTeamData } from "./teams";
 export async function dashMe(ctx: Ctx): Promise<Response> {
   const { accountId, sessionHash } = await requireSession(ctx);
   const [account, emails, entitlements] = await ctx.env.DB.batch([
-    ctx.env.DB.prepare("SELECT id, display_name, github_login FROM accounts WHERE id = ?").bind(accountId),
+    ctx.env.DB.prepare("SELECT id, display_name, (SELECT login FROM connections WHERE account_id = accounts.id AND provider = 'github' AND host = 'github.com') AS github_login FROM accounts WHERE id = ?").bind(accountId),
     ctx.env.DB.prepare(
       "SELECT email_norm AS email, verified_at, is_primary FROM account_emails WHERE account_id = ? ORDER BY is_primary DESC, email_norm",
     ).bind(accountId),
@@ -217,7 +217,10 @@ export async function deleteAccountData(env: Env, accountId: string, options: De
     }
   }
 
-  const emails = await env.DB.prepare("SELECT email_norm FROM account_emails WHERE account_id = ?")
+  // An invite this account accepted can carry an address it had before.
+  const emails = await env.DB.prepare(
+    "SELECT email_norm FROM account_emails WHERE account_id = ?1 UNION SELECT email_norm FROM invites WHERE accepted_by = ?1",
+  )
     .bind(accountId)
     .all<{ email_norm: string }>();
   const ownedTeams = await env.DB.prepare("SELECT team_id FROM team_members WHERE account_id = ? AND role = 'owner' AND status = 'active'")

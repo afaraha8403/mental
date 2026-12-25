@@ -10,7 +10,7 @@ interface Env {
   GITHUB_APP_CLIENT_SECRET?: string;
   /** Secret that signs GitHub webhook deliveries (a Worker secret). */
   GITHUB_WEBHOOK_SECRET?: string;
-  /** Base64 of 32 random bytes: the AES-GCM key for stored GitHub tokens (a Worker secret). */
+  /** Base64 of 32 random bytes: the AES-GCM key for stored platform tokens (a Worker secret). */
   GITHUB_TOKEN_KEY?: string;
   /** DEV_MODE only: base URL of a fake github.com, for tests. */
   GITHUB_WEB_BASE?: string;

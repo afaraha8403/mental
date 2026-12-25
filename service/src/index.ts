@@ -1,5 +1,4 @@
 import { requestAccess } from "./access";
-import { githubCallback, githubStart } from "./github-auth";
 import { type Ctx, checkOrigin, logout } from "./auth";
 import { runCleanup } from "./cleanup";
 import * as dash from "./dash";
@@ -10,8 +9,10 @@ import * as teams from "./teams";
 import { ApiError, failure, ok } from "./http";
 import { dashRevokeAllDevices, deviceRevokeAll, markNoticeRead } from "./identity";
 import { isDevMode, readOutbox } from "./mail";
+import { github } from "./platform-github";
 import * as projects from "./projects";
 import { rotate } from "./rotation";
+import { finishSignIn, startSignIn } from "./sign-in";
 import * as spaces from "./spaces";
 import { SyncSpace } from "./sync-space";
 
@@ -29,8 +30,8 @@ interface Route {
 
 const ROUTES: Route[] = [
   { method: "POST", pattern: "/auth/logout", handler: logout },
-  { method: "GET", pattern: "/auth/github/start", handler: githubStart },
-  { method: "GET", pattern: "/auth/github/callback", handler: githubCallback },
+  { method: "GET", pattern: "/auth/github/start", handler: (ctx) => startSignIn(ctx, github(ctx.env)) },
+  { method: "GET", pattern: "/auth/github/callback", handler: (ctx) => finishSignIn(ctx, github(ctx.env)) },
 
   { method: "GET", pattern: "/v1/dash/me", handler: dash.dashMe },
   { method: "POST", pattern: "/v1/pro/access-request", handler: requestAccess },

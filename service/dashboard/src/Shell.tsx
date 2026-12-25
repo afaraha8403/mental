@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { api } from './api';
 import { SecurityNoticeBanner } from './pages/Notices';
 import { Link, useRouter } from './router';
-import { useSession } from './session';
+import { accountLabel, useSession } from './session';
 import { ProBanner } from './widgets';
 
 const NAV = [
@@ -75,7 +75,7 @@ function SideNav() {
     navigate('/', { replace: true });
   }
 
-  const email = state.status === 'in' ? (state.me.account.emails.find((m) => m.is_primary) ?? state.me.account.emails[0])?.email : undefined;
+  const signedInAs = accountLabel(state);
 
   return (
     <header className="side" data-open={open} onKeyDown={onKeyDown}>
@@ -101,9 +101,9 @@ function SideNav() {
           </ul>
         </nav>
         <div className="side-account">
-          {email && (
+          {signedInAs && (
             <p>
-              <Link to="/settings">{`Account: ${email}`}</Link>
+              <Link to="/settings">{`Account: ${signedInAs}`}</Link>
             </p>
           )}
           <button type="button" className="btn secondary" onClick={() => void signOut()} disabled={leaving}>

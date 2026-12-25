@@ -47,14 +47,6 @@ const GITHUB_ERRORS: Record<string, { title: string; text: string }> = {
     title: 'GitHub sign-in cancelled',
     text: 'You did not authorize Mental on GitHub, so nothing changed. Start again when you are ready.',
   },
-  github_email_unverified: {
-    title: 'GitHub has no verified email for you',
-    text: 'Mental needs a verified, primary email address on your GitHub account for security notices. Verify one in your GitHub email settings, then try again.',
-  },
-  email_in_use: {
-    title: 'Your email belongs to another account',
-    text: 'The email address of this GitHub user belongs to an existing Mental account. Sign in with the GitHub user of that account, or contact support.',
-  },
   account_unavailable: {
     title: 'This account is not available',
     text: 'The Mental account of this GitHub user was deleted. Contact support if this is unexpected.',

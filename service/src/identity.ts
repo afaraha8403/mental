@@ -8,7 +8,6 @@ export type NoticeKind =
   | "device.approved_by_device"
   | "device.approved_in_browser"
   | "device.revoked_all"
-  | "email.claim_attempt"
   | "pro.lapsed"
   | "device.cloned";
 

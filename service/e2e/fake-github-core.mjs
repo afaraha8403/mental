@@ -4,7 +4,7 @@
  * repository endpoints. It uses only Web APIs, so the vitest Worker tests and the Node e2e server share it.
  *
  * It copies GitHub's behaviour where Mental depends on it: token errors are HTTP 200 with an `error`
- * field, codes and refresh tokens work once, and API calls without a User-Agent are refused.
+ * field, codes and refresh tokens work once, a refresh ends the old access token, and API calls without a User-Agent are refused.
  */
 
 const enc = new TextEncoder();
@@ -38,6 +38,7 @@ export function createFakeGitHub(o) {
   const issued = [];
   const requests = [];
   const failures = [];
+  const holds = [];
   let autoLogin = null;
   let accessTtl = 28_800;
 
@@ -46,7 +47,7 @@ export function createFakeGitHub(o) {
     const r = rand("ghr_");
     issued.push(a, r);
     access.set(a, { userId, exp: Date.now() + accessTtl * 1000 });
-    refresh.set(r, { userId });
+    refresh.set(r, { userId, access: a });
     return { access_token: a, expires_in: accessTtl, refresh_token: r, refresh_token_expires_in: 15_811_200, token_type: "bearer", scope: "" };
   }
 
@@ -97,7 +98,9 @@ export function createFakeGitHub(o) {
       if (f.grant_type === "refresh_token") {
         const r = refresh.get(f.refresh_token);
         if (!r) return json({ error: "bad_refresh_token" });
+        // GitHub ends both old tokens at once.
         refresh.delete(f.refresh_token);
+        access.delete(r.access);
         return json(mint(r.userId));
       }
       const c = codes.get(f.code);
@@ -112,6 +115,11 @@ export function createFakeGitHub(o) {
 
   function api(path, req) {
     if (!req.headers.get("User-Agent")) return json({ message: "Request forbidden by administrative rules." }, 403);
+    const shown = /^\/users\/([^/]+)$/.exec(path)?.[1].toLowerCase();
+    if (shown) {
+      const found = [...users.values()].find((u) => u.login.toLowerCase() === shown);
+      return found ? json({ id: found.id, login: found.login, type: "User" }) : json({ message: "Not Found" }, 404);
+    }
     const bearer = /^Bearer (\S+)$/.exec(req.headers.get("Authorization") ?? "")?.[1];
     const t = bearer && access.get(bearer);
     if (!t || t.exp < Date.now()) return json({ message: "Bad credentials" }, 401);
@@ -142,7 +150,14 @@ export function createFakeGitHub(o) {
     requests.push({ method: req.method, path, api: isApi });
     const failure = failures.findIndex((f) => path === f.path);
     if (failure >= 0) return new Response("unavailable", { status: failures.splice(failure, 1)[0].status });
-    return isApi ? api(path, req) : web(url, req);
+    const response = await (isApi ? api(path, req) : web(url, req));
+    const held = holds.findIndex((h) => path === h.path);
+    if (held >= 0) {
+      const [hold] = holds.splice(held, 1);
+      hold.reached();
+      await hold.released;
+    }
+    return response;
   }
 
   return {
@@ -158,6 +173,9 @@ export function createFakeGitHub(o) {
     user: (login) => [...users.values()].find((u) => u.login === login),
     renameUser(id, login) {
       users.get(id).login = login;
+    },
+    setEmails(id, emails) {
+      users.get(id).emails = emails;
     },
     /** Adds a repository; private by default and owned by an organization. */
     addRepo({ owner, name, ownerType = "Organization", private: isPrivate = true }) {
@@ -189,6 +207,14 @@ export function createFakeGitHub(o) {
     /** The next request to `path` (web path or API path without the base) fails with `status`. */
     failNext(path, status = 502) {
       failures.push({ path, status });
+    },
+    /** The next request to `path` is processed, but its answer waits for `release()`. `reached` resolves when it waits. */
+    holdNext(path) {
+      let reached, release;
+      const reachedPromise = new Promise((resolve) => (reached = resolve));
+      const released = new Promise((resolve) => (release = resolve));
+      holds.push({ path, reached, released });
+      return { reached: reachedPromise, release };
     },
     setAccessTtl(seconds) {
       accessTtl = seconds;

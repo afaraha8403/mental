@@ -25,7 +25,7 @@ mental login
 ```
 
 1. Mental prints a device code (`XXXX-XXXX`) and a URL. It opens your browser when it can. `--no-open` only prints them. `--name` sets the device name in the dashboard.
-2. Sign in at <https://app.getmental.dev> with GitHub. GitHub is the only way to sign in.
+2. Sign in at <https://app.getmental.dev> with GitHub. GitHub is the only way to sign in. Your account belongs to your GitHub user, so a new GitHub name or email address changes nothing. Mental uses your primary, verified GitHub email for notices and invites. If you have none, or it is a noreply address, you can still sign in, and notices show only in the dashboard.
 3. Open `/device`. Check the device name and place, then approve the code.
 4. `mental login` finishes and saves `~/.mental/pro.json` (mode `0600`).
 
@@ -379,11 +379,17 @@ If you have no Pro of your own but your team has it, the dashboard shows "Pro th
 The maintainer runs the operator script from `service/`. Use `--remote` for production, or `--local --persist-to <dir>` for a local database.
 
 ```bash
+node scripts/pro.mjs requests --remote                          # who asked for access
+node scripts/pro.mjs grant  --account acc_... --remote           # the account id from the request
+node scripts/pro.mjs grant  --github ada --remote               # the account of this GitHub user
 node scripts/pro.mjs grant  --email ada@example.com --until 2027-03-31 --note "pilot, renew in March" --remote
 node scripts/pro.mjs grant  --team acme-robotics --remote       # open-ended
 node scripts/pro.mjs revoke --email ada@example.com --remote    # ends the grant now; grace starts
 node scripts/pro.mjs list --remote                              # every grant, with its status
+node scripts/pro.mjs link --account acc_... --github ada --remote
 ```
+
+`link` connects an account from before GitHub sign-in to a GitHub user. That person can then sign in to the account. It never replaces an existing connection.
 
 ## Your data
 

@@ -1,7 +1,7 @@
 import { env as cfEnv } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FakeGitHub } from "../e2e/fake-github-core.mjs";
-import { decryptToken } from "../src/github";
+import { decryptToken } from "../src/connections";
 import { call, db, envWith, setCookie, signIn, unique } from "./helpers";
 import { useFakeGitHub } from "./github-fake";
 
@@ -35,7 +35,10 @@ async function viaGitHub(login: string, o: { session?: string; returnTo?: string
 }
 
 const accountOf = (githubId: number) =>
-  db().prepare("SELECT id, github_login FROM accounts WHERE github_user_id = ?").bind(githubId).first<{ id: string; github_login: string }>();
+  db().prepare("SELECT account_id AS id, login FROM connections WHERE provider = 'github' AND host = 'github.com' AND provider_user_id = ?").bind(String(githubId))
+    .first<{ id: string; login: string }>();
+const emailsOf = async (accountId: string) =>
+  (await db().prepare("SELECT email_norm FROM account_emails WHERE account_id = ? ORDER BY email_norm").bind(accountId).all<{ email_norm: string }>()).results.map((r) => r.email_norm);
 
 function assertNoLeak(...bodies: unknown[]) {
   const haystack = [...logs, ...bodies.map((b) => JSON.stringify(b))].join("\n");
@@ -84,11 +87,11 @@ describe("GET /auth/github/callback: sign in", () => {
     expect(setCookie(cb.headers, SESSION)).toMatch(/^__Host-mtl_ses=mtl_ses_/);
     expect(setCookie(cb.headers, STATE)).toBe(`${STATE}=`);
     const acc = await accountOf(user.id);
-    expect(acc?.github_login).toBe(login);
+    expect(acc?.login).toBe(login);
     const emails = (await db().prepare("SELECT email_norm, is_primary, verified_at IS NOT NULL AS verified FROM account_emails WHERE account_id = ?").bind(acc!.id).all()).results;
     expect(emails).toEqual([{ email_norm: `${login}@example.com`.toLowerCase(), is_primary: 1, verified: 1 }]);
-    const tok = await db().prepare("SELECT access_enc FROM github_tokens WHERE account_id = ?").bind(acc!.id).first<{ access_enc: string }>();
-    expect(await decryptToken(env, acc!.id, "access", tok!.access_enc)).toMatch(/^ghu_/);
+    const tok = await db().prepare("SELECT access_enc FROM connections WHERE account_id = ?").bind(acc!.id).first<{ access_enc: string }>();
+    expect(await decryptToken(env, { accountId: acc!.id, provider: "github", host: "github.com" }, "access", tok!.access_enc)).toMatch(/^ghu_/);
 
     const me = await call("/v1/dash/me", { cookie: setCookie(cb.headers, SESSION) });
     expect(me.body.github).toEqual({ login });
@@ -103,7 +106,7 @@ describe("GET /auth/github/callback: sign in", () => {
     gh.renameUser(user.id, `${login}-renamed`);
     const { cb } = await viaGitHub(`${login}-renamed`);
     expect(cb.headers.get("Location")).toBe("/");
-    expect(await accountOf(user.id)).toEqual({ id: first!.id, github_login: `${login}-renamed` });
+    expect(await accountOf(user.id)).toEqual({ id: first!.id, login: `${login}-renamed` });
     expect((await db().prepare("SELECT COUNT(*) AS n FROM account_emails WHERE account_id = ?").bind(first!.id).first<{ n: number }>())!.n).toBe(1);
   });
 
@@ -128,7 +131,7 @@ describe("GET /auth/github/callback: sign in", () => {
       const res = await call(back.pathname + back.search, { cookie, env });
       expect(res.headers.get("Location")).toBe("/auth/github/done?error=state_invalid");
     }
-    await db().prepare("UPDATE github_auth_states SET expires_at = 1").run();
+    await db().prepare("UPDATE sign_in_states SET expires_at = 1").run();
     const late = await call(back.pathname + back.search, { cookie: setCookie(start.headers, STATE), env });
     expect(late.headers.get("Location")).toBe("/auth/github/done?error=state_invalid");
     expect(gh.requests.some((r) => r.path === "/login/oauth/access_token")).toBe(false);
@@ -155,25 +158,51 @@ describe("GET /auth/github/callback: sign in", () => {
     assertNoLeak(cb.body);
   });
 
-  it("refuses a new GitHub user without a usable verified email", async () => {
+  it("signs in a GitHub user without a usable email address", async () => {
     const login = `unv-${unique()}`;
     const user = gh.addUser({ login, email: `${login}@example.com`, verified: false });
     const { cb } = await viaGitHub(login);
-    expect(cb.headers.get("Location")).toBe("/auth/github/done?error=github_email_unverified");
-    expect(await accountOf(user.id)).toBeNull();
+    expect(cb.headers.get("Location")).toBe("/");
+    expect(await emailsOf((await accountOf(user.id))!.id)).toEqual([]);
+    const me = await call("/v1/dash/me", { cookie: setCookie(cb.headers, SESSION) });
+    expect(me.body.account.emails).toEqual([]);
+    expect(me.body.github).toEqual({ login });
   });
 
-  it("never links by email: a new GitHub user whose email belongs to an account is refused, and the owner is told once", async () => {
-    const owner = await signIn();
+  it("follows the address on GitHub, and keeps the old one when GitHub does not answer", async () => {
+    const login = `addr-${unique()}`;
+    const user = gh.addUser({ login, email: `${login}@example.com` });
+    const signInWith = async (email: string, verified: boolean) => {
+      gh.setEmails(user.id, [{ email, primary: true, verified }]);
+      await viaGitHub(login);
+      return emailsOf((await accountOf(user.id))!.id);
+    };
+    expect(await signInWith(`${login}@example.com`, true)).toEqual([`${login}@example.com`]);
+    expect(await signInWith(`${login}@new.example`, true)).toEqual([`${login}@new.example`]);
+    gh.failNext("/user/emails", 502);
+    expect(await signInWith(`${login}@later.example`, true)).toEqual([`${login}@new.example`]);
+    expect(await signInWith(`${login}@later.example`, false)).toEqual([]);
+  });
+
+  it("gives an address to the newest proof without giving access to the account that had it", async () => {
+    const before = await signIn();
     const login = `clash-${unique()}`;
-    const user = gh.addUser({ login, email: owner.email });
-    for (let i = 0; i < 2; i++) {
-      const { cb } = await viaGitHub(login);
-      expect(cb.headers.get("Location")).toBe("/auth/github/done?error=email_in_use");
-    }
-    expect(await accountOf(user.id)).toBeNull();
-    const notices = await db().prepare("SELECT COUNT(*) AS n FROM account_notices WHERE account_id = ? AND kind = 'email.claim_attempt'").bind(owner.accountId).first<{ n: number }>();
-    expect(notices!.n).toBe(1);
+    const user = gh.addUser({ login, email: before.email });
+    const { cb } = await viaGitHub(login);
+    expect(cb.headers.get("Location")).toBe("/");
+    const acc = (await accountOf(user.id))!;
+    expect(acc.id).not.toBe(before.accountId);
+    expect(await emailsOf(acc.id)).toEqual([before.email]);
+    expect(await emailsOf(before.accountId)).toEqual([]);
+    expect((await call("/v1/dash/me", { cookie: before.cookie })).body.account.id).toBe(before.accountId);
+  });
+
+  it("opens one account when a new person signs in twice at once", async () => {
+    const login = `twice-${unique()}`;
+    const user = gh.addUser({ login, email: `${login}@example.com` });
+    const done = await Promise.all([viaGitHub(login), viaGitHub(login)]);
+    const ids = await Promise.all(done.map(async ({ cb }) => (await call("/v1/dash/me", { cookie: setCookie(cb.headers, SESSION) })).body.account.id));
+    expect(ids).toEqual([(await accountOf(user.id))!.id, ids[0]]);
   });
 
   it("signs a signed-in person who picks another GitHub user in to that user's own account", async () => {
@@ -190,9 +219,30 @@ describe("GET /auth/github/callback: sign in", () => {
     const login = `gone-${unique()}`;
     const user = gh.addUser({ login, email: `${login}@example.com` });
     await viaGitHub(login);
-    await db().prepare("UPDATE accounts SET deleted_at = 1 WHERE github_user_id = ?").bind(user.id).run();
+    await db().prepare("UPDATE accounts SET deleted_at = 1 WHERE id = ?").bind((await accountOf(user.id))!.id).run();
     const { cb } = await viaGitHub(login);
     expect(cb.headers.get("Location")).toBe("/auth/github/done?error=account_unavailable");
+  });
+
+  it("changes nothing when the deletion of the account starts during the sign-in", async () => {
+    const login = `mid-${unique()}`;
+    const user = gh.addUser({ login, email: `${login}@example.com` });
+    await viaGitHub(login);
+    const { id } = (await accountOf(user.id))!;
+    gh.setEmails(user.id, [{ email: `${login}@new.example`, primary: true, verified: true }]);
+    const DB = new Proxy(env.DB, {
+      get(target, name) {
+        if (name !== "batch") return Reflect.get(target, name).bind(target);
+        return async (statements: D1PreparedStatement[]) => {
+          await target.prepare("UPDATE accounts SET deleted_at = 1 WHERE id = ?").bind(id).run();
+          return target.batch(statements);
+        };
+      },
+    });
+    const { cb } = await viaGitHub(login, { e: envWith({ DB }) });
+    expect(cb.headers.get("Location")).toBe("/auth/github/done?error=account_unavailable");
+    expect(setCookie(cb.headers, SESSION)).toBeUndefined();
+    expect(await emailsOf(id)).toEqual([`${login}@example.com`]);
   });
 
   it("refuses a start from another host than APP_ORIGIN", async () => {

@@ -1,20 +1,29 @@
 // Runs scripts/pro.mjs against a fresh local D1 in a scratch directory.
 // Plain node:test (not vitest): the vitest pool runs inside workerd and cannot spawn processes.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { startFakeGitHub } from "../e2e/fake-github.mjs";
 
 const SERVICE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = path.join(SERVICE, "scripts", "pro.mjs");
 const DAY = 86_400_000;
 let dir;
+let github;
 
 const sh = (cmd, args) => spawnSync(cmd, args, { cwd: SERVICE, encoding: "utf8" });
 const pro = (...args) => sh("node", [SCRIPT, ...args]);
+/** Runs the script without blocking this process, which also serves the fake GitHub. */
+const proGitHub = (...args) =>
+  new Promise((resolve) =>
+    execFile("node", [SCRIPT, ...args], { cwd: SERVICE, encoding: "utf8", env: { ...process.env, GITHUB_API_BASE: github.apiBase } }, (error, stdout, stderr) =>
+      resolve({ status: error ? 1 : 0, stdout, stderr }),
+    ),
+  );
 const local = () => ["--local", "--persist-to", dir];
 const rows = (...args) => JSON.parse(pro("list", "--json", ...local(), ...args).stdout);
 const sql = (command) => {
@@ -23,7 +32,8 @@ const sql = (command) => {
   return JSON.parse(r.stdout.slice(r.stdout.indexOf("[")))[0].results;
 };
 
-before(() => {
+before(async () => {
+  github = await startFakeGitHub("http://localhost/auth/github/callback");
   dir = mkdtempSync(path.join(tmpdir(), "mental-pro-test-"));
   const mig = sh("npx", ["wrangler", "d1", "migrations", "apply", "mental-pro", ...local()]);
   assert.equal(mig.status, 0, mig.stderr + mig.stdout);
@@ -33,7 +43,10 @@ before(() => {
       "INSERT INTO teams (id, name, slug, created_by, created_at) VALUES ('team_x', 'X', 'acme-robotics', 'acc_a', 1)",
   );
 });
-after(() => dir && rmSync(dir, { recursive: true, force: true }));
+after(async () => {
+  await github?.stop();
+  if (dir) rmSync(dir, { recursive: true, force: true });
+});
 
 describe("scripts/pro.mjs", () => {
   it("lists nothing on a fresh database", () => {
@@ -163,7 +176,7 @@ describe("scripts/pro.mjs", () => {
         "INSERT INTO pro_access_requests (id, account_id, message, created_at) VALUES ('par_1', 'acc_r', 'hello \u001b[31mred', 1700000000000)",
     );
     const listed = JSON.parse(pro("requests", "--json", ...local()).stdout);
-    assert.deepEqual(listed.map((r) => r.email), ["r@example.com"]);
+    assert.deepEqual(listed.map((r) => r.who), ["r@example.com"]);
     const text = pro("requests", ...local()).stdout;
     assert.match(text, /r@example\.com/);
     assert.doesNotMatch(text, /\u001b/, "control characters from a message never reach the terminal");
@@ -173,5 +186,33 @@ describe("scripts/pro.mjs", () => {
     assert.equal(granted.status, 0, granted.stderr);
     assert.deepEqual(JSON.parse(pro("requests", "--json", ...local()).stdout), []);
     assert.equal(sql("SELECT closed_at IS NOT NULL AS closed FROM pro_access_requests WHERE id = 'par_1'")[0].closed, 1);
+  });
+
+  it("links an account to a GitHub user once, then grants by login, also after a rename", async () => {
+    sql("INSERT INTO accounts (id, created_at) VALUES ('acc_l', 1), ('acc_m', 1)");
+    const user = github.fake.addUser({ login: "octo-link" });
+    const other = github.fake.addUser({ login: "octo-other" });
+    const link = (account, login) => proGitHub("link", "--account", account, "--github", login, ...local());
+
+    assert.match((await link("acc_none", "octo-link")).stderr, /no such account/);
+    assert.match((await link("acc_l", "nobody-here")).stderr, /GitHub has no user/);
+    assert.match((await link("acc_l'; --", "octo-link")).stderr, /account id/);
+    const linked = await link("acc_l", "octo-link");
+    assert.equal(linked.status, 0, linked.stderr);
+    assert.match((await link("acc_l", other.login)).stderr, /already has a GitHub user/);
+    assert.match((await link("acc_m", "octo-link")).stderr, /already signs in/);
+    assert.deepEqual(sql("SELECT account_id, provider_user_id, login, access_enc FROM connections"), [
+      { account_id: "acc_l", provider_user_id: String(user.id), login: "octo-link", access_enc: null },
+    ]);
+
+    github.fake.renameUser(user.id, "octo-renamed");
+    const granted = await proGitHub("grant", "--github", "octo-renamed", ...local());
+    assert.equal(granted.status, 0, granted.stderr);
+    assert.deepEqual(rows().filter((r) => r.who === "@octo-link").map((r) => r.status), ["active"]);
+    const byId = pro("grant", "--account", "acc_m", ...local());
+    assert.equal(byId.status, 0, byId.stderr);
+    assert.equal(rows("--account", "acc_m").length, 1);
+    assert.match(pro("grant", "--account", "acc_none", ...local()).stderr, /no such account/);
+    assert.match((await proGitHub("grant", "--github", other.login, ...local())).stderr, /no such account for this GitHub user/);
   });
 });

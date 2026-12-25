@@ -49,23 +49,24 @@ export function auditStatement(
  * Computes the handle of every account that ever belonged to the team
  * (removed members included, so a handle never shifts when someone leaves).
  *
- * A handle is the account display name, or the local part of the primary
- * email. It is unique within the team, case-insensitively: the member who
+ * A handle is the account display name, the local part of the primary
+ * email, or the login on the code platform. It is unique within the team, case-insensitively: the member who
  * joined first keeps the plain handle and later ones get `-2`, `-3`, ...
  */
 export async function teamHandles(env: Env, teamId: string): Promise<Map<string, string>> {
   const { results } = await env.DB.prepare(
     `SELECT tm.account_id, a.display_name,
-       (SELECT e.email_norm FROM account_emails e WHERE e.account_id = tm.account_id ORDER BY e.is_primary DESC, e.email_norm LIMIT 1) AS email
+       (SELECT e.email_norm FROM account_emails e WHERE e.account_id = tm.account_id ORDER BY e.is_primary DESC, e.email_norm LIMIT 1) AS email,
+       (SELECT c.login FROM connections c WHERE c.account_id = tm.account_id ORDER BY c.provider LIMIT 1) AS login
      FROM team_members tm JOIN accounts a ON a.id = tm.account_id
      WHERE tm.team_id = ? ORDER BY tm.joined_at, tm.account_id`,
   )
     .bind(teamId)
-    .all<{ account_id: string; display_name: string | null; email: string | null }>();
+    .all<{ account_id: string; display_name: string | null; email: string | null; login: string | null }>();
   const taken = new Set<string>();
   const out = new Map<string, string>();
   for (const row of results) {
-    const base = row.display_name || row.email?.split("@")[0] || "member";
+    const base = row.display_name || row.email?.split("@")[0] || row.login || "member";
     let handle = base;
     for (let n = 2; taken.has(handle.toLowerCase()); n++) handle = `${base}-${n}`;
     taken.add(handle.toLowerCase());

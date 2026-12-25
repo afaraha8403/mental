@@ -47,14 +47,15 @@ async function mailOperator(env: Env, accountId: string, request: AccessRequest)
   if (!env.OPERATOR_EMAIL) return;
   try {
     const row = await env.DB.prepare(
-      "SELECT email_norm FROM account_emails WHERE account_id = ? ORDER BY is_primary DESC, verified_at IS NULL, email_norm LIMIT 1",
+      `SELECT COALESCE((SELECT email_norm FROM account_emails WHERE account_id = ?1 ORDER BY is_primary DESC, verified_at IS NULL, email_norm LIMIT 1),
+        (SELECT '@' || login FROM connections WHERE account_id = ?1 AND provider = 'github')) AS who`,
     )
       .bind(accountId)
-      .first<{ email_norm: string }>();
+      .first<{ who: string | null }>();
     await sendMail(env, {
       to: env.OPERATOR_EMAIL,
       subject: "Mental Pro access request",
-      text: `${row?.email_norm ?? "An account"} asked for Mental Pro access.\n\n${request.message ? `Message:\n${request.message}\n\n` : ""}Grant it with: node scripts/pro.mjs grant --email ${row?.email_norm ?? "<email>"} --remote\n`,
+      text: `${row?.who ?? "An account"} asked for Mental Pro access.\n\n${request.message ? `Message:\n${request.message}\n\n` : ""}Grant it with: node scripts/pro.mjs grant --account ${accountId} --remote\n`,
     });
   } catch (error) {
     console.error("access request mail failed", error instanceof Error ? error.name : typeof error);

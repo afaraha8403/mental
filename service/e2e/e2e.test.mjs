@@ -1704,7 +1704,7 @@ describe("Mental Pro GitHub sign-in end to end", { concurrency: false }, () => {
 
     // The tokens stay encrypted in D1 and never reach the browser, the CLI or the logs.
     assert.ok(server.github.fake.tokens().length >= 2, "the fake issued an access and a refresh token");
-    assertNoGitHubToken(JSON.stringify(server.d1("SELECT * FROM github_tokens")), "D1");
+    assertNoGitHubToken(JSON.stringify(server.d1("SELECT * FROM connections")), "D1");
     assertNoGitHubToken(JSON.stringify(await ctx.cookies()), "browser cookies");
     assertNoGitHubToken(JSON.stringify(me), "/v1/dash/me");
     assertNoGitHubToken(readFileSync(proCredentialsPath(H.home), "utf8"), "CLI credentials");
@@ -1712,7 +1712,7 @@ describe("Mental Pro GitHub sign-in end to end", { concurrency: false }, () => {
     await ctx.close();
   });
 
-  test("37. GitHub edge cases: cancel, callback replay, a fresh browser, a renamed GitHub user, and an email that belongs to another account", async () => {
+  test("37. GitHub edge cases: cancel, callback replay, a fresh browser, a renamed GitHub user, and an email that another account had", async () => {
     // Cancel on GitHub: nothing changes, and the page says so.
     const ctx1 = await browser.newContext();
     const p1 = await ctx1.newPage();
@@ -1745,18 +1745,21 @@ describe("Mental Pro GitHub sign-in end to end", { concurrency: false }, () => {
     assert.equal(renamed.account.id, first.account.id, "same account after the rename");
     assert.deepEqual(renamed.github, { login: `renamed-${rid}` });
 
-    // A GitHub user whose email belongs to another account never gets into that account.
+    // A GitHub user whose email another account had gets the address, never that account.
     const owner = await signIn(uniq("ghowner"), undefined, { pro: false });
     const taken = server.github.fake.addUser({ login: `taken-${rid}`, email: owner.account.email });
     const ctx3 = await browser.newContext();
     const p3 = await ctx3.newPage();
     await p3.goto(`${base()}/`);
     await continueWithGitHub(p3, taken.login);
-    await p3.getByRole("heading", { name: "Your email belongs to another account" }).waitFor();
-    assert.equal((await dash(ctx3, "GET", "/v1/dash/me")).status, 401);
+    const takenMe = (await dash(ctx3, "GET", "/v1/dash/me")).json;
+    assert.notEqual(takenMe.account.id, owner.account.id);
+    assert.deepEqual(takenMe.account.emails.map((e) => e.email), [owner.account.email]);
     const ownerMe = (await dash(owner.ctx, "GET", "/v1/dash/me")).json;
     assert.equal(ownerMe.github.login, gitHubUser(owner.account.email).login, "the owner keeps the account");
-    assert.ok(ownerMe.notices.some((n) => n.kind === "email.claim_attempt"), "the owner gets a notice");
+    assert.deepEqual(ownerMe.account.emails, []);
+    await owner.page.goto(`${base()}/`);
+    await owner.page.getByText(`@${ownerMe.github.login}`).first().waitFor();
     for (const c of [ctx1, ctx2, ctx3, owner.ctx]) await c.close();
   });
 });

@@ -35,12 +35,18 @@ describe('Continue with GitHub', () => {
   });
 });
 
+describe('An account without an email address', () => {
+  it('is named by its GitHub login in the navigation', async () => {
+    mockApi({ ...signedIn, 'GET /v1/dash/me': ok({ ...ME, account: { ...ME.account, emails: [] }, github: { login: 'octo' } }) });
+    renderAt('/');
+    expect(await screen.findByRole('link', { name: 'Account: @octo' })).toBeInTheDocument();
+  });
+});
+
 describe('GitHub done page', () => {
   it.each([
-    ['email_in_use', 'Your email belongs to another account', /GitHub user of that account/],
     ['denied', 'GitHub sign-in cancelled', /nothing changed/],
     ['state_invalid', 'This sign-in expired', /Start again from this browser/],
-    ['github_email_unverified', 'GitHub has no verified email for you', /verified, primary email/],
     ['account_unavailable', 'This account is not available', /was deleted/],
     ['nonsense', 'GitHub sign-in did not finish', /Something went wrong/],
   ])('explains %s in plain words', async (code, title, text) => {

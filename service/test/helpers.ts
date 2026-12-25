@@ -108,7 +108,7 @@ export async function signIn(email = `user-${unique()}@example.com`, cookie?: st
   const start = await call("/auth/github/start");
   if (start.status !== 302) throw new Error(`start failed: ${start.status}`);
   const back = new URL(gh.approve(start.headers.get("Location")!, login));
-  const known = await env.DB.prepare("SELECT 1 AS yes FROM accounts WHERE github_user_id = ?").bind(user.id).first();
+  const known = await env.DB.prepare("SELECT 1 AS yes FROM connections WHERE provider = 'github' AND provider_user_id = ?").bind(String(user.id)).first();
   const done = await call(back.pathname + back.search, { cookie: [setCookie(start.headers, "__Host-mtl_ghs"), cookie].filter(Boolean).join("; ") });
   const session = setCookie(done.headers, "__Host-mtl_ses");
   if (!session) throw new Error(`sign-in failed: ${done.status} ${done.headers.get("Location")}`);

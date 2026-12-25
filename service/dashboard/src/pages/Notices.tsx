@@ -34,8 +34,6 @@ export function noticeText(n: Notice): string {
     }
     case 'device.revoked_all':
       return 'Every device on your account was revoked. Each machine must run mental login again.';
-    case 'email.claim_attempt':
-      return `${str(d.email) ? `Someone tried to sign in with ${str(d.email)}` : 'Someone tried to sign in with an address'}, which already belongs to your account.`;
     case 'device.cloned':
       return `${device ? `“${device}”: ` : ''}This device's credentials were copied to another machine; both were signed out. Run mental login on your devices.`;
     case 'pro.lapsed':
