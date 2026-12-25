@@ -88,7 +88,7 @@ export async function startFakeProServer(opts = {}) {
   const fail = (res, status, code, message = code) => respond(res, status, { ok: false, error: { code, message } });
   const space = (projectId) => {
     let s = state.spaces.get(projectId);
-    if (!s) state.spaces.set(projectId, (s = { lastSeq: 0, records: new Map(), retractions: new Map() }));
+    if (!s) state.spaces.set(projectId, (s = { lastSeq: 0, purgedSeq: 0, records: new Map(), retractions: new Map() }));
     return s;
   };
 
@@ -192,7 +192,8 @@ export async function startFakeProServer(opts = {}) {
     if (!cur && state.quota !== null && sp.records.size >= state.quota) return { key, status: "rejected", code: "quota_exceeded" };
     const curBase = cur ? (cur.deleted ? "-" : cur.hash) : null;
     if ((c.base ?? null) !== curBase) {
-      return { key, status: "conflict", server: { hash: cur.hash, body: cur.body, deleted: cur.deleted, seq: cur.seq } };
+      // The real space answers a null hash when it holds no row, for example after the 30-day tombstone purge.
+      return { key, status: "conflict", server: cur ? { hash: cur.hash, body: cur.body, deleted: cur.deleted, seq: cur.seq, visibility: cur.visibility } : { hash: null, body: null, deleted: false, seq: 0, visibility: null } };
     }
     sp.lastSeq += 1;
     // Like the real space: a record that was team and is now private leaves a body-less retraction
@@ -393,13 +394,15 @@ export async function startFakeProServer(opts = {}) {
     const m = /^\/v1\/spaces\/([^/]+)\/(push|changes)$/.exec(path);
     if (m) {
       const projectId = decodeURIComponent(m[1]);
-      if (!spaceAccess(dev, projectId, res, method === "POST" && m[2] === "push")) return;
+      const p = spaceAccess(dev, projectId, res, method === "POST" && m[2] === "push");
+      if (!p) return;
       const sp = space(projectId);
+      const caller = { account_id: dev.accountId, device_id: dev.id, owner_type: p.ownerType };
       if (method === "POST" && m[2] === "push") {
         const changes = body?.changes;
         if (!Array.isArray(changes) || changes.length > 500) return fail(res, 400, "bad_request");
         const results = changes.map((c) => applyChange(sp, dev, c));
-        return respond(res, 200, { ok: true, results, last_seq: sp.lastSeq });
+        return respond(res, 200, { ok: true, results, last_seq: sp.lastSeq, ...caller });
       }
       if (method === "GET" && m[2] === "changes") {
         const since = Number(url.searchParams.get("since") ?? 0);
@@ -416,7 +419,7 @@ export async function startFakeProServer(opts = {}) {
           bytes += Buffer.byteLength(JSON.stringify(r));
           if (bytes >= state.changesByteBudget) break;
         }
-        return respond(res, 200, { ok: true, changes: page, last_seq: page.length ? page[page.length - 1].seq : sp.lastSeq, more: visible.length > page.length });
+        return respond(res, 200, { ok: true, changes: page, last_seq: visible.length > page.length ? page[page.length - 1].seq : sp.lastSeq, more: visible.length > page.length, purged_seq: sp.purgedSeq ?? 0, ...caller });
       }
     }
     return fail(res, 404, "not_found");

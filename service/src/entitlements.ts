@@ -88,9 +88,29 @@ export async function teamPro(env: Env, teamId: string, now = Date.now()): Promi
   );
 }
 
-/** Pro state for the owner of a project. */
-export function ownerPro(env: Env, ownerType: "account" | "team", ownerId: string): Promise<ProState> {
-  return ownerType === "team" ? teamPro(env, ownerId) : accountPro(env, ownerId);
+/**
+ * Pro state for the owner of a project, by the rules of {@link accountPro} and {@link teamPro}, as
+ * a statement that a caller can put in a batch with its own. `JOIN` keeps SQLite's join order as
+ * written; without statistics it would read the entitlements of every account first.
+ */
+export function projectPro(env: Env, projectId: string, now = Date.now()): { statement: D1PreparedStatement; state: (rows: unknown[]) => ProState } {
+  return {
+    statement: env.DB.prepare(
+      `SELECT e.owner_type, e.ends_at, 0 AS inherited FROM projects p
+         CROSS JOIN entitlements e ON e.owner_type = p.owner_type AND e.owner_id = p.owner_id AND e.feature = 'pro' AND e.starts_at <= ?2
+       WHERE p.id = ?1
+       UNION ALL
+       SELECT e.owner_type, e.ends_at, 1 AS inherited FROM projects p
+         CROSS JOIN team_members m ON m.team_id = p.owner_id AND m.role = 'owner' AND m.status = 'active'
+         CROSS JOIN entitlements e ON e.owner_type = 'account' AND e.owner_id = m.account_id AND e.feature = 'pro' AND e.starts_at <= ?2
+       WHERE p.id = ?1 AND p.owner_type = 'team'`,
+    ).bind(projectId, now),
+    state: (rows) =>
+      resolve(
+        (rows as { owner_type: "account" | "team"; ends_at: number | null; inherited: number }[]).map((r) => ({ ...r, inherited: r.inherited === 1 })),
+        now,
+      ),
+  };
 }
 
 /** Returns true when the account holds Pro right now. */

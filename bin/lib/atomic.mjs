@@ -99,7 +99,9 @@ function acquire(lockPath, waitMs, deniedMs = TRANSIENT_WAIT_MS) {
       } else if (code === "EEXIST") {
         deniedSince = 0;
         try {
-          if (Date.now() - statSync(lockPath).mtimeMs > STALE_MS) unlinkSync(lockPath);
+          // A lock from the future is one from before the clock was set back.
+          const age = Date.now() - statSync(lockPath).mtimeMs;
+          if (age > STALE_MS || age < -STALE_MS) unlinkSync(lockPath);
         } catch {
           // released since the open above, or not deletable yet: the next round decides
         }

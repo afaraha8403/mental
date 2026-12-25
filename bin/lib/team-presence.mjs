@@ -14,8 +14,9 @@ import { join } from "node:path";
 import { withFileLock, writeAtomic } from "./atomic.mjs";
 import { gitAvailable, runGit } from "./git.mjs";
 import { latestJournalHandoff } from "./okf.mjs";
-import { hopIsHistory } from "./pro-sync.mjs";
+import { hopVisibility, readJournalFile } from "./pro-hops.mjs";
 import { ProError } from "./pro-client.mjs";
+import { openLedger } from "./pro-ledger.mjs";
 import { sha256 } from "./pro-concepts.mjs";
 import { loadEnvSecretValues, redactText, scanForUpload } from "./redact.mjs";
 import { sanitizeVia } from "./via.mjs";
@@ -142,10 +143,12 @@ export function normalizeTags(raw) {
  * @typedef {{
  *   focus: LocalFocus | null,
  *   via: string | null,
- *   branches: Record<string, { intent: string | null, firstSeen: string, lastSeen: string }>,
+ *   branches: Record<string, { intent: string | null, from?: "focus" | { date: string, heading: string }, firstSeen: string, lastSeen: string }>,
  *   self: { lastPushAt: string | null, lastPushOk: boolean | null, lastError: string | null, lastHash: string | null },
  *   shown: { session: string | null, at: string | null, rows: Record<string, string> },
  * }} TeamState
+ * A branch's `from` says where its intent came from. A journal hop can be marked private later, so
+ * the hop is asked again every time; an intent of unknown origin is never published.
  */
 
 /** @returns {TeamState} */
@@ -246,18 +249,29 @@ function headFacts(gitRoot, env) {
   return /^[0-9a-f]{40}$/i.test(sha || "") ? { sha: sha.toLowerCase(), subject } : null;
 }
 
-/** @param {string} gitRoot @param {NodeJS.ProcessEnv} env */
-function aheadBehind(gitRoot, env) {
-  const r = runGit(gitRoot, ["rev-list", "--left-right", "--count", "@{upstream}...HEAD"], { env });
-  if (r.status !== 0) return { ahead: 0, behind: 0 };
-  const [behind, ahead] = (r.stdout || "").trim().split(/\s+/).map((n) => Number.parseInt(n, 10));
-  return { ahead: Number.isInteger(ahead) ? ahead : 0, behind: Number.isInteger(behind) ? behind : 0 };
+/**
+ * Branch, distance to the upstream and changed files, from one `git status`.
+ * @param {string} gitRoot @param {NodeJS.ProcessEnv} env
+ */
+function workTree(gitRoot, env) {
+  const r = runGit(gitRoot, ["status", "-sb", "--porcelain", "--untracked-files=all"], { env });
+  const [head = "", ...rows] = (r.stdout || "").split(/\r?\n/);
+  if (r.status !== 0 || !head.startsWith("## ")) return { branch: null, porcelain: "", ahead: 0, behind: 0 };
+  const line = head.slice(3).trim();
+  const count = (word) => Number(new RegExp(`\\[(?:ahead \\d+, )?${word} (\\d+)`).exec(line)?.[1] ?? 0);
+  return {
+    branch: line.startsWith("HEAD (no branch)") ? "HEAD" : line.replace(/^(No commits yet|Initial commit) on /, "").split("...")[0].trim() || null,
+    porcelain: rows.join("\n"),
+    ahead: count("ahead"),
+    behind: count("behind"),
+  };
 }
 
 /** Paths changed on the current branch since it left the default branch. */
 function branchChangedPaths(gitRoot, branch, env) {
+  if (isDefaultBranch(branch)) return [];
   const base = defaultBaseRef(gitRoot, env);
-  if (!base || !branch || base.endsWith(`/${branch}`)) return [];
+  if (!base || base.endsWith(`/${branch}`)) return [];
   const r = runGit(gitRoot, ["diff", "--name-only", `${base}...HEAD`], { env });
   if (r.status !== 0) return [];
   return (r.stdout || "").split(/\r?\n/).map(safeRepoPath).filter(Boolean);
@@ -275,30 +289,33 @@ function branchChangedPaths(gitRoot, branch, env) {
  * The journal's latest hop stands in for a missing focus (`resume`) and supplies `last` and `plan`
  * only when that hop is itself team-visible: dated after `teamLinkedAt`, or opted in. Without a
  * `teamLinkedAt` nothing from the journal is published.
- * @param {{ home: string, env: NodeJS.ProcessEnv, localId: string, root: string | null, gitRoot: string | null, teamLinkedAt?: string | null, git?: { branch: string | null, porcelain: string } | null, now?: Date }} opts
+ * @param {{ home: string, env: NodeJS.ProcessEnv, localId: string, root: string | null, gitRoot: string | null, teamLinkedAt?: string | null, storedVisibility?: (key: string) => "team" | "private" | null, now?: Date }} opts
+ * `storedVisibility` is what the server holds for a hop. A private hop that came from another device
+ * has no mark in this device's journal file.
  * @returns {{ body: object, contentHash: string, wire: string, hash: string } | null} Null without git.
  */
-export function buildPresence({ home, env, localId, root, gitRoot, teamLinkedAt = null, git = null, now = now0() }) {
-  if (!gitRoot || !gitAvailable()) return null;
+export function buildPresence({ home, env, localId, root, gitRoot, teamLinkedAt = null, storedVisibility = () => null, now = now0() }) {
+  if (!gitRoot) return null;
+  const { branch, porcelain, ahead, behind } = workTree(gitRoot, env);
+  if (!gitAvailable()) return null;
   const envValues = loadEnvSecretValues(gitRoot);
   const state = readTeamState(home, localId, env);
-  const snap = git ?? { branch: null, porcelain: "" };
-  let branch = snap.branch;
-  let porcelain = snap.porcelain;
-  if (!git) {
-    const st = runGit(gitRoot, ["status", "-sb", "--porcelain", "--untracked-files=all"], { env });
-    const lines = (st.stdout || "").split(/\r?\n/);
-    const head = lines[0] || "";
-    if (st.status === 0 && head.startsWith("## ")) {
-      const rest = head.slice(3).trim();
-      branch = rest.startsWith("HEAD (no branch)") ? "HEAD" : rest.split("...")[0].trim() || null;
-      porcelain = lines.slice(1).join("\n");
-    }
-  }
   const latest = root ? latestJournalHandoff(root) : null;
-  const hopIsTeam = Boolean(
-    latest?.when?.date && latest.heading && teamLinkedAt && !hopIsHistory({ date: latest.when.date, heading: latest.heading, explicitTeam: latest.explicitTeam }, teamLinkedAt),
-  );
+  const hop = latest?.when?.date && latest.heading ? { date: latest.when.date, heading: latest.heading } : null;
+  const days = new Map();
+  /** Whether a journal hop may be told to the team: its file allows it now, and it is not stored as private. */
+  const isShared = (h) => {
+    if (!teamLinkedAt || !root) return false;
+    try {
+      if (!days.has(h.date)) days.set(h.date, readJournalFile(root, `${h.date}.md`));
+    } catch {
+      return false;
+    }
+    const day = days.get(h.date);
+    const same = day.hops.filter((x) => x.heading === h.heading);
+    return same.length > 0 && hopVisibility(h, day.asks, teamLinkedAt) === "team" && same.every((x) => storedVisibility(x.key) !== "private");
+  };
+  const hopIsTeam = hop !== null && isShared(hop);
   const handoff = latest && hopIsTeam ? { ...latest, resume: latest.resumeInLast ? latest.resume : null } : { resume: null, outcome: null, when: null, against: null };
 
   /** @type {string[]} */
@@ -329,16 +346,20 @@ export function buildPresence({ home, env, localId, root, gitRoot, teamLinkedAt 
 
   const nowIso = now.toISOString();
   const branches = { ...state.branches };
+  let store = false;
   if (branch && branch !== "HEAD") {
     const prev = branches[branch];
+    const current = focus?.source === "focus" ? { intent: focus.text, from: /** @type {const} */ ("focus") } : { intent: focus?.text ?? last, from: hop };
     branches[branch] = {
-      intent: focus?.text ?? last ?? prev?.intent ?? null,
+      ...(current.intent ? { intent: current.intent, from: current.from ?? undefined } : { intent: prev?.intent ?? null, from: prev?.from }),
       firstSeen: prev?.firstSeen ?? nowIso,
       lastSeen: nowIso,
     };
+    const age = now.getTime() - Date.parse(prev?.lastSeen ?? "");
+    store = JSON.stringify([prev?.intent, prev?.from]) !== JSON.stringify([branches[branch].intent, branches[branch].from]) || !(age >= 0 && age < PRESENCE_REFRESH_MS);
   }
   const kept = Object.entries(branches).sort((a, b) => String(b[1].lastSeen).localeCompare(String(a[1].lastSeen))).slice(0, MAX_BRANCHES);
-  if (branch && branch !== "HEAD") {
+  if (store) {
     updateTeamState(home, localId, env, (s) => {
       s.branches = Object.fromEntries(kept);
     });
@@ -347,11 +368,11 @@ export function buildPresence({ home, env, localId, root, gitRoot, teamLinkedAt 
   for (const [name, b] of kept) {
     const safe = redactPresenceText(name, TEXT_CAP.branch, envValues);
     if (safe !== name) continue;
-    branchRows.push({ name, intent: b.intent ? redactPresenceText(b.intent, TEXT_CAP.intent, envValues) : null, firstSeen: b.firstSeen, lastSeen: b.lastSeen });
+    const shared = b.intent && (b.from === "focus" || (b.from && isShared(b.from)));
+    branchRows.push({ name, intent: shared ? redactPresenceText(b.intent, TEXT_CAP.intent, envValues) : null, firstSeen: b.firstSeen, lastSeen: b.lastSeen });
   }
 
   const head = headFacts(gitRoot, env);
-  const { ahead, behind } = aheadBehind(gitRoot, env);
   const body = {
     v: 1,
     updatedAt: nowIso,
@@ -391,41 +412,46 @@ function handoffTime(handoff, now) {
  * failed presence cannot fail the sync that carried it.
  * @param {{
  *   home: string, env: NodeJS.ProcessEnv, localId: string, root: string | null, gitRoot: string | null, teamLinkedAt?: string | null,
+ *   storedVisibility?: (key: string) => "team" | "private" | null,
  *   serverProjectId: string, client: ReturnType<import("./pro-client.mjs").createProClient>,
- *   ledger: ReturnType<typeof import("./pro-sync.mjs").openLedger>, force?: boolean, now?: Date,
- * }} opts
+ *   lock?: import("./pro-run.mjs").SyncLock | null, deviceId?: string | null, force?: boolean, now?: Date,
+ * }} opts `deviceId` as the server named it earlier in this run; without one the server is asked.
  * @returns {Promise<{ sent: boolean, reason?: string }>}
- * @throws {ProError} Only a purge (403 with `purge`).
+ * @throws {ProError} A purge (403 with `purge`), `sync_busy` when the lock is lost, or `cache_error`.
  */
-export async function publishPresence({ home, env, localId, root, gitRoot, teamLinkedAt = null, serverProjectId, client, ledger, force = false, now = now0() }) {
-  const built = buildPresence({ home, env, localId, root, gitRoot, teamLinkedAt, now });
+export async function publishPresence({ home, env, localId, root, gitRoot, teamLinkedAt = null, storedVisibility, serverProjectId, client, lock = null, deviceId: knownDevice = null, force = false, now = now0() }) {
+  const built = buildPresence({ home, env, localId, root, gitRoot, teamLinkedAt, storedVisibility, now });
   if (!built) return { sent: false, reason: "no-git" };
   const self = readTeamState(home, localId, env).self;
   const lastAt = self.lastPushAt ? Date.parse(self.lastPushAt) : 0;
   const unchanged = self.lastHash === built.contentHash && self.lastPushOk === true;
-  if (!force && unchanged && now.getTime() - lastAt < PRESENCE_REFRESH_MS) return { sent: false, reason: "unchanged" };
+  const age = now.getTime() - lastAt;
+  if (!force && unchanged && age >= 0 && age < PRESENCE_REFRESH_MS) return { sent: false, reason: "unchanged" };
   // Fields were redacted one by one; this is the backstop. The head sha is hex that the scan would misread.
   const { head, ...rest } = built.body;
   if (scanForUpload(JSON.stringify({ ...rest, head: head ? { subject: head.subject } : null }), { envValues: loadEnvSecretValues(gitRoot) }).hit) {
     record(home, localId, env, now, false, "held: presence tripped the upload scan", null);
     return { sent: false, reason: "held" };
   }
+  const ledger = openLedger(home, localId, serverProjectId, env, lock);
   try {
-    const deviceId = (await client.me())?.device?.id;
+    const deviceId = knownDevice ?? (await client.me())?.device?.id;
     if (typeof deviceId !== "string" || !DEVICE_ID_RE.test(deviceId)) {
       record(home, localId, env, now, false, "rejected: the server did not name this device", null);
       return { sent: false, reason: "rejected" };
     }
     const key = presenceKey(deviceId);
-    // The first publish of the per-device key also tombstones the legacy one-per-account key, once:
-    // the ledger row for it reads "-" afterwards.
+    // Older CLIs published one record per account under the legacy key. The pull notes it in the
+    // ledger when the server still has one, and the next publish removes it.
+    const legacy = ledger.get(PRESENCE_KEY);
     const targets = [
       { key, base: ledger.get(key)?.baseHash ?? null, done: false },
-      { key: PRESENCE_KEY, base: ledger.get(PRESENCE_KEY)?.baseHash ?? null, done: ledger.get(PRESENCE_KEY)?.baseHash === "-", legacy: true },
+      { key: PRESENCE_KEY, base: legacy?.baseHash ?? null, done: legacy === null || legacy.baseHash === "-", legacy: true },
     ];
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const todo = targets.filter((t) => !t.done);
       if (todo.length === 0) break;
+      lock?.check();
       const res = await client.push(
         serverProjectId,
         todo.map((t) => (t.legacy ? { key: t.key, kind: "presence", visibility: "team", base: t.base, hash: "-", deleted: true } : { key: t.key, kind: "presence", visibility: "team", base: t.base, hash: built.hash, body: built.wire })),
@@ -435,6 +461,8 @@ export async function publishPresence({ home, env, localId, root, gitRoot, teamL
         const r = results.find((x) => x?.key === t.key);
         if (r?.status === "ok" && Number.isSafeInteger(r.seq)) {
           ledger.set(t.key, t.legacy ? "-" : built.hash, r.seq, "team");
+          // Nobody wrote in between, so there is nothing to download but this very record.
+          if (r.seq === ledger.lastSeq() + 1) ledger.setLastSeq(r.seq);
           t.done = true;
         } else if (r?.status === "conflict" && r.server?.hash && Number.isSafeInteger(r.server.seq)) {
           // Another device of this person wrote since; the newer write wins, and a tombstone is already what the legacy key wants.
@@ -455,9 +483,11 @@ export async function publishPresence({ home, env, localId, root, gitRoot, teamL
     return { sent: false, reason: "conflict" };
   } catch (err) {
     if (!(err instanceof ProError)) throw err;
-    if (err.purge) throw err;
+    if (err.purge || err.code === "sync_busy") throw err;
     record(home, localId, env, now, false, `${err.code}: ${err.message}`.slice(0, 200), null);
     return { sent: false, reason: "error" };
+  } finally {
+    ledger.close();
   }
 }
 

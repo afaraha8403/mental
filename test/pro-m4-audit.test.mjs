@@ -148,26 +148,25 @@ test("fix 4: a purge drops the peer text index", async () => {
   }
 });
 
-test("fix 5: three focus calls in a row start at most one background sync; a held lock starts none", async () => {
+test("fix 5: three focus calls in a row start one background sync now and one later; a held lock delays it", async () => {
   const t = await m4Team();
   try {
     const bg = { MENTAL_PRO_BACKGROUND: "1" };
     const base = join(t.ali.home, ".cache", "mental", `${t.ali.id}.pro-sync`);
     const queued = [];
     for (const n of [1, 2, 3]) queued.push((await t.ali.focus(`claim number ${n}`, [], bg)).team.pushQueued);
-    assert.deepEqual(queued, [true, false, false]);
-    await waitFor(() => !existsSync(`${base}.lock`) && t.ali.presenceOnServer().length === 1, { what: "the one background sync" });
+    assert.deepEqual(queued, [true, true, false]);
+    await waitFor(() => !existsSync(`${base}.lock`) && /claim number 3/.test(t.ali.presenceOnServer()[0]?.body ?? ""), { what: "the last claim on the server" });
     const changes = t.fake.requests("GET", "/v1/spaces/").filter((r) => r.path.endsWith("/changes") && r.raw !== undefined);
     const before = changes.length;
-    // Past the floor, but a sync holds the lock: no spawn.
+    // Past the floor, but a sync holds the lock: the run waits for it.
     rmSync(`${base}.forced`, { force: true });
     writeFileSync(`${base}.lock`, "999999\n");
-    assert.equal((await t.ali.focus("claim while locked", [], bg)).team.pushQueued, false);
-    rmSync(`${base}.lock`, { force: true });
+    assert.equal((await t.ali.focus("claim while locked", [], bg)).team.pushQueued, true);
+    await new Promise((done) => setTimeout(done, 500));
     assert.equal(t.fake.requests("GET", "/v1/spaces/").filter((r) => r.path.endsWith("/changes")).length, before);
-    // Lock gone and floor passed: the next call starts one.
-    assert.equal((await t.ali.focus("claim again", [], bg)).team.pushQueued, true);
-    await waitFor(() => !existsSync(`${base}.lock`), { what: "lock release" });
+    rmSync(`${base}.lock`, { force: true });
+    await waitFor(() => !existsSync(`${base}.lock`) && /claim while locked/.test(t.ali.presenceOnServer()[0]?.body ?? ""), { what: "the claim made while locked" });
   } finally {
     await t.close();
   }

@@ -47,6 +47,11 @@ const MIGRATIONS: readonly string[] = [
     PRIMARY KEY (author_id, key)
   );
   CREATE INDEX IF NOT EXISTS retractions_seq ON retractions (seq);`,
+  // Finds the oldest tombstone without reading live records (every cold start asks), and remembers
+  // up to which seq deletes were purged, so a device that was away longer can read everything again.
+  `CREATE INDEX IF NOT EXISTS records_deleted_at ON records (updated_at) WHERE deleted = 1;
+  CREATE INDEX IF NOT EXISTS retractions_at ON retractions (updated_at);
+  INSERT OR IGNORE INTO meta (k, v) VALUES ('purged_seq', '0');`,
 ];
 
 const KINDS = ["hop", "decision", "attention", "note", "status", "presence"] as const;
@@ -63,8 +68,12 @@ export const MAX_SPACE_ROWS = 400_000;
 export const ROW_OVERHEAD_BYTES = 64;
 /** Tombstones older than this are purged. A device offline longer may miss the deletion. */
 export const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-/** Body bytes after which `changes` stops adding rows to a page. */
-const PAGE_BYTE_BUDGET = 4 * 1024 * 1024;
+/**
+ * Body bytes, counted as JSON, after which an answer carries no further bodies. JSON makes a body of
+ * control characters six times larger, and a client refuses answers over 8 MiB: counting raw bytes
+ * would let one teammate's records stop everyone else's sync for good.
+ */
+const ANSWER_BYTE_BUDGET = 4 * 1024 * 1024;
 
 /** Message of the error a retired space throws. */
 export const RETIRED = "space_retired";
@@ -83,7 +92,8 @@ export type PushResult =
   | {
       key: string;
       status: "conflict";
-      server: { hash: string | null; body: string | null; deleted: boolean; seq: number };
+      /** `body` is also null for a live record when the answer is full; the caller gets it by pulling. */
+      server: { hash: string | null; body: string | null; deleted: boolean; seq: number; visibility: string | null };
     };
 
 /** One record as served by `changes`. */
@@ -112,15 +122,27 @@ interface ParsedChange {
   deleted: boolean;
 }
 
+/** A record as the database returns it: `deleted` is 0 or 1. */
+type StoredChange = Omit<ChangeRecord, "deleted"> & { deleted: number };
+
 type StoredRow = {
   kind: string;
   visibility: string;
   hash: string;
-  body: string | null;
-  bytes: number;
+  bytes: number | null;
   deleted: number;
   seq: number;
 };
+
+const COUNTERS = ["last_seq", "stored_bytes", "live_keys", "total_rows", "purged_seq"] as const;
+/** The running numbers of a space, read once per call and written back once. */
+type Counters = Record<(typeof COUNTERS)[number], number>;
+
+/** One page of records, oldest change first. */
+type Page = { changes: ChangeRecord[]; last_seq: number; more: boolean };
+
+const encoder = new TextEncoder();
+const jsonBytes = (body: string | null) => (body === null ? 0 : encoder.encode(JSON.stringify(body)).length);
 
 /**
  * Validates one pushed change and checks the body hash. Returns null when any
@@ -142,7 +164,7 @@ async function parseChange(raw: unknown): Promise<ParsedChange | null> {
     kind: c.kind as string,
     visibility: c.visibility,
     base,
-    keyBytes: new TextEncoder().encode(c.key).length,
+    keyBytes: encoder.encode(c.key).length,
   };
 
   if (c.deleted === true) {
@@ -150,7 +172,7 @@ async function parseChange(raw: unknown): Promise<ParsedChange | null> {
     return { ...common, hash: "-", body: null, bytes: 0, deleted: true };
   }
   if (typeof c.body !== "string" || typeof c.hash !== "string") return null;
-  const bytes = new TextEncoder().encode(c.body);
+  const bytes = encoder.encode(c.body);
   if (bytes.length > MAX_BODY_BYTES) return null;
   if (!HEX_HASH.test(c.hash) || c.hash !== (await sha256Hex(bytes))) return null;
   return { ...common, hash: c.hash, body: c.body, bytes: bytes.length, deleted: false };
@@ -209,20 +231,19 @@ export class SyncSpace extends DurableObject<Env> {
     changes: unknown[],
   ): Promise<{ results: PushResult[]; last_seq: number }> {
     const parsed = await Promise.all(changes.map(parseChange));
-    this.ready();
-    this.assertLive();
     const sql = this.ctx.storage.sql;
     const now = Date.now();
     let wroteTombstone = false;
-    const results = this.ctx.storage.transactionSync(() =>
-      parsed.map((change, index): PushResult => {
+    let conflictBytes = 0;
+    const answer = this.counted((n) => {
+      const results = parsed.map((change, index): PushResult => {
         if (!change) {
           const key = (changes[index] as { key?: unknown } | null)?.key;
           return { key: typeof key === "string" ? key : null, status: "rejected", code: "bad_request" };
         }
         const cur = sql
           .exec<StoredRow>(
-            "SELECT kind, visibility, hash, body, LENGTH(CAST(body AS BLOB)) AS bytes, deleted, seq FROM records WHERE author_id = ? AND key = ?",
+            "SELECT kind, visibility, hash, octet_length(body) AS bytes, deleted, seq FROM records WHERE author_id = ? AND key = ?",
             principal.accountId,
             change.key,
           )
@@ -240,15 +261,20 @@ export class SyncSpace extends DurableObject<Env> {
         }
         // A tombstone stores hash "-", so `base` is simply the stored hash (null when absent).
         if (change.base !== (cur ? cur.hash : null)) {
+          let body: string | null = null;
+          if (cur && !cur.deleted && conflictBytes < ANSWER_BYTE_BUDGET) {
+            body = sql.exec<{ body: string }>("SELECT body FROM records WHERE author_id = ? AND key = ?", principal.accountId, change.key).one().body;
+            const bytes = jsonBytes(body);
+            // The first body always fits, so a caller that asks again gets one further every time.
+            if (conflictBytes > 0 && conflictBytes + bytes > ANSWER_BYTE_BUDGET) body = null;
+            conflictBytes += bytes;
+          }
           return {
             key: change.key,
             status: "conflict",
-            server: {
-              hash: cur ? cur.hash : null,
-              body: cur ? cur.body : null,
-              deleted: cur ? Boolean(cur.deleted) : false,
-              seq: cur ? cur.seq : 0,
-            },
+            server: cur
+              ? { hash: cur.hash, body, deleted: Boolean(cur.deleted), seq: cur.seq, visibility: cur.visibility }
+              : { hash: null, body: null, deleted: false, seq: 0, visibility: null },
           };
         }
         // Every row, tombstones included, costs its key, a fixed overhead and its body.
@@ -258,17 +284,17 @@ export class SyncSpace extends DurableObject<Env> {
         const rowDelta = cur ? 0 : 1;
         // Only growth is refused, so a full space can always shrink.
         if (
-          (byteDelta > 0 && this.counter("stored_bytes") + byteDelta > MAX_SPACE_BYTES) ||
-          (keyDelta > 0 && this.counter("live_keys") + keyDelta > MAX_SPACE_KEYS) ||
-          (rowDelta > 0 && this.counter("total_rows") + rowDelta > MAX_SPACE_ROWS)
+          (byteDelta > 0 && n.stored_bytes + byteDelta > MAX_SPACE_BYTES) ||
+          (keyDelta > 0 && n.live_keys + keyDelta > MAX_SPACE_KEYS) ||
+          (rowDelta > 0 && n.total_rows + rowDelta > MAX_SPACE_ROWS)
         ) {
           return { key: change.key, status: "rejected", code: "quota_exceeded" };
         }
-        this.addToCounter("stored_bytes", byteDelta);
-        this.addToCounter("live_keys", keyDelta);
-        this.addToCounter("total_rows", rowDelta);
+        n.stored_bytes += byteDelta;
+        n.live_keys += keyDelta;
+        n.total_rows += rowDelta;
         if (change.deleted) wroteTombstone = true;
-        const seq = this.nextSeq();
+        const seq = (n.last_seq += 1);
         // A record that was visible to the team and is no longer must be withdrawn
         // from the peers that already hold it. A flip back to team supersedes it.
         if (cur?.visibility === "team" && change.visibility === "private") {
@@ -284,7 +310,7 @@ export class SyncSpace extends DurableObject<Env> {
             principal.deviceId,
             now,
           );
-        } else if (change.visibility === "team") {
+        } else if (cur?.visibility === "private" && change.visibility === "team") {
           sql.exec("DELETE FROM retractions WHERE author_id = ? AND key = ?", principal.accountId, change.key);
         }
         sql.exec(
@@ -305,31 +331,40 @@ export class SyncSpace extends DurableObject<Env> {
           now,
         );
         return { key: change.key, status: "ok", seq };
-      }),
-    );
+      });
+      return { results, last_seq: n.last_seq };
+    });
     if (wroteTombstone) await this.armTombstoneAlarm();
-    return { results, last_seq: this.lastSeq() };
+    return answer;
   }
 
-  /** Purges tombstones and retractions older than {@link TOMBSTONE_TTL_MS}, releases the tombstones' quota and re-arms for the rest. */
+  /**
+   * Purges tombstones and retractions older than {@link TOMBSTONE_TTL_MS}, releases the tombstones'
+   * quota, remembers the newest seq that was forgotten, and re-arms for the rest.
+   */
   async alarm(): Promise<void> {
-    this.ready();
+    if (this.counters().retired) return;
     const sql = this.ctx.storage.sql;
-    this.ctx.storage.transactionSync(() => {
+    this.counted((n) => {
       const cutoff = Date.now() - TOMBSTONE_TTL_MS;
-      sql.exec("DELETE FROM retractions WHERE updated_at < ?", cutoff);
+      const withdrawn = sql.exec<{ seq: number | null }>("SELECT MAX(seq) AS seq FROM retractions WHERE updated_at < ?", cutoff).one().seq;
+      if (withdrawn !== null) {
+        sql.exec("DELETE FROM retractions WHERE updated_at < ?", cutoff);
+        n.purged_seq = Math.max(n.purged_seq, withdrawn);
+      }
       const old = sql
-        .exec<{ n: number; bytes: number }>(
-          `SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(CAST(key AS BLOB)) + ?), 0) AS bytes
+        .exec<{ n: number; bytes: number; seq: number | null }>(
+          `SELECT COUNT(*) AS n, COALESCE(SUM(octet_length(key) + ?), 0) AS bytes, MAX(seq) AS seq
            FROM records WHERE deleted = 1 AND updated_at < ?`,
           ROW_OVERHEAD_BYTES,
           cutoff,
         )
         .one();
-      if (old.n === 0) return;
+      if (old.seq === null) return;
       sql.exec("DELETE FROM records WHERE deleted = 1 AND updated_at < ?", cutoff);
-      this.addToCounter("stored_bytes", -old.bytes);
-      this.addToCounter("total_rows", -old.n);
+      n.stored_bytes -= old.bytes;
+      n.total_rows -= old.n;
+      n.purged_seq = Math.max(n.purged_seq, old.seq);
     });
     await this.armTombstoneAlarm(true);
   }
@@ -343,22 +378,19 @@ export class SyncSpace extends DurableObject<Env> {
    * @returns The number of rows that were team-visible.
    */
   async hideHistory(): Promise<number> {
-    this.ready();
-    this.assertLive();
     const sql = this.ctx.storage.sql;
-    return this.ctx.storage.transactionSync(() => {
+    return this.counted((n) => {
       sql.exec("DELETE FROM retractions");
-      const n = sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM records WHERE visibility = 'team'").one().n;
-      if (n === 0) return 0;
-      const base = this.lastSeq();
+      const shared = sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM records WHERE visibility = 'team'").one().n;
+      if (shared === 0) return 0;
       sql.exec(
         `UPDATE records SET visibility = 'private', seq = ?1 + t.rn
          FROM (SELECT author_id AS a, key AS k, ROW_NUMBER() OVER (ORDER BY seq) AS rn FROM records WHERE visibility = 'team') AS t
          WHERE records.author_id = t.a AND records.key = t.k`,
-        base,
+        n.last_seq,
       );
-      sql.exec("UPDATE meta SET v = ? WHERE k = 'last_seq'", String(base + n));
-      return n;
+      n.last_seq += shared;
+      return shared;
     });
   }
 
@@ -370,18 +402,15 @@ export class SyncSpace extends DurableObject<Env> {
    * @returns The number of records that were live.
    */
   async eraseAuthor(authorId: string): Promise<number> {
-    this.ready();
-    this.assertLive();
     const sql = this.ctx.storage.sql;
-    const erased = this.ctx.storage.transactionSync(() => {
+    const erased = this.counted((n) => {
       const live = sql
         .exec<{ n: number; bytes: number }>(
-          "SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(CAST(body AS BLOB))), 0) AS bytes FROM records WHERE author_id = ? AND deleted = 0",
+          "SELECT COUNT(*) AS n, COALESCE(SUM(octet_length(body)), 0) AS bytes FROM records WHERE author_id = ? AND deleted = 0",
           authorId,
         )
         .one();
       if (live.n === 0) return 0;
-      const base = this.lastSeq();
       // One statement hands out a distinct, increasing seq per record, in old seq order.
       sql.exec(
         `UPDATE records SET deleted = 1, body = NULL, hash = '-', updated_at = ?2, seq = ?3 + t.rn
@@ -389,11 +418,11 @@ export class SyncSpace extends DurableObject<Env> {
          WHERE records.author_id = ?1 AND records.key = t.k`,
         authorId,
         Date.now(),
-        base,
+        n.last_seq,
       );
-      sql.exec("UPDATE meta SET v = ? WHERE k = 'last_seq'", String(base + live.n));
-      this.addToCounter("stored_bytes", -live.bytes);
-      this.addToCounter("live_keys", -live.n);
+      n.last_seq += live.n;
+      n.stored_bytes -= live.bytes;
+      n.live_keys -= live.n;
       return live.n;
     });
     if (erased > 0) await this.armTombstoneAlarm();
@@ -425,18 +454,16 @@ export class SyncSpace extends DurableObject<Env> {
    * @returns How many records moved, were dropped as duplicates, and moved under a `.merged-` key.
    */
   async rewriteAuthor(fromId: string, toId: string): Promise<{ moved: number; dropped: number; renamed: number }> {
-    this.ready();
     const result = { moved: 0, dropped: 0, renamed: 0 };
-    if (fromId === toId) return result;
+    if (fromId === toId || this.counters().retired) return result;
     const sql = this.ctx.storage.sql;
     const suffix = fromId.replace(/^acc_/, "").slice(0, 6);
-    const enc = new TextEncoder();
     let armed = false;
     for (;;) {
-      const finished = this.ctx.storage.transactionSync(() => {
+      const finished = this.counted((n) => {
         const rows = sql
           .exec<{ key: string; kind: string; visibility: string; hash: string; bytes: number }>(
-            `SELECT key, kind, visibility, hash, LENGTH(CAST(body AS BLOB)) AS bytes FROM records
+            `SELECT key, kind, visibility, hash, octet_length(body) AS bytes FROM records
              WHERE author_id = ? AND deleted = 0 ORDER BY seq LIMIT 200`,
             fromId,
           )
@@ -453,8 +480,8 @@ export class SyncSpace extends DurableObject<Env> {
             else if (r.kind === "status" || r.kind === "presence") target = null;
             else {
               const base = r.key.replace(/\.md$/, "");
-              for (let n = 1; ; n++) {
-                const tag = `.merged-${suffix}${n > 1 ? `-${n}` : ""}.md`;
+              for (let nth = 1; ; nth++) {
+                const tag = `.merged-${suffix}${nth > 1 ? `-${nth}` : ""}.md`;
                 const candidate = base.slice(0, MAX_KEY_LENGTH - tag.length) + tag;
                 const held = holder(candidate);
                 if (held && !held.deleted && held.hash === r.hash) {
@@ -470,7 +497,7 @@ export class SyncSpace extends DurableObject<Env> {
           }
           if (target !== null) {
             const old = holder(target);
-            const targetKeyBytes = enc.encode(target).length;
+            const targetKeyBytes = encoder.encode(target).length;
             sql.exec(
               `INSERT INTO records (author_id, key, kind, visibility, hash, body, seq, deleted, device_id, updated_at)
                SELECT ?1, ?2, kind, visibility, hash, body, ?3, 0, device_id, updated_at FROM records WHERE author_id = ?4 AND key = ?5
@@ -479,39 +506,39 @@ export class SyncSpace extends DurableObject<Env> {
                  device_id = excluded.device_id, updated_at = excluded.updated_at`,
               toId,
               target,
-              this.nextSeq(),
+              (n.last_seq += 1),
               fromId,
               r.key,
             );
             if (r.visibility === "team") sql.exec("DELETE FROM retractions WHERE author_id = ? AND key = ?", toId, target);
-            this.addToCounter("stored_bytes", bytes);
-            this.addToCounter("live_keys", 1);
+            n.stored_bytes += bytes;
+            n.live_keys += 1;
             if (!old) {
-              this.addToCounter("stored_bytes", targetKeyBytes + ROW_OVERHEAD_BYTES);
-              this.addToCounter("total_rows", 1);
+              n.stored_bytes += targetKeyBytes + ROW_OVERHEAD_BYTES;
+              n.total_rows += 1;
             }
             result.moved += 1;
             if (target !== r.key) result.renamed += 1;
           } else {
             result.dropped += 1;
           }
-          const keyBytes = enc.encode(r.key).length;
+          const keyBytes = encoder.encode(r.key).length;
           if (r.visibility === "team") {
             sql.exec(
               "UPDATE records SET deleted = 1, body = NULL, hash = '-', seq = ?, updated_at = ? WHERE author_id = ? AND key = ?",
-              this.nextSeq(),
+              (n.last_seq += 1),
               Date.now(),
               fromId,
               r.key,
             );
-            this.addToCounter("stored_bytes", -bytes);
+            n.stored_bytes -= bytes;
             armed = true;
           } else {
             sql.exec("DELETE FROM records WHERE author_id = ? AND key = ?", fromId, r.key);
-            this.addToCounter("stored_bytes", -(bytes + keyBytes + ROW_OVERHEAD_BYTES));
-            this.addToCounter("total_rows", -1);
+            n.stored_bytes -= bytes + keyBytes + ROW_OVERHEAD_BYTES;
+            n.total_rows -= 1;
           }
-          this.addToCounter("live_keys", -1);
+          n.live_keys -= 1;
         }
         return false;
       });
@@ -539,13 +566,13 @@ export class SyncSpace extends DurableObject<Env> {
    * Returns records with `seq > since` that the caller may see: team records
    * and the caller's own. When more remain, `last_seq` is the last returned
    * seq so the caller can page on; otherwise it is the space's newest seq.
+   *
+   * `purged_seq` is the newest delete this space has forgotten. A caller that last read before it
+   * may still hold records that are gone, and learns of them only by reading from zero.
    */
-  changes(
-    principal: Principal,
-    since: number,
-    limit: number,
-  ): { changes: ChangeRecord[]; last_seq: number; more: boolean } {
-    return this.page(principal.accountId, since, limit, false);
+  changes(principal: Principal, since: number, limit: number): Page & { purged_seq: number } {
+    const n = this.live();
+    return { ...this.page(n, principal.accountId, since, limit, false), purged_seq: n.purged_seq };
   }
 
   /**
@@ -553,67 +580,51 @@ export class SyncSpace extends DurableObject<Env> {
    * `ownOnly` just the records the account itself wrote (its share of a team
    * space). Pages by the same byte budget, so a caller loops until `more` is false.
    */
-  exportPage(
-    accountId: string,
-    since: number,
-    limit: number,
-    ownOnly: boolean,
-  ): { changes: ChangeRecord[]; last_seq: number; more: boolean } {
-    return this.page(accountId, since, limit, ownOnly);
+  exportPage(accountId: string, since: number, limit: number, ownOnly: boolean): Page {
+    return this.page(this.live(), accountId, since, limit, ownOnly);
   }
 
-  private page(
-    accountId: string,
-    since: number,
-    limit: number,
-    ownOnly: boolean,
-  ): { changes: ChangeRecord[]; last_seq: number; more: boolean } {
-    this.ready();
-    this.assertLive();
+  private page(n: Counters, accountId: string, since: number, limit: number, ownOnly: boolean): Page {
     const sql = this.ctx.storage.sql;
     // Retractions (a record that turned private) reach every member but its
     // author, as an ordinary tombstone. They never appear in an export.
-    const feed = ownOnly
-      ? `(SELECT author_id, key, kind, visibility, hash, body, seq, deleted, device_id, updated_at FROM records WHERE author_id = ?1)`
-      : `(SELECT author_id, key, kind, visibility, hash, body, seq, deleted, device_id, updated_at FROM records
-           WHERE visibility = 'team' OR author_id = ?1
-         UNION ALL
-         SELECT author_id, key, kind, 'team' AS visibility, '-' AS hash, NULL AS body, seq, 1 AS deleted, device_id, updated_at
-           FROM retractions WHERE author_id != ?1)`;
-    // Size the page from lengths alone: loading `limit` bodies of 1 MiB each
-    // would exceed both the Durable Object memory and the 32 MiB RPC return cap.
-    const sizes = sql
-      .exec<{ seq: number; bytes: number }>(
-        `SELECT seq, LENGTH(CAST(body AS BLOB)) AS bytes FROM ${feed} WHERE seq > ?2 ORDER BY seq ASC LIMIT ?3`,
-        accountId,
-        since,
-        limit + 1,
-      )
-      .toArray();
-    let count = 0;
-    let budget = 0;
-    for (const row of sizes.slice(0, limit)) {
-      const bytes = row.bytes ?? 0;
-      if (count > 0 && budget + bytes > PAGE_BYTE_BUDGET) break;
-      budget += bytes;
-      count++;
+    const withdrawn = ownOnly
+      ? []
+      : sql
+          .exec<StoredChange>(
+            `SELECT author_id, key, kind, 'team' AS visibility, '-' AS hash, NULL AS body, seq, 1 AS deleted, device_id, updated_at
+             FROM retractions WHERE seq > ?1 AND author_id != ?2 ORDER BY seq LIMIT ?3`,
+            since,
+            accountId,
+            limit + 1,
+          )
+          .toArray();
+    // Read row by row and stopped as soon as the page is full: loading `limit` bodies of 1 MiB
+    // each would exceed both the Durable Object memory and the 32 MiB RPC return cap. The index is
+    // named because the planner otherwise sorts the whole rest of the space first.
+    const records = sql.exec<StoredChange>(
+      `SELECT author_id, key, kind, visibility, hash, body, seq, deleted, device_id, updated_at
+       FROM records INDEXED BY records_seq WHERE seq > ?1 AND (author_id = ?2${ownOnly ? "" : " OR visibility = 'team'"}) ORDER BY seq`,
+      since,
+      accountId,
+    );
+    const changes: ChangeRecord[] = [];
+    let bytes = 0;
+    let gone = 0;
+    let record = records.next();
+    for (;;) {
+      const tombstone = withdrawn[gone];
+      const row = !record.done && !(tombstone && tombstone.seq < record.value.seq) ? record.value : tombstone;
+      if (!row) return { changes, last_seq: n.last_seq, more: false };
+      const size = jsonBytes(row.body);
+      if (changes.length === limit || (changes.length > 0 && bytes + size > ANSWER_BYTE_BUDGET)) {
+        return { changes, last_seq: changes[changes.length - 1].seq, more: true };
+      }
+      changes.push({ ...row, deleted: Boolean(row.deleted) });
+      bytes += size;
+      if (row === tombstone) gone += 1;
+      else record = records.next();
     }
-    const more = sizes.length > count;
-    const lastSeq = count > 0 ? sizes[count - 1].seq : since;
-    const page =
-      count === 0
-        ? []
-        : sql
-            .exec<Omit<ChangeRecord, "deleted"> & { deleted: number }>(
-              `SELECT author_id, key, kind, visibility, hash, body, seq, deleted, device_id, updated_at
-               FROM ${feed} WHERE seq > ?2 AND seq <= ?3 ORDER BY seq ASC`,
-              accountId,
-              since,
-              lastSeq,
-            )
-            .toArray()
-            .map((r) => ({ ...r, deleted: Boolean(r.deleted) }));
-    return { changes: page, last_seq: more ? lastSeq : this.lastSeq(), more };
   }
 
   /** Deletes every byte this space stores. The next call starts from an empty schema. */
@@ -637,35 +648,31 @@ export class SyncSpace extends DurableObject<Env> {
     this.ctx.storage.sql.exec("INSERT INTO meta (k, v) VALUES ('retired', '1')");
   }
 
-  private assertLive(): void {
-    const row = this.ctx.storage.sql.exec("SELECT 1 AS yes FROM meta WHERE k = 'retired'").toArray()[0];
-    if (row) throw new Error(RETIRED);
-  }
-
-  private lastSeq(): number {
-    return Number(
-      this.ctx.storage.sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = 'last_seq'").one().v,
+  private counters(): { n: Counters; retired: boolean } {
+    this.ready();
+    const meta = new Map(
+      this.ctx.storage.sql.exec<{ k: string; v: string }>("SELECT k, v FROM meta").toArray().map((r) => [r.k, r.v]),
     );
+    return { n: Object.fromEntries(COUNTERS.map((k) => [k, Number(meta.get(k))])) as Counters, retired: meta.has("retired") };
   }
 
-  private counter(name: "stored_bytes" | "live_keys" | "total_rows"): number {
-    return Number(
-      this.ctx.storage.sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = ?", name).one().v,
-    );
+  /** The counters of a space in use. @throws {@link RETIRED} for one that was wiped for good. */
+  private live(): Counters {
+    const { n, retired } = this.counters();
+    if (retired) throw new Error(RETIRED);
+    return n;
   }
 
-  private addToCounter(name: "stored_bytes" | "live_keys" | "total_rows", delta: number): void {
-    if (delta === 0) return;
-    this.ctx.storage.sql.exec(
-      "UPDATE meta SET v = CAST(CAST(v AS INTEGER) + CAST(? AS INTEGER) AS TEXT) WHERE k = ?",
-      delta,
-      name,
-    );
-  }
-
-  private nextSeq(): number {
-    const seq = this.lastSeq() + 1;
-    this.ctx.storage.sql.exec("UPDATE meta SET v = ? WHERE k = 'last_seq'", String(seq));
-    return seq;
+  /** Runs one synchronous transaction over a space in use and stores the counters it changed. */
+  private counted<T>(work: (n: Counters) => T): T {
+    return this.ctx.storage.transactionSync(() => {
+      const n = this.live();
+      const before = { ...n };
+      const result = work(n);
+      for (const k of COUNTERS) {
+        if (n[k] !== before[k]) this.ctx.storage.sql.exec("UPDATE meta SET v = ? WHERE k = ?", String(n[k]), k);
+      }
+      return result;
+    });
   }
 }

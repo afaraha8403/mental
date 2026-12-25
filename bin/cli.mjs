@@ -87,6 +87,9 @@ const BACKGROUND_SYNC_AFTER = new Set([
   "journal", "decide", "note", "attention", "park", "handoff", "supersede", "obsolete", "heartbeat", "brief", "status",
 ]);
 
+/** The ones among them that only look, so they may start a sync less often. */
+const READ_COMMANDS = new Set(["heartbeat", "brief", "status"]);
+
 function dailyHint() {
   return `Daily: ${DAILY_COMMANDS.join(", ")}. See mental --help.`;
 }
@@ -187,8 +190,8 @@ export async function run(argv, ctx = {}) {
   const handler = await load();
   const code = await Promise.resolve(handler(ctxArgs, io));
   if (code === 0 && BACKGROUND_SYNC_AFTER.has(args.command)) {
-    const { maybeStartBackgroundSync } = await import("./lib/pro-sync.mjs");
-    maybeStartBackgroundSync({ cwd, home, env, dir: args.dir ?? null });
+    const { maybeStartBackgroundSync } = await import("./lib/pro-run.mjs");
+    maybeStartBackgroundSync({ cwd, home, env, dir: args.dir ?? null, wrote: !READ_COMMANDS.has(args.command) });
   }
   return code;
 }

@@ -6,9 +6,12 @@ import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { createProClient, ProError, resolveStoredServer } from "../lib/pro-client.mjs";
 import { linkPersonal, linkRepoByOrigin, verifyProject } from "../lib/pro-link.mjs";
 import { markBindingTeamLinked } from "../lib/bindings.mjs";
-import { clearSyncState, forgetLedger, resolveProTarget, setTargetLink } from "../lib/pro-sync.mjs";
+import { forgetLedger } from "../lib/pro-ledger.mjs";
+import { acquireSyncLock, clearSyncState, resolveProTarget, setTargetLink, syncBusy } from "../lib/pro-run.mjs";
+import { purgeProjectCache } from "../lib/pro-team.mjs";
+import { clearTeamIndex } from "../lib/team-related.mjs";
 import { chooseProfile, pinTarget } from "../lib/pro-profile.mjs";
-import { defaultProfileName, loadProCredentials, validProfileName } from "../lib/pro.mjs";
+import { loadProCredentials, validProfileName } from "../lib/pro.mjs";
 
 const SERVER_PROJECT_RE = /^prj_[A-Za-z0-9]{20}$/;
 const MAX_NAME = 200;
@@ -57,69 +60,84 @@ export async function cmdProject(args, io = {}) {
 
   const resolved = resolveProTarget({ cwd, home, env, dir: args.dir ?? null, write: sub === "link" });
   if (!resolved.ok) return fail(resolved.error);
-  const target = resolved.data;
-
-  if (sub === "unlink") {
-    const was = target.serverProjectId;
-    if (was) {
-      forgetLedger(home, target.localId, was, env);
-      clearSyncState(home, target.localId, env);
-      setTargetLink(home, target, null);
-    }
-    printResult(stdout, args, true, { unlinked: Boolean(was), project: { id: target.localId, name: target.name, serverProjectId: was } }, undefined, (d) =>
-      d.unlinked ? `unlinked ${d.project.name} from ${d.project.serverProjectId}. Local files and server data are untouched.` : `${d.project.name} was not linked.`,
-    );
-    return 0;
+  const lock = await acquireSyncLock(home, resolved.data.localId, env);
+  if (!lock) {
+    const busy = syncBusy();
+    return fail({ code: busy.code, message: busy.message, hint: busy.hint });
+  }
+  try {
+    return await run(resolved.data);
+  } finally {
+    lock.release();
   }
 
-  // --profile picks (and re-pins) the identity; otherwise the pinned profile, else the default. Only that profile is queried.
-  const choice = chooseProfile(home, { pinned: target.proProfile ?? null, flag: typeof args.flags?.profile === "string" ? args.flags.profile : null });
-  if (!choice.ok) return fail(choice.error, choice.error.code === "usage" ? EXIT_USAGE : 1);
-  const { creds, name: profile } = choice;
-  let server;
-  try {
-    const r = resolveStoredServer(env, creds);
-    server = r.server;
-    if (r.warning) warnings.push(r.warning);
-  } catch (err) {
-    if (!(err instanceof ProError)) throw err;
-    return fail({ code: err.code, message: err.message }, EXIT_USAGE);
-  }
-  const client = createProClient({ server, token: creds.token, reloadToken: () => loadProCredentials(home, profile)?.token ?? null });
-  try {
-    const name = typeof flagName === "string" ? flagName.trim() : target.name;
-    let id;
-    let how;
-    let ownerType = "account";
-    if (flagProject) {
-      const found = await verifyProject(client, flagProject, { personal: target.personal });
-      id = flagProject;
-      how = "flag";
-      ownerType = found.owner_type ?? "account";
-    } else if (target.personal) {
-      ({ id, how } = create ? await createOnly(client, { name, kind: "personal" }) : await linkPersonal(client, { name, create: false }));
-    } else {
-      const origin = target.origin ?? normalizeOrigin(target.where.gitRoot ? getRemoteUrl(target.where.gitRoot, "origin", { env }) : null);
-      ({ id, how, ownerType = "account" } = create ? await createOnly(client, { name, kind: "repo", origin }) : await linkRepoByOrigin(client, { name, origin, create: false }));
+  /** @param {import("../lib/pro-run.mjs").ProTarget} target */
+  async function run(target) {
+    if (sub === "unlink") {
+      const was = target.serverProjectId;
+      if (was) {
+        // Teammates' records are a cache of the link, so they go with it.
+        purgeProjectCache(home, env, was);
+        clearTeamIndex(home, target.localId, env);
+        forgetLedger(home, target.localId, was, env);
+        clearSyncState(home, target.localId, env);
+        setTargetLink(home, target, null);
+      }
+      printResult(stdout, args, true, { unlinked: Boolean(was), project: { id: target.localId, name: target.name, serverProjectId: was } }, undefined, (d) =>
+        d.unlinked ? `unlinked ${d.project.name} from ${d.project.serverProjectId}. Local files and server data are untouched.` : `${d.project.name} was not linked.`,
+      );
+      return 0;
     }
-    if (profile !== (target.proProfile ?? null)) {
-      // A different identity means a different account's view of the project: drop the old link's ledger too.
-      if (target.serverProjectId && id === target.serverProjectId && (target.proProfile ?? defaultProfileName(home)) !== profile) forgetLedger(home, target.localId, target.serverProjectId, env);
-      pinTarget(home, target, profile);
+
+    // --profile picks (and re-pins) the identity; otherwise the pinned profile, else the default. Only that profile is queried.
+    const choice = chooseProfile(home, { pinned: target.proProfile ?? null, flag: typeof args.flags?.profile === "string" ? args.flags.profile : null });
+    if (!choice.ok) return fail(choice.error, choice.error.code === "usage" ? EXIT_USAGE : 1);
+    const { creds, name: profile } = choice;
+    let server;
+    try {
+      const r = resolveStoredServer(env, creds);
+      server = r.server;
+      if (r.warning) warnings.push(r.warning);
+    } catch (err) {
+      if (!(err instanceof ProError)) throw err;
+      return fail({ code: err.code, message: err.message }, EXIT_USAGE);
     }
-    if (id !== target.serverProjectId) {
-      if (target.serverProjectId) forgetLedger(home, target.localId, target.serverProjectId, env);
-      setTargetLink(home, target, id);
+    const client = createProClient({ server, token: creds.token, reloadToken: () => loadProCredentials(home, profile)?.token ?? null });
+    try {
+      const name = typeof flagName === "string" ? flagName.trim() : target.name;
+      let id;
+      let how;
+      let ownerType = "account";
+      if (flagProject) {
+        const found = await verifyProject(client, flagProject, { personal: target.personal });
+        id = flagProject;
+        how = "flag";
+        ownerType = found.owner_type ?? "account";
+      } else if (target.personal) {
+        ({ id, how } = create ? await createOnly(client, { name, kind: "personal" }) : await linkPersonal(client, { name, create: false }));
+      } else {
+        const origin = target.origin ?? normalizeOrigin(target.where.gitRoot ? getRemoteUrl(target.where.gitRoot, "origin", { env }) : null);
+        ({ id, how, ownerType = "account" } = create ? await createOnly(client, { name, kind: "repo", origin }) : await linkRepoByOrigin(client, { name, origin, create: false }));
+      }
+      if (profile !== (target.proProfile ?? null)) {
+        // The ledger stays: the next sync sees another account in it, starts over, and keeps private
+        // what was written before. Without a ledger it could not tell.
+        pinTarget(home, target, profile);
+      }
+      if (id !== target.serverProjectId) {
+        if (target.serverProjectId) forgetLedger(home, target.localId, target.serverProjectId, env);
+        setTargetLink(home, target, id);
+      }
+      // History before this moment stays private (Appendix C addendum 1).
+      if (ownerType === "team" && !target.personal) markBindingTeamLinked(home, target.localId);
+      printResult(stdout, { ...args, warnings }, true, { project: { id: target.localId, name: target.name, serverProjectId: id }, linked: how, profile }, undefined, (d) =>
+        `linked ${d.project.name} to ${d.project.serverProjectId} (${d.linked}). Run \`mental sync\`.`,
+      );
+      return 0;
+    } catch (err) {
+      if (!(err instanceof ProError)) throw err;
+      return fail({ code: err.code, message: err.message, ...(err.hint ? { hint: err.hint } : {}) }, err.code === "project-ambiguous" ? EXIT_USAGE : 1);
     }
-    // History before this moment stays private (Appendix C addendum 1).
-    if (ownerType === "team" && !target.personal) markBindingTeamLinked(home, target.localId);
-    printResult(stdout, { ...args, warnings }, true, { project: { id: target.localId, name: target.name, serverProjectId: id }, linked: how, profile }, undefined, (d) =>
-      `linked ${d.project.name} to ${d.project.serverProjectId} (${d.linked}). Run \`mental sync\`.`,
-    );
-    return 0;
-  } catch (err) {
-    if (!(err instanceof ProError)) throw err;
-    return fail({ code: err.code, message: err.message, ...(err.hint ? { hint: err.hint } : {}) }, err.code === "project-ambiguous" ? EXIT_USAGE : 1);
   }
 }
 

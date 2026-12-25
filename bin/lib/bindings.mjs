@@ -203,16 +203,17 @@ export function setBindingServerProject(home, id, serverProjectId) {
  * Stamps a binding with the moment it was linked to a team project. Records older than this stay
  * private (Appendix C addendum 1). An existing stamp is kept, so a later sync never moves it forward.
  * @param {string} home @param {string} id Local binding id.
- * @param {string} [at] ISO time; defaults to now.
+ * @param {{ again?: boolean }} [opts] `again` moves an existing stamp to now: someone else signed in, and
+ * what was written before that is not theirs to share.
  * @returns {string | null} The stamp now stored, or null when the binding does not exist.
  */
-export function markBindingTeamLinked(home, id, at = new Date().toISOString()) {
+export function markBindingTeamLinked(home, id, { again = false } = {}) {
   return withFileLock(bindingsLock(home), () => {
     const data = loadBindings(home);
     const binding = data.bindings.find((b) => b.id === id);
     if (!binding) return null;
-    if (!binding.teamLinkedAt) {
-      binding.teamLinkedAt = at;
+    if (again || !binding.teamLinkedAt) {
+      binding.teamLinkedAt = new Date().toISOString();
       saveBindings(home, data);
     }
     return binding.teamLinkedAt;

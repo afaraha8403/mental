@@ -33,6 +33,7 @@ import { repairHistory, summarizeRepair, DEFAULT_REPAIR_FILES, MAX_REPAIR_FILES 
 import { isBundleRoot } from "../lib/heartbeat.mjs";
 import { FEATURES, listOptionals, loadConfig, markOptionalSeen, isFeatureOn } from "../lib/config.mjs";
 import { networkStatus } from "../lib/network.mjs";
+import { PERSONAL_LOCAL_ID, syncProblem } from "../lib/pro-run.mjs";
 import { detectSkillHosts } from "../lib/hosts.mjs";
 import { redactFileText, scanBundleSecrets } from "../lib/redact.mjs";
 import { writeAtomic } from "../lib/atomic.mjs";
@@ -575,6 +576,8 @@ export async function cmdDoctor(args, io = {}) {
       "info",
     ),
   );
+  const sync = home && resolved.ok ? syncProblem(home, resolved.data.id ?? PERSONAL_LOCAL_ID, args.env ?? process.env) : null;
+  if (sync) checks.push(check("sync", false, `${sync.code}: ${sync.message}${sync.since ? ` Last good sync: ${sync.since}.` : ""}`, "warn"));
   const hosts = home ? detectSkillHosts(home, args.cwd ?? process.cwd()) : [];
   // A host reads the skill from any one of its paths, so warn only when none of them has it.
   const hostMissing = hosts.filter((h) => !h.paths.some((p) => p.state === "ok"));

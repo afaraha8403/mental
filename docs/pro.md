@@ -107,7 +107,13 @@ mental pro status           # no network; shows the last result and the cached P
 
 To choose the project yourself, use `mental project link`, `mental project link --create --name "…"` or `mental project link --project <prj_id>`. `mental project unlink` forgets the link on this machine. It never deletes server data.
 
-After the first sync, Mental starts a quiet background sync after a write, a [heartbeat](./why.md#heartbeat "A quick read of where this repo stands: next step, last outcome, git, open items."), a [brief](./why.md#brief "One packet you paste into a new chat so it can continue the work.") or `status`. This happens at most once a minute per project. The background sync never waits for the network, so it never slows down your AI coding agent (the AI assistant that edits code for you). Set `MENTAL_PRO_BACKGROUND=0` to turn background sync off. `mental sync` still works by hand.
+After the first sync, Mental starts a quiet background sync after a write, a [heartbeat](./why.md#heartbeat "A quick read of where this repo stands: next step, last outcome, git, open items."), a [brief](./why.md#brief "One packet you paste into a new chat so it can continue the work.") or `status`. After a read this happens at most once a minute per project, and after a write at most every 15 seconds. The last write of a session is always sent. The background sync never waits for the network, so it never slows down your AI coding agent (the AI assistant that edits code for you). Set `MENTAL_PRO_BACKGROUND=0` to turn background sync off. `mental sync` still works by hand.
+
+A background sync reads only the files that changed since the last one. Once a day, and when you run `mental sync`, Mental reads every file.
+
+**When sync cannot work.** After a failure, background syncs pause: one minute at first, then longer, up to 15 minutes. A failure that only you can fix, such as an ended login, pauses them for an hour. `mental heartbeat` and `mental doctor` then show the reason. `mental sync` always tries at once, and `mental login` ends the pause.
+
+**Two syncs at once.** Only one sync of a project runs at a time. A second `mental sync` waits up to 10 seconds, then stops with `sync_busy`.
 
 ### What syncs
 
@@ -142,7 +148,8 @@ A conflict on `status/` takes the server version and keeps no copy. Mental deriv
 A sync holds its deletes when they pass one of these limits:
 
 - more than 20 records, or
-- at least 5 records and more than 25% of your concept records.
+- at least 5 records and more than 25% of your concept records, or
+- all of your concept records, when there are at least 3.
 
 This protects you from a stray `rm` or a bulk move. Nothing is deleted until you check the list and run:
 
@@ -151,6 +158,14 @@ mental sync --confirm-deletes
 ```
 
 The same rule holds pulled deletes. A background sync never confirms deletes. When another device deletes a record, the local file moves to `conflicts/deleted/<path>`. Mental does not unlink it.
+
+Mental sends a delete only when it can read the folder and sees that the file is gone. A missing or unreadable project folder never counts as a delete.
+
+If you delete, move or replace the whole project folder, the next sync downloads your records from the server again. To delete records, delete the files and leave the folder in place.
+
+### A computer that was away for a long time
+
+The server forgets a delete after 30 days. A computer that was away for longer reads the whole project again on its next sync. It moves records that are gone to `conflicts/deleted/`, and it keeps every file you edited there.
 
 ### After a restore
 
@@ -204,8 +219,9 @@ Pro stores every record on the server so that your devices can sync. In a team p
 - a record written with `--no-redact`
 - the derived `status`
 - any record whose frontmatter Mental cannot read. Visibility fails closed.
+- a journal day whose file asks for privacy in its frontmatter, for example with `visibility: private`. When your computers mark the same day differently, private wins.
 
-**Team-visible.** In a team project, every other record written after you linked the project to the team is team-visible. Your history from before you joined stays private. An older record goes to the team only when its frontmatter says `visibility: team`.
+**Team-visible.** In a team project, every other record written after you linked the project to the team is team-visible. Your history from before you joined stays private. An older record stays private when you edit it, and `mental sync` says how many did. It goes to the team only when its frontmatter says `visibility: team`.
 
 Teammates' records never enter your Mental files. Mental keeps them in a read-only cache outside your project.
 
@@ -238,7 +254,7 @@ Mental keeps presence per device (`presence/<deviceId>`), so two devices of one 
 - the union of changed paths
 - the newest device decides whether the person looks stale.
 
-`mental team show` lists the branch of each device. The first publish of the per-device key retires the older one-per-account `presence` record.
+`mental team show` lists the branch of each device. If the server still has the older one-per-account `presence` record, the next publish removes it. A journal day marked `visibility: private` never appears in presence.
 
 ### Related work
 

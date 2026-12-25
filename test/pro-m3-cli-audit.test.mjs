@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { networkStatus } from "../bin/lib/network.mjs";
-import { removeHop } from "../bin/lib/pro-sync.mjs";
+import { removeHop } from "../bin/lib/pro-hops.mjs";
 import { serverRecords } from "./pro-concept-helpers.mjs";
 import { startFakeProServer } from "./fixtures/fake-pro-server.mjs";
 import { enroll, startTeam, ORIGIN_NORM, accountId, SCALE } from "./pro-team-helpers.mjs";

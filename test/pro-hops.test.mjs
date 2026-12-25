@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { hopKey, hopWireBody, insertHop, listLocalHops, parseHopWire } from "../bin/lib/pro-sync.mjs";
+import { hopKey, hopWireBody, insertHop, listLocalHops, parseHopWire } from "../bin/lib/pro-hops.mjs";
 import { tempHome } from "./helpers.mjs";
 import { readJournalBytes, writeHopFile } from "./pro-helpers.mjs";
 
@@ -33,7 +33,7 @@ test("parseHopWire refuses anything that could change the target file or split i
 
 test("insertHop creates a missing day file, orders by heading time, and is idempotent to the byte", () => {
   const root = bundle();
-  assert.deepEqual(insertHop(root, wire("2026-02-01", "10:00", "middle", "m body\nResume: m"), { now: new Date("2026-02-02T00:00:00Z") }), { added: true, path: "journal/2026-02-01.md" });
+  assert.deepEqual(insertHop(root, wire("2026-02-01", "10:00", "middle", "m body\nResume: m"), { now: new Date("2026-02-02T00:00:00Z") }), { added: true, path: "journal/2026-02-01.md", asks: null });
   const created = readFileSync(join(root, "journal", "2026-02-01.md"), "utf8");
   assert.match(created, /^---\ntype: Journal\n/);
   assert.match(created, /# 2026-02-01\n\n## 10:00 — middle\nm body\nResume: m\n$/);
@@ -48,7 +48,7 @@ test("insertHop creates a missing day file, orders by heading time, and is idemp
   const before = readJournalBytes(root);
   const ts = text.match(/^timestamp: (.*)$/m)[1];
   for (const w of [wire("2026-02-01", "10:00", "middle", "m body\nResume: m"), wire("2026-02-01", "08:00", "early", "Resume: e")]) {
-    assert.deepEqual(insertHop(root, w, { now: new Date("2030-01-01T00:00:00Z") }), { added: false, path: "journal/2026-02-01.md" });
+    assert.deepEqual(insertHop(root, w, { now: new Date("2030-01-01T00:00:00Z") }), { added: false, path: "journal/2026-02-01.md", asks: null });
   }
   assert.deepEqual(readJournalBytes(root), before, "zero bytes change when the hop already exists");
   assert.equal(readFileSync(join(root, "journal", "2026-02-01.md"), "utf8").match(/^timestamp: (.*)$/m)[1], ts);

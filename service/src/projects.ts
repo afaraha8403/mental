@@ -18,10 +18,15 @@ interface ProjectRow {
 }
 
 // A project is visible to its account owner and to active members (team projects).
+// Written as a list of ids, so the database looks up this account's projects instead of testing every one.
 const ACCESSIBLE = `(
-  p.deleted_at IS NULL AND (
-    (p.owner_type = 'account' AND p.owner_id = ?1)
-    OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.account_id = ?1 AND m.status = 'active')
+  p.deleted_at IS NULL AND p.id IN (
+    SELECT id FROM projects WHERE owner_type = 'account' AND owner_id = ?1
+    UNION ALL
+    SELECT m.project_id FROM project_members m
+      JOIN projects q ON q.id = m.project_id AND q.owner_type = 'team'
+      JOIN team_members t ON t.team_id = q.owner_id AND t.account_id = m.account_id AND t.status = 'active'
+    WHERE m.account_id = ?1 AND m.status = 'active'
   )
 )`;
 

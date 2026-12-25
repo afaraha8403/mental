@@ -8,11 +8,12 @@ import { chmodSync, existsSync, readFileSync, readdirSync, writeFileSync, mkdirS
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { KIND_BY_DIR, sha256, visibilityOf } from "../bin/lib/pro-concepts.mjs";
-import { listLocalHops } from "../bin/lib/pro-sync.mjs";
+import { listLocalHops } from "../bin/lib/pro-hops.mjs";
 import { loadBindings } from "../bin/lib/bindings.mjs";
 import { startFakeProServer } from "./fixtures/fake-pro-server.mjs";
 import { envelope } from "./pro-helpers.mjs";
 import { conceptDevice, conceptText, pushedChanges, serverRecords, visibilityByKey } from "./pro-concept-helpers.mjs";
+import { enroll, startTeam } from "./pro-team-helpers.mjs";
 
 const ACC = "acc_default00000000000";
 const prjOf = (r) => r.data.project.serverProjectId;
@@ -32,9 +33,10 @@ const note = (title, extra = "") => conceptText({ title, extra });
 // ---------------------------------------------------------------- 1. status never syncs as team
 
 test("status/current.md always syncs as private, even when it lists private records", async () => {
-  const fake = await startFakeProServer();
+  const team = await startTeam(["ali"]);
+  const { fake, devices: { ali: a } } = team;
   try {
-    const a = await conceptDevice(fake);
+    await enroll(team, a);
     await a.note("PRIVATE-NOTE-ZEBRA", "body", ["--private"]);
     await a.attention("CONCERN-ZEBRA", "concern");
     await a.decide("PRIVATE-DECISION-ZEBRA", "why", ["--private"]);
@@ -47,7 +49,7 @@ test("status/current.md always syncs as private, even when it lists private reco
     assert.ok(Object.entries(vis).some(([k, v]) => k.startsWith("notes/") && v === "team"), "a plain note is still team");
     for (const c of pushedChanges(fake).filter((x) => x.key === "status/current.md")) assert.equal(c.visibility, "private");
   } finally {
-    await fake.close();
+    await team.close();
   }
 });
 
@@ -210,7 +212,12 @@ test("a pulled record that cannot be applied is rejected by key and the cursor s
     assert.deepEqual(r.data.rejectedRecords.map((x) => x.key), ["attention/2026-03-01-readonly.md"]);
     assert.notEqual(a.read("decisions/after.md"), null, "the record after the bad one was applied");
     const again = await a.sync();
-    assert.equal(again.data.rejected, 0, "the cursor moved past the bad record");
+    assert.equal(again.data.rejected, 1, "it is still missing here, so it is still named");
+    assert.equal(again.data.lastSeq, r.data.lastSeq);
+    chmodSync(a.abs("attention"), 0o700);
+    const healed = await a.sync();
+    assert.equal(healed.data.rejected, 0);
+    assert.notEqual(a.read("attention/2026-03-01-readonly.md"), null, "it arrives once the folder can be written");
     const st = envelope(await a.run(["pro", "status", "--json"]));
     assert.equal(st.ok, true);
   } finally {

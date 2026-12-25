@@ -12,12 +12,13 @@ import { getRemoteUrl, normalizeOrigin } from "../lib/git.mjs";
 import { getBindingProProfile, loadBindings, markBindingTeamLinked, projectSliceDir } from "../lib/bindings.mjs";
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { cleanServerText, createProClient, ProError, resolveProServer, resolveStoredServer } from "../lib/pro-client.mjs";
-import { forgetLedger, resolveProTarget, setTargetLink } from "../lib/pro-sync.mjs";
+import { forgetLedger } from "../lib/pro-ledger.mjs";
+import { acquireSyncLock, resolveProTarget, setTargetLink, syncBusy } from "../lib/pro-run.mjs";
 import { ensureProjectInfo } from "../lib/pro-team.mjs";
 import { chooseProfile, pinTarget, pinnedProfile } from "../lib/pro-profile.mjs";
 import { DEFAULT_PROFILE, defaultProfileName, loadProCredentials, saveProCredentials, validProfileName } from "../lib/pro.mjs";
 import { deviceGrant } from "./login.mjs";
-import { formatPurge, formatSync, purgeLinkedProject, syncLinkedProject } from "./sync.mjs";
+import { formatPurge, formatSync, purgeLinkedProject, syncLinkedProject, syncReport } from "./sync.mjs";
 
 /** The repository does not carry the project's origin, so nothing was bound. */
 export const EXIT_JOIN_NO_MATCH = 3;
@@ -243,20 +244,23 @@ export async function cmdJoin(args, io = {}) {
         return fail({ code: "declined", message: "Nothing was bound.", hint: afterTicket }, 1, { project: detail, paired, bound: false });
       }
     }
-    if (target.serverProjectId) forgetLedger(home, target.localId, target.serverProjectId, env);
-    setTargetLink(home, target, project.id);
-    // History before this moment stays private (Appendix C addendum 1).
-    markBindingTeamLinked(home, target.localId);
-    target = { ...target, serverProjectId: project.id };
   }
 
-  if (pinnedProfile(home, target) !== profile) pinTarget(home, target, profile);
+  const lock = await acquireSyncLock(home, target.localId, env);
+  if (!lock) {
+    const busy = syncBusy();
+    return fail({ code: busy.code, message: busy.message, hint: `${busy.hint} ${afterTicket}` }, 1, { project: detail, paired, bound: false });
+  }
   try {
-    const { r } = await syncLinkedProject({ home, env, client, target, serverProjectId: project.id });
+    if (target.serverProjectId !== project.id) {
+      if (target.serverProjectId) forgetLedger(home, target.localId, target.serverProjectId, env);
+      // History before this moment stays private (Appendix C addendum 1).
+      target = { ...setTargetLink(home, target, project.id), teamLinkedAt: markBindingTeamLinked(home, target.localId) };
+    }
+    if (pinnedProfile(home, target) !== profile) pinTarget(home, target, profile);
+    const { r } = await syncLinkedProject({ home, env, client, target, serverProjectId: project.id, lock });
     const sync = {
-      project: { id: target.localId, name: target.name, serverProjectId: project.id }, linked: "join",
-      pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, rejectedRecords: r.rejectedRecords, held: r.held, heldRecords: r.heldRecords,
-      deletesHeld: r.deletesHeld, pullDeletesHeld: r.pullDeletesHeld, records: r.records, quotaExceeded: r.quotaExceeded, partial: r.partial, lastSeq: r.lastSeq, peers: r.peers, paused: r.paused ?? null,
+      project: { id: target.localId, name: target.name, serverProjectId: project.id }, linked: "join", ...syncReport(r),
     };
     const data = { project: detail, paired, bound: true, binding: target.localId, sync };
     printResult(stdout, { ...args, warnings, stderr }, true, data, undefined, (d) => `joined ${d.project.name} (${d.project.id}) and bound this repo\n${formatSync(d.sync)}`);
@@ -268,5 +272,7 @@ export async function cmdJoin(args, io = {}) {
       return 0;
     }
     return fail({ code: err.code, message: `Joined and bound ${name}, but the first sync failed: ${err.message}`, hint: "Run `mental sync` to retry." }, 1, { project: detail, paired, bound: true, binding: target.localId });
+  } finally {
+    lock.release();
   }
 }

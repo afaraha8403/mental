@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { cacheMentalDir } from "../bin/lib/watermark.mjs";
@@ -137,10 +137,16 @@ test("a failing background sync never changes the write's result and shows in pr
     const human = await mentalAsync(h.home, h.root, ["pro", "status"], ENV(fake));
     assert.match(human.stdout, /last sync FAILED.*unauthorized/);
 
+    const stamp = readFileSync(cacheFile(h, "stamp"), "utf8");
     // Server gone entirely: the write is still fine.
     await fake.close();
     const old = new Date(Date.now() - 61_000);
     utimesSync(cacheFile(h, "stamp"), old, old);
+    const paused = await write(h, fake, "still signed out");
+    assert.equal(paused.status, 0);
+    assert.equal(readFileSync(cacheFile(h, "stamp"), "utf8"), stamp, "no run starts while only signing in again can help");
+    const later = new Date(Date.now() + 1000);
+    utimesSync(join(h.home, ".mental", "pro.json"), later, later);
     const down = await write(h, fake, "server is down");
     assert.equal(down.status, 0);
     assert.equal(envelope(down).ok, true);

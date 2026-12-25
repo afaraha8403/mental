@@ -4,7 +4,8 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { syncDbPath } from "../bin/lib/index.mjs";
 import { loadBindings, resolveOrCreateBinding } from "../bin/lib/bindings.mjs";
-import { listLocalHops, syncHops } from "../bin/lib/pro-sync.mjs";
+import { listLocalHops } from "../bin/lib/pro-hops.mjs";
+import { syncHops } from "../bin/lib/pro-sync.mjs";
 import { ProError } from "../bin/lib/pro-client.mjs";
 import { startFakeProServer } from "./fixtures/fake-pro-server.mjs";
 import { NO_BG, envelope, loginHome, makeHome, mentalAsync, readJournalBytes, writeHopFile } from "./pro-helpers.mjs";
@@ -362,13 +363,15 @@ test("syncHops: a conflict answer is treated as already-synced and a bad pulled 
     writeHopFile(bundle, "2026-05-01", [{ time: "09:00", title: "one" }]);
     const [hop] = listLocalHops(bundle);
     const calls = [];
+    let pulls = 0;
     const client = {
       push: async (_p, changes) => {
         calls.push(["push", changes.length]);
         return { ok: true, results: changes.map((c) => ({ key: c.key, status: "conflict", server: { hash: c.hash, body: c.body, deleted: false, seq: 7 } })) };
       },
-      changes: async () => ({
-        ok: true, last_seq: 9, more: false,
+      // Another device sends the same hop between this run's pull and its push.
+      changes: async () => (pulls += 1) === 1 ? { ok: true, last_seq: 0, more: false, changes: [] } : ({
+        ok: true, last_seq: 10, more: false,
         changes: [
           { key: "k1", hash: "k1", kind: "hop", body: "../../etc/passwd\nx", seq: 8, deleted: false },
           { key: hop.key, hash: hop.key, kind: "hop", body: hop.wire, seq: 9, deleted: false },

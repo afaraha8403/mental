@@ -74,6 +74,15 @@ export function restoreHome({ home, from, cwd, replace = false, confirm = "", dr
     return { wrote: r.wrote.length, kept: r.kept.length, journalMerged: r.journalMerged.length, conflicts };
   };
 
+  // The restored files may hold records another device deleted since the backup, and `--replace`
+  // removes files that only this computer has. The stamp makes the next Pro sync of each project
+  // read the whole project again (Appendix F4). It is written before the first file changes, so a
+  // restore that breaks off half way never reads as a person deleting records.
+  const restoredAt = new Date().toISOString();
+  const stamp = (id) => {
+    if (!dryRun) markBindingRestored(home, id, restoredAt);
+  };
+
   for (const identity of manifest.slices) {
     if (!identity?.id) continue;
     const destBindings = loadBindings(home);
@@ -85,6 +94,7 @@ export function restoreHome({ home, from, cwd, replace = false, confirm = "", dr
 
     if (!destHit && originClash.length > 0) {
       if (!dryRun) adoptPortableIdentity(home, identity);
+      stamp(identity.id);
       const counts = apply(destRoot, packFiles, replace, packRoot);
       rows.push({
         id: identity.id,
@@ -99,12 +109,14 @@ export function restoreHome({ home, from, cwd, replace = false, confirm = "", dr
 
     if (!destHit) {
       if (!dryRun) adoptPortableIdentity(home, identity);
+      stamp(identity.id);
       const counts = apply(destRoot, packFiles, false, packRoot);
       rows.push({ id: identity.id, action: "adopted", files: packFiles.size, ...counts });
       touched.push(identity.id);
       continue;
     }
 
+    stamp(identity.id);
     const counts = apply(destRoot, packFiles, replace, packRoot);
     rows.push({ id: identity.id, action: replace ? "replaced" : "merged", files: packFiles.size, ...counts });
     touched.push(identity.id);
@@ -114,16 +126,12 @@ export function restoreHome({ home, from, cwd, replace = false, confirm = "", dr
   if (manifest.personal) {
     const personalRoot = join(abs, "personal");
     const packFiles = listPackedOkfFiles(personalRoot);
+    stamp(null);
     const counts = apply(userMentalDir(home), packFiles, replace, personalRoot);
     personal = { action: replace ? "replaced" : "merged", files: packFiles.size, ...counts };
   }
 
   if (!dryRun) {
-    // The restored files may hold records another device deleted since the backup. The stamp makes
-    // the next Pro sync of each project run in reconcile mode (Appendix F4).
-    const at = new Date().toISOString();
-    for (const id of touched) markBindingRestored(home, id, at);
-    if (personal) markBindingRestored(home, null, at);
     for (const id of touched) {
       try {
         reindexBundle({ root: projectSliceDir(home, id), id, home, env });

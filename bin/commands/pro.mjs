@@ -4,7 +4,7 @@
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { formatGraceDate, ProError, resolveStoredServer } from "../lib/pro-client.mjs";
 import { countConflictCopies } from "../lib/pro-concepts.mjs";
-import { BACKGROUND_INTERVAL_MS, readSyncState, resolveProTarget } from "../lib/pro-sync.mjs";
+import { BACKGROUND_INTERVAL_MS, readSyncState, resolveProTarget } from "../lib/pro-run.mjs";
 import { overlayCounts, readProjectInfo } from "../lib/pro-team.mjs";
 import { chooseProfile } from "../lib/pro-profile.mjs";
 import { loadProSnapshot, proEnabled } from "../lib/pro.mjs";

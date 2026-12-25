@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { visibilityOf } from "../bin/lib/pro-concepts.mjs";
-import { hopIsHistory } from "../bin/lib/pro-sync.mjs";
+import { hopIsHistory } from "../bin/lib/pro-hops.mjs";
 import { conceptText, serverRecords, visibilityByKey } from "./pro-concept-helpers.mjs";
 import { enroll, startTeam } from "./pro-team-helpers.mjs";
 

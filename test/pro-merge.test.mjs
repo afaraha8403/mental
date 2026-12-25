@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { listLocalHops, openLedger } from "../bin/lib/pro-sync.mjs";
+import { listLocalHops } from "../bin/lib/pro-hops.mjs";
+import { openLedger } from "../bin/lib/pro-ledger.mjs";
 import { loadProCredentials, saveProCredentials } from "../bin/lib/pro.mjs";
 import { conceptDevice, conceptText, serverRecords } from "./pro-concept-helpers.mjs";
 import { startFakeProServer } from "./fixtures/fake-pro-server.mjs";
@@ -56,9 +57,9 @@ test("a device of the merged-away account adopts the surviving account, re-pulls
     assert.equal(loadProCredentials(paul.home).accountId, A);
     assert.equal(r.warnings.filter((w) => /merged/i.test(w)).length, 1);
     assert.match(r.warnings.find((w) => /merged/i.test(w)), new RegExp(A));
-    // The cursor and the ledger were reset: the pull restarted at 0.
+    // The first answer names the new account: the cursor and the ledger were reset, and the pull restarted at 0.
     const pulls = t.fake.state.log.slice(mark).filter((x) => x.method === "GET" && x.path === `/v1/spaces/${prj}/changes`);
-    assert.equal(pulls[0].query.includes("since=0"), true, pulls[0].query);
+    assert.equal(pulls[1].query.includes("since=0&"), true, pulls.map((p) => p.query).join(" "));
 
     // The merged differing decision is a `.merged-` file with Paul's content; the key keeps Ali's.
     const mergedKey = `decisions/topic.merged-${suffixOf(B)}.md`;

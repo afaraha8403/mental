@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { writeAtomic } from "./atomic.mjs";
 import { journalHops, parseFrontmatter } from "./okf.mjs";
 import { ProError, cleanServerText } from "./pro-client.mjs";
-import { safeConceptPath } from "./pro-concepts.mjs";
+import { hasEntry, isAbsent, safeConceptPath } from "./pro-concepts.mjs";
 import { cacheMentalDir } from "./watermark.mjs";
 
 /** A cached team project is asked about again after this long, so a new member gets a handle. */
@@ -74,16 +74,16 @@ export function ensurePeerDir(projectDir, authorId) {
 /**
  * Deletes one peer record's file and any directory it leaves empty (never a top-level kind folder).
  * @param {string} dir Peer folder. @param {string} key
- * @returns {boolean} Whether a file was removed.
+ * @returns {"removed" | "absent" | "failed"} `failed`: the file may still be there.
  */
 export function removePeerFile(dir, key) {
   const abs = safeConceptPath(dir, key);
-  if (!abs) return false;
+  if (!abs || !hasEntry(dir, key)) return "absent";
   try {
-    if (!lstatSync(abs).isFile()) return false;
+    if (!lstatSync(abs).isFile()) return "absent";
     unlinkSync(abs);
-  } catch {
-    return false;
+  } catch (err) {
+    return isAbsent(err) ? "absent" : "failed";
   }
   const parts = key.split("/");
   for (let n = parts.length - 1; n > 1; n -= 1) {
@@ -93,7 +93,7 @@ export function removePeerFile(dir, key) {
       break;
     }
   }
-  return true;
+  return "removed";
 }
 
 /**
@@ -157,7 +157,8 @@ const clean = (v, max = 100) => cleanServerText(v, max);
  */
 export async function ensureProjectInfo(client, { home, env, projectId, force = false }) {
   const cached = readProjectInfo(home, env, projectId);
-  if (cached && !force && Date.now() - cached.fetchedAt < INFO_MAX_AGE_MS) return cached;
+  const age = cached ? Date.now() - cached.fetchedAt : -1;
+  if (cached && !force && age >= 0 && age < INFO_MAX_AGE_MS) return cached;
   let res;
   try {
     res = await client.getProject(projectId);
@@ -203,6 +204,20 @@ export function purgeProjectCache(home, env, projectId) {
   if (!dir || !existsSync(dir)) return false;
   rmSync(dir, { recursive: true, force: true });
   return true;
+}
+
+/**
+ * Deletes every teammate record cached for a project, so the next full pull stores them afresh.
+ * @param {string} projectDir `<cache>/pro/<projectId>`
+ */
+export function clearPeers(projectDir) {
+  rmSync(join(projectDir, "peers"), { recursive: true, force: true });
+  dropPeerIndex(projectDir);
+}
+
+/** Deletes the index over the cached teammate records. The next question rebuilds it. @param {string} projectDir */
+export function dropPeerIndex(projectDir) {
+  rmSync(join(projectDir, "peer-index.json"), { force: true });
 }
 
 /**

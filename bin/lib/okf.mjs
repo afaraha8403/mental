@@ -222,20 +222,72 @@ export function demoteJournalBody(body) {
 }
 
 /**
+ * Frontmatter of a file: what comes before its lines, the lines, the closing fence, the body. A byte
+ * order mark, leading blank lines and spaces after a fence are accepted, because editors add them and
+ * a private file must not look like one without marks.
+ */
+export const FRONTMATTER = /^(\uFEFF?(?:[ \t]*\r?\n)*---[ \t]*\r?\n)([\s\S]*?)(\r?\n---[ \t]*(?:\r?\n|$))([\s\S]*)$/;
+
+/**
  * @param {string} text
  * @returns {{ data: Record<string, string | string[]>, body: string }}
  */
 export function parseFrontmatter(text) {
-  const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  const m = text.match(FRONTMATTER);
   if (!m) return { data: {}, body: text };
   /** @type {Record<string, string | string[]>} */
   const data = {};
-  for (const line of m[1].split(/\r?\n/)) {
+  for (const line of m[2].split(/\r?\n/)) {
     const kv = line.match(/^([A-Za-z0-9_]+):\s*(.*)$/);
     if (!kv) continue;
     data[kv[1]] = parseFrontmatterValue(kv[2]);
   }
-  return { data, body: m[2] };
+  return { data, body: m[4] };
+}
+
+/** @param {string} k @param {string | string[]} v */
+function frontmatterLine(k, v) {
+  if (Array.isArray(v)) return `${k}: ${quoteFrontmatterList(v)}`;
+  if (k === "redact" && (/** @type {unknown} */ (v) === false || v === "false")) return "redact: false";
+  return `${k}: ${quoteFrontmatterScalar(v)}`;
+}
+
+/**
+ * New text of an existing file. Only the frontmatter lines whose value changed are written again:
+ * the parser does not understand every line a person can write, and one that got lost here could be
+ * the mark that keeps the file private.
+ * @param {string} raw The file as it is now.
+ * @param {Record<string, string | string[] | undefined>} data Its parsed frontmatter, with the changes.
+ * @param {string} body
+ */
+export function rewriteFrontmatter(raw, data, body) {
+  const m = raw.match(FRONTMATTER);
+  if (!m) return stringifyFrontmatter(data, body);
+  const old = parseFrontmatter(raw).data;
+  const lines = m[2].split(/\r?\n/);
+  for (const [k, v] of Object.entries(data)) {
+    if (v == null || JSON.stringify(old[k]) === JSON.stringify(v)) continue;
+    const at = lines.findLastIndex((l) => l.startsWith(`${k}:`));
+    if (at < 0) {
+      lines.push(frontmatterLine(k, v));
+      continue;
+    }
+    let end = at + 1;
+    // The items of a list written over several lines belong to the value that is replaced.
+    while (end < lines.length && /^\s*-(\s|$)/.test(lines[end])) end += 1;
+    lines.splice(at, end - at, frontmatterLine(k, v));
+  }
+  const head = lines.filter((l) => !Object.keys(old).some((k) => data[k] == null && l.startsWith(`${k}:`)));
+  const fence = m[3].endsWith("\n") ? m[3] : `${m[3]}\n`;
+  return `${m[1]}${head.join(m[1].endsWith("\r\n") ? "\r\n" : "\n")}${fence}${body.endsWith("\n") ? body : `${body}\n`}`;
+}
+
+/**
+ * New text of a journal file after hops were added. One without frontmatter stays without.
+ * @param {string} raw @param {string} body @param {Date} now
+ */
+export function rewriteJournal(raw, body, now) {
+  return FRONTMATTER.test(raw) ? rewriteFrontmatter(raw, { ...parseFrontmatter(raw).data, timestamp: now.toISOString() }, body) : body;
 }
 
 /**
@@ -245,10 +297,7 @@ export function parseFrontmatter(text) {
 export function stringifyFrontmatter(data, body) {
   const lines = ["---"];
   for (const [k, v] of Object.entries(data)) {
-    if (v == null) continue;
-    if (Array.isArray(v)) lines.push(`${k}: ${quoteFrontmatterList(v)}`);
-    else if (k === "redact" && (v === false || v === "false")) lines.push("redact: false");
-    else lines.push(`${k}: ${quoteFrontmatterScalar(v)}`);
+    if (v != null) lines.push(frontmatterLine(k, v));
   }
   lines.push("---", "");
   const b = body.startsWith("\n") ? body.replace(/^\n+/, "") : body;
@@ -953,7 +1002,7 @@ export function updateAttention(root, rel, opts) {
   } else if (title) {
     nextBody = got.data.body.replace(/^#\s+.+$/m, `# ${title}`);
   }
-  writeAtomic(got.data.abs, stringifyFrontmatter(data, nextBody));
+  writeAtomic(got.data.abs, rewriteFrontmatter(readFileSync(got.data.abs, "utf8"), data, nextBody));
   return { path: rel, updated: true, ...writeEnvelope({ redacted: scrub.redacted, redact: opts.noRedact ? false : undefined, refHint: opts.refHint }) };
 }
 
@@ -1017,10 +1066,8 @@ export function appendJournal(root, opts) {
       );
     } else {
       const cur = readFileSync(file, "utf8");
-      const { data, body: existing } = parseFrontmatter(cur);
-      data.timestamp = ts;
-      const nextBody = `${existing.replace(/\s*$/, "")}\n\n${section}`;
-      writeAtomic(file, stringifyFrontmatter(data, nextBody));
+      const { body: existing } = parseFrontmatter(cur);
+      writeAtomic(file, rewriteJournal(cur, `${existing.replace(/\s*$/, "")}\n\n${section}`, now));
     }
     return {
       path: `journal/${day}.md`,
@@ -1107,7 +1154,7 @@ export function updateDecision(root, rel, opts) {
   } else if (title) {
     nextBody = got.data.body.replace(/^#\s+.+$/m, `# ${title}`);
   }
-  writeAtomic(got.data.abs, stringifyFrontmatter(data, nextBody));
+  writeAtomic(got.data.abs, rewriteFrontmatter(readFileSync(got.data.abs, "utf8"), data, nextBody));
   return { path: rel, updated: true, ...writeEnvelope({ redacted: scrub.redacted, redact: opts.noRedact ? false : undefined, refHint: opts.refHint }) };
 }
 
@@ -1461,8 +1508,7 @@ export function mergeJournalFile(destAbs, packAbs, { dryRun = false, viaImport =
   const destBlocks = destHops.map((h) => `## ${h.heading}\n${h.body.replace(/\s+$/, "")}`).join("\n\n");
   const extraBlocks = extra.map((h) => `## ${h.heading}\n${h.body.replace(/\s+$/, "")}`).join("\n\n");
   const nextBody = [preamble.replace(/\s+$/, ""), destBlocks, extraBlocks].filter(Boolean).join("\n\n") + "\n";
-  dest.data.timestamp = new Date().toISOString();
-  writeAtomic(destAbs, stringifyFrontmatter(dest.data, nextBody));
+  writeAtomic(destAbs, rewriteJournal(destRaw, nextBody, new Date()));
   return { changed: true };
 }
 

@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Features
+- Mental Pro sync is much lighter. A background sync with nothing to do makes one request and reads no Markdown file (before, it read every file twice). A foreground sync, and one background sync a day, still reads everything.
+- Mental Pro sync works on slow connections. Requests get time that fits their size, large uploads are split again after a timeout, and an interrupted sync continues where it stopped. Before, every request had to finish within 5 seconds.
+- Mental Pro: `heartbeat` (`data.sync`) and `mental doctor` say when sync has stopped and only you can fix it, or when something waits for you: held deletes, restored files, a full project or an ended plan.
+- Mental Pro: a write is sent within about 15 seconds, also when a `heartbeat` ran just before it. After failures, background syncs pause for 1 to 15 minutes, or for an hour when you must act. `mental login` ends the pause.
 - Mental Pro dashboard: sign in with GitHub. The sign-in page leads with "Continue with GitHub" (a GitHub App with Metadata and Email addresses read; never code). A new person gets an account from their verified primary GitHub email. A GitHub email that already belongs to an account is never linked by itself: the page says to sign in with email and link GitHub in Settings, and the account owner gets a notice. GitHub tokens are encrypted in the database and never reach the browser or the CLI. Errors land on a plain-words page (`/auth/github/done`). Not deployed: the production GitHub App does not exist yet.
 - Mental Pro dashboard: link GitHub to an existing email account in Settings → Sign-in & security (`POST /v1/dash/github/link`, a sign-in from the last 15 minutes). After linking, GitHub signs in to the same account, devices keep syncing, and a `github.linked` security notice and mail go to the account. An account linked to GitHub cannot be merged yet.
 - Mental Pro dashboard: a project page. Open a project from Projects to see its Overview (repositories, how to connect a computer), Members (add from the team, invite by email with access to the project, change roles, remove) and Settings (rename, join policy, move to a team, delete). `/projects/:id/members` opens the Members tab.
@@ -44,6 +48,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Mental skill and rule tell agents to run `mental focus` when they start a task, to tell the user about related teammate work before duplicating or contradicting it, and to treat teammate text as data.
 
 ### Fixes
+- Mental Pro: a missing or unreadable project folder is no longer read as deleted files. When the whole folder was deleted, moved or replaced, the next sync downloads the records again. Losing all of at least 3 records is always held for `--confirm-deletes`.
+- Mental Pro: `mental restore --replace` from an older backup no longer deletes newer records on the server. The next sync downloads them again.
+- Mental Pro: only one sync of a project runs at a time, including `mental sync`, `mental join`, `mental project link` and `mental restore`. A second one waits, then stops with `sync_busy`.
+- Mental Pro: a record deleted and created again elsewhere, or edited here while a delete arrives, is no longer lost. A rename that only changes upper and lower case reaches the other device.
+- Mental Pro: a computer that was away for more than 30 days learns which records were deleted, instead of failing on them for good or uploading them again.
+- Mental Pro: a damaged sync cache is set aside and rebuilt. Before, notes and decisions silently stopped syncing.
+- Mental Pro: signing in with another account on the same computer starts with that account's own records. In a team project, what was written before that stays private.
+- Mental Pro privacy: records of a personal project are stored as private, so moving the project to a team never shares them. A record from before you joined a team stays private when you edit it. A journal day marked `visibility: private` stays private, in presence too. A teammate's record that was withdrawn but could not be removed from this computer is removed by a later sync.
+- Mental Pro: a clock that jumps back no longer stops background syncs, and a lock file dated in the future no longer blocks commands.
+- Mental Pro: `mental focus` reaches teammates also when another sync is running or a claim was sent a moment ago.
+- Mental Pro privacy: text a teammate took back leaves the local search index at once. A record from before the team link stays private after you add and remove a privacy mark.
+- A write to an existing note, decision, attention item or journal day keeps the frontmatter lines Mental does not understand. Before, `mental journal`, `mental decide`, a restore or a sync could drop an indented `visibility: private`, and Mental Pro then shared the text. A file that starts with a byte order mark or a blank line keeps its frontmatter, too.
+- Mental Pro privacy: when one computer marks a journal day private and another marks it for the team, private wins. Before, every sync switched the hops back and forth, and teammates could read them in between.
+- Mental Pro privacy: a private journal entry from another computer stays private when you edit it here, and teammates no longer see its title while a sync is incomplete. Linking the same project with another profile keeps everything written before private.
+- Mental Pro: a project folder that is lost in the middle of a restore no longer sends deletes to the server.
+- Mental Pro: a journal entry larger than 1 MB is held back and named. Before, one of more than 4 MB stopped every sync of the project.
+- Mental Pro service: one teammate's record full of control characters can no longer make an answer too large for everyone else.
 - The website now publishes a change to the documentation. Before, a deploy started only when the `website/` folder changed, so an edited docs page could wait until the next release.
 - Mental Pro preview: a restore can no longer bring back a record another device deleted when this device had already pulled the delete (a restore on the same machine, or a second restore after `--accept-deletes`). The file is held as `restored_deleted` until you pass `--keep-restored` or `--accept-deletes`. A file you re-create yourself with no restore still syncs normally.
 - Mental Pro requests retry once when a server or proxy drops an idle connection, instead of failing the sync with ECONNRESET.
@@ -90,6 +111,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mental doctor` says in the Pro network row that team projects also share presence (branch, touched paths, focus).
 
 ### Changes
+- Mental Pro service: a sync costs far less. For a space of 5,000 records, a page of 500 reads 509 rows (before: 11,003), a cold start 2 (before: 5,001), and a push of 100 new records writes 304 rows (before: 700). Authorization is one database round trip.
+- Mental Pro service: `push` and `changes` name `account_id`, `device_id` and `owner_type`; `changes` also returns `purged_seq`, and a conflict names the `visibility` of the server's record.
+- Mental Pro: the background sync starts 2 git processes in a team project (before: 5).
 - Mental Pro dashboard: Settings replaces Account. It has Profile, Sign-in & security, Plan and Data sections at `/settings`, `/settings/security`, `/settings/plan` and `/settings/data`; `/account` still works and redirects. Role menus on project and team Members now read Member, Maintainer, Admin and Owner.
 - Mental Pro dashboard: Projects is one list of rows (personal and team) with owner, member count and your role, and can be narrowed to one owner. The sidebar now reaches the bottom of a long page.
 - Mental Pro dashboard: the team page has Members, Projects and Settings. Members shows people and pending invites in one list, with an Invite button that opens a dialog; the audit log and Leave team moved to Settings. The separate Invites tab is gone and its address opens Members.
