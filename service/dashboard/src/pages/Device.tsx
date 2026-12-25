@@ -5,7 +5,7 @@ import { accountLabel, useSession } from '../session';
 import { Link } from '../router';
 import { CopyBlock, Notice, PageHeader } from '../ui';
 
-const STEP = 'Step 2 of 4: Connect this computer';
+const STEP = 'Step 2 of 3: Connect this computer';
 
 const ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ';
 
@@ -98,7 +98,7 @@ export function DevicePage() {
         <div className="actions">
           {phase.outcome === 'approved' && (
             <Link to="/" className="btn">
-              Go to Home
+              Go to Repositories
             </Link>
           )}
           <button

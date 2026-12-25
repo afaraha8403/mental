@@ -6,8 +6,7 @@ import { accountLabel, useSession } from './session';
 import { ProBanner } from './widgets';
 
 const NAV = [
-  { to: '/', label: 'Home' },
-  { to: '/projects', label: 'Projects' },
+  { to: '/', label: 'Repositories', also: '/repositories/' },
   { to: '/teams', label: 'Teams' },
   { to: '/devices', label: 'Devices' },
   { to: '/settings', label: 'Settings' },
@@ -28,9 +27,7 @@ function StatusArea() {
   if (state.status !== 'in') return null;
   return (
     <div role="group" aria-label="Account status" className="status-area">
-      {path !== '/settings/plan' && (
-        <ProBanner pro={state.me.pro} request={state.me.access_request} showRequest={path !== '/'} teamPro={state.me.team_pro} />
-      )}
+      {!path.endsWith('/plan') && <ProBanner pro={state.me.pro} request={state.me.access_request} teamPro={state.me.team_pro} />}
       <SecurityNoticeBanner notices={state.me.notices} />
     </div>
   );
@@ -93,7 +90,7 @@ function SideNav() {
           <ul>
             {NAV.map((n) => (
               <li key={n.to}>
-                <Link to={n.to} aria-current={path === n.to || (n.to !== '/' && path.startsWith(`${n.to}/`)) ? 'page' : undefined}>
+                <Link to={n.to} aria-current={path === n.to || path.startsWith(n.also ?? `${n.to}/`) ? 'page' : undefined}>
                   {n.label}
                 </Link>
               </li>

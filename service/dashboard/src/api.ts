@@ -226,6 +226,48 @@ export interface AcceptResult {
   expires_at: number | null;
 }
 
+/** An organization whose repositories GitHub does not show Mental now. */
+export interface RepositoryProblem {
+  owner: string;
+  reason: 'suspended' | 'sign_in';
+  /** For `sign_in`: the organization's single sign-on page. */
+  url: string | null;
+}
+
+/** One repository with the Mental app, or one own project. */
+export interface Repository {
+  /** Null while the repository is known only from an own project. */
+  id: string | null;
+  name: string;
+  /** Null when the project is not a repository on GitHub. */
+  app: 'installed' | 'suspended' | 'not_installed' | null;
+  permission: 'read' | 'push' | 'admin' | null;
+  archived: boolean;
+  /** Why team sync is stopped; null when it is not. */
+  frozen: 'new_owner' | 'app_removed' | 'deleted' | null;
+  /** The viewer's own synced notes of this repository. */
+  project: { id: string; name: string } | null;
+}
+
+export interface RepositoryList {
+  /** `sign_in_again` and `unavailable` answer what Mental knew at `checked_at`. */
+  status: 'current' | 'sign_in_again' | 'unavailable';
+  checked_at: number | null;
+  problems: RepositoryProblem[];
+  /** True when GitHub has more repositories than Mental reads. */
+  truncated: boolean;
+  repositories: Repository[];
+}
+
+/** One line of the note list. `at` is an ISO time, or only a day (YYYY-MM-DD) for a journal entry. */
+export interface NoteRow {
+  key: string;
+  kind: 'hop' | 'decision' | 'attention' | 'note';
+  title: string;
+  status: string | null;
+  at: string;
+}
+
 async function request<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = { accept: 'application/json' };
   if (body !== undefined) headers['content-type'] = 'application/json';
@@ -356,6 +398,13 @@ const core = {
   revokeDevice: (id: string, also: string[] = []) => post(`/v1/dash/devices/${encodeURIComponent(id)}/revoke`, { also }),
   revokeAllDevices: () => post('/v1/dash/devices/revoke-all', {}),
   renameDevice: (id: string, name: string) => post(`/v1/dash/devices/${encodeURIComponent(id)}/rename`, { name }),
+  repositories: () => request<RepositoryList>('GET', '/v1/dash/repositories'),
+  /** Asks GitHub now, also when the stored list is fresh. */
+  refreshRepositories: () => request<RepositoryList>('POST', '/v1/dash/repositories/refresh', {}),
+  /** Plain link, not fetch: it goes on to GitHub's install page, with the repository of `project` selected. */
+  installUrl: (project?: string) => `/v1/dash/repositories/install${project ? `?project=${enc(project)}` : ''}`,
+  notes: (project: string, before?: number) =>
+    request<{ notes: NoteRow[]; next: number | null }>('GET', `/v1/dash/projects/${enc(project)}/notes${before ? `?before=${before}` : ''}`),
   projects: async (): Promise<{ projects: Project[] }> => {
     const r = await request<Raw>('GET', '/v1/dash/projects');
     return {
@@ -387,8 +436,9 @@ const core = {
       { name, kind },
     ),
   renameProject: (id: string, name: string) => post(`/v1/dash/projects/${encodeURIComponent(id)}/rename`, { name }),
-  deleteProject: (id: string, confirm: string) =>
-    post(`/v1/dash/projects/${encodeURIComponent(id)}/delete`, { confirm }),
+  /** With `personal`, the server refuses when the project belongs to a team by now. */
+  deleteProject: (id: string, confirm: string, personal: boolean) =>
+    post(`/v1/dash/projects/${encodeURIComponent(id)}/delete`, { confirm, personal }),
   markNoticeRead: (id: string) => post(`/v1/dash/notices/${enc(id)}/read`, {}),
   /** Plain link, not fetch: the browser streams a large export straight to disk. */
   exportUrl: '/v1/dash/export',

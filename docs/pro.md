@@ -16,7 +16,9 @@ mental pro status     # show the last result; no network
 
 During the preview, a new account has no Pro. Sync works only when the owner of the project holds Pro. See [Pro grants (preview)](#pro-grants-preview).
 
-You can also start in the dashboard. Sign in at <https://app.getmental.dev> with GitHub. The Home page shows a short checklist: install Mental, connect this computer, sync a repository and invite your team. A new account asks for Pro there with the Request access button.
+You can also start in the dashboard. Sign in at <https://app.getmental.dev> with GitHub. The start page lists your repositories: the ones with the Mental GitHub App, and everything you sync. Until your first sync it also shows a short checklist: install Mental, connect this computer and sync a repository. A new account asks for Pro there with the Request access button.
+
+Open a repository to see the list of your notes, your plan, and its settings. These notes are not shared with anyone. Personal sync works without the GitHub App. To read a note, run `mental dashboard` on your computer.
 
 ## Pair a device
 
@@ -298,7 +300,7 @@ There are two levels of membership. Team members can see the team. Project membe
 
 Each team project has maintainers and members. Owners and admins admit people to a project. A maintainer admits members to their own project. The join policy of a project is `admin` (people are added) or `request` (members ask, and a maintainer approves).
 
-In the dashboard, **Projects** lists every project you can see, personal and team, with its owner, member count and your role. Open one for its page: **Overview** (repositories, how to connect a computer), **Members** (who is in the project, add from the team, invite by email, change roles, remove) and **Settings** (rename, join policy, move to a team, delete). The **Teams** page has **Members** (the people on the team and pending invites in one list), **Projects** and **Settings** (the audit log, and leaving the team).
+Open a team in **Teams** and then one of its projects for the project page: **Overview** (repositories, how to connect a computer), **Members** (who is in the project, add from the team, invite by email, change roles, remove) and **Settings** (rename, join policy, move to a team, delete). The **Teams** page has **Members** (the people on the team and pending invites in one list), **Projects** and **Settings** (the audit log, and leaving the team).
 
 ### Move a personal project to a team
 
@@ -394,7 +396,7 @@ node scripts/pro.mjs link --account acc_... --github ada --remote
 ## Your data
 
 - **Export.** In the dashboard, open Settings → Data and click "Export my data". You get a JSON file of every project you own, plus your own records in the team projects you belong to. Export does not need an active Pro entitlement.
-- **Delete a project.** In the dashboard, open Projects and type the project name to confirm. Mental wipes the server data. Your local files stay.
+- **Delete a project.** In the dashboard, open the repository, choose Settings, then Delete synced notes, and type the project name to confirm. For a team project, use the Settings tab of its project page. Mental wipes the server data. Your local files stay.
 - **Delete your account.** In the dashboard, open Settings → Data. This deletes your devices, sessions and projects on the server. If you are the only owner of a team that others still use, transfer ownership first.
 - **Local files.** Mental Pro never deletes your local [OKF](./why.md#okf "The file format Mental writes: plain Markdown files with a short YAML header.") files. `mental logout` and `mental project unlink` leave them in place.
 

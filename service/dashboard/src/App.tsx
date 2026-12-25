@@ -2,10 +2,11 @@ import type { ReactNode } from 'react';
 import { GitHubDone, SignIn } from './pages/Auth';
 import { DevicePage } from './pages/Device';
 import { DevicesPage } from './pages/Devices';
-import { HomePage } from './pages/Home';
 import { JoinPage } from './pages/Join';
 import { ProjectPage } from './pages/Project';
 import { ProjectsPage } from './pages/Projects';
+import { RepositoriesPage } from './pages/Repositories';
+import { RepositoryPage, REPOSITORY_TABS } from './pages/Repository';
 import { legacyAccountTarget, SETTINGS_SECTIONS, SettingsPage } from './pages/Settings';
 import { TeamPage, TeamsPage } from './pages/Teams';
 import { Link, Redirect, Router, useRouter } from './router';
@@ -49,13 +50,17 @@ function Routes() {
   const project = /^\/projects\/([^/]+)(?:\/(members))?$/.exec(path);
   if (project) return <ProjectPage id={decodeURIComponent(project[1]!)} tab={project[2] ? 'members' : undefined} key={project[1]} />;
 
+  const repository = /^\/repositories\/([^/]+)(?:\/([^/]+))?$/.exec(path);
+  const tab = repository && REPOSITORY_TABS.find((t) => t.path === (repository[2] ?? ''));
+  if (tab) return <RepositoryPage id={decodeURIComponent(repository[1]!)} tab={tab.id} me={state.me} key={repository[1]} />;
+
   if (path === '/account' || path.startsWith('/account/')) return <Redirect to={legacyAccountTarget(path, window.location.hash)} />;
   const settings = SETTINGS_SECTIONS.find((s) => s.path === path);
   if (settings) return <SettingsPage me={state.me} section={settings.id} />;
 
   switch (path) {
     case '/':
-      return <HomePage />;
+      return <RepositoriesPage />;
     case '/devices':
       return <DevicesPage />;
     case '/device':
@@ -69,7 +74,7 @@ function Routes() {
         <Message title="Page not found">
           <div className="actions">
             <Link to="/" className="btn">
-              Back to Home
+              Back to Repositories
             </Link>
           </div>
         </Message>

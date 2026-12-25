@@ -1,9 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import { api, ApiError, type JoinPolicy, type ProjectDetail, type ProjectRole, type TeamDetail, type TeamSummary } from '../api';
 import { useAction, useLoad, formatTime } from '../hooks';
-import { Link, useRouter } from '../router';
+import { Link } from '../router';
 import { Badge, CopyBlock, Dialog, EmptyState, LiveNotice, LoadError, Notice, PageHeader, Section } from '../ui';
 import { Confirm, Tabs } from '../widgets';
+import { DeleteProject } from './DeleteProject';
 import { InviteButtons, InviteDialog, LinkOnce, useInviteActions } from './Invites';
 import { isAdmin, teamError } from './Teams';
 
@@ -396,15 +397,11 @@ function MembersTab({
 /** Rename, join policy, move to a team, and delete. Each part shows only when the viewer's role allows it. */
 function SettingsTab({ detail, openMove, reload }: { detail: ProjectDetail; openMove: () => void; reload: () => void }) {
   const { project, me } = detail;
-  const { navigate } = useRouter();
   const [name, setName] = useState(project.name);
   const [invalid, setInvalid] = useState('');
   const [notice, setNotice] = useState('');
-  const [deleting, setDeleting] = useState(false);
-  const [confirm, setConfirm] = useState('');
   const rename = useAction();
   const policy = useAction();
-  const remove = useAction();
 
   async function save(e: FormEvent) {
     e.preventDefault();
@@ -424,18 +421,6 @@ function SettingsTab({ detail, openMove, reload }: { detail: ProjectDetail; open
       setNotice(next === 'request' ? 'Team members can now ask to join.' : 'Only admins admit people now.');
       reload();
     }
-  }
-
-  async function destroy(e: FormEvent) {
-    e.preventDefault();
-    if (confirm !== project.name) return;
-    if (
-      await remove.run(
-        () => api.deleteProject(project.id, confirm),
-        (err) => teamError(err, 'We could not delete the project. Nothing was deleted. Try again.'),
-      )
-    )
-      navigate('/projects');
   }
 
   const message = invalid || rename.error;
@@ -489,54 +474,19 @@ function SettingsTab({ detail, openMove, reload }: { detail: ProjectDetail; open
         </Section>
       )}
       {me.can_delete && (
-        <Section
+        <DeleteProject
+          project={project}
           title="Delete project"
-          tone="danger"
           description={
             project.team
               ? 'Deletes the project and everything synced for it, for every member. It cannot be undone.'
               : 'Deletes the project and everything synced for it on every computer. It cannot be undone.'
           }
-        >
-          <button type="button" className="btn danger" onClick={() => setDeleting(true)}>
-            Delete project
-          </button>
-        </Section>
+          scope={project.team ? 'for every member' : 'on every device'}
+          after="/projects"
+          personal={!project.team}
+        />
       )}
-      <Dialog
-        open={deleting}
-        title="Delete project"
-        onClose={() => {
-          setDeleting(false);
-          setConfirm('');
-        }}
-      >
-        <form onSubmit={destroy} noValidate aria-label={`Confirm deleting ${project.name}`}>
-          <p>
-            This permanently deletes <strong>{project.name}</strong> and everything synced for it{project.team ? ', for every member' : ' on every device'}. It cannot be
-            undone. Local Mental notes on your computers are not touched.
-          </p>
-          <div className="field">
-            <label htmlFor="delete-confirm">
-              Type <code>{project.name}</code> to confirm
-            </label>
-            <input id="delete-confirm" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="off" spellCheck={false} />
-          </div>
-          {remove.error && (
-            <p role="alert" className="error">
-              {remove.error}
-            </p>
-          )}
-          <div className="btn-group">
-            <button type="submit" className="btn danger" disabled={remove.busy || confirm !== project.name}>
-              {remove.busy ? 'Deleting…' : 'Delete project'}
-            </button>
-            <button type="button" className="btn secondary" onClick={() => setDeleting(false)}>
-              Keep it
-            </button>
-          </div>
-        </form>
-      </Dialog>
     </div>
   );
 }

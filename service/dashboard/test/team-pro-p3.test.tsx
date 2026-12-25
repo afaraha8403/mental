@@ -1,6 +1,6 @@
 import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { DEVICES, ME, mockApi, ok, renderAt, signedIn } from './helpers';
+import { DEVICES, ME, mockApi, ok, renderAt, signedIn, repositoryList } from './helpers';
 
 const pro = (active: boolean) => ({ active, source: active ? 'account' : null, ends_at: null, grace_until: null });
 const me = (extra: object = {}) => ok({ ...ME, entitlements: [], pro: pro(false), team_pro: [], notices: [], access_request: null, ...extra });
@@ -36,11 +36,10 @@ describe('Pro through a team', () => {
     expect(screen.getAllByRole('button', { name: 'Request access' }).length).toBeGreaterThan(0);
   });
 
-  it('does not block Home on personal Pro: no "not active yet" box, and the checklist is there', async () => {
-    mockApi({ ...signedIn, ...idle, 'GET /v1/dash/devices': ok({ devices: [] }), 'GET /v1/dash/me': me({ team_pro: [{ id: 'team_a', name: 'Acme' }] }) });
+  it('does not block the start page on personal Pro: no request button, and the checklist is there', async () => {
+    mockApi({ ...signedIn, ...idle, 'GET /v1/dash/devices': ok({ devices: [] }), 'GET /v1/dash/repositories': repositoryList([]), 'GET /v1/dash/me': me({ team_pro: [{ id: 'team_a', name: 'Acme' }] }) });
     renderAt('/');
     expect(await screen.findByRole('heading', { name: 'Get started' })).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Mental Pro is not active yet' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Request access' })).not.toBeInTheDocument();
   });
 

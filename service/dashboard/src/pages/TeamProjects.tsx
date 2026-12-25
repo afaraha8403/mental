@@ -38,7 +38,7 @@ function TeamProjectItem({ project: p, admin, reload }: { project: TeamProject; 
   async function remove(e: FormEvent) {
     e.preventDefault();
     if (confirm !== p.name) return;
-    if (await run(() => api.deleteProject(p.id, confirm), (err) => teamError(err, 'We could not delete the project. Nothing was deleted. Try again.'))) {
+    if (await run(() => api.deleteProject(p.id, confirm, false), (err) => teamError(err, 'We could not delete the project. Nothing was deleted. Try again.'))) {
       close();
       reload();
     }

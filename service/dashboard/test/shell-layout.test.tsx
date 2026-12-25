@@ -17,7 +17,7 @@ describe('mobile menu', () => {
     await userEvent.click(button);
     expect(button).toHaveAttribute('aria-expanded', 'true');
     const nav = screen.getByRole('navigation', { name: 'Main' });
-    expect(within(nav).getByRole('link', { name: 'Home' })).toHaveFocus();
+    expect(within(nav).getByRole('link', { name: 'Repositories' })).toHaveFocus();
 
     await userEvent.keyboard('{Escape}');
     expect(button).toHaveAttribute('aria-expanded', 'false');
@@ -25,16 +25,16 @@ describe('mobile menu', () => {
 
     await userEvent.click(button);
     expect(button).toHaveAttribute('aria-expanded', 'true');
-    await userEvent.click(within(nav).getByRole('link', { name: 'Projects' }));
-    expect(await screen.findByRole('heading', { name: 'Projects' })).toBeInTheDocument();
+    await userEvent.click(within(nav).getByRole('link', { name: 'Devices' }));
+    expect(await screen.findByRole('heading', { name: 'Devices' })).toBeInTheDocument();
     expect(button).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('marks the current page and keeps the skip link and main landmark', async () => {
     mockApi(signedIn);
-    renderAt('/projects');
+    renderAt('/repositories/repo_bbbbbbbbbbbbbbbbbbbb/settings');
     const nav = await screen.findByRole('navigation', { name: 'Main' });
-    expect(within(nav).getByRole('link', { name: 'Projects' })).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getByRole('link', { name: 'Repositories' })).toHaveAttribute('aria-current', 'page');
     expect(within(nav).getByRole('link', { name: 'Devices' })).not.toHaveAttribute('aria-current');
     expect(screen.getByRole('link', { name: 'Skip to content' })).toHaveAttribute('href', '#main');
     expect(screen.getByRole('main')).toHaveAttribute('id', 'main');

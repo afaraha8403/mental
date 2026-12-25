@@ -312,7 +312,7 @@ describe('project page: settings', () => {
     await userEvent.type(input, 'acme-app');
     await userEvent.click(button);
     await waitFor(() => expect(window.location.pathname).toBe('/projects'));
-    expect(api.calls.find((c) => c.path.endsWith('/delete'))!.body).toEqual({ confirm: 'acme-app' });
+    expect(api.calls.find((c) => c.path.endsWith('/delete'))!.body).toEqual({ confirm: 'acme-app', personal: false });
   });
 
   it('says nothing was deleted when the delete fails', async () => {

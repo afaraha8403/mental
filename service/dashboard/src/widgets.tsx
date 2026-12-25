@@ -179,18 +179,16 @@ export function teamNames(teams: { name: string }[]): string {
 
 /**
  * Account-level Pro line inside the status area. Static text, so it is not announced on each navigation.
- * Without Pro it also offers Request access, unless the page shows its own (`showRequest` false).
+ * Without Pro it also offers Request access.
  * An account with no Pro of its own but in a team that has Pro reads "Pro through Acme" and offers no request.
  */
 export function ProBanner({
   pro,
   request,
-  showRequest = true,
   teamPro = [],
 }: {
   pro: ProState;
   request: AccessRequest | null;
-  showRequest?: boolean;
   teamPro?: { id: string; name: string }[];
 }) {
   if (pro.state !== 'active' && teamPro.length > 0)
@@ -206,7 +204,7 @@ export function ProBanner({
     <aside className={`probanner ${pro.state}`} aria-label="Pro status" data-pro={pro.state}>
       <Badge tone={pro.state === 'active' ? 'ok' : 'warn'}>{pro.state === 'none' ? 'No Pro' : pro.state === 'grace' ? 'Pro ended' : 'Pro'}</Badge>
       <span>{proMessage(pro)}</span>
-      {pro.state !== 'active' && showRequest && <RequestAccess request={request} />}
+      {pro.state !== 'active' && <RequestAccess request={request} />}
     </aside>
   );
 }

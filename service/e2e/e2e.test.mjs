@@ -1535,19 +1535,19 @@ describe("Mental Pro identity end to end", { concurrency: false }, () => {
 });
 
 describe("Mental Pro onboarding end to end", { concurrency: false }, () => {
-  test("34. a new account without Pro: Home checklist, Request access, operator grant, Pro active, own device is a calm line", async () => {
+  test("34. a new account without Pro: start page checklist, Request access, operator grant, Pro active, own device is a calm line", async () => {
     const email = uniq("onboard");
     const acct = await signIn(email, undefined, { pro: false });
     const page = acct.page;
 
-    // The first sign-in ends on Home with the checklist, not on an empty Devices page.
-    await page.getByRole("heading", { name: "Home", level: 1 }).waitFor();
+    // The first sign-in ends on the repositories with the checklist, not on an empty Devices page.
+    await page.getByRole("heading", { name: "Repositories", level: 1 }).waitFor();
     assert.equal(new URL(page.url()).pathname, "/");
     await page.getByRole("heading", { name: "Get started", level: 2 }).waitFor();
-    await page.getByText("0 of 4 steps done.").waitFor();
-    assert.equal(await page.getByRole("heading", { level: 3 }).count(), 4);
+    await page.getByText("0 of 3 steps done.").waitFor();
+    assert.equal(await page.getByRole("heading", { level: 3 }).count(), 3);
     assert.equal(await page.getByText("npm i -g @balacode/mental").count(), 1);
-    assert.equal(await page.getByRole("button", { name: "Request access" }).count(), 1, "one button on Home");
+    assert.equal(await page.getByRole("button", { name: "Request access" }).count(), 1, "one button");
     assert.equal((await proBanner(page)).state, "none");
 
     // Request access, and the answer survives a reload because the server holds it.
@@ -1579,7 +1579,7 @@ describe("Mental Pro onboarding end to end", { concurrency: false }, () => {
     const h = makeHome({ origin: origin() });
     const { run, code } = await startLogin(h, "e2e-onboard-laptop");
     await page.goto(`${base()}/device`);
-    await page.getByText("Step 2 of 4: Connect this computer").waitFor();
+    await page.getByText("Step 2 of 3: Connect this computer").waitFor();
     const input = page.getByLabel("Code from your terminal");
     await input.click();
     await input.pressSequentially(code);
@@ -1588,8 +1588,8 @@ describe("Mental Pro onboarding end to end", { concurrency: false }, () => {
     await page.getByRole("heading", { name: "Device approved" }).waitFor();
     assert.equal(await page.getByText("mental sync", { exact: true }).count(), 1);
     assert.equal((await run.done).status, 0);
-    await page.getByRole("link", { name: "Go to Home" }).click();
-    await page.getByText("2 of 4 steps done.").waitFor();
+    await page.getByRole("link", { name: "Go to Repositories" }).click();
+    await page.getByText("2 of 3 steps done.").waitFor();
     await page.getByText("New computer e2e-onboard-laptop connected from this browser.").waitFor();
     assert.equal(await page.getByText("A security notice needs your attention.").count(), 0, "no red alarm for your own approval");
 
@@ -1598,6 +1598,29 @@ describe("Mental Pro onboarding end to end", { concurrency: false }, () => {
     await otherPage.getByText("A security notice needs your attention.").waitFor();
     assert.equal(await otherPage.getByText(/New computer e2e-onboard-laptop/).count(), 0);
     await other.close();
+
+    // The first sync puts the repository on the start page, and its page lists the notes.
+    await cliJson(h, ["decide", "--title", "Use <b>sqlite</b>", "--body", "Simple.", "--tag", "t1", "--json"]);
+    await journal(h, "First hop");
+    await sync(h);
+    const gh = server.github.fake;
+    const { login } = (await dash(acct.ctx, "GET", "/v1/dash/me")).json.github;
+    const name = (await dash(acct.ctx, "GET", "/v1/dash/projects")).json.projects[0].origins[0].replace("github.com/", "");
+    await page.reload();
+    await page.getByRole("link", { name: new RegExp(`^${name}.*App not installed`) }).waitFor();
+    assert.equal(await page.getByRole("heading", { name: "Get started" }).count(), 0, "the checklist is done");
+    gh.addRepo({ owner: "e2e", name: name.split("/")[1] });
+    gh.setPermission(name, login, "write");
+    gh.install("e2e");
+    await waitFor(async () => {
+      await page.getByRole("button", { name: "Refresh" }).click();
+      return (await page.getByText("App not installed").count()) === 0;
+    }, { timeout: 20_000, what: "the app to show as installed" });
+    await page.getByRole("link", { name: new RegExp(`^${name}`) }).click();
+    await page.getByRole("heading", { name, level: 1 }).waitFor();
+    const notes = page.getByRole("list", { name: "Notes" });
+    await notes.getByText("Use <b>sqlite</b>", { exact: true }).waitFor();
+    await notes.getByText(/First hop/).waitFor();
     await acct.ctx.close();
     rmSync(h.home, { recursive: true, force: true });
   });

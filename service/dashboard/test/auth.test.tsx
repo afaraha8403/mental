@@ -39,10 +39,10 @@ describe('navigation and sign out', () => {
   it('shows the nav and calls /auth/logout on Sign out', async () => {
     const api = mockApi({ ...signedIn, 'POST /auth/logout': ok() });
     renderAt('/');
-    await screen.findByRole('heading', { name: 'Home' });
+    await screen.findByRole('heading', { name: 'Repositories' });
     const nav = screen.getByRole('navigation', { name: 'Main' });
-    expect(nav).toHaveTextContent('HomeProjectsTeamsDevicesSettings');
-    expect(within(nav).getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
+    expect(nav).toHaveTextContent('RepositoriesTeamsDevicesSettings');
+    expect(within(nav).getByRole('link', { name: 'Repositories' })).toHaveAttribute('aria-current', 'page');
     await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
     expect(api.count('POST', '/auth/logout')).toBe(1);
@@ -51,8 +51,8 @@ describe('navigation and sign out', () => {
   it('moves between pages without reloading', async () => {
     mockApi(signedIn);
     renderAt('/');
-    await userEvent.click(await screen.findByRole('link', { name: 'Projects' }));
-    expect(await screen.findByRole('heading', { name: 'Projects' })).toBeInTheDocument();
-    expect(window.location.pathname).toBe('/projects');
+    await userEvent.click(await screen.findByRole('link', { name: 'Devices' }));
+    expect(await screen.findByRole('heading', { name: 'Devices' })).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/devices');
   });
 });

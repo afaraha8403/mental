@@ -73,7 +73,7 @@ describe('team project rename and delete', () => {
     await userEvent.type(confirm, 'p');
     await userEvent.click(submit);
     await waitFor(() => expect(api.count('POST', projectPath + '/delete')).toBe(1));
-    expect(api.calls.find((c) => c.path.endsWith('/delete'))!.body).toEqual({ confirm: 'acme-app' });
+    expect(api.calls.find((c) => c.path.endsWith('/delete'))!.body).toEqual({ confirm: 'acme-app', personal: false });
     await waitFor(() => expect(api.count('GET', teamPath)).toBe(2));
   });
 });
