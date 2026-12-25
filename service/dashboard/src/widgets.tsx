@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { api, type AccessRequest, type ProState } from './api';
 import { formatDate, useAction } from './hooks';
 import { useSession } from './session';
-import { Badge, CopyButton } from './ui';
+import { Badge } from './ui';
 
 export interface TabSpec {
   id: string;
@@ -208,54 +208,5 @@ export function ProBanner({
       <span>{proMessage(pro)}</span>
       {pro.state !== 'active' && showRequest && <RequestAccess request={request} />}
     </aside>
-  );
-}
-
-/**
- * Shows a one-time recovery code with Copy and Download side by side and one button to continue.
- * Pressing it is the person's statement that the code is saved. Both ways to keep it announce their result.
- */
-export function RecoveryCodeSave({ code, onDone, doneLabel = 'I saved it, continue' }: { code: string; onDone: () => void; doneLabel?: string }) {
-  const [downloaded, setDownloaded] = useState('');
-
-  function download() {
-    const text = `Mental Pro recovery code\n\n${code}\n\nKeep this file private. The code signs in to your account once if you lose access to your email, then it is replaced.\n`;
-    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'mental-pro-recovery-code.txt';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-    setDownloaded('Download started');
-  }
-
-  return (
-    <div>
-      <p role="note" className="warning">
-        This code is shown once and is the only way back into your account if you lose access to your email, so keep it
-        somewhere private.
-      </p>
-      <div className="copyblock">
-        <code className="mono" aria-label="Recovery code">
-          {code}
-        </code>
-      </div>
-      <div className="btn-group">
-        <CopyButton text={code} label="Copy recovery code" />
-        <button type="button" className="btn secondary" onClick={download}>
-          Download as .txt
-        </button>
-        <span role="status" className="copied">
-          {downloaded}
-        </span>
-      </div>
-      <div className="actions">
-        <button type="button" className="btn" onClick={onDone}>
-          {doneLabel}
-        </button>
-      </div>
-    </div>
   );
 }

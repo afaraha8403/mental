@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { DEVICE_REQUEST, DEVICES, ME, NOW, PROJECTS, TEAM_ID, fail, mockApi, ok, renderAt, signedIn, stubClipboard, teamDetail, teamsList } from './helpers';
 
 const pro = (active: boolean) => ({ active, source: active ? 'account' : null, ends_at: null, grace_until: null });
-const me = (extra: object = {}) => ok({ ...ME, pro: pro(true), has_recovery_code: true, notices: [], access_request: null, ...extra });
+const me = (extra: object = {}) => ok({ ...ME, pro: pro(true), notices: [], access_request: null, ...extra });
 const none = { 'GET /v1/dash/devices': ok({ devices: [] }), 'GET /v1/dash/projects': ok({ projects: [] }), 'GET /v1/dash/teams': ok({ teams: [] }) };
 const stepItem = (name: string) => screen.getByRole('heading', { name: new RegExp(`^${name}`) }).closest('li')!;
 
@@ -229,7 +229,7 @@ describe('security notice tone', () => {
     mockApi({
       ...signedIn,
       'GET /v1/dash/me': () =>
-        me({ notices: [approval({ by_this_session: true }), { id: 'ntc_2', kind: 'account.recovered', at: NOW, detail: {}, by_this_session: false }] }),
+        me({ notices: [approval({ by_this_session: true }), { id: 'ntc_2', kind: 'device.cloned', at: NOW, detail: {}, by_this_session: false }] }),
     });
     renderAt('/projects');
     expect(await screen.findByText('2 security notices need your attention.')).toBeInTheDocument();

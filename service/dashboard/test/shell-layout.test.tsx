@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { ME, NOW, PROJECTS, mockApi, ok, renderAt, signedIn } from './helpers';
 
 const proNone = { active: false, source: null, ends_at: null, grace_until: null };
-const meWith = (extra: object = {}) => ok({ ...ME, pro: { active: true, source: 'account', ends_at: null, grace_until: null }, has_recovery_code: true, notices: [], ...extra });
+const meWith = (extra: object = {}) => ok({ ...ME, pro: { active: true, source: 'account', ends_at: null, grace_until: null }, notices: [], ...extra });
 
 describe('mobile menu', () => {
   it('opens and closes with aria-expanded, closes on Escape with focus back on the button, and closes on navigation', async () => {
@@ -89,7 +89,7 @@ describe('New project dialog', () => {
 
 describe('status area', () => {
   it('renders one status area holding both the Pro line and the security notice', async () => {
-    const notices = [{ id: 'n1', kind: 'account.recovered', at: NOW - 60_000, detail: {} }];
+    const notices = [{ id: 'n1', kind: 'device.cloned', at: NOW - 60_000, detail: {} }];
     mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ pro: proNone, notices }) });
     renderAt('/projects');
     const area = await screen.findByRole('group', { name: 'Account status' });

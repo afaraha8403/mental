@@ -62,7 +62,6 @@ export const signedIn: Record<string, Handler> = {
   'GET /v1/dash/devices': ok({ devices: DEVICES }),
   'GET /v1/dash/projects': ok({ projects: PROJECTS }),
   'GET /v1/dash/teams': ok({ teams: [] }),
-  'GET /v1/dash/passkeys': ok({ passkeys: [] }),
 };
 
 /** Replaces global fetch with a route table keyed `"METHOD /path?query"`. Unmatched calls fail the test. */

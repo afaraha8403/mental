@@ -94,6 +94,13 @@ describe("migration 0015 (GitHub identity)", () => {
     const b = await account();
     await db().prepare("UPDATE accounts SET github_user_id = 555 WHERE id = ?").bind(a.session.accountId).run();
     await expect(db().prepare("UPDATE accounts SET github_user_id = 555 WHERE id = ?").bind(b.session.accountId).run()).rejects.toThrow(/UNIQUE/);
-    expect(await count("SELECT COUNT(*) AS n FROM accounts WHERE github_user_id IS NULL")).toBeGreaterThan(1);
+  });
+
+  it("removes the tables and columns of the older ways to sign in", async () => {
+    const names = (await db().prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all<{ name: string }>()).results.map((r) => r.name);
+    for (const gone of ["login_links", "webauthn_credentials", "webauthn_challenges", "account_merges", "account_merge_spaces"]) expect(names).not.toContain(gone);
+    const columns = (await db().prepare("PRAGMA table_info(accounts)").all<{ name: string }>()).results.map((c) => c.name);
+    expect(columns).not.toContain("recovery_hash");
+    expect(columns).not.toContain("merging_at");
   });
 });

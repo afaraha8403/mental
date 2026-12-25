@@ -1,6 +1,6 @@
 import { requestAccess } from "./access";
-import { githubCallback, githubLinkStart, githubStart } from "./github-auth";
-import { type Ctx, checkOrigin } from "./auth";
+import { githubCallback, githubStart } from "./github-auth";
+import { type Ctx, checkOrigin, logout } from "./auth";
 import { runCleanup } from "./cleanup";
 import * as dash from "./dash";
 import { dashExport } from "./export";
@@ -8,11 +8,8 @@ import * as device from "./device";
 import * as invites from "./invites";
 import * as teams from "./teams";
 import { ApiError, failure, ok } from "./http";
-import { confirmMerge, previewMerge, startMerge } from "./merge";
-import { addEmail, deleteEmail, dashRevokeAllDevices, deviceRevokeAll, markNoticeRead, recover, regenerateRecoveryCode, setPrimaryEmail, verifyEmail } from "./identity";
-import { linkInfo, login, logout, verify } from "./login";
+import { dashRevokeAllDevices, deviceRevokeAll, markNoticeRead } from "./identity";
 import { isDevMode, readOutbox } from "./mail";
-import * as passkeys from "./passkeys";
 import * as projects from "./projects";
 import { rotate } from "./rotation";
 import * as spaces from "./spaces";
@@ -31,20 +28,11 @@ interface Route {
 }
 
 const ROUTES: Route[] = [
-  { method: "POST", pattern: "/auth/login", handler: login },
-  { method: "GET", pattern: "/auth/link-info", handler: linkInfo },
-  { method: "POST", pattern: "/auth/verify", handler: verify },
   { method: "POST", pattern: "/auth/logout", handler: logout },
-  { method: "POST", pattern: "/auth/verify-email", handler: verifyEmail },
-  { method: "POST", pattern: "/auth/recover", handler: recover },
-  { method: "POST", pattern: "/auth/merge/confirm", handler: confirmMerge },
-  { method: "POST", pattern: "/auth/passkey/options", handler: passkeys.signInOptions },
-  { method: "POST", pattern: "/auth/passkey/verify", handler: passkeys.signInVerify },
   { method: "GET", pattern: "/auth/github/start", handler: githubStart },
   { method: "GET", pattern: "/auth/github/callback", handler: githubCallback },
 
   { method: "GET", pattern: "/v1/dash/me", handler: dash.dashMe },
-  { method: "POST", pattern: "/v1/dash/github/link", handler: githubLinkStart },
   { method: "POST", pattern: "/v1/pro/access-request", handler: requestAccess },
   { method: "GET", pattern: "/v1/dash/device", handler: device.dashDevice },
   { method: "POST", pattern: "/v1/dash/device/approve", handler: device.dashApprove },
@@ -63,19 +51,7 @@ const ROUTES: Route[] = [
   { method: "POST", pattern: "/v1/dash/account/delete", handler: dash.dashDeleteAccount },
   { method: "POST", pattern: "/v1/dash/sessions/revoke-all", handler: dash.dashRevokeAllSessions },
   { method: "POST", pattern: "/v1/dash/account/name", handler: dash.dashSetName },
-  { method: "POST", pattern: "/v1/dash/login-link", handler: dash.dashLoginLink },
-  { method: "POST", pattern: "/v1/dash/account/emails", handler: addEmail },
-  { method: "POST", pattern: "/v1/dash/account/emails/primary", handler: setPrimaryEmail },
-  { method: "DELETE", pattern: "/v1/dash/account/emails", handler: deleteEmail },
-  { method: "POST", pattern: "/v1/dash/account/recovery-code", handler: regenerateRecoveryCode },
   { method: "POST", pattern: "/v1/dash/notices/:id/read", handler: markNoticeRead },
-  { method: "POST", pattern: "/v1/dash/account/merge/start", handler: startMerge },
-  { method: "GET", pattern: "/v1/dash/account/merge/preview", handler: previewMerge },
-  { method: "POST", pattern: "/v1/dash/passkeys/register/options", handler: passkeys.registerOptions },
-  { method: "POST", pattern: "/v1/dash/passkeys/register/verify", handler: passkeys.registerVerify },
-  { method: "GET", pattern: "/v1/dash/passkeys", handler: passkeys.listPasskeys },
-  { method: "POST", pattern: "/v1/dash/passkeys/:id/rename", handler: passkeys.renamePasskey },
-  { method: "DELETE", pattern: "/v1/dash/passkeys/:id", handler: passkeys.deletePasskey },
 
   { method: "POST", pattern: "/v1/dash/teams", handler: teams.createTeam },
   { method: "GET", pattern: "/v1/dash/teams", handler: teams.listTeams },
@@ -180,7 +156,7 @@ async function spa(request: Request, env: Env): Promise<Response> {
 }
 
 function isBrowserPage(path: string): boolean {
-  return path === "/device" || path === "/merge" || path.startsWith("/auth/") || path.startsWith("/join/");
+  return path === "/device" || path.startsWith("/auth/") || path.startsWith("/join/");
 }
 
 async function handle(request: Request, env: Env): Promise<Response> {

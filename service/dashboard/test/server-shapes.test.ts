@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { api } from '../src/api';
-import { fail, mockApi, ok } from './helpers';
+import { mockApi, ok } from './helpers';
 
 // Bodies copied from the M3 server's actual responses (service/src/teams.ts,
 // invites.ts). They guard against the dashboard drifting from the server.
@@ -43,7 +43,7 @@ describe('Appendix F server response shapes', () => {
   const ACCOUNT = { id: 'acc_1', display_name: null, emails: [{ email: 'ada@example.com', verified_at: 1, is_primary: 1 }] };
 
   it('maps pro { active, source, ends_at, grace_until } to active, grace and none', async () => {
-    const meBody = (pro: object) => ok({ account: ACCOUNT, entitlements: [], pro, has_recovery_code: true, notices: [] });
+    const meBody = (pro: object) => ok({ account: ACCOUNT, entitlements: [], pro, notices: [] });
     mockApi({ 'GET /v1/dash/me': meBody({ active: true, source: 'owner', ends_at: null, grace_until: null }) });
     expect((await api.me()).pro).toEqual({ state: 'active', source: 'owner', ends_at: null, grace_until: null });
     mockApi({ 'GET /v1/dash/me': meBody({ active: false, source: 'account', ends_at: 5, grace_until: 5 + 14 * DAY }) });
@@ -60,13 +60,11 @@ describe('Appendix F server response shapes', () => {
         account: ACCOUNT,
         entitlements: [],
         pro: { active: false, source: null, ends_at: null, grace_until: null },
-        has_recovery_code: false,
-        notices: [{ id: 'ntc_1', kind: 'email.added', at: 99, detail: { email: 'b@example.com' } }],
+        notices: [{ id: 'ntc_1', kind: 'pro.lapsed', at: 99, detail: { grace_until: 5 } }],
       }),
     });
     const me = await api.me();
-    expect(me.has_recovery_code).toBe(false);
-    expect(me.notices).toEqual([{ id: 'ntc_1', kind: 'email.added', at: 99, detail: { email: 'b@example.com' }, read: false, by_this_session: false }]);
+    expect(me.notices).toEqual([{ id: 'ntc_1', kind: 'pro.lapsed', at: 99, detail: { grace_until: 5 }, read: false, by_this_session: false }]);
   });
 
   it('maps team.pro from the object to a boolean for active only', async () => {
@@ -98,30 +96,5 @@ describe('Appendix F server response shapes', () => {
     await api.revokeDevice('dev_a', ['dev_b']);
     expect(calls.calls[0]!.body).toEqual({ also: ['dev_b'] });
     await api.revokeAllDevices();
-  });
-
-  it('takes recovery_code at the top level of verify, regenerate and recover', async () => {
-    mockApi({
-      'POST /auth/verify': ok({ account: { id: 'acc_1', email: 'a@example.com', created: true }, recovery_code: 'mtl_rec_x' }),
-      'POST /v1/dash/account/recovery-code': ok({ recovery_code: 'mtl_rec_y' }),
-      'POST /auth/recover': ok({ account: { id: 'acc_1' }, recovery_code: 'mtl_rec_z' }),
-    });
-    expect((await api.verify('t')).recovery_code).toBe('mtl_rec_x');
-    expect(await api.regenerateRecoveryCode()).toBe('mtl_rec_y');
-    expect(await api.recover('c')).toBe('mtl_rec_z');
-  });
-
-  it('verify without account.created carries no recovery code', async () => {
-    mockApi({ 'POST /auth/verify': ok({ account: { id: 'acc_1', email: 'a@example.com', created: false } }) });
-    expect((await api.verify('t')).recovery_code).toBeNull();
-  });
-
-  it.each([
-    [401, 'unauthorized'],
-    [400, 'bad_request'],
-    [429, 'rate_limited'],
-  ])('maps a recover failure %i to ApiError %s', async (status, code) => {
-    mockApi({ 'POST /auth/recover': fail(status, code) });
-    await expect(api.recover('c')).rejects.toMatchObject({ status, code });
   });
 });

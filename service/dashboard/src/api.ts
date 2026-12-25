@@ -49,10 +49,9 @@ export interface Me {
   pro: ProState;
   /** Teams the account is in that have active Pro, also when the account has no Pro of its own. */
   team_pro: { id: string; name: string }[];
-  has_recovery_code: boolean;
   notices: Notice[];
   access_request: AccessRequest | null;
-  /** The GitHub user linked to this account, or null when none is linked. */
+  /** The GitHub user that signs in to this account. */
   github: { login: string } | null;
 }
 
@@ -265,12 +264,6 @@ const enc = encodeURIComponent;
 /** A raw JSON envelope. Each mapper below narrows it into the typed shapes above. */
 type Raw = Record<string, any>;
 
-
-function recoveryCode(r: Raw): string | null {
-  const c = r.recovery_code ?? r.account?.recovery_code;
-  return typeof c === 'string' && c ? c : null;
-}
-
 function toNotice(n: Raw): Notice {
   let detail: unknown = n.detail ?? n.detail_json ?? {};
   if (typeof detail === 'string') {
@@ -319,7 +312,6 @@ async function toMe(): Promise<Me> {
     account: r.account,
     entitlements,
     pro,
-    has_recovery_code: Boolean(r.has_recovery_code),
     team_pro: Array.isArray(r.team_pro) ? (r.team_pro as Me['team_pro']) : [],
     notices: ((r.notices ?? []) as Raw[]).map(toNotice),
     access_request: r.access_request ?? null,
@@ -329,24 +321,10 @@ async function toMe(): Promise<Me> {
 
 const core = {
   me: toMe,
-  login: (email: string) => post('/auth/login', { email }),
-  /** `recovery_code` is set once, when the sign-in created the account. */
-  verify: async (token: string) => {
-    const r = await request<Raw>('POST', '/auth/verify', { token });
-    return { account: r.account as { id: string; email: string; created: boolean }, recovery_code: recoveryCode(r) };
-  },
-  /** `same_account`: null = this browser has no session, false = a different account, true = the same account. */
-  linkInfo: (token: string) =>
-    request<{ ok: true; email_masked: string; same_account: boolean | null }>(
-      'GET',
-      `/auth/link-info?token=${enc(token)}`,
-    ),
   logout: () => post('/auth/logout'),
   /** Asks the maintainer for Pro. A repeat returns the request that is already open. */
   requestAccess: async (): Promise<AccessRequest> => (await request<Raw>('POST', '/v1/pro/access-request', {})).request as AccessRequest,
   revokeAllSessions: () => post('/v1/dash/sessions/revoke-all'),
-  /** Starts linking GitHub to the signed-in account. Returns the GitHub address to open. Fails with `reauth_required` when the session is older than 15 minutes. */
-  githubLinkStart: async (): Promise<{ url: string }> => ({ url: (await request<Raw>('POST', '/v1/dash/github/link', {})).url as string }),
   deviceRequest: async (userCode: string): Promise<DeviceRequestResponse> => {
     const r = await request<Raw>('GET', `/v1/dash/device?user_code=${enc(userCode)}`);
     const { project: nested, ...request_ } = r.request as Raw;
@@ -411,18 +389,13 @@ const core = {
   renameProject: (id: string, name: string) => post(`/v1/dash/projects/${encodeURIComponent(id)}/rename`, { name }),
   deleteProject: (id: string, confirm: string) =>
     post(`/v1/dash/projects/${encodeURIComponent(id)}/delete`, { confirm }),
+  markNoticeRead: (id: string) => post(`/v1/dash/notices/${enc(id)}/read`, {}),
   /** Plain link, not fetch: the browser streams a large export straight to disk. */
   exportUrl: '/v1/dash/export',
   deleteAccount: () => post('/v1/dash/account/delete', { confirm: 'DELETE' }),
 };
 
 // --- M3: teams, invites, admission (plan Appendix C) ---
-
-/** Clipboard-safe sign-in link. Appendix C does not name the field; `link` matches the invite response, `url` is accepted too. */
-async function loginLink(): Promise<{ link: string; expires_at: number | null }> {
-  const r = await request<Raw>('POST', '/v1/dash/login-link', {});
-  return { link: String(r.link ?? r.url ?? ''), expires_at: r.expires_at ?? null };
-}
 
 async function teamDetail(id: string): Promise<TeamDetail> {
   const r = await request<Raw>('GET', `/v1/dash/teams/${enc(id)}`);
@@ -467,7 +440,6 @@ async function inviteAction(id: string, action: 'revoke' | 'resend'): Promise<{ 
 
 const teamApi = {
   setDisplayName: (display_name: string) => post('/v1/dash/account/name', { display_name }),
-  loginLink,
   teams: async (): Promise<{ teams: TeamSummary[] }> => {
     const r = await request<Raw>('GET', '/v1/dash/teams');
     return {
@@ -531,99 +503,5 @@ const teamApi = {
   },
 };
 
-// --- Appendix F: emails, recovery code, notices ---
-
-const identityApi = {
-  /** Same answer whether or not the address belongs to someone else, so the page never learns which. */
-  addEmail: (email: string) => post('/v1/dash/account/emails', { email }),
-  makePrimary: (email: string) => post('/v1/dash/account/emails/primary', { email }),
-  removeEmail: (email: string) => request<{ ok: true }>('DELETE', `/v1/dash/account/emails?email=${enc(email)}`),
-  verifyEmail: (token: string) => post('/auth/verify-email', { token }),
-  regenerateRecoveryCode: async (): Promise<string> => {
-    const code = recoveryCode(await request<Raw>('POST', '/v1/dash/account/recovery-code', {}));
-    if (!code) throw new ApiError(200, 'bad_response', 'The server did not return a recovery code.');
-    return code;
-  },
-  /** Signs in with the code and returns the replacement code, which the user must save. */
-  recover: async (code: string): Promise<string> => {
-    const next = recoveryCode(await request<Raw>('POST', '/auth/recover', { code }));
-    if (!next) throw new ApiError(200, 'bad_response', 'The server did not return a new recovery code.');
-    return next;
-  },
-  markNoticeRead: (id: string) => post(`/v1/dash/notices/${enc(id)}/read`, {}),
-};
-
-// --- Appendix F8: passkeys ---
-
-/** A registered passkey. The server never returns the public key. */
-export interface Passkey {
-  id: string;
-  name: string;
-  created_at: number;
-  last_used_at: number | null;
-}
-
-const passkeyApi = {
-  passkeys: async (): Promise<Passkey[]> => {
-    const r = await request<Raw>('GET', '/v1/dash/passkeys');
-    return ((r.passkeys ?? []) as Raw[]).map((p) => ({
-      id: p.id,
-      name: p.name,
-      created_at: p.created_at,
-      last_used_at: p.last_used_at ?? null,
-    }));
-  },
-  /** Registration options for `navigator.credentials.create`, as WebAuthn JSON. */
-  passkeyRegisterOptions: async (): Promise<unknown> => (await request<Raw>('POST', '/v1/dash/passkeys/register/options', {})).options,
-  passkeyRegisterVerify: (name: string, response: unknown) => post('/v1/dash/passkeys/register/verify', { name, response }),
-  renamePasskey: (id: string, name: string) => post(`/v1/dash/passkeys/${enc(id)}/rename`, { name }),
-  removePasskey: (id: string) => request<{ ok: true }>('DELETE', `/v1/dash/passkeys/${enc(id)}`),
-  /** Usernameless sign-in options plus the id of the challenge they carry. */
-  passkeySignInOptions: async (): Promise<{ challengeId: string; options: unknown }> => {
-    const r = await request<Raw>('POST', '/auth/passkey/options', {});
-    return { challengeId: String(r.challengeId), options: r.options };
-  },
-  passkeySignInVerify: (challengeId: string, response: unknown) => post('/auth/passkey/verify', { challengeId, response }),
-};
-
-// --- Appendix F9: account merge ---
-
-/** What a merge would move (`GET /v1/dash/account/merge/preview`). */
-export interface MergePreview {
-  from: {
-    emails: { email: string; verified_at: number | null }[];
-    devices: { id: string; name: string; platform: string | null; revoked: boolean }[];
-    projects: { id: string; name: string; kind: string }[];
-    /** `role` is the other account's role, `becomes` the role the merged account holds. */
-    teams: { id: string; name: string; role: TeamRole; becomes: TeamRole; already_member: boolean }[];
-    entitlements: number;
-    invites_revoked: number;
-    display_name: string | null;
-  };
-  into: { emails: string[] };
-}
-
-const mergeApi = {
-  /** Same answer whether or not the address belongs to another account, so the page never learns which. */
-  startMerge: (email: string) => post('/v1/dash/account/merge/start', { email }),
-  mergePreview: async (token: string): Promise<MergePreview> => {
-    const r = await request<Raw>('GET', `/v1/dash/account/merge/preview?token=${enc(token)}`);
-    return { from: r.from, into: r.into } as MergePreview;
-  },
-  confirmMerge: async (token: string) => {
-    const r = await request<Raw>('POST', '/auth/merge/confirm', { token });
-    const m = (r.merged ?? {}) as Raw;
-    return {
-      account: r.account as { id: string },
-      merged: {
-        emails: Array.isArray(m.emails) ? (m.emails as unknown[]).length : Number(m.emails ?? 0),
-        devices: Number(m.devices ?? 0),
-        projects: Number(m.projects ?? 0),
-        teams: Number(m.teams ?? 0),
-      },
-    };
-  },
-};
-
 /** Every dashboard API call. */
-export const api = { ...core, ...teamApi, ...identityApi, ...passkeyApi, ...mergeApi };
+export const api = { ...core, ...teamApi };

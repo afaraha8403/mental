@@ -14,6 +14,7 @@ export interface FakeGitHub {
     id: number;
     login: string;
   };
+  user(login: string): { id: number; login: string } | undefined;
   renameUser(id: number, login: string): void;
   addRepo(o: { owner: string; name: string; ownerType?: "Organization" | "User"; private?: boolean }): FakeGitHubRepo;
   install(owner: string): void;

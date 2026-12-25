@@ -108,40 +108,11 @@ describe('/device', () => {
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
   });
 
-  it('round-trips through sign-in when signed out', async () => {
-    let signedInNow = false;
-    const api = mockApi({
-      'GET /v1/dash/me': () => (signedInNow ? ok(ME) : fail(401, 'unauthorized')),
-      'POST /auth/login': ok(),
-      'POST /auth/verify': () => {
-        signedInNow = true;
-        return ok({ account: { id: ME.account.id, email: 'ada@example.com', created: false } });
-      },
-    });
+  it('asks a signed-out person to sign in, and GitHub sends them back to /device', async () => {
+    mockApi({ 'GET /v1/dash/me': fail(401, 'unauthorized') });
     renderAt('/device');
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
     expect(screen.getByText(/approve your device/)).toBeInTheDocument();
-    await userEvent.type(screen.getByLabelText('Email address'), 'ada@example.com');
-    await userEvent.click(screen.getByRole('button', { name: 'Email me a link' }));
-    await screen.findByRole('heading', { name: 'Check your email' });
-
-    // The mailed link opens in a fresh page load.
-    window.history.pushState({}, '', '/auth/verify?token=mtl_lnk_' + 'b'.repeat(32));
-    window.dispatchEvent(new PopStateEvent('popstate'));
-    await userEvent.click(await screen.findByRole('button', { name: 'Sign in' }));
-    await waitFor(() => expect(window.location.pathname).toBe('/device'));
-    expect(await screen.findByLabelText('Code from your terminal')).toBeInTheDocument();
-    expect(api.count('POST', '/auth/verify')).toBe(1);
-  });
-
-  it('never returns anywhere but /device after sign-in', async () => {
-    localStorage.setItem('mental.returnTo', 'https://evil.example/');
-    mockApi({
-      'GET /v1/dash/me': fail(401, 'unauthorized'),
-      'POST /auth/verify': ok({ account: { id: 'x', email: 'a@b.c', created: false } }),
-    });
-    renderAt('/auth/verify?token=mtl_lnk_' + 'c'.repeat(32));
-    await userEvent.click(await screen.findByRole('button', { name: 'Sign in' }));
-    await waitFor(() => expect(window.location.pathname).toBe('/'));
+    expect(screen.getByRole('link', { name: 'Continue with GitHub' })).toHaveAttribute('href', '/auth/github/start?return_to=%2Fdevice');
   });
 });

@@ -1,10 +1,9 @@
 import type { ReactNode } from 'react';
-import { GitHubDone, Recover, SignIn, Verify, VerifyEmail } from './pages/Auth';
+import { GitHubDone, SignIn } from './pages/Auth';
 import { DevicePage } from './pages/Device';
 import { DevicesPage } from './pages/Devices';
 import { HomePage } from './pages/Home';
 import { JoinPage } from './pages/Join';
-import { MergePage } from './pages/Merge';
 import { ProjectPage } from './pages/Project';
 import { ProjectsPage } from './pages/Projects';
 import { legacyAccountTarget, SETTINGS_SECTIONS, SettingsPage } from './pages/Settings';
@@ -27,11 +26,7 @@ function Routes() {
   const { path } = useRouter();
   const { state, refresh } = useSession();
 
-  if (path === '/auth/verify') return <Verify />;
-  if (path === '/auth/verify-email') return <VerifyEmail />;
   if (path === '/auth/github/done') return <GitHubDone />;
-  if (path === '/recover') return <Recover />;
-  if (path === '/merge') return <MergePage />;
   if (path === '/join' || path.startsWith('/join/')) return <JoinPage code={decodeURIComponent(path.slice('/join/'.length))} />;
   if (state.status === 'loading')
     return (

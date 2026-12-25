@@ -13,14 +13,14 @@ describe('Settings sections', () => {
     expect(tabNames()).toEqual(['Profile', 'Sign-in & security', 'Plan', 'Data']);
     expect(screen.getByRole('tab', { name: 'Profile' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByLabelText('Display name')).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'Email addresses' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'GitHub' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page');
   });
 
-  it('Sign-in & security holds emails, passkeys, recovery code, sessions, sign-in link and notices', async () => {
+  it('Sign-in & security holds GitHub, sessions and notices', async () => {
     mockApi(signedIn);
     renderAt('/settings/security');
-    for (const name of ['Email addresses', 'Passkeys', 'Recovery code', 'Sessions', 'One-time sign-in link', 'Notices'])
+    for (const name of ['GitHub', 'Sessions', 'Notices'])
       expect(await screen.findByRole('heading', { name })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Sign-in & security' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByRole('heading', { name: 'Delete account' })).not.toBeInTheDocument();
@@ -33,14 +33,12 @@ describe('Settings sections', () => {
     expect(screen.getAllByRole('button', { name: 'Request access' })).toHaveLength(1);
   });
 
-  it('Data holds export, merge and the delete danger zone last', async () => {
+  it('Data holds export, and the delete danger zone last', async () => {
     mockApi(signedIn);
     renderAt('/settings/data');
     expect(await screen.findByRole('link', { name: 'Export my data' })).toBeInTheDocument();
     const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
-    expect(headings[0]).toBe('Your data');
-    expect(headings).toContain('Merge another account into this one');
-    expect(headings[headings.length - 1]).toBe('Delete account');
+    expect(headings).toEqual(['Your data', 'Delete account']);
   });
 
   it('choosing a tab changes the URL, and the arrow keys move between tabs', async () => {

@@ -508,11 +508,6 @@ main {
 .item-head h1 {
   margin: 0;
 }
-.email-row + .email-row {
-  margin-top: var(--space-3);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--border);
-}
 .empty {
   text-align: center;
   border: 1px dashed var(--border-strong);
@@ -688,22 +683,6 @@ input[type='checkbox'] {
   margin: var(--space-3) 0 0;
   font-size: var(--text-sm);
 }
-.subhead {
-  margin-top: var(--space-5);
-  padding-top: var(--space-5);
-  border-top: 1px solid var(--border);
-}
-.passkey-signin {
-  display: grid;
-  gap: var(--space-3);
-}
-.passkey-signin p {
-  margin: 0;
-}
-.passkey-signin .btn {
-  width: 100%;
-}
-
 .badge {
   display: inline-block;
   font-size: var(--text-sm);

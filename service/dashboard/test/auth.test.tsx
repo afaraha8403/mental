@@ -1,14 +1,14 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { ME, fail, mockApi, ok, renderAt, signedIn } from './helpers';
+import { fail, mockApi, ok, renderAt, signedIn } from './helpers';
 
 describe('signed out', () => {
   it('shows sign in at / when /v1/dash/me returns 401', async () => {
     mockApi({ 'GET /v1/dash/me': fail(401, 'unauthorized') });
     renderAt('/');
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Email address')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
   });
 
@@ -26,96 +26,12 @@ describe('signed out', () => {
   });
 });
 
-describe('login', () => {
-  it('posts the email and always shows the same check-your-email message', async () => {
-    const api = mockApi({ 'GET /v1/dash/me': fail(401, 'unauthorized'), 'POST /auth/login': ok() });
-    renderAt('/');
-    await userEvent.type(await screen.findByLabelText('Email address'), ' nobody@example.com ');
-    await userEvent.click(screen.getByRole('button', { name: 'Email me a link' }));
-    expect(await screen.findByRole('heading', { name: 'Check your email' })).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('If that address can receive mail');
-    const call = api.calls.find((c) => c.path === '/auth/login')!;
-    expect(call.body).toEqual({ email: 'nobody@example.com' });
-    expect(call.init.credentials).toBe('same-origin');
-    expect(new Headers(call.init.headers).get('content-type')).toBe('application/json');
-  });
-
-  it('shows a friendly retry message on 429', async () => {
-    mockApi({
-      'GET /v1/dash/me': fail(401, 'unauthorized'),
-      'POST /auth/login': fail(429, 'rate_limited', 'Too many requests'),
-    });
-    renderAt('/');
-    await userEvent.type(await screen.findByLabelText('Email address'), 'a@example.com');
-    await userEvent.click(screen.getByRole('button', { name: 'Email me a link' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Too many sign-in attempts. Wait a few minutes');
-    expect(screen.queryByRole('heading', { name: 'Check your email' })).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Email address')).toHaveAttribute('aria-invalid', 'true');
-  });
-
-  it('asks for a valid address on 400 and for an address when empty', async () => {
-    const api = mockApi({ 'GET /v1/dash/me': fail(401, 'unauthorized'), 'POST /auth/login': fail(400, 'bad_request') });
-    renderAt('/');
-    await userEvent.click(await screen.findByRole('button', { name: 'Email me a link' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Enter your email address.');
-    expect(api.count('POST', '/auth/login')).toBe(0);
-    await userEvent.type(screen.getByLabelText('Email address'), 'not-an-email');
-    await userEvent.click(screen.getByRole('button', { name: 'Email me a link' }));
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Enter a valid email address.'));
-  });
-});
-
-describe('/auth/verify', () => {
-  const token = 'mtl_lnk_' + 'a'.repeat(32);
-
-  it('does not POST on load, and POSTs the token after the click', async () => {
-    let signedInNow = false;
-    const api = mockApi({
-      'GET /v1/dash/me': () => (signedInNow ? ok(ME) : fail(401, 'unauthorized')),
-      'POST /auth/verify': () => {
-        signedInNow = true;
-        return ok({ account: { id: ME.account.id, email: 'ada@example.com', created: false } });
-      },
-      'GET /v1/dash/devices': ok({ devices: [] }),
-    });
-    renderAt(`/auth/verify?token=${token}`);
-    const button = await screen.findByRole('button', { name: 'Sign in' });
-    await new Promise((r) => setTimeout(r, 50));
-    expect(api.count('POST', '/auth/verify')).toBe(0);
-
-    await userEvent.click(button);
-    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument();
-    expect(api.count('POST', '/auth/verify')).toBe(1);
-    expect(api.calls.find((c) => c.path === '/auth/verify')!.body).toEqual({ token });
-    expect(window.location.pathname).toBe('/');
-  });
-
-  it('explains an expired or used link and links back to sign in', async () => {
-    mockApi({
-      'GET /v1/dash/me': fail(401, 'unauthorized'),
-      'POST /auth/verify': fail(401, 'unauthorized', 'Link not valid'),
-    });
-    renderAt(`/auth/verify?token=${token}`);
-    await userEvent.click(await screen.findByRole('button', { name: 'Sign in' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('This link has expired or was already used.');
-    const back = screen.getByRole('link', { name: 'Back to sign in' });
-    await userEvent.click(back);
-    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
-  });
-
-  it('treats a missing token as an expired link without calling the server', async () => {
+describe('addresses of the older ways to sign in', () => {
+  it.each(['/auth/verify?token=mtl_lnk_a', '/auth/verify-email?token=mtl_lnk_a', '/recover', '/merge?token=mtl_lnk_a'])('%s shows the GitHub sign-in and sends nothing', async (path) => {
     const api = mockApi({ 'GET /v1/dash/me': fail(401, 'unauthorized') });
-    renderAt('/auth/verify');
-    expect(await screen.findByRole('alert')).toHaveTextContent('expired or was already used');
-    expect(api.count('POST', '/auth/verify')).toBe(0);
-  });
-
-  it('keeps the button available when the network fails', async () => {
-    mockApi({ 'GET /v1/dash/me': fail(401, 'unauthorized'), 'POST /auth/verify': fail(500, 'internal') });
-    renderAt(`/auth/verify?token=${token}`);
-    await userEvent.click(await screen.findByRole('button', { name: 'Sign in' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Try again in a moment');
-    expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled();
+    renderAt(path);
+    expect(await screen.findByRole('link', { name: 'Continue with GitHub' })).toHaveAttribute('href', '/auth/github/start?return_to=%2F');
+    expect(api.calls.map((c) => c.path)).toEqual(['/v1/dash/me']);
   });
 });
 

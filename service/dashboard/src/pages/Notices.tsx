@@ -6,7 +6,7 @@ import { useSession } from '../session';
 import { Badge, LiveNotice, Section } from '../ui';
 
 /** Kinds that may mean someone else got in. They stand out until read. */
-const SECURITY_KINDS = new Set(['device.approved_by_device', 'device.approved_in_browser', 'account.recovered', 'device.cloned', 'passkey.counter_regression', 'account.merge_requested', 'account.merged', 'github.linked']);
+const SECURITY_KINDS = new Set(['device.approved_by_device', 'device.approved_in_browser', 'device.cloned']);
 
 export const isSecurityNotice = (n: Notice) => SECURITY_KINDS.has(n.kind);
 
@@ -34,26 +34,10 @@ export function noticeText(n: Notice): string {
     }
     case 'device.revoked_all':
       return 'Every device on your account was revoked. Each machine must run mental login again.';
-    case 'account.recovered':
-      return 'Someone signed in with your recovery code.';
-    case 'email.added':
-      return `${str(d.email) ? `The address ${str(d.email)} was` : 'An email address was'} added to your account.`;
     case 'email.claim_attempt':
-      return `${str(d.email) ? `Someone tried to add ${str(d.email)}` : 'Someone tried to add an address'}, which already belongs to your account.`;
+      return `${str(d.email) ? `Someone tried to sign in with ${str(d.email)}` : 'Someone tried to sign in with an address'}, which already belongs to your account.`;
     case 'device.cloned':
       return `${device ? `“${device}”: ` : ''}This device's credentials were copied to another machine; both were signed out. Run mental login on your devices.`;
-    case 'passkey.added':
-      return `${str(d.name) ? `The passkey “${str(d.name)}” was` : 'A passkey was'} added to your account.`;
-    case 'passkey.removed':
-      return `${str(d.name) ? `The passkey “${str(d.name)}” was` : 'A passkey was'} removed from your account.`;
-    case 'passkey.counter_regression':
-      return `A sign-in with ${str(d.name) ? `your passkey “${str(d.name)}”` : 'one of your passkeys'} was refused because its counter went backwards. The passkey may have been copied.`;
-    case 'account.merge_requested':
-      return `${str(d.requested_by) ? `The account ${str(d.requested_by)}` : 'Another account'} asked to merge this account into it. Nothing changes unless someone confirms the link that was mailed to you.`;
-    case 'account.merged':
-      return `${str(d.merged_account_id) ? 'Another account was' : 'An account was'} merged into this one: ${Number(d.devices ?? 0)} device(s), ${Number(d.projects ?? 0)} project(s) and ${Array.isArray(d.emails) ? d.emails.length : 0} address(es) now belong here.`;
-    case 'github.linked':
-      return `${str(d.login) ? `The GitHub user @${str(d.login)} was` : 'A GitHub user was'} linked to your account. You can now sign in with GitHub.`;
     case 'pro.lapsed':
       return 'Pro ended on your account. Syncing is read-only for a limited time.';
     default:
@@ -67,24 +51,12 @@ function securityAdvice(n: Notice) {
     return (
       <>
         Run <code>mental login</code> on each of your devices. If you did not copy the credentials yourself, treat the
-        other machine as hostile and generate a new recovery code in Settings → Sign-in & security.
+        other machine as hostile and check your GitHub account, because it signs in to Mental.
       </>
     );
-  if (n.kind === 'account.merged')
-    return (
-      <>
-        If you did not merge these accounts, sign out of every browser, <Link to="/devices">revoke your devices</Link> and generate a new recovery code in Settings → Sign-in & security.
-      </>
-    );
-  if (n.kind === 'account.merge_requested')
-    return <>If you did not expect this, ignore the mail: nothing changes unless its link is confirmed by someone signed in to the other account.</>;
-  if (n.kind === 'github.linked')
-    return <>If you did not link it, sign out of every browser in Settings → Sign-in & security and contact support to remove it.</>;
-  if (n.kind === 'passkey.counter_regression')
-    return <>Remove that passkey in Settings → Sign-in & security and add a new one. If you did not copy it, generate a new recovery code in Settings → Sign-in & security too.</>;
   return (
     <>
-      If this wasn’t you, <Link to="/devices">revoke the device</Link> and generate a new recovery code in Settings → Sign-in & security.
+      If this wasn’t you, <Link to="/devices">revoke the device</Link> and sign out of every browser in Settings → Sign-in & security. Then check your GitHub account, because it signs in to Mental.
     </>
   );
 }

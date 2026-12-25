@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 const TABLES = [
   "accounts",
   "account_emails",
-  "login_links",
   "sessions",
   "devices",
   "device_codes",

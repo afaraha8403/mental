@@ -112,7 +112,7 @@ describe("stuck deletes never resurrect a requested deletion", () => {
 
 describe("cleanup step isolation", () => {
   const steps: [string, RegExp][] = [
-    ["purge expired rows", /login_links WHERE expires_at/],
+    ["purge expired rows", /device_codes WHERE expires_at/],
     ["failed_lookups purge", /DELETE FROM failed_lookups/],
     ["stuck project deletes", /FROM projects WHERE deleted_at IS NOT NULL/],
     ["stuck account deletes", /FROM accounts WHERE deleted_at IS NOT NULL/],
@@ -127,7 +127,7 @@ describe("cleanup step isolation", () => {
       const doomed = await account();
       const project = await newProject(victim.device.token);
       await db().batch([
-        db().prepare("INSERT INTO login_links (token_hash, email_norm, purpose, expires_at) VALUES (?, 'x@y.z', 'login', ?)").bind(`old-${mark}`, old),
+        db().prepare("INSERT INTO device_codes (device_code_hash, user_code, status, expires_at) VALUES (?1, ?1, 'pending', ?2)").bind(`old-${mark}`, old),
         db().prepare("INSERT INTO failed_lookups (scope, at) VALUES (?, ?)").bind(`global-${mark}`, old),
         db().prepare("UPDATE projects SET deleted_at = ? WHERE id = ?").bind(now - 2 * HOUR, project),
         db().prepare("UPDATE accounts SET deleted_at = ? WHERE id = ?").bind(now - 2 * HOUR, doomed.session.accountId),
@@ -137,7 +137,7 @@ describe("cleanup step isolation", () => {
       await worker.scheduled!({ scheduledTime: now, cron: "17 * * * *", noRetry() {} } as ScheduledController, breaking(pattern));
 
       const done = {
-        "purge expired rows": (await count("SELECT COUNT(*) AS n FROM login_links WHERE token_hash = ?", `old-${mark}`)) === 0,
+        "purge expired rows": (await count("SELECT COUNT(*) AS n FROM device_codes WHERE device_code_hash = ?", `old-${mark}`)) === 0,
         "failed_lookups purge": (await count("SELECT COUNT(*) AS n FROM failed_lookups WHERE scope = ?", `global-${mark}`)) === 0,
         "stuck project deletes": (await count("SELECT COUNT(*) AS n FROM projects WHERE id = ?", project)) === 0,
         "stuck account deletes": (await count("SELECT COUNT(*) AS n FROM accounts WHERE id = ?", doomed.session.accountId)) === 0,
@@ -149,7 +149,7 @@ describe("cleanup step isolation", () => {
 
   it("runCleanup never rejects when a step fails", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    await expect(runCleanup(breaking(/login_links WHERE expires_at/))).resolves.toBeUndefined();
+    await expect(runCleanup(breaking(/device_codes WHERE expires_at/))).resolves.toBeUndefined();
   });
 });
 

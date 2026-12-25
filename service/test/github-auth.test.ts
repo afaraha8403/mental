@@ -2,8 +2,8 @@ import { env as cfEnv } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FakeGitHub } from "../e2e/fake-github-core.mjs";
 import { decryptToken } from "../src/github";
-import { call, db, envWith, lastMail, signIn, unique, type Session } from "./helpers";
-import { setCookie, useFakeGitHub } from "./github-fake";
+import { call, db, envWith, setCookie, signIn, unique } from "./helpers";
+import { useFakeGitHub } from "./github-fake";
 
 const env = cfEnv as Env;
 let gh: FakeGitHub;
@@ -32,15 +32,6 @@ async function viaGitHub(login: string, o: { session?: string; returnTo?: string
   const cookie = [state, o.session].filter(Boolean).join("; ");
   const cb = await call(back.pathname + back.search, { cookie, env: e });
   return { start, cb, back, cookie };
-}
-
-/** Starts a link from a signed-in session and finishes it on the fake GitHub. */
-async function linkVia(session: Session, login: string) {
-  const start = await call("/v1/dash/github/link", { json: {}, cookie: session.cookie, env });
-  expect(start.status, JSON.stringify(start.body)).toBe(200);
-  const state = setCookie(start.headers, STATE)!;
-  const back = new URL(gh.approve(start.body.url, login));
-  return call(back.pathname + back.search, { cookie: `${state}; ${session.cookie}`, env });
 }
 
 const accountOf = (githubId: number) =>
@@ -185,13 +176,14 @@ describe("GET /auth/github/callback: sign in", () => {
     expect(notices!.n).toBe(1);
   });
 
-  it("refuses to create a second account for a signed-in person (use_link)", async () => {
+  it("signs a signed-in person who picks another GitHub user in to that user's own account", async () => {
     const session = await signIn();
-    const login = `dup-${unique()}`;
+    const login = `other-${unique()}`;
     const user = gh.addUser({ login, email: `${login}@example.com` });
     const { cb } = await viaGitHub(login, { session: session.cookie });
-    expect(cb.headers.get("Location")).toBe("/auth/github/done?error=use_link");
-    expect(await accountOf(user.id)).toBeNull();
+    expect(cb.headers.get("Location")).toBe("/");
+    expect((await accountOf(user.id))!.id).not.toBe(session.accountId);
+    expect((await call("/v1/dash/me", { cookie: session.cookie })).status).toBe(401);
   });
 
   it("refuses a deleted account", async () => {
@@ -203,97 +195,9 @@ describe("GET /auth/github/callback: sign in", () => {
     expect(cb.headers.get("Location")).toBe("/auth/github/done?error=account_unavailable");
   });
 
-  it("refuses a start from another host than RP_ORIGIN", async () => {
-    const res = await call("/auth/github/start", { env: envWith({ RP_ORIGIN: "https://elsewhere.example" }) });
+  it("refuses a start from another host than APP_ORIGIN", async () => {
+    const res = await call("/auth/github/start", { env: envWith({ APP_ORIGIN: "https://elsewhere.example" }) });
     expect(res.status).toBe(400);
     expect(setCookie(res.headers, STATE)).toBeUndefined();
-  });
-});
-
-describe("linking GitHub to an email account", () => {
-  it("links from a fresh session, keeps the session, records a security notice and mails the owner", async () => {
-    const session = await signIn();
-    const login = `link-${unique()}`;
-    const user = gh.addUser({ login, email: `${login}@example.com` });
-    const cb = await linkVia(session, login);
-    expect(cb.headers.get("Location")).toBe("/settings/security?github=linked");
-    expect(setCookie(cb.headers, SESSION)).toBeUndefined();
-    expect((await accountOf(user.id))?.id).toBe(session.accountId);
-    const me = await call("/v1/dash/me", { cookie: session.cookie });
-    expect(me.body.github).toEqual({ login });
-    expect(me.body.notices.find((n: any) => n.kind === "github.linked")).toMatchObject({ by_this_session: true, detail: { login } });
-    expect((await lastMail(session.email)).subject).toBe("GitHub was linked to your Mental account");
-
-    // Afterwards, Sign in with GitHub reaches the same account.
-    const { cb: again } = await viaGitHub(login);
-    expect(again.headers.get("Location")).toBe("/");
-    expect((await accountOf(user.id))?.id).toBe(session.accountId);
-    assertNoLeak(cb.body, me.body);
-  });
-
-  it("needs a session, the dashboard Origin and a session younger than 15 minutes", async () => {
-    expect((await call("/v1/dash/github/link", { json: {}, env })).status).toBe(401);
-    const session = await signIn();
-    expect((await call("/v1/dash/github/link", { json: {}, cookie: session.cookie, origin: "https://evil.example", env })).status).toBe(403);
-    await db().prepare("UPDATE sessions SET created_at = 1 WHERE account_id = ?").bind(session.accountId).run();
-    const stale = await call("/v1/dash/github/link", { json: {}, cookie: session.cookie, env });
-    expect(stale.status).toBe(403);
-    expect(stale.body.error.code).toBe("reauth_required");
-  });
-
-  it("refuses a GitHub user that already belongs to another account, and changes nothing", async () => {
-    const login = `taken-${unique()}`;
-    const user = gh.addUser({ login, email: `${login}@example.com` });
-    await viaGitHub(login);
-    const holder = await accountOf(user.id);
-    const session = await signIn();
-    const cb = await linkVia(session, login);
-    const to = new URL(cb.headers.get("Location")!, "https://x");
-    expect(to.searchParams.get("error")).toBe("github_in_use");
-    expect(to.searchParams.get("other")).toMatch(/^.\*\*\*@example\.com$/);
-    expect((await accountOf(user.id))?.id).toBe(holder!.id);
-    const mine = await db().prepare("SELECT github_user_id FROM accounts WHERE id = ?").bind(session.accountId).first();
-    expect(mine).toEqual({ github_user_id: null });
-  });
-
-  it("refuses a second link once the account has GitHub", async () => {
-    const session = await signIn();
-    const login = `one-${unique()}`;
-    gh.addUser({ login, email: `${login}@example.com` });
-    await linkVia(session, login);
-    const again = await call("/v1/dash/github/link", { json: {}, cookie: session.cookie, env });
-    expect(again.status).toBe(409);
-    expect(again.body.error.code).toBe("already_linked");
-  });
-
-  it("refuses a link callback that arrives with a different session than the one that started it", async () => {
-    const session = await signIn();
-    const login = `sw-${unique()}`;
-    const user = gh.addUser({ login, email: `${login}@example.com` });
-    const start = await call("/v1/dash/github/link", { json: {}, cookie: session.cookie, env });
-    const back = new URL(gh.approve(start.body.url, login));
-    const otherSession = await signIn();
-    const cb = await call(back.pathname + back.search, { cookie: `${setCookie(start.headers, STATE)}; ${otherSession.cookie}`, env });
-    expect(cb.headers.get("Location")).toBe("/auth/github/done?error=link_session_changed");
-    expect(await accountOf(user.id)).toBeNull();
-
-    // A new session of the same account (for example after signing out and in) does not inherit the attempt.
-    const restart = await call("/v1/dash/github/link", { json: {}, cookie: session.cookie, env });
-    const back2 = new URL(gh.approve(restart.body.url, login));
-    const sameAccount = await signIn(session.email);
-    const cb2 = await call(back2.pathname + back2.search, { cookie: `${setCookie(restart.headers, STATE)}; ${sameAccount.cookie}`, env });
-    expect(cb2.headers.get("Location")).toBe("/auth/github/done?error=link_session_changed");
-    expect(await accountOf(user.id)).toBeNull();
-  });
-
-  it("refuses to merge away an account that signs in with GitHub", async () => {
-    const linked = await signIn();
-    const login = `mrg-${unique()}`;
-    gh.addUser({ login, email: `${login}@example.com` });
-    await linkVia(linked, login);
-    const keeper = await signIn();
-    const res = await call("/v1/dash/account/merge/start", { json: { email: linked.email }, cookie: keeper.cookie });
-    expect(res.status).toBe(409);
-    expect(res.body.error.code).toBe("merge_github_linked");
   });
 });

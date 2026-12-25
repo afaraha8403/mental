@@ -154,6 +154,8 @@ export function createFakeGitHub(o) {
       users.set(id, { id, login, emails: emails ?? [{ email, primary: true, verified, visibility: "private" }] });
       return { id, login };
     },
+    /** The user with this login, or undefined. */
+    user: (login) => [...users.values()].find((u) => u.login === login),
     renameUser(id, login) {
       users.get(id).login = login;
     },

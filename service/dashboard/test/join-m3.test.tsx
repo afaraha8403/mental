@@ -1,7 +1,6 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { setReturnTo, takeReturnTo } from '../src/hooks';
 import { cloneCommand, joinCommands } from '../src/pages/Join';
 import { DEVICE_REQUEST, fail, mockApi, ok, renderAt, signedIn, stubClipboard } from './helpers';
 
@@ -37,27 +36,9 @@ describe('/join/:code summary and unavailable states', () => {
     expect(screen.getByText('ada')).toBeInTheDocument();
     expect(screen.getByText('b***@example.com')).toBeInTheDocument();
     expect(screen.getByText('acme-app')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Sign in as b***@example.com' })).toBeInTheDocument();
-    expect(screen.getByText(/A different address cannot accept it/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Continue with GitHub' })).toBeInTheDocument();
+    expect(screen.getByText(/works only for b\*\*\*@example\.com\. Sign in with the GitHub user/)).toBeInTheDocument();
     expect(api.count('GET', summaryPath)).toBe(1);
-  });
-
-  it('sends the magic link to what was typed, remembers the invite, and says to check email', async () => {
-    const api = mockApi({ ...out, ['GET ' + summaryPath]: summary(), 'POST /auth/login': ok() });
-    renderAt(`/join/${CODE}`);
-    await userEvent.type(await screen.findByLabelText('Email address'), 'b@example.com');
-    await userEvent.click(screen.getByRole('button', { name: 'Sign in as b***@example.com' }));
-    expect(await screen.findByRole('heading', { name: 'Check your email' })).toBeInTheDocument();
-    expect(api.calls.find((c) => c.path === '/auth/login')!.body).toEqual({ email: 'b@example.com' });
-    expect(takeReturnTo()).toBe(`/join/${CODE}`);
-  });
-
-  it('asks for an address before calling the server', async () => {
-    const api = mockApi({ ...out, ['GET ' + summaryPath]: summary() });
-    renderAt(`/join/${CODE}`);
-    await userEvent.click(await screen.findByRole('button', { name: 'Sign in as b***@example.com' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Enter the email address this invite was sent to.');
-    expect(api.count('POST', '/auth/login')).toBe(0);
   });
 
   it.each([
@@ -69,7 +50,8 @@ describe('/join/:code summary and unavailable states', () => {
     renderAt(`/join/${CODE}`);
     expect(await screen.findByRole('heading', { name: 'Invite not available' })).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent(`${text} Ask ada for a new invite.`);
-    expect(screen.queryByRole('button', { name: /Accept|Sign in as/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Accept/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Continue with GitHub' })).not.toBeInTheDocument();
   });
 
   it('shows an unknown-invite message on 404', async () => {
@@ -90,34 +72,6 @@ describe('/join/:code summary and unavailable states', () => {
     renderAt(`/join/${CODE}`);
     expect(await screen.findByRole('alert')).toHaveTextContent('We could not load this invite.');
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
-  });
-
-  it('after a sign-in mail click the user comes back to the invite', async () => {
-    const token = 'mtl_lnk_' + 'a'.repeat(32);
-    setReturnTo(`/join/${CODE}`);
-    let signedInNow = false;
-    mockApi({
-      'GET /v1/dash/me': () => (signedInNow ? signedIn['GET /v1/dash/me'] as never : fail(401, 'unauthorized')),
-      [`GET /auth/link-info?token=${token}`]: ok({ email_masked: 'b***@example.com', same_account: null }),
-      'POST /auth/verify': () => {
-        signedInNow = true;
-        return ok({ account: { id: 'acc_x', email: 'b@example.com', created: false } });
-      },
-      ['GET ' + summaryPath]: summary(),
-    });
-    renderAt(`/auth/verify?token=${token}`);
-    await userEvent.click(await screen.findByRole('button', { name: 'Sign in' }));
-    expect(await screen.findByRole('button', { name: 'Accept invite' })).toBeInTheDocument();
-    expect(window.location.pathname).toBe(`/join/${CODE}`);
-  });
-
-  it('only honours /device and invite paths as a return target', () => {
-    for (const bad of ['https://evil.example/', '/join/evil', '/join/mtl_inv_x/../y', '//evil.example', '/projects']) {
-      localStorage.setItem('mental.returnTo', bad);
-      expect(takeReturnTo()).toBe('/');
-    }
-    localStorage.setItem('mental.returnTo', '/device');
-    expect(takeReturnTo()).toBe('/device');
   });
 });
 
@@ -149,7 +103,7 @@ describe('/join/:code accept', () => {
     expect(await screen.findByRole('heading', { name: 'This invite is for another address' })).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('This invite is for b***@example.com, but you are signed in as ada@example.com.');
     await userEvent.click(within(screen.getByRole('main')).getByRole('button', { name: 'Sign out' }));
-    expect(await screen.findByRole('button', { name: 'Sign in as b***@example.com' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Continue with GitHub' })).toBeInTheDocument();
     expect(api.count('POST', '/auth/logout')).toBe(1);
   });
 

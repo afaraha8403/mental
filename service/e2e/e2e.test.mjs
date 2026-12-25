@@ -69,61 +69,41 @@ async function deviceApi(token, method, path, { body, protocol = "1" } = {}) {
   return { status: r.status, json: await r.json().catch(() => null) };
 }
 
-/** Requests a magic link in the browser, reads it from the dev outbox and returns it. */
-async function requestLink(page, email) {
-  const before = (await server.outbox(email)).length;
-  await page.goto(`${base()}/`);
-  await page.getByLabel("Email address").fill(email);
-  await page.getByRole("button", { name: "Email me a link" }).click();
-  await page.getByRole("heading", { name: "Check your email" }).waitFor();
-  const msgs = await waitFor(async () => {
-    const m = await server.outbox(email);
-    return m.length > before ? m : null;
-  }, { what: `mail to ${email}` });
-  const link = /http:\/\/localhost:\d+\/auth\/verify\?token=mtl_lnk_[A-Za-z0-9]+/.exec(msgs[0].text)?.[0];
-  assert.ok(link, `no sign-in link in mail: ${msgs[0].text}`);
-  return link;
-}
-
-/**
- * Finishes a sign-in whose verify response is `verify`. A first sign-in shows the blocking "Save your recovery code"
- * screen: read the code from it and press "I saved it, continue". Returns the code (null when the account already existed).
- */
-async function saveRecoveryScreen(page, verify) {
-  if (!verify.account.created) return null;
-  assert.ok(verify.recovery_code, "a created account gets a recovery code");
-  await page.getByRole("heading", { name: "Save your recovery code" }).waitFor();
-  const shown = (await page.getByLabel("Recovery code", { exact: true }).textContent()).trim();
-  assert.equal(shown, verify.recovery_code, "the screen shows the code the server returned");
-  await page.getByRole("button", { name: "I saved it, continue" }).click();
-  return shown;
-}
-
-/** Clicks "Sign in" on the confirm page and completes the first-sign-in save screen. Returns the verify body and the code. */
-async function confirmSignIn(page) {
-  const [resp] = await Promise.all([
-    page.waitForResponse((r) => r.url().endsWith("/auth/verify") && r.request().method() === "POST"),
-    page.getByRole("button", { name: "Sign in" }).click(),
+/** Clicks "Continue with GitHub" on the page that is open and authorizes as `login` on the fake GitHub consent page. */
+async function continueWithGitHub(page, login) {
+  await page.getByRole("link", { name: "Continue with GitHub" }).click();
+  await page.getByRole("heading", { name: "Authorize Mental" }).waitFor();
+  const [callback] = await Promise.all([
+    page.waitForRequest((r) => r.url().startsWith(`${base()}/auth/github/callback`)),
+    page.getByRole("button", { name: login === null ? "Cancel" : `Authorize as ${login}`, exact: true }).click(),
   ]);
-  const verify = await resp.json();
-  const recovery = await saveRecoveryScreen(page, verify);
-  return { verify, recovery };
+  await page.waitForLoadState("networkidle");
+  return callback.url();
 }
 
-/** Full browser sign-in. Returns the context, page, the verify response body and the recovery code of a new account. */
+/** The fake GitHub user whose login is the local part of `email` and whose primary address is `email`. Added on first use. */
+function gitHubUser(email) {
+  const login = email.split("@")[0];
+  return server.github.fake.user(login) ?? server.github.fake.addUser({ login, email });
+}
+
+const seenAccounts = new Set();
+
+/** Full browser sign-in through GitHub. Returns the context, the page and the account; `created` is true for a new account. */
 async function signIn(email, viewport, { pro = true } = {}) {
   const ctx = await browser.newContext(viewport ? { viewport } : {});
   const page = await ctx.newPage();
-  const link = await requestLink(page, email);
-  await page.goto(link);
-  await page.getByRole("heading", { name: "Confirm sign in" }).waitFor();
-  const { verify, recovery } = await confirmSignIn(page);
+  await page.goto(`${base()}/`);
+  await continueWithGitHub(page, gitHubUser(email).login);
   // On a phone the navigation sits in the closed menu, so the Menu button is what shows you are signed in.
   if (viewport && viewport.width < 900) await page.getByRole("button", { name: "Menu" }).waitFor();
   else await page.getByRole("navigation", { name: "Main" }).waitFor();
+  const { id } = (await dash(ctx, "GET", "/v1/dash/me")).json.account;
+  const created = !seenAccounts.has(id);
+  seenAccounts.add(id);
   // A new account has no Pro; grant it explicitly (see harness grantPro).
-  if (pro && verify.account.created) server.grantPro(email);
-  return { ctx, page, verify, recovery };
+  if (pro && created) server.grantPro(email);
+  return { ctx, page, account: { id, email, created } };
 }
 
 /** Starts `mental login`, returns the CLI handle and the code it printed. */
@@ -206,24 +186,16 @@ after(async () => {
 });
 
 describe("Mental Pro M1 end to end", { concurrency: false }, () => {
-  test("1. browser sign-in: GET never signs in, POST does, cookie is HttpOnly", async () => {
+  test("1. browser sign-in through GitHub: starting it signs nobody in, finishing it does, cookie is HttpOnly", async () => {
     const ctx = await browser.newContext();
     const page = await ctx.newPage();
-    const link = await requestLink(page, EMAIL1);
-    await page.goto(link);
-    await page.getByRole("heading", { name: "Confirm sign in" }).waitFor();
-    assert.equal((await ctx.cookies()).find((c) => c.name === "__Host-mtl_ses"), undefined, "GET must not set a session");
-    assert.equal((await dash(ctx, "GET", "/v1/dash/me")).status, 401, "GET of the link must not sign in");
-    const [resp] = await Promise.all([
-      page.waitForResponse((r) => r.url().endsWith("/auth/verify") && r.request().method() === "POST"),
-      page.getByRole("button", { name: "Sign in" }).click(),
-    ]);
-    const verify = await resp.json();
-    assert.equal(verify.ok, true);
-    assert.match(verify.recovery_code, /^mtl_rec_[A-Za-z0-9]{32}$/, "a new account gets its recovery code once");
-    s.recovery1 = await saveRecoveryScreen(page, verify);
-    assert.equal(verify.account.email, EMAIL1);
-    assert.equal(verify.account.created, true);
+    await page.goto(`${base()}/`);
+    await page.getByRole("link", { name: "Continue with GitHub" }).click();
+    await page.getByRole("heading", { name: "Authorize Mental" }).waitFor();
+    assert.equal((await ctx.cookies()).find((c) => c.name === "__Host-mtl_ses"), undefined, "starting the sign-in must not set a session");
+    assert.equal((await dash(ctx, "GET", "/v1/dash/me")).status, 401, "starting the sign-in must not sign in");
+    await page.goto(`${base()}/`);
+    await continueWithGitHub(page, gitHubUser(EMAIL1).login);
     await page.getByRole("navigation", { name: "Main" }).waitFor();
     const cookie = (await ctx.cookies()).find((c) => c.name === "__Host-mtl_ses");
     assert.ok(cookie, "session cookie set");
@@ -233,13 +205,12 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
     assert.equal(await page.evaluate(() => document.cookie.includes("mtl_ses")), false, "script cannot read the cookie");
     const me = await dash(ctx, "GET", "/v1/dash/me");
     assert.equal(me.status, 200);
+    assert.equal(me.json.account.emails[0].email, EMAIL1);
+    seenAccounts.add(me.json.account.id);
     assert.deepEqual(me.json.entitlements, [], "a new account has no entitlement");
     assert.equal(me.json.pro.active, false, "a new account has no Pro");
     server.grantPro(EMAIL1);
     assert.equal((await dash(ctx, "GET", "/v1/dash/me")).json.pro.active, true, "an explicit grant gives Pro");
-    // The link is single use.
-    const replay = await ctx.request.fetch(`${base()}/auth/verify`, { method: "POST", headers: { Origin: base(), "Content-Type": "application/json" }, data: JSON.stringify({ token: link.split("token=")[1] }) });
-    assert.equal(replay.status(), 401);
     for (const [path, heading] of [["/projects", "Projects"], ["/settings", "Settings"]]) {
       await page.goto(base() + path);
       await page.reload();
@@ -421,7 +392,7 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
 
   test("10. isolation: a second account sees nothing of account 1 and gets 403 on its project", async () => {
     const two = await signIn(EMAIL2, undefined);
-    assert.equal(two.verify.account.created, true);
+    assert.equal(two.account.created, true);
     s.ctx2 = two.ctx;
     s.page2 = two.page;
     s.devC = await pair(s.C, two.page, "e2e-device-C");
@@ -516,13 +487,11 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
     await labelled(p, "sign-in");
     await noOverflow(p, "sign-in");
     await axe(p, "sign-in");
-    const before = (await server.outbox(`kb-${rid}@e2e.test`)).length;
-    for (let i = 0; i < 6 && !(await p.evaluate(() => document.activeElement?.id === "email")); i++) await p.keyboard.press("Tab");
-    assert.equal(await p.evaluate(() => document.activeElement?.id), "email", "email field reachable by keyboard");
-    await p.keyboard.type(`kb-${rid}@e2e.test`);
+    const onGitHubLink = () => p.evaluate(() => document.activeElement?.textContent?.trim() === "Continue with GitHub");
+    for (let i = 0; i < 6 && !(await onGitHubLink()); i++) await p.keyboard.press("Tab");
+    assert.ok(await onGitHubLink(), "the GitHub link is reachable by keyboard");
     await p.keyboard.press("Enter");
-    await p.getByRole("heading", { name: "Check your email" }).waitFor();
-    assert.equal((await server.outbox(`kb-${rid}@e2e.test`)).length, before + 1, "keyboard submit sent the link");
+    await p.getByRole("heading", { name: "Authorize Mental" }).waitFor();
     await out.close();
 
     // Signed-in pages, as account 2, at 390 px.
@@ -622,9 +591,9 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
     }
   });
 
-  test("9. account deletion: tokens die, projects vanish, the same email starts a fresh account", async () => {
+  test("9. account deletion: tokens die, projects vanish, the same GitHub user starts a fresh account", async () => {
     const one = await signIn(EMAIL1, undefined);
-    assert.equal(one.verify.account.created, false, "second sign-in finds the same account");
+    assert.equal(one.account.created, false, "second sign-in finds the same account");
     const devD = await pair(s.D, one.page, "e2e-device-D");
     const d = await sync(s.D);
     const projects = (await dash(one.ctx, "GET", "/v1/dash/projects")).json.projects;
@@ -645,8 +614,8 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
     assert.equal(env.error.code, "unauthorized");
 
     const again = await signIn(EMAIL1, undefined);
-    assert.equal(again.verify.account.created, true, "same email gets a new account");
-    assert.notEqual(again.verify.account.id, one.verify.account.id);
+    assert.equal(again.account.created, true, "the same GitHub user gets a new account");
+    assert.notEqual(again.account.id, one.account.id);
     assert.deepEqual((await dash(again.ctx, "GET", "/v1/dash/projects")).json.projects, []);
     assert.deepEqual((await dash(again.ctx, "GET", "/v1/dash/devices")).json.devices, []);
     // Account 2 is untouched by account 1's deletion.
@@ -663,7 +632,6 @@ const TEAM_ORIGIN = `github.com/e2e/team-${rid}`;
 const MOBILE = { width: 390, height: 844 };
 const INVITE_LINK_RE = /http:\/\/localhost:\d+\/join\/mtl_inv_[A-Za-z0-9]{32}/;
 const JOIN_TICKET_RE = /mtl_join_[A-Za-z0-9]{32}/;
-const VERIFY_LINK_RE = /http:\/\/localhost:\d+\/auth\/verify\?token=mtl_lnk_[A-Za-z0-9]+/;
 
 /** Records of one project as one device sees them over the real device API. */
 async function deviceChanges(token, projectId) {
@@ -822,19 +790,8 @@ describe("Mental Pro M3 end to end", { concurrency: false }, () => {
     await page.getByText("Team App").first().waitFor();
     await page.getByText(`p***@e2e.test`).first().waitFor();
     assert.equal(await page.getByText(PAUL_EMAIL).count(), 0, "the full address is never shown");
-    await page.getByLabel("Email address").fill(PAUL_EMAIL);
-    await page.getByRole("button", { name: "Sign in as p***@e2e.test" }).click();
-    await page.getByText(/sign-in link is on its way/).waitFor();
-    const link = await waitFor(async () => {
-      for (const m of await server.outbox(PAUL_EMAIL)) {
-        const l = VERIFY_LINK_RE.exec(m.text)?.[0];
-        if (l) return l;
-      }
-      return null;
-    }, { what: "sign-in mail for Paul" });
-    await page.goto(link);
-    await page.getByRole("heading", { name: "Confirm sign in" }).waitFor();
-    await confirmSignIn(page);
+    await continueWithGitHub(page, gitHubUser(PAUL_EMAIL).login);
+    assert.equal(page.url(), shown, "GitHub sign-in returns to the invite");
     await page.getByRole("button", { name: "Accept invite" }).waitFor();
     assert.ok(await page.getByText(PAUL_EMAIL).first().isVisible(), "signed in as the invited address");
     await page.getByRole("button", { name: "Accept invite" }).click();
@@ -1125,7 +1082,7 @@ describe("Mental Pro M3 end to end", { concurrency: false }, () => {
     const out = await browser.newContext({ viewport: MOBILE });
     const outPage = await out.newPage();
     await outPage.goto(invite.link);
-    await outPage.getByRole("button", { name: /Sign in as/ }).waitFor();
+    await outPage.getByRole("link", { name: "Continue with GitHub" }).waitFor();
     await noOverflow(outPage, "join (signed out)");
     await axeCheck(outPage, "join (signed out)");
     await out.close();
@@ -1196,7 +1153,7 @@ describe("Mental Pro M3 end to end", { concurrency: false }, () => {
   });
 });
 
-// --- Identity build (plan Appendix F): no free Pro, grace, recovery, emails, lineage, profiles, restore, presence ---
+// --- Identity build (plan Appendix F): no free Pro, grace, lineage, profiles, restore, presence ---
 
 const uniq = (tag) => `${tag}-${rid}@e2e.test`;
 const dayFormat = (page, ms) => page.evaluate((t) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(t)), ms);
@@ -1206,14 +1163,6 @@ async function proBanner(page) {
   const banner = page.getByRole("complementary", { name: "Pro status" });
   await banner.waitFor();
   return { state: await banner.getAttribute("data-pro"), text: (await banner.textContent()).trim() };
-}
-
-/** On a recovery-code save screen (first sign-in, /recover, regenerate): reads the code, presses "I saved it, continue". */
-async function ackRecoveryCode(page, headingName) {
-  await page.getByRole("heading", { name: headingName, level: 1 }).waitFor();
-  const code = (await page.getByLabel("Recovery code", { exact: true }).textContent()).trim();
-  await page.getByRole("button", { name: "I saved it, continue" }).click();
-  return code;
 }
 
 /** Pairs `home` as a new device approved from `approver` with `mental login --approve`. Returns the new credentials. */
@@ -1227,24 +1176,6 @@ async function approveFrom(approver, home, name, extraArgs = []) {
   const done = await run.done;
   assert.equal(done.status, 0, done.stderr);
   return loadProCredentials(home.home);
-}
-
-/** Verifies an extra address in the browser: add it, follow the mailed link (GET verifies nothing), press the button. */
-async function addVerifiedEmail(acct, email) {
-  const { page, ctx } = acct;
-  await page.goto(`${base()}/settings/security`);
-  await page.getByLabel("Add an email address").fill(email);
-  await page.getByRole("button", { name: "Add address" }).click();
-  const mail = await waitFor(async () => (await server.outbox(email))[0], { what: `verify mail to ${email}` });
-  const link = /http:\/\/localhost:\d+\/auth\/verify-email\?token=mtl_lnk_[A-Za-z0-9]+/.exec(mail.text)?.[0];
-  assert.ok(link, mail.text);
-  await page.goto(link);
-  await page.getByRole("heading", { name: "Verify your email", level: 1 }).waitFor();
-  const row = () => dash(ctx, "GET", "/v1/dash/me").then((r) => r.json.account.emails.find((e) => e.email === email));
-  assert.equal((await row()).verified_at, null, "opening the link (GET) must not verify the address");
-  await page.getByRole("button", { name: "Verify email" }).click();
-  await page.getByRole("heading", { name: "Email verified", level: 1 }).waitFor();
-  assert.ok((await row()).verified_at, "the button click verifies it");
 }
 
 describe("Mental Pro identity end to end", { concurrency: false }, () => {
@@ -1323,7 +1254,7 @@ describe("Mental Pro identity end to end", { concurrency: false }, () => {
 
     // Past grace: the grant ended 15 days ago.
     const ended = Date.now() - 15 * 86_400_000;
-    server.d1(`UPDATE entitlements SET ends_at = ${ended}, starts_at = ${ended - 30 * 86_400_000} WHERE owner_type = 'account' AND owner_id = '${s.n24.verify.account.id}'`);
+    server.d1(`UPDATE entitlements SET ends_at = ${ended}, starts_at = ${ended - 30 * 86_400_000} WHERE owner_type = 'account' AND owner_id = '${s.n24.account.id}'`);
     const gone = (await dash(ctx, "GET", "/v1/dash/me")).json.pro;
     assert.equal(gone.active, false);
     assert.equal(gone.grace_until, null);
@@ -1336,106 +1267,6 @@ describe("Mental Pro identity end to end", { concurrency: false }, () => {
     const none = await proBanner(page);
     assert.equal(none.state, "none");
     assert.equal((await dash(ctx, "GET", "/v1/dash/export")).status, 200, "export never needs Pro");
-  });
-
-  test("26. recovery code: shown once, signs in via /recover with a NEW code, the old code dies, every verified email is mailed, a notice appears", async () => {
-    const primary = uniq("rec");
-    const second = uniq("rec2");
-    const acct = await signIn(primary, undefined);
-    assert.match(acct.recovery, /^mtl_rec_[A-Za-z0-9]{32}$/);
-    assert.equal((await dash(acct.ctx, "GET", "/v1/dash/me")).json.has_recovery_code, true);
-    await addVerifiedEmail(acct, second);
-
-    // "Sign out": a browser with no cookies, then the recovery page.
-    const ctx = await browser.newContext();
-    const page = await ctx.newPage();
-    assert.equal((await dash(ctx, "GET", "/v1/dash/me")).status, 401);
-    await page.goto(`${base()}/recover`);
-    await page.getByLabel("Recovery code").fill("mtl_rec_" + "x".repeat(32));
-    await page.getByRole("button", { name: "Sign in with code" }).click();
-    await page.getByRole("alert").getByText(/not valid, or it was already used/).waitFor();
-    assert.equal((await dash(ctx, "GET", "/v1/dash/me")).status, 401, "a wrong code signs nobody in");
-
-    await page.getByLabel("Recovery code").fill(acct.recovery);
-    await page.getByRole("button", { name: "Sign in with code" }).click();
-    const fresh = await ackRecoveryCode(page, "Save your new recovery code");
-    assert.match(fresh, /^mtl_rec_[A-Za-z0-9]{32}$/);
-    assert.notEqual(fresh, acct.recovery, "a NEW code replaces the used one");
-    await page.getByRole("navigation", { name: "Main" }).waitFor();
-    const me = (await dash(ctx, "GET", "/v1/dash/me")).json;
-    assert.equal(me.account.id, acct.verify.account.id, "signed in to the same account");
-    const notice = me.notices.find((n) => n.kind === "account.recovered");
-    assert.ok(notice, JSON.stringify(me.notices));
-    assert.equal(typeof notice.id, "string");
-    assert.equal(me.has_recovery_code, true);
-
-    // The old code is dead; the new one is live.
-    const reuse = await dash(await browser.newContext(), "POST", "/auth/recover", { code: acct.recovery });
-    assert.equal(reuse.status, 401);
-    assert.equal(reuse.json.error.code, "unauthorized");
-
-    // Both verified addresses got the mail.
-    for (const to of [primary, second]) {
-      const mail = (await server.outbox(to)).find((m) => /signed in .*recovery code/i.test(m.subject));
-      assert.ok(mail, `recovery mail to ${to}`);
-      assert.doesNotMatch(mail.text, /mtl_rec_/, "the mail never carries a code");
-    }
-
-    // The notice shows in Settings → Sign-in & security and can be marked read.
-    await page.goto(`${base()}/settings/security`);
-    await page.getByText("Someone signed in with your recovery code.").waitFor();
-    await page.getByRole("button", { name: /Mark .*read/ }).first().click();
-    await page.getByText("Marked as read.").waitFor();
-    assert.equal((await dash(ctx, "GET", "/v1/dash/me")).json.notices.some((n) => n.id === notice.id), false, "read notices drop off");
-    s.n26 = { ctx, page, code: fresh };
-  });
-
-  test("27. extra email: verify by button, make primary, sign in with it; the last verified email cannot be removed", async () => {
-    const first = uniq("em1");
-    const extra = uniq("em2");
-    const acct = await signIn(first, undefined);
-    await addVerifiedEmail(acct, extra);
-    const { ctx, page } = acct;
-    const emails = (await dash(ctx, "GET", "/v1/dash/me")).json.account.emails;
-    assert.deepEqual(emails.map((e) => [e.email, Boolean(e.is_primary), Boolean(e.verified_at)]).sort(), [[extra, false, true], [first, true, true]].sort());
-
-    await page.goto(`${base()}/settings/security`);
-    await page.getByRole("button", { name: `Make ${extra} primary` }).click();
-    await page.getByText(`${extra} is now your primary address.`).waitFor();
-    assert.equal((await dash(ctx, "GET", "/v1/dash/me")).json.account.emails.find((e) => e.is_primary).email, extra);
-
-    // Sign in to the same account through the new address.
-    const other = await browser.newContext();
-    const op = await other.newPage();
-    const link = await requestLink(op, extra);
-    await op.goto(link);
-    await op.getByRole("heading", { name: "Confirm sign in" }).waitFor();
-    const { verify, recovery } = await confirmSignIn(op);
-    assert.equal(verify.account.id, acct.verify.account.id);
-    assert.equal(verify.account.created, false);
-    assert.equal(recovery, null, "an existing account shows no new recovery code");
-    assert.equal((await dash(other, "GET", "/v1/dash/me")).json.account.id, acct.verify.account.id);
-
-    // Remove the first address; then the last verified one is refused.
-    await page.reload();
-    await page.getByRole("button", { name: `Remove ${first}` }).click();
-    await page.getByRole("button", { name: "Yes, remove" }).click();
-    await page.getByText(`Removed ${first}.`).waitFor();
-    assert.deepEqual((await dash(ctx, "GET", "/v1/dash/me")).json.account.emails.map((e) => e.email), [extra]);
-    assert.equal(await page.getByRole("button", { name: `Remove ${extra}` }).isDisabled(), true, "the page disables removing the last verified address");
-    const refused = await dash(ctx, "DELETE", `/v1/dash/account/emails?email=${encodeURIComponent(extra)}`);
-    assert.equal(refused.status, 409);
-    assert.equal(refused.json.error.code, "last_email");
-    assert.equal((await dash(ctx, "GET", "/v1/dash/me")).json.account.emails.length, 1, "the address is still there");
-    // The removed address no longer reaches this account: signing in with it starts a different one.
-    const stranger = await browser.newContext();
-    const sp = await stranger.newPage();
-    await sp.goto(await requestLink(sp, first));
-    await sp.getByRole("heading", { name: "Confirm sign in" }).waitFor();
-    const fresh = await confirmSignIn(sp);
-    assert.equal(fresh.verify.account.created, true);
-    assert.notEqual(fresh.verify.account.id, acct.verify.account.id);
-    s.n27 = acct;
   });
 
   test("28. device lineage: device-to-device approval notifies; the Devices page shows who approved; revoking a parent with its child; revoke-all", async () => {
@@ -1503,7 +1334,7 @@ describe("Mental Pro identity end to end", { concurrency: false }, () => {
     const live = (await dash(ctx, "GET", "/v1/dash/devices")).json.devices.filter((x) => !x.revoked_at);
     assert.deepEqual(live, [], "no live device is left");
     const me = (await dash(ctx, "GET", "/v1/dash/me")).json;
-    assert.equal(me.account.id, acct.verify.account.id, "browser sessions are not affected");
+    assert.equal(me.account.id, acct.account.id, "browser sessions are not affected");
     const all = me.notices.find((n) => n.kind === "device.revoked_all");
     assert.ok(all, JSON.stringify(me.notices));
     assert.equal(all.detail.via, "dashboard");
@@ -1651,7 +1482,7 @@ describe("Mental Pro identity end to end", { concurrency: false }, () => {
 
     const tess = await signIn(uniq("tess"), undefined, { pro: false });
     await dash(tess.ctx, "POST", "/v1/dash/account/name", { display_name: "Tess" });
-    const invite = await inviteVia(owner.ctx, teamId, tess.verify.account.email, [projectId]);
+    const invite = await inviteVia(owner.ctx, teamId, tess.account.email, [projectId]);
     const accepted = await dash(tess.ctx, "POST", `/v1/dash/invites/${invite.code}/accept`);
     assert.equal(accepted.status, 200, JSON.stringify(accepted.json));
     const tessAccount = (await dash(tess.ctx, "GET", "/v1/dash/me")).json.account.id;
@@ -1700,215 +1531,6 @@ describe("Mental Pro identity end to end", { concurrency: false }, () => {
     const text = (await cli(s.TE, ["team", "show"])).stdout;
     assert.match(text, /device [^ ]+ — .*branch feature-b/);
     assert.match(text, /device [^ ]+ — .*branch main/);
-  });
-
-  test("32. passkeys: add one in Settings → Sign-in & security, sign out, sign in with it (virtual authenticator), see the passkey.added notice, then rename and remove it", async () => {
-    const email = uniq("pk");
-    const acct = await signIn(email, undefined);
-    const accountId = acct.verify.account.id;
-
-    // A CDP virtual authenticator: ctap2, internal, discoverable credentials, user verified. No human touches anything.
-    const cdp = await acct.ctx.newCDPSession(acct.page);
-    await cdp.send("WebAuthn.enable");
-    const { authenticatorId } = await cdp.send("WebAuthn.addVirtualAuthenticator", {
-      options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
-    });
-    try {
-      await acct.page.goto(`${base()}/settings/security`);
-      const section = acct.page.locator("#passkeys");
-      await section.getByText("You have no passkeys yet.").waitFor();
-      await section.getByLabel("Name for the new passkey").fill("E2E key");
-      await section.getByRole("button", { name: "Add a passkey" }).click();
-      await section.getByRole("heading", { name: "E2E key" }).waitFor();
-      await section.getByText("Added the passkey E2E key.").waitFor();
-
-      const stored = (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials;
-      assert.equal(stored.length, 1);
-      assert.equal(stored[0].isResidentCredential, true, "the credential is discoverable");
-      assert.equal(stored[0].rpId, "localhost");
-      const listed = (await dash(acct.ctx, "GET", "/v1/dash/passkeys")).json.passkeys;
-      assert.equal(listed.length, 1);
-      assert.equal(listed[0].name, "E2E key");
-      assert.equal(listed[0].last_used_at, null);
-      assert.equal(JSON.stringify(listed).includes("public"), false, "the public key is never returned");
-
-      // Sign out through the UI; the session is gone.
-      await acct.page.getByRole("button", { name: "Sign out", exact: true }).click();
-      await acct.page.getByRole("heading", { name: "Sign in" }).waitFor();
-      assert.equal((await dash(acct.ctx, "GET", "/v1/dash/me")).status, 401);
-
-      // Sign in with the passkey: no email, no code.
-      const mailsBefore = (await server.outbox(email)).length;
-      await acct.page.getByRole("button", { name: "Sign in with a passkey" }).click();
-      await acct.page.getByRole("navigation", { name: "Main" }).waitFor();
-      const me = (await dash(acct.ctx, "GET", "/v1/dash/me")).json;
-      assert.equal(me.account.id, accountId, "the passkey signs in to the same account");
-      assert.equal((await server.outbox(email)).length, mailsBefore, "no mail was needed");
-      const added = me.notices.find((n) => n.kind === "passkey.added");
-      assert.ok(added, JSON.stringify(me.notices));
-      assert.deepEqual(added.detail, { name: "E2E key" });
-      assert.ok((await dash(acct.ctx, "GET", "/v1/dash/passkeys")).json.passkeys[0].last_used_at > 0, "last_used_at is set");
-      const used = (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials[0];
-      assert.ok(used.signCount >= 1, `the authenticator counted the sign-in: ${used.signCount}`);
-
-      // The notice reads in Settings → Sign-in & security.
-      await acct.page.goto(`${base()}/settings/security`);
-      await acct.page.getByText("The passkey “E2E key” was added to your account.").waitFor();
-
-      // Rename in place, then remove with the confirm step.
-      const list = acct.page.locator("#passkeys");
-      await list.getByRole("button", { name: "Rename E2E key" }).click();
-      await list.getByLabel("Passkey name").fill("Work laptop");
-      await list.getByRole("button", { name: "Save" }).click();
-      await list.getByRole("heading", { name: "Work laptop" }).waitFor();
-      assert.equal((await dash(acct.ctx, "GET", "/v1/dash/passkeys")).json.passkeys[0].name, "Work laptop");
-
-      await list.getByRole("button", { name: "Remove Work laptop" }).click();
-      await list.getByRole("button", { name: "Yes, remove" }).click();
-      await list.getByText("You have no passkeys yet.").waitFor();
-      assert.equal((await dash(acct.ctx, "GET", "/v1/dash/passkeys")).json.passkeys.length, 0);
-      assert.ok((await dash(acct.ctx, "GET", "/v1/dash/me")).json.notices.some((n) => n.kind === "passkey.removed"), "passkey.removed notice");
-    } finally {
-      await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId }).catch(() => undefined);
-      await cdp.send("WebAuthn.disable").catch(() => undefined);
-    }
-    await acct.ctx.close();
-  });
-});
-
-describe("Mental Pro account merge end to end", { concurrency: false }, () => {
-  test("33. account merge: two accounts, a team project with a colliding decision; merge in the browser; both former devices converge and the collision survives as a .merged- file", async () => {
-    const emailA = uniq("mga");
-    const emailB = uniq("mgb");
-    const A = await signIn(emailA, undefined);
-    const B = await signIn(emailB, undefined, { pro: false });
-    const idA = A.verify.account.id;
-    const idB = B.verify.account.id;
-    await dash(A.ctx, "POST", "/v1/dash/account/name", { display_name: "Mia" });
-    await dash(B.ctx, "POST", "/v1/dash/account/name", { display_name: "Ben" });
-
-    // Team: Mia owns it; Ben is invited, accepts and is admitted to the project.
-    const team = await dash(A.ctx, "POST", "/v1/dash/teams", { name: "Merge Team" });
-    assert.equal(team.status, 200, JSON.stringify(team.json));
-    const teamId = team.json.team.id;
-    const o = origin();
-    const projectOrigin = o.replace(/^git@/, "").replace(":", "/").replace(/\.git$/, "");
-    const proj = await dash(A.ctx, "POST", `/v1/dash/teams/${teamId}/projects`, { name: "Merge App", origin: projectOrigin });
-    assert.equal(proj.status, 200, JSON.stringify(proj.json));
-    const projectId = proj.json.project.id;
-    const invite = await inviteVia(A.ctx, teamId, emailB, [projectId]);
-    assert.equal((await dash(B.ctx, "POST", `/v1/dash/invites/${invite.code}/accept`)).status, 200);
-    assert.equal((await dash(A.ctx, "POST", `/v1/dash/projects/${projectId}/members`, { account_id: idB, role: "member" })).status, 200);
-
-    // One device each, linked to the project.
-    s.MA = makeHome({ origin: o });
-    s.MB = makeHome({ origin: o });
-    await pair(s.MA, A.page, "e2e-merge-A");
-    await pair(s.MB, B.page, "e2e-merge-B");
-    for (const h of [s.MA, s.MB]) {
-      const link = await cliJson(h, ["project", "link", "--json"]);
-      assert.equal(link.r.status, 0, link.r.stderr + link.r.stdout);
-      assert.equal(link.env.data.project.serverProjectId, projectId);
-    }
-    assert.equal(loadProCredentials(s.MB.home).accountId, idB);
-
-    // Records: two different versions of one decision path, a note both wrote identically, and one record each.
-    const TEAM = "visibility: team\n";
-    const put = (h, rel, text) => {
-      const abs = join(h.bundle, ...rel.split("/"));
-      mkdirSync(dirname(abs), { recursive: true });
-      writeFileSync(abs, text);
-    };
-    const same = conceptText({ title: "Shared fact", extra: TEAM, body: "Written identically by both." });
-    put(s.MA, "decisions/shared-choice.md", conceptText({ type: "Decision", title: "Shared choice", extra: TEAM, body: "Mia's reasoning." }));
-    put(s.MB, "decisions/shared-choice.md", conceptText({ type: "Decision", title: "Shared choice", extra: TEAM, body: "Ben's reasoning." }));
-    put(s.MA, "notes/same.md", same);
-    put(s.MB, "notes/same.md", same);
-    put(s.MB, "notes/ben-only.md", conceptText({ title: "Ben only", extra: TEAM, body: "Only Ben wrote this." }));
-    put(s.MA, "notes/mia-only.md", conceptText({ title: "Mia only", extra: TEAM, body: "Only Mia wrote this." }));
-    await journal(s.MA, "mia hop");
-    await journal(s.MB, "ben hop");
-    for (let i = 0; i < 2; i++) for (const h of [s.MA, s.MB]) await sync(h);
-    const tokenA = loadProCredentials(s.MA.home).token;
-    const tokenB = loadProCredentials(s.MB.home).token;
-    const liveBy = async (token, who) =>
-      (await deviceChanges(token, projectId)).json.changes.filter((c) => c.author_id === who && !c.deleted && c.kind !== "presence");
-    assert.ok((await liveBy(tokenA, idB)).length >= 3, "Ben's records are on the server before the merge");
-
-    // Ask for the merge link in the browser: the same wording whatever the address is.
-    await A.page.goto(`${base()}/settings/data`);
-    const form = A.page.locator("form", { has: A.page.getByRole("heading", { name: "Merge another account into this one" }) });
-    await form.getByLabel("Email address of the other account").fill(emailB);
-    await form.getByRole("button", { name: "Send the merge link" }).click();
-    await form.getByText("Check that inbox. If the address belongs to another Mental account").waitFor();
-    const mail = await waitFor(async () => (await server.outbox(emailB)).find((m) => m.subject === "Merge a Mental account"), { what: "merge mail" });
-    const link = /http:\/\/localhost:\d+\/merge\?token=mtl_lnk_[A-Za-z0-9]+/.exec(mail.text)?.[0];
-    assert.ok(link, mail.text);
-    const none = await dash(A.ctx, "POST", "/v1/dash/account/merge/start", { email: uniq("nobody") });
-    assert.deepEqual(none.json, { ok: true }, "an unknown address gets the identical answer");
-
-    // Ben, signed in as himself, cannot confirm Mia's link: it was requested by another account.
-    await B.page.goto(link);
-    await B.page.getByText(/requested by a different account/).waitFor();
-    assert.equal(await B.page.getByRole("button", { name: "Merge accounts" }).count(), 0, "no merge button for the wrong account");
-    assert.ok((await dash(B.ctx, "GET", "/v1/dash/me")).json.account.id === idB, "nothing moved");
-
-    // Mia opens it: the page lists what moves; the button waits for the typed word.
-    await A.page.goto(link);
-    await A.page.getByRole("heading", { name: "Merge accounts", level: 1 }).waitFor();
-    const moves = A.page.getByRole("list", { name: "What moves" });
-    await moves.getByText(emailB).waitFor();
-    assert.match(await moves.textContent(), /1 device: e2e-merge-B/);
-    assert.match(await moves.textContent(), /Merge Team \(member, you keep owner\)/);
-    const go = A.page.getByRole("button", { name: "Merge accounts" });
-    assert.equal(await go.isDisabled(), true);
-    await A.page.getByLabel("Type MERGE to confirm").fill("merge");
-    assert.equal(await go.isDisabled(), true, "lower case does not confirm");
-    await A.page.getByLabel("Type MERGE to confirm").fill("MERGE");
-    await go.click();
-    await A.page.getByRole("heading", { name: "Accounts merged" }).waitFor();
-    assert.equal((await dash(B.ctx, "GET", "/v1/dash/me")).status, 401, "the merged-away account's session is dead");
-    const meA = (await dash(A.ctx, "GET", "/v1/dash/me")).json;
-    assert.ok(meA.notices.some((n) => n.kind === "account.merged"), "the merged notice");
-    assert.deepEqual(meA.account.emails.map((e) => e.email).sort(), [emailA, emailB].sort());
-
-    // Both former devices sync. Ben's notices the change, re-pulls and keeps everything.
-    const mergedKey = `decisions/shared-choice.merged-${idB.replace(/^acc_/, "").slice(0, 6)}.md`;
-    const bSync = await cliJson(s.MB, ["sync", "--json"]);
-    assert.equal(bSync.r.status, 0, bSync.r.stderr + bSync.r.stdout);
-    assert.ok((bSync.env.warnings ?? []).some((w) => /merged/i.test(w)), `a one-line notice: ${JSON.stringify(bSync.env.warnings)}`);
-    assert.equal(loadProCredentials(s.MB.home).accountId, idA, "the profile now names the surviving account");
-    for (let i = 0; i < 2; i++) for (const h of [s.MA, s.MB]) await sync(h);
-    for (const h of [s.MA, s.MB]) {
-      assert.ok(existsSync(join(h.bundle, mergedKey)), `${h.home}: the .merged- file exists`);
-      assert.match(readFileSync(join(h.bundle, mergedKey), "utf8"), /Ben's reasoning/);
-      assert.match(readFileSync(join(h.bundle, "decisions/shared-choice.md"), "utf8"), /Mia's reasoning/);
-      assert.ok(existsSync(join(h.bundle, "notes/ben-only.md")) && existsSync(join(h.bundle, "notes/mia-only.md")));
-      assert.equal(titles(h).filter((t) => t === "mia hop").length, 1);
-      assert.equal(titles(h).filter((t) => t === "ben hop").length, 1);
-    }
-    // The union exists exactly once on the server, all of it Mia's now, nothing of Ben's live.
-    const mine = await liveBy(tokenB, idA);
-    const keys = mine.map((c) => c.key);
-    assert.equal(new Set(keys).size, keys.length, "no key twice");
-    for (const k of [mergedKey, "decisions/shared-choice.md", "notes/same.md", "notes/ben-only.md", "notes/mia-only.md"]) assert.ok(keys.includes(k), `server has ${k}`);
-    assert.equal(keys.filter((k) => k === "notes/same.md").length, 1, "the identical note exists once");
-    assert.equal((await liveBy(tokenB, idB)).length, 0);
-    assert.equal(mine.filter((c) => c.kind === "hop").length, 2, "both hops, once each");
-    // A further sync round changes nothing.
-    const quiet = await sync(s.MB);
-    assert.equal(quiet.pushed, 0);
-    assert.equal((await liveBy(tokenA, idA)).length, keys.length);
-
-    // Ben's old sign-in email now signs in to the merged account, which lists both devices.
-    const again = await signIn(emailB, undefined);
-    assert.equal(again.verify.account.id, idA);
-    assert.equal(again.verify.account.created, false);
-    const devices = (await dash(again.ctx, "GET", "/v1/dash/devices")).json.devices;
-    assert.deepEqual(devices.map((d) => d.name).sort(), ["e2e-merge-A", "e2e-merge-B"]);
-    await again.ctx.close();
-    await A.ctx.close();
-    await B.ctx.close();
   });
 });
 
@@ -1972,12 +1594,7 @@ describe("Mental Pro onboarding end to end", { concurrency: false }, () => {
     assert.equal(await page.getByText("A security notice needs your attention.").count(), 0, "no red alarm for your own approval");
 
     // A second browser session of the same account still gets the alarm for that same notice.
-    const other = await browser.newContext();
-    const otherPage = await other.newPage();
-    const link = await requestLink(otherPage, email);
-    await otherPage.goto(link);
-    await otherPage.getByRole("button", { name: "Sign in" }).click();
-    await otherPage.getByRole("navigation", { name: "Main" }).waitFor();
+    const { ctx: other, page: otherPage } = await signIn(email, undefined);
     await otherPage.getByText("A security notice needs your attention.").waitFor();
     assert.equal(await otherPage.getByText(/New computer e2e-onboard-laptop/).count(), 0);
     await other.close();
@@ -2054,18 +1671,6 @@ describe("Mental Pro move to a team end to end", { concurrency: false }, () => {
   });
 });
 
-/** Clicks "Continue with GitHub" on the page that is open and authorizes as `login` on the fake GitHub consent page. */
-async function continueWithGitHub(page, login) {
-  await page.getByRole("link", { name: "Continue with GitHub" }).click();
-  await page.getByRole("heading", { name: "Authorize Mental" }).waitFor();
-  const [callback] = await Promise.all([
-    page.waitForRequest((r) => r.url().startsWith(`${base()}/auth/github/callback`)),
-    page.getByRole("button", { name: login === null ? "Cancel" : `Authorize as ${login}`, exact: true }).click(),
-  ]);
-  await page.waitForLoadState("networkidle");
-  return callback.url();
-}
-
 /** Fails when any GitHub token the fake issued appears in `text`. */
 function assertNoGitHubToken(text, where) {
   for (const t of server.github.fake.tokens()) assert.ok(!text.includes(t), `a GitHub token leaked into ${where}`);
@@ -2107,7 +1712,7 @@ describe("Mental Pro GitHub sign-in end to end", { concurrency: false }, () => {
     await ctx.close();
   });
 
-  test("37. GitHub edge cases: cancel, callback replay, a fresh browser, a renamed GitHub user, and an email that already has an account", async () => {
+  test("37. GitHub edge cases: cancel, callback replay, a fresh browser, a renamed GitHub user, and an email that belongs to another account", async () => {
     // Cancel on GitHub: nothing changes, and the page says so.
     const ctx1 = await browser.newContext();
     const p1 = await ctx1.newPage();
@@ -2140,55 +1745,18 @@ describe("Mental Pro GitHub sign-in end to end", { concurrency: false }, () => {
     assert.equal(renamed.account.id, first.account.id, "same account after the rename");
     assert.deepEqual(renamed.github, { login: `renamed-${rid}` });
 
-    // A GitHub email that already belongs to an email account is never linked silently.
+    // A GitHub user whose email belongs to another account never gets into that account.
     const owner = await signIn(uniq("ghowner"), undefined, { pro: false });
-    const taken = server.github.fake.addUser({ login: `taken-${rid}`, email: owner.verify.account.email });
+    const taken = server.github.fake.addUser({ login: `taken-${rid}`, email: owner.account.email });
     const ctx3 = await browser.newContext();
     const p3 = await ctx3.newPage();
     await p3.goto(`${base()}/`);
     await continueWithGitHub(p3, taken.login);
-    await p3.getByRole("heading", { name: "You already have a Mental account" }).waitFor();
+    await p3.getByRole("heading", { name: "Your email belongs to another account" }).waitFor();
     assert.equal((await dash(ctx3, "GET", "/v1/dash/me")).status, 401);
     const ownerMe = (await dash(owner.ctx, "GET", "/v1/dash/me")).json;
-    assert.equal(ownerMe.github, null, "the email account was not linked");
+    assert.equal(ownerMe.github.login, gitHubUser(owner.account.email).login, "the owner keeps the account");
     assert.ok(ownerMe.notices.some((n) => n.kind === "email.claim_attempt"), "the owner gets a notice");
     for (const c of [ctx1, ctx2, ctx3, owner.ctx]) await c.close();
-  });
-
-  test("38. an email account links GitHub in Settings, then signs in with GitHub as the same account, and its device keeps syncing", async () => {
-    const email = uniq("ghlink");
-    const ali = await signIn(email, undefined);
-    const H = makeHome({ origin: `git@github.com:e2e/ghlink-${rid}.git` });
-    s.ghLink = H;
-    await pair(H, ali.page, "link-laptop");
-    await journal(H, "Before linking GitHub");
-    await sync(H);
-
-    const gh = server.github.fake.addUser({ login: `linker-${rid}`, email: uniq("ghlink-other") });
-    await ali.page.goto(`${base()}/settings/security`);
-    await ali.page.getByRole("button", { name: "Link GitHub" }).click();
-    await ali.page.getByRole("heading", { name: "Authorize Mental" }).waitFor();
-    await ali.page.getByRole("button", { name: `Authorize as ${gh.login}`, exact: true }).click();
-    await ali.page.waitForURL(/\/settings\/security\?github=linked/);
-    await ali.page.getByText(`@${gh.login}`, { exact: true }).waitFor();
-    await ali.page.getByText(`The GitHub user @${gh.login} was linked to your account.`).first().waitFor();
-    const mail = await waitFor(async () => (await server.outbox(email)).find((m) => m.text.includes(`@${gh.login}`)), { what: "the github.linked mail" });
-    assert.ok(mail, "the account's email gets a security mail");
-
-    // A fresh browser signs in with GitHub and lands in the same account, without a new email.
-    const ctx = await browser.newContext();
-    const page = await ctx.newPage();
-    await page.goto(`${base()}/`);
-    await continueWithGitHub(page, gh.login);
-    const me = (await dash(ctx, "GET", "/v1/dash/me")).json;
-    assert.equal(me.account.id, ali.verify.account.id, "GitHub signs in to the linked email account");
-    assert.deepEqual(me.account.emails.map((e) => e.email), [email], "GitHub's own email was not added");
-
-    // The device paired before the link is unaffected.
-    await journal(H, "After linking GitHub");
-    await sync(H);
-    assert.ok(titles(H).includes("Before linking GitHub"));
-    await ctx.close();
-    await ali.ctx.close();
   });
 });

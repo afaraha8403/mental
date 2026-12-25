@@ -3,12 +3,9 @@ import { api, ApiError, type Me } from '../api';
 import { describeError, useAction } from '../hooks';
 import { useRouter } from '../router';
 import { useSession } from '../session';
-import { CopyBlock, LiveNotice, PageHeader, Section } from '../ui';
+import { LiveNotice, PageHeader, Section } from '../ui';
 import { proMessage, RequestAccess, Tabs, teamNames } from '../widgets';
-import { Emails, RecoveryCode } from './AccountSecurity';
-import { MergeAccount } from './Merge';
 import { NoticeList } from './Notices';
-import { Passkeys } from './Passkeys';
 
 const NAME_PATTERN = /^[A-Za-z0-9 ._-]{1,40}$/;
 
@@ -73,85 +70,21 @@ function DisplayName({ current }: { current: string | null }) {
   );
 }
 
-/** Opens an address outside the dashboard. A function so tests can replace it. */
-export const leaveFor = { assign: (url: string) => window.location.assign(url) };
-
-function GitHubLink({ login }: { login: string | null }) {
-  const { busy, error, run } = useAction();
-  const [stale, setStale] = useState(false);
-
-  async function link() {
-    setStale(false);
-    await run(
-      async () => leaveFor.assign((await api.githubLinkStart()).url),
-      (err) => {
-        if (err instanceof ApiError && err.code === 'reauth_required') {
-          setStale(true);
-          return '';
-        }
-        return describeError(err, 'We could not start linking GitHub. Try again.');
-      },
-    );
-  }
-
-  if (login)
-    return (
-      <Section title="GitHub" description="You can sign in with GitHub. Mental reads your repository names, your permission on them, and your email address. Never your code.">
-        <p>
-          Linked as <strong>@{login}</strong>.
-        </p>
-      </Section>
-    );
+function GitHubIdentity({ me }: { me: Me }) {
+  const email = (me.account.emails.find((m) => m.is_primary) ?? me.account.emails[0])?.email;
   return (
-    <Section
-      title="GitHub"
-      description="Link GitHub to sign in with it from now on. Mental reads your repository names, your permission on them, and your email address. Never your code."
-    >
-      {error && (
-        <p role="alert" className="error">
-          {error}
-        </p>
-      )}
-      {stale && (
-        <p role="alert" className="warning">
-          For your safety, linking needs a sign-in from the last 15 minutes. Sign out, sign in again, then link GitHub.
-        </p>
-      )}
-      <button type="button" className="btn" disabled={busy} onClick={() => void link()}>
-        {busy ? 'Opening GitHub…' : 'Link GitHub'}
-      </button>
-    </Section>
-  );
-}
-
-function LoginLink() {
-  const [link, setLink] = useState('');
-  const { busy, error, run } = useAction();
-  async function create() {
-    setLink('');
-    await run(async () => setLink((await api.loginLink()).link), 'We could not create a link. Try again.');
-  }
-  return (
-    <Section
-      title="One-time sign-in link"
-      description="Sign in on another browser without email. The link works once and expires in 15 minutes. It is shown only here, only now."
-    >
-      {error && (
-        <p role="alert" className="error">
-          {error}
-        </p>
-      )}
-      {link && (
-        <div>
-          <p role="note" className="warning">
-            Anyone who holds this link can sign in to your account for the next 15 minutes. Do not share it.
-          </p>
-          <CopyBlock text={link} label="Copy sign-in link" />
-        </div>
-      )}
-      <button type="button" className="btn secondary" disabled={busy} onClick={() => void create()}>
-        {busy ? 'Creating…' : 'Copy a one-time sign-in link'}
-      </button>
+    <Section title="GitHub" description="GitHub is how you sign in. Mental reads your repository names, your permission on them, and your email address. Never your code.">
+      <dl className="facts">
+        {me.github && (
+          <>
+            <dt>Signed in as</dt>
+            <dd>@{me.github.login}</dd>
+          </>
+        )}
+        <dt>Email for notices</dt>
+        <dd>{email ?? 'None'}</dd>
+      </dl>
+      <p className="muted">The address is the primary email of your GitHub user.</p>
     </Section>
   );
 }
@@ -299,12 +232,8 @@ export function SettingsPage({ me, section }: { me: Me; section: SettingsSection
       label: 'Sign-in & security',
       content: (
         <>
-          <GitHubLink login={me.github?.login ?? null} />
-          <Emails emails={me.account.emails} />
-          <Passkeys />
-          <RecoveryCode has={me.has_recovery_code} />
+          <GitHubIdentity me={me} />
           <SignOutEverywhere />
-          <LoginLink />
           <NoticeList notices={me.notices} />
         </>
       ),
@@ -323,7 +252,6 @@ export function SettingsPage({ me, section }: { me: Me; section: SettingsSection
               Export my data
             </a>
           </Section>
-          <MergeAccount />
           <DeleteAccount />
         </>
       ),
@@ -332,7 +260,7 @@ export function SettingsPage({ me, section }: { me: Me; section: SettingsSection
 
   return (
     <div className="page readable">
-      <PageHeader title="Settings" description="Your name, sign-in methods, plan and data." />
+      <PageHeader title="Settings" description="Your name, sign-in, plan and data." />
       <Tabs
         label="Settings sections"
         tabs={tabs}

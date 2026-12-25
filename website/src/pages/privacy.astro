@@ -55,8 +55,9 @@ import {SITE_URL} from '../site';
       <h3 id="pro-stored">What we store</h3>
       <ul>
         <li>
-          <strong>Account.</strong> Your email address and an optional display name. Sign-in uses a
-          single-use email link, so there is no password.
+          <strong>Account.</strong> Your GitHub user id and login, your primary GitHub email address
+          and an optional display name. You sign in with GitHub, so there is no password here. The
+          access tokens GitHub gives us are stored encrypted.
         </li>
         <li>
           <strong>Sessions and devices.</strong> Dashboard sessions and each paired device: the
@@ -82,7 +83,7 @@ import {SITE_URL} from '../site';
       <p>
         On Cloudflare. The API runs on Cloudflare Workers. Accounts, teams, devices and invites are
         in Cloudflare D1. Each project&rsquo;s records are in its own Cloudflare Durable Object.
-        Sign-in and invite emails are sent with Cloudflare Email Service. Cloudflare processes this
+        Security notices and invite emails are sent with Cloudflare Email Service. Cloudflare processes this
         data for us.
       </p>
 
@@ -124,7 +125,7 @@ import {SITE_URL} from '../site';
       <ul>
         <li>Dashboard sessions last 30 days.</li>
         <li>
-          Expired sign-in links, device codes and similar short-lived items are purged hourly.
+          Expired sign-in attempts, device codes and similar short-lived items are purged hourly.
         </li>
         <li>
           When you delete a record, a deletion marker (a tombstone) is kept for 30 days so your
@@ -161,8 +162,8 @@ import {SITE_URL} from '../site';
       <ul>
         <li>All traffic uses HTTPS.</li>
         <li>
-          Device tokens, session tokens, sign-in links and invite codes are stored only as hashes.
-          Links and codes are single use and expire.
+          Device tokens, session tokens and invite codes are stored only as hashes.
+          Invite links and codes are single use and expire.
         </li>
         <li>
           Dashboard cookies are <code>Secure</code>, <code>HttpOnly</code> and host-only. State

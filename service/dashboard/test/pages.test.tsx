@@ -102,12 +102,10 @@ describe('projects', () => {
 });
 
 describe('account', () => {
-  it('shows emails and the preview plan', async () => {
+  it('shows the notice address', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': ok({ ...ME, pro: { active: true, source: 'account', ends_at: null, grace_until: null } }) });
     renderAt('/settings/security');
     expect(await screen.findByText('ada@example.com')).toBeInTheDocument();
-    expect(screen.getByText('Primary')).toBeInTheDocument();
-    expect(screen.getByText('Verified')).toBeInTheDocument();
   });
 
   it('shows the preview plan on the Plan section', async () => {

@@ -75,31 +75,6 @@ export function usePageHeading(title: string) {
   return ref;
 }
 
-const RETURN_KEY = 'mental.returnTo';
-
-const JOIN_PATH = /^\/join\/mtl_inv_[A-Za-z0-9]{1,64}$/;
-
-/** Remembers where the user came from (`/device` or an invite link), so sign-in can send them back. localStorage, because the mail link may open in a new tab. */
-export function setReturnTo(path: string | null) {
-  try {
-    if (path) localStorage.setItem(RETURN_KEY, path);
-    else localStorage.removeItem(RETURN_KEY);
-  } catch {
-    // Storage blocked: sign-in lands on `/`.
-  }
-}
-
-/** Reads and clears the remembered return path. Only `/device` and `/join/mtl_inv_…` are ever honoured. */
-export function takeReturnTo(): string {
-  try {
-    const v = localStorage.getItem(RETURN_KEY);
-    localStorage.removeItem(RETURN_KEY);
-    return v !== null && (v === '/device' || JOIN_PATH.test(v)) ? v : '/';
-  } catch {
-    return '/';
-  }
-}
-
 const dateFmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 export function formatTime(ms: number): string {
@@ -111,14 +86,4 @@ const dayFmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 /** A calendar date with no time of day. */
 export function formatDate(ms: number): string {
   return dayFmt.format(new Date(ms));
-}
-
-/** Asks the browser to confirm before the tab closes or reloads. Used while a one-time secret is still on screen. */
-export function useLeaveWarning(active: boolean) {
-  useEffect(() => {
-    if (!active) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [active]);
 }

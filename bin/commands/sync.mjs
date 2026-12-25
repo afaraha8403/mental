@@ -16,7 +16,6 @@ import { ensureProjectInfo, projectCacheDir, purgeProjectCache } from "../lib/pr
 import { chooseProfile, pinTarget } from "../lib/pro-profile.mjs";
 import { loadProCredentials, proEnabled, saveProSnapshot } from "../lib/pro.mjs";
 import { rotateIfDue } from "../lib/pro-rotate.mjs";
-import { adoptAccountChange, mergeNotice } from "../lib/pro-account.mjs";
 
 const SERVER_PROJECT_RE = /^prj_[A-Za-z0-9]{20}$/;
 /** A background run reads every file, not just the changed ones, this often. */
@@ -254,15 +253,6 @@ export async function cmdSync(args, io = {}) {
       }
       state.serverProjectId = serverProjectId;
       const { r } = await syncLinkedProject({ home, env, client, target, serverProjectId, lock, confirmDeletes, acceptDeletes, keepRestored, background, full });
-      // A merged account (Appendix F9): this device's token now acts as the surviving account. The
-      // engine has already re-read the project under it; the profile and the person learn it here.
-      if (r.accountId && r.accountId !== creds.accountId) {
-        const merged = adoptAccountChange({ home, profile, creds, me: await client.me() });
-        if (merged) {
-          state.accountMerged = { ...merged, at: new Date().toISOString() };
-          if (!background) warnings.push(mergeNotice(merged));
-        }
-      }
       state = { ...state, ok: true, pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, held: r.held, heldRecords: r.heldRecords, deletesHeld: r.deletesHeld, pullDeletesHeld: r.pullDeletesHeld, rejectedRecords: r.rejectedRecords, records: r.records, quotaExceeded: r.quotaExceeded, partial: r.partial, paused: r.paused, fullAt: full ? state.at : state.fullAt };
       writeSyncState(home, localId, env, state);
       await refreshPro();

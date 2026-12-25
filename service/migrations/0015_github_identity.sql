@@ -19,19 +19,26 @@ CREATE TABLE github_tokens (
   updated_at INTEGER NOT NULL
 );
 
--- One browser sign-in or link attempt. The raw state lives only in the __Host-mtl_ghs cookie and the
--- GitHub redirect; the row is keyed by its SHA-256 and deleted when the callback spends it. account_id
--- and session_hash are set only for purpose 'link'. return_to is validated when the row is written.
+-- One browser sign-in attempt. The raw state lives only in the __Host-mtl_ghs cookie and the
+-- GitHub redirect; the row is keyed by its SHA-256 and deleted when the callback spends it.
+-- return_to is validated when the row is written.
 CREATE TABLE github_auth_states (
   state_hash TEXT PRIMARY KEY,
   verifier TEXT NOT NULL,
-  purpose TEXT NOT NULL CHECK (purpose IN ('login', 'link')),
-  account_id TEXT REFERENCES accounts (id) ON DELETE CASCADE,
-  session_hash TEXT,
   return_to TEXT NOT NULL DEFAULT '/',
   expires_at INTEGER NOT NULL
 );
 CREATE INDEX github_auth_states_expires ON github_auth_states (expires_at);
+
+-- GitHub replaces every older way to sign in: mailed links, recovery codes and passkeys. Account
+-- merge went with them, because an account can no longer be opened twice by one person's addresses.
+DROP TABLE login_links;
+DROP TABLE webauthn_credentials;
+DROP TABLE webauthn_challenges;
+DROP TABLE account_merge_spaces;
+DROP TABLE account_merges;
+ALTER TABLE accounts DROP COLUMN recovery_hash;
+ALTER TABLE accounts DROP COLUMN merging_at;
 
 -- Installations of the Mental GitHub App, kept current by webhooks (Phase 2).
 CREATE TABLE github_installations (

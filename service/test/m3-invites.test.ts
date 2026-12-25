@@ -15,7 +15,6 @@ import {
   push,
   sha256,
   signIn,
-  tokenFromMail,
   unique,
 } from "./helpers";
 
@@ -534,61 +533,5 @@ describe("join tickets: join/start and join/redeem", () => {
     const shown = await call(`/v1/dash/device?user_code=${code.body.user_code}`, { cookie: a.session.cookie });
     expect(shown.body.request).not.toHaveProperty("project");
     expect((await call("/v1/dash/device/approve", { json: { user_code: code.body.user_code }, cookie: a.session.cookie })).status).toBe(200);
-  });
-});
-
-describe("one-time sign-in link", () => {
-  it("signs a second browser in as the same account, once, without using email", async () => {
-    const { session } = await account();
-    const res = await call("/v1/dash/login-link", { json: {}, cookie: session.cookie });
-    expect(res.status).toBe(200);
-    expect(res.body.link).toMatch(/^https:\/\/app\.getmental\.dev\/auth\/verify\?token=mtl_lnk_[A-Za-z0-9]{32}$/);
-    expect(res.body.expires_at - Date.now()).toBeLessThanOrEqual(15 * 60 * 1000);
-    const token = tokenFromMail(res.body.link);
-    const verify = await call("/auth/verify", { json: { token } });
-    expect(verify.status).toBe(200);
-    expect(verify.body.account).toEqual({ id: session.accountId, email: session.email, created: false });
-    expect((await call("/auth/verify", { json: { token } })).status).toBe(401);
-    const row = await db().prepare("SELECT rate_key, purpose FROM login_links WHERE token_hash = ?").bind(await sha256(token)).first<any>();
-    expect(row).toEqual({ rate_key: null, purpose: "login" });
-  });
-
-  it("needs a session and Origin, caps unused links, and never uses up the budget of sign-in mail", async () => {
-    const { session } = await account();
-    expect((await call("/v1/dash/login-link", { json: {} })).status).toBe(401);
-    expect((await call("/v1/dash/login-link", { json: {}, cookie: session.cookie, origin: false })).status).toBe(403);
-    for (let i = 0; i < 5; i++) expect((await call("/v1/dash/login-link", { json: {}, cookie: session.cookie })).status).toBe(200);
-    expect((await call("/v1/dash/login-link", { json: {}, cookie: session.cookie })).status).toBe(429);
-    const login = await call("/auth/login", { json: { email: session.email } });
-    expect(login.status).toBe(200);
-    expect(tokenFromMail((await lastMail(session.email)).text)).toMatch(/^mtl_lnk_/);
-  });
-});
-
-describe("GET /auth/link-info same_account", () => {
-  async function linkFor(email: string) {
-    await call("/auth/login", { json: { email } });
-    return tokenFromMail((await lastMail(email)).text);
-  }
-
-  it("is null without a session, true for the link's own account, false for another", async () => {
-    const me = await signIn(emailOf("me"));
-    const other = await signIn(emailOf("other"));
-    const token = await linkFor(me.email);
-    const info = (cookie?: string) => call(`/auth/link-info?token=${token}`, { cookie });
-    expect((await info()).body).toEqual({ ok: true, email_masked: "m***@example.com", same_account: null });
-    expect((await info(me.cookie)).body.same_account).toBe(true);
-    expect((await info(other.cookie)).body.same_account).toBe(false);
-    expect((await info("__Host-mtl_ses=mtl_ses_" + "x".repeat(32))).body.same_account).toBe(null);
-    // None of it used the link up.
-    expect((await call("/auth/verify", { json: { token } })).status).toBe(200);
-  });
-
-  it("is true when the address is a second address of the signed-in account", async () => {
-    const me = await account();
-    const extra = emailOf("extra");
-    await db().prepare("INSERT INTO account_emails (email_norm, account_id, verified_at, is_primary) VALUES (?, ?, 1, 0)").bind(extra, me.session.accountId).run();
-    const token = await linkFor(extra);
-    expect((await call(`/auth/link-info?token=${token}`, { cookie: me.session.cookie })).body.same_account).toBe(true);
   });
 });

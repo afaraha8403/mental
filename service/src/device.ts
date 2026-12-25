@@ -97,9 +97,9 @@ export async function pollToken(ctx: Ctx): Promise<Response> {
 
   // Approved: the status flip is the single-use gate, so a parallel poll gets nothing.
   const claimed = await ctx.env.DB.prepare(
-    // A locked account (being merged away or deleted) gets no new device from a code approved before the lock.
+    // An account that is being deleted gets no new device from a code approved before the lock.
     `UPDATE device_codes SET status = 'used' WHERE device_code_hash = ?1 AND status = 'approved'
-       AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = device_codes.account_id AND a.deleted_at IS NULL AND a.merging_at IS NULL)
+       AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = device_codes.account_id AND a.deleted_at IS NULL)
      RETURNING account_id, join_ticket_id, approver_device_id`,
   )
     .bind(hash)

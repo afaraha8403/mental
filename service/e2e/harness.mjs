@@ -55,14 +55,13 @@ export async function startServer() {
     const devVars = join(SERVICE, ".dev.vars");
     const backup = `${devVars}.e2e-backup`;
     if (existsSync(devVars)) renameSync(devVars, backup);
-    // RP_ID and RP_ORIGIN override the production values in wrangler.jsonc: a passkey only works when they match the host and port the browser uses.
+    // APP_ORIGIN overrides the production value in wrangler.jsonc: sign-in only works on the exact origin the browser uses.
     // The GitHub bases point at the fake; the Worker honours them only in DEV_MODE.
     writeFileSync(
       devVars,
       [
         "DEV_MODE=1",
-        "RP_ID=localhost",
-        `RP_ORIGIN=${base}`,
+        `APP_ORIGIN=${base}`,
         `GITHUB_APP_CLIENT_ID=${FAKE_APP.clientId}`,
         `GITHUB_APP_CLIENT_SECRET=${FAKE_APP.clientSecret}`,
         `GITHUB_TOKEN_KEY=${randomBytes(32).toString("base64")}`,

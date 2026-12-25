@@ -49,7 +49,7 @@ export async function rejectToken(env: Env, tokenHash: string): Promise<never> {
     `SELECT d.id, d.account_id, d.name, d.revoked_at, d.cloned_at, h.retired_at
      FROM device_token_history h
      JOIN devices d ON d.id = h.device_id
-     JOIN accounts a ON a.id = d.account_id AND a.deleted_at IS NULL AND a.merging_at IS NULL
+     JOIN accounts a ON a.id = d.account_id AND a.deleted_at IS NULL
      WHERE h.token_hash = ?`,
   )
     .bind(tokenHash)
@@ -87,8 +87,8 @@ async function markCloned(env: Env, deviceId: string, accountId: string, name: s
   const when = new Date(now).toISOString();
   await mailVerifiedEmails(env, accountId, {
     subject: "A Mental device was signed out because its credentials were copied",
-    text: `At ${when} an old sign-in of your device "${name}" was used after the device had already renewed it. That means its credentials were copied to another machine. Mental signed "${name}" out, so the copy and the original both stopped working.\n\nOn your own machine, run "mental login" to sign in again. If you did not copy those credentials, someone else may have had access to that machine: open the dashboard, review your devices, and make a new recovery code.`,
-    html: `<p>At ${when} an old sign-in of your device &quot;${escapeHtml(name)}&quot; was used after the device had already renewed it. That means its credentials were copied to another machine. Mental signed &quot;${escapeHtml(name)}&quot; out, so the copy and the original both stopped working.</p><p>On your own machine, run <code>mental login</code> to sign in again. If you did not copy those credentials, someone else may have had access to that machine: open the dashboard, review your devices, and make a new recovery code.</p>`,
+    text: `At ${when} an old sign-in of your device "${name}" was used after the device had already renewed it. That means its credentials were copied to another machine. Mental signed "${name}" out, so the copy and the original both stopped working.\n\nOn your own machine, run "mental login" to sign in again. If you did not copy those credentials, someone else may have had access to that machine: open the dashboard and review your devices.`,
+    html: `<p>At ${when} an old sign-in of your device &quot;${escapeHtml(name)}&quot; was used after the device had already renewed it. That means its credentials were copied to another machine. Mental signed &quot;${escapeHtml(name)}&quot; out, so the copy and the original both stopped working.</p><p>On your own machine, run <code>mental login</code> to sign in again. If you did not copy those credentials, someone else may have had access to that machine: open the dashboard and review your devices.</p>`,
   });
 }
 

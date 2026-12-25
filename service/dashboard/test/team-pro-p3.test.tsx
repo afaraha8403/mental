@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { DEVICES, ME, mockApi, ok, renderAt, signedIn } from './helpers';
 
 const pro = (active: boolean) => ({ active, source: active ? 'account' : null, ends_at: null, grace_until: null });
-const me = (extra: object = {}) => ok({ ...ME, entitlements: [], pro: pro(false), team_pro: [], has_recovery_code: true, notices: [], access_request: null, ...extra });
+const me = (extra: object = {}) => ok({ ...ME, entitlements: [], pro: pro(false), team_pro: [], notices: [], access_request: null, ...extra });
 const status = () => screen.getByRole('group', { name: 'Account status' });
 const idle = { 'GET /v1/dash/devices': ok({ devices: DEVICES }), 'GET /v1/dash/projects': ok({ projects: [] }), 'GET /v1/dash/teams': ok({ teams: [] }) };
 

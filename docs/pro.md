@@ -16,7 +16,7 @@ mental pro status     # show the last result; no network
 
 During the preview, a new account has no Pro. Sync works only when the owner of the project holds Pro. See [Pro grants (preview)](#pro-grants-preview).
 
-You can also start in the dashboard. Sign in at <https://app.getmental.dev> with GitHub, or with your email. The Home page shows a short checklist: install Mental, connect this computer, sync a repository and invite your team. A new account asks for Pro there with the Request access button.
+You can also start in the dashboard. Sign in at <https://app.getmental.dev> with GitHub. The Home page shows a short checklist: install Mental, connect this computer, sync a repository and invite your team. A new account asks for Pro there with the Request access button.
 
 ## Pair a device
 
@@ -25,7 +25,7 @@ mental login
 ```
 
 1. Mental prints a device code (`XXXX-XXXX`) and a URL. It opens your browser when it can. `--no-open` only prints them. `--name` sets the device name in the dashboard.
-2. Sign in at <https://app.getmental.dev> with GitHub, or with your email. For email, Mental sends a one-time link.
+2. Sign in at <https://app.getmental.dev> with GitHub. GitHub is the only way to sign in.
 3. Open `/device`. Check the device name and place, then approve the code.
 4. `mental login` finishes and saves `~/.mental/pro.json` (mode `0600`).
 
@@ -312,7 +312,7 @@ An owner or admin invites a person by email, and picks a role and the projects. 
 
 - It works once.
 - It expires in 7 days.
-- It works only for the invited address. A forwarded email does not work.
+- It works only for the invited address: the person signs in with the GitHub user that has it as primary email. A forwarded email does not work.
 
 The dashboard also shows the link with a copy button, in case the email does not arrive.
 
@@ -391,27 +391,6 @@ node scripts/pro.mjs list --remote                              # every grant, w
 - **Delete a project.** In the dashboard, open Projects and type the project name to confirm. Mental wipes the server data. Your local files stay.
 - **Delete your account.** In the dashboard, open Settings → Data. This deletes your devices, sessions and projects on the server. If you are the only owner of a team that others still use, transfer ownership first.
 - **Local files.** Mental Pro never deletes your local [OKF](./why.md#okf "The file format Mental writes: plain Markdown files with a short YAML header.") files. `mental logout` and `mental project unlink` leave them in place.
-
-### Merge two accounts
-
-1. Sign in to the account you want to keep.
-2. In the dashboard, open Settings → Data and click "Merge another account into this one".
-3. Enter an address of the other account. Mental sends a link to that inbox.
-4. Open the link in the same browser, while you are still signed in to the account you keep.
-5. Check the list of what moves, then type MERGE.
-
-An account that is linked to GitHub cannot be merged yet.
-
-After the merge, the other account is deleted:
-
-- Its addresses sign in to the kept account.
-- Its devices keep working as the kept account.
-- Its projects, plan entitlements and team memberships move over. Where both accounts are members of a team, the higher role stays.
-- Its recovery code stops working.
-
-Records that exist under both accounts are kept once. A file with the same name and different content in both is kept twice. The other account's version gets the name `<name>.merged-<6 letters>.md`.
-
-A merge that stops midway finishes when you confirm again with the same link, or at the hourly cleanup. A device of the merged-away account notices on its next `mental sync`. It updates its profile and reads its linked projects again once. A local file that differs from the server's copy is kept under `conflicts/`. Then it prints one line about the merge.
 
 ## Check what is on
 

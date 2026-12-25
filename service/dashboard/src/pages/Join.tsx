@@ -1,6 +1,6 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { api, ApiError, type AcceptResult, type InviteSummary, type JoinTarget } from '../api';
-import { describeError, formatTime, setReturnTo, useAction } from '../hooks';
+import { describeError, formatTime, useAction } from '../hooks';
 import { Link } from '../router';
 import { useSession } from '../session';
 import { CopyBlock, LoadError, Notice, PageHeader, Steps } from '../ui';
@@ -182,11 +182,8 @@ export function JoinPage({ code }: { code: string }) {
     code ? { kind: 'loading' } : { kind: 'unknown' },
   );
   const [stage, setStage] = useState<Stage>({ step: 'summary' });
-  const [email, setEmail] = useState('');
-  const [sent, setSent] = useState(false);
   const [tick, setTick] = useState(0);
   const accept = useAction();
-  const signIn = useAction();
   const leave = useAction();
 
   useEffect(() => {
@@ -215,11 +212,9 @@ export function JoinPage({ code }: { code: string }) {
           ? 'Invite not available'
           : invite && invite.status !== 'pending'
             ? 'Invite not available'
-            : sent
-              ? 'Check your email'
-              : invite
-                ? `Join ${invite.team_name}`
-                : 'Team invite';
+            : invite
+              ? `Join ${invite.team_name}`
+              : 'Team invite';
   const h1 = <PageHeader title={title} />;
 
   if (stage.step === 'done') return <ConnectComputer result={stage.result} expiresAt={stage.expiresAt} />;
@@ -297,7 +292,7 @@ export function JoinPage({ code }: { code: string }) {
               , but you are signed in as <strong>{signedInAs}</strong>
             </>
           ) : null}
-          . An invite only works for the address it was sent to. Sign out, then sign in with that address.
+          . An invite only works for the address it was sent to. Sign out, then sign in with the GitHub user that has that primary email, or ask {inv.inviter_handle} for a new invite.
         </p>
         {leave.error && (
           <p role="alert" className="error">
@@ -337,19 +332,6 @@ export function JoinPage({ code }: { code: string }) {
     }
   }
 
-  async function sendLink(e: FormEvent) {
-    e.preventDefault();
-    const value = email.trim();
-    if (!value) {
-      signIn.setError('Enter the email address this invite was sent to.');
-      return;
-    }
-    setReturnTo(`/join/${code}`);
-    if (await signIn.run(() => api.login(value), (err) => (err instanceof ApiError && err.status === 400 ? 'Enter a valid email address.' : describeError(err, 'Something went wrong. Try again in a moment.')))) {
-      setSent(true);
-    }
-  }
-
   if (state.status === 'in') {
     const signedInAs = (state.me.account.emails.find((m) => m.is_primary) ?? state.me.account.emails[0])?.email;
     return (
@@ -384,56 +366,15 @@ export function JoinPage({ code }: { code: string }) {
       </section>
     );
 
-  if (sent)
-    return (
-      <section className="card narrow">
-        {h1}
-        <JoinSteps current={1} />
-        <p role="status">
-          If that is the address on this invite, a sign-in link is on its way. It works once and expires in 15 minutes.
-          Open it in this browser, and you will come back to this invite.
-        </p>
-        <div className="actions">
-          <button type="button" className="btn secondary" onClick={() => setSent(false)}>
-            Use a different email
-          </button>
-        </div>
-      </section>
-    );
-
   return (
     <section className="card narrow">
       {h1}
       <JoinSteps current={1} />
       <Summary invite={inv} />
       <p className="muted">
-        This invite works only for {inv.email_masked}. A different address cannot accept it.
+        This invite works only for {inv.email_masked}. Sign in with the GitHub user that has it as primary email.
       </p>
       <GitHubSignIn returnTo={`/join/${code}`} />
-      <p className="or">or</p>
-      <form onSubmit={sendLink} noValidate>
-        <div className="field">
-          <label htmlFor="join-email">Email address</label>
-          <input
-            id="join-email"
-            type="email"
-            autoComplete="email"
-            inputMode="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            aria-invalid={signIn.error ? true : undefined}
-            aria-describedby={signIn.error ? 'join-email-error' : undefined}
-          />
-        </div>
-        {signIn.error && (
-          <p id="join-email-error" role="alert" className="error">
-            {signIn.error}
-          </p>
-        )}
-        <button type="submit" className="btn" disabled={signIn.busy}>
-          {signIn.busy ? 'Sending…' : `Sign in as ${inv.email_masked}`}
-        </button>
-      </form>
     </section>
   );
 }

@@ -1,8 +1,8 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { validateDisplayName } from '../src/pages/Settings';
-import { ME, fail, mockApi, ok, renderAt, signedIn, stubClipboard } from './helpers';
+import { ME, fail, mockApi, ok, renderAt, signedIn } from './helpers';
 
 describe('validateDisplayName', () => {
   it('accepts 1 to 40 characters of letters, digits, space, dot, underscore, hyphen', () => {
@@ -61,40 +61,5 @@ describe('account: display name', () => {
     await userEvent.type(await screen.findByLabelText('Display name'), 'ada');
     await userEvent.click(screen.getByRole('button', { name: 'Save name' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('We could not save your name');
-  });
-});
-
-describe('account: one-time sign-in link', () => {
-  const link = 'https://app.getmental.dev/auth/verify?token=mtl_lnk_' + 'b'.repeat(32);
-
-  it('shows the link once with a warning, and Copy puts it on the clipboard and says Copied', async () => {
-    const writeText = stubClipboard();
-    const api = mockApi({ ...signedIn, 'POST /v1/dash/login-link': ok({ link }) });
-    renderAt('/settings/security');
-    await userEvent.click(await screen.findByRole('button', { name: 'Copy a one-time sign-in link' }));
-    expect(await screen.findByText(link)).toBeInTheDocument();
-    expect(screen.getByRole('note')).toHaveTextContent('Anyone who holds this link can sign in to your account for the next 15 minutes');
-    expect(api.calls.find((c) => c.path === '/v1/dash/login-link')!.method).toBe('POST');
-
-    await userEvent.click(screen.getByRole('button', { name: 'Copy sign-in link' }));
-    expect(writeText).toHaveBeenCalledWith(link);
-    await waitFor(() => expect(screen.getByText('Copied')).toBeInTheDocument());
-    expect(screen.getByText('Copied')).toHaveAttribute('role', 'status');
-  });
-
-  it('says so when the clipboard is blocked', async () => {
-    stubClipboard(true);
-    mockApi({ ...signedIn, 'POST /v1/dash/login-link': ok({ link }) });
-    renderAt('/settings/security');
-    await userEvent.click(await screen.findByRole('button', { name: 'Copy a one-time sign-in link' }));
-    await userEvent.click(await screen.findByRole('button', { name: 'Copy sign-in link' }));
-    expect(await screen.findByText(/Copy failed/)).toBeInTheDocument();
-  });
-
-  it('shows an error when the link cannot be created', async () => {
-    mockApi({ ...signedIn, 'POST /v1/dash/login-link': fail(429, 'rate_limited') });
-    renderAt('/settings/security');
-    await userEvent.click(await screen.findByRole('button', { name: 'Copy a one-time sign-in link' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Too many attempts');
   });
 });
