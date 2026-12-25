@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync, rmSync, statSync, utimesSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { startFakeProServer } from "./fixtures/fake-pro-server.mjs";
 import { conceptDevice, conceptText, serverRecords } from "./pro-concept-helpers.mjs";
 import { writeHopFile } from "./pro-helpers.mjs";
 
-const COUNTER = fileURLToPath(new URL("./io-counter.mjs", import.meta.url));
+const COUNTER = new URL("./io-counter.mjs", import.meta.url).href;
 
 /** Runs a test body against a fresh fake server and always closes it. */
 const withServer = (fn) => async () => {

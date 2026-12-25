@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { hasEntry } from "../bin/lib/pro-concepts.mjs";
 import { openLedger } from "../bin/lib/pro-ledger.mjs";
 import { buildPresence } from "../bin/lib/team-presence.mjs";
 import { cacheMentalDir } from "../bin/lib/watermark.mjs";
@@ -192,8 +193,9 @@ test("many renames that only change case go through the mass-delete guard", with
   await a.sync();
   await b.sync();
   for (let i = 0; i < 6; i += 1) {
+    // Renamed, not written and removed: on a disk that ignores case both names are one file.
+    renameSync(a.abs(`notes/n${i}.md`), a.abs(`notes/N${i}.md`));
     a.put(`notes/N${i}.md`, conceptText({ title: `n${i}`, body: "Renamed." }));
-    a.rm(`notes/n${i}.md`);
   }
   await a.sync(["--confirm-deletes"]);
   const held = await b.sync();
@@ -202,9 +204,27 @@ test("many renames that only change case go through the mass-delete guard", with
   for (let i = 0; i < 6; i += 1) assert.ok(b.read(`notes/n${i}.md`));
   await b.sync(["--confirm-deletes"]);
   for (let i = 0; i < 6; i += 1) {
-    assert.equal(b.read(`notes/n${i}.md`), null);
+    assert.equal(hasEntry(b.bundle, `notes/n${i}.md`), false);
+    assert.equal(hasEntry(b.bundle, `notes/N${i}.md`), true);
     assert.match(b.read(`notes/N${i}.md`), /Renamed/);
   }
+}));
+
+test("a folder whose name only changes case is renamed on the other device, and it ends there", withServer(async (fake) => {
+  const a = conceptDevice(fake);
+  const b = conceptDevice(fake);
+  a.put("notes/Sub/doc.md", conceptText({ title: "doc" }));
+  await a.sync();
+  await b.sync();
+  renameSync(a.abs("notes/Sub"), a.abs("notes/sub"));
+  await a.sync();
+  const got = await b.sync();
+  assert.equal(got.data.rejected, 0, JSON.stringify(got.data));
+  for (const d of [a, b]) assert.deepEqual([hasEntry(d.bundle, "notes/sub/doc.md"), hasEntry(d.bundle, "notes/Sub/doc.md")], [true, false]);
+  const seq = fake.state.spaces.get(projectId(fake)).lastSeq;
+  await a.sync();
+  await b.sync();
+  assert.equal(fake.state.spaces.get(projectId(fake)).lastSeq, seq);
 }));
 
 test("a teammate's withdrawn note that could not be removed is removed by a later sync", { skip: process.getuid?.() === 0 || process.platform === "win32" }, withTeam(["ali", "paul"], async (_team, { ali, paul }) => {
