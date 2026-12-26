@@ -16,10 +16,10 @@
  * history went backwards. It is stored, so a re-read that breaks off is still one on the next run.
  */
 import { reindexBundle } from "./index.mjs";
+import { classifyText } from "./okf.mjs";
 import { ProError } from "./pro-client.mjs";
 import {
   STATUS_KEY,
-  classifyText,
   copyToConflicts,
   foldKey,
   folderId,

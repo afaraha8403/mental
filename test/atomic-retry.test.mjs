@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { retryTransient, withFileLock } from "../bin/lib/atomic.mjs";
 import { loadBindings } from "../bin/lib/bindings.mjs";
@@ -59,4 +60,17 @@ test("one process asks npm for the latest version while the others use what is c
   assert.equal(started, 1);
   assert.equal(notice.latest, "1.2.0");
   assert.equal(readUpdateCache(env).lastFailedAt, null);
+});
+
+test("a lock from the future is taken over only when the process that holds it is gone", () => {
+  const lock = join(tempHome(), "x.lock");
+  const later = new Date(Date.now() + 120_000);
+  writeFileSync(lock, String(process.pid));
+  utimesSync(lock, later, later);
+  assert.throws(() => withFileLock(lock, () => assert.fail("ran without the lock"), { waitMs: 60 }), { code: "lock" });
+
+  const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+  writeFileSync(lock, String(gone));
+  utimesSync(lock, later, later);
+  assert.equal(withFileLock(lock, () => "ran", { waitMs: 60 }), "ran");
 });

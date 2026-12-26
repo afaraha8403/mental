@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link } from '../router';
 import { Badge, CopyBlock, Section } from '../ui';
+import { MENTAL_PACKAGE } from '../widgets';
 
 interface Step {
   title: string;
@@ -20,8 +21,8 @@ export function GetStarted({ computers, synced }: { computers: number; synced: n
       doneText: 'Mental is installed.',
       body: (
         <>
-          <p>Mental is a command-line tool. It needs Node.js 22.13 or newer. Run this in a terminal:</p>
-          <CopyBlock text="npm i -g @balacode/mental" label="Copy install command" />
+          <p>Mental is a command-line tool. It needs Node.js 22.13 or newer. Run this in a terminal, also if you have Mental from npm: that version has no Mental Pro yet.</p>
+          <CopyBlock text={`npm i -g ${MENTAL_PACKAGE}`} label="Copy install command" />
         </>
       ),
     },

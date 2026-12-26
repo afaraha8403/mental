@@ -4,6 +4,9 @@ import { formatDate, useAction } from './hooks';
 import { useSession } from './session';
 import { Badge } from './ui';
 
+/** Where npm gets Mental. The npm package leaves Mental Pro out, so the preview installs from GitHub. */
+export const MENTAL_PACKAGE = 'github:afaraha8403/mental';
+
 export interface TabSpec {
   id: string;
   label: string;

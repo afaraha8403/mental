@@ -8,8 +8,8 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, unlinkSync
 import { dirname, join } from "node:path";
 import { retryTransient, withFileLock, writeAtomic } from "./atomic.mjs";
 import { fileStamp } from "./file-stamp.mjs";
-import { hopIdentity, journalHops, parseFrontmatter, rewriteFrontmatter, rewriteJournal, stringifyFrontmatter } from "./okf.mjs";
-import { isAbsent, journalAsks, sha256 } from "./pro-concepts.mjs";
+import { hopIdentity, journalAsks, journalHops, parseFrontmatter, rewriteFrontmatter, rewriteJournal, stringifyFrontmatter } from "./okf.mjs";
+import { isAbsent, sha256 } from "./pro-concepts.mjs";
 
 /** Largest hop body that is sent or applied. */
 export const MAX_HOP_BYTES = 1024 * 1024;
@@ -269,14 +269,16 @@ export function insertHop(root, wire, { now = new Date() } = {}) {
  * @param {string} root
  * @param {string} key
  * @returns {boolean} Whether a hop was removed.
+ * @throws When a file cannot be read: the hop may be in it, so the caller must try again.
  */
 export function removeHop(root, key) {
   const dir = join(root, "journal");
   if (!/^[0-9a-f]{64}$/.test(key)) return false;
   try {
     if (!lstatSync(dir).isDirectory()) return false;
-  } catch {
-    return false;
+  } catch (err) {
+    if (isAbsent(err)) return false;
+    throw err;
   }
   for (const name of readdirSync(dir)) {
     const m = name.match(DATED_FILE_RE);
@@ -284,8 +286,9 @@ export function removeHop(root, key) {
     const file = join(dir, name);
     try {
       if (!lstatSync(file).isFile()) continue;
-    } catch {
-      continue;
+    } catch (err) {
+      if (isAbsent(err)) continue;
+      throw err;
     }
     const removed = withFileLock(`${file}.lock`, () => {
       const raw = readFileSync(file, "utf8");

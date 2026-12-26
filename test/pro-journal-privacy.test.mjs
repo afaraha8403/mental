@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { appendJournal, localDate, mergeJournalFile, parseFrontmatter, updateDecision } from "../bin/lib/okf.mjs";
+import { appendJournal, classifyText, journalAsks, localDate, mergeJournalFile, parseFrontmatter, updateDecision } from "../bin/lib/okf.mjs";
 import { createProClient } from "../bin/lib/pro-client.mjs";
-import { classifyText, journalAsks } from "../bin/lib/pro-concepts.mjs";
 import { hopWireBody, insertHop } from "../bin/lib/pro-hops.mjs";
 import { syncHops } from "../bin/lib/pro-sync.mjs";
 import { saveProCredentials } from "../bin/lib/pro.mjs";
@@ -180,3 +179,36 @@ test("a private hop from another device stays private here: in presence during a
   assert.deepEqual(edited.map((x) => x.visibility), ["private"]);
   assert.equal(hops().Quiet, "private");
 }));
+
+test("a private day from a backup stays private in a day that is marked for the team", () => {
+  const day = "2026-03-01";
+  const text = (head, hop) => `${head}# ${day}\n\n## ${hop}\n\nResume: x\n`;
+  const merged = (dest, pack) => {
+    const root = tempDir("mental-restore-privacy-");
+    const read = put(root, `journal/${day}.md`, dest);
+    put(root, "pack.md", pack);
+    mergeJournalFile(join(root, "journal", `${day}.md`), join(root, "pack.md"));
+    assert.match(read(), /Backup/);
+    return journalAsks(read());
+  };
+  for (const dest of ["---\ntype: Journal\nvisibility: team\n---\n", "---\ntype: Journal\n---\n", "---\ntype: Journal\n  visibility: team\n---\n"]) {
+    for (const [name, head] of Object.entries({ ...HEADS, "no frontmatter": "" })) {
+      assert.equal(merged(text(dest, "09:00 — Mine"), text(head, "10:00 — Backup")), "private", `${name} into ${dest}`);
+    }
+  }
+  const team = "---\ntype: Journal\nvisibility: team\n---\n";
+  assert.equal(merged(text(team, "09:00 — Mine"), text("---\ntype: Journal\n---\n", "10:00 — Backup")), "team");
+});
+
+test("a new value replaces a bracketed list that is written over several lines", () => {
+  const root = tempDir("mental-long-list-");
+  const update = (refs) => {
+    const read = put(root, "decisions/d.md", `---\ntype: Decision\ntitle: D\n${refs}\nstatus: decided\n  visibility: private\n---\n# D\n\nText.\n`);
+    updateDecision(root, "decisions/d.md", { title: "D", refs: ["https://example.com/new"] });
+    return read();
+  };
+  const whole = update("refs: [\n  https://example.com/a,\n  https://example.com/b\n]");
+  assert.match(whole, /\nrefs: \[[^\n]*https:\/\/example\.com\/new[^\n]*\]\nstatus: decided\n {2}visibility: private\ntimestamp: /);
+  // A list that never ends must not swallow the lines after it.
+  assert.match(update("refs: [\n  https://example.com/a,"), /\nstatus: decided\n {2}visibility: private\ntimestamp: /);
+});

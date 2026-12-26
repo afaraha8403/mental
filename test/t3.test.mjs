@@ -265,3 +265,31 @@ test("the CLI and the server take the same links out of a front matter", async (
   assert.equal(rules(cli), rules(server));
   assert.equal(frontMatter(cli), frontMatter(server));
 });
+
+test("a thread link goes whatever white space is after Ref:", () => {
+  const link = `https://app.t3.codes/threads/${ENV_ID}/${THREAD}`;
+  for (const gap of ["", "  ", "\t"]) {
+    assert.equal(withoutT3Refs("journal", `## 15:09 — Parked\nResume: a\nRef:${gap}${link}\nText\n`), "## 15:09 — Parked\nResume: a\nText\n");
+  }
+});
+
+test("handoff --share cleans every journal file and changes no other byte", () => {
+  const { home } = t3Home();
+  const repo = initRepo(home);
+  const link = `Ref: https://app.t3.codes/threads/${ENV_ID}/${THREAD}\n`;
+  ok(mental(home, repo.root, ["park", "--resume", "Next: a", "--via", "cli", "--json"]));
+  const id = ok(mental(home, repo.root, ["where", "--json"])).id;
+  const root = join(home, ".mental", "projects", id);
+  mkdirSync(join(root, "notes"), { recursive: true });
+  const latin = Buffer.from("# Caf\xe9 r\xe9sum\xe9\n", "latin1");
+  const put = (rel, bytes) => writeFileSync(join(root, ...rel.split("/")), bytes);
+  put("journal/2026-12-25.md.bak", `## 15:09 — Parked\n${link}Text\n`);
+  put("journal/2026-12-24.md", Buffer.concat([Buffer.from("## 15:09 Parked\n"), latin, Buffer.from(link)]));
+  put("notes/latin.md", latin);
+  const out = join(home, "share-out");
+  ok(mental(home, repo.root, ["handoff", "--title", "Ship", "--resume", "Next: b", "--share", out, "--via", "cli", "--json"]));
+  const packed = (rel) => readFileSync(join(out, "slices", id, ...rel.split("/")));
+  assert.equal(packed("journal/2026-12-25.md.bak").toString(), "## 15:09 — Parked\nText\n");
+  assert.deepEqual(packed("journal/2026-12-24.md"), Buffer.concat([Buffer.from("## 15:09 Parked\n"), latin]));
+  assert.deepEqual(packed("notes/latin.md"), latin);
+});

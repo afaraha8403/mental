@@ -8,7 +8,10 @@ The draft [Privacy](https://getmental.dev/privacy) and [Terms](https://getmental
 
 ## Quick start
 
+The npm package does not contain Mental Pro yet. Install the preview from GitHub. It replaces the npm version on this computer and keeps your records.
+
 ```bash
+npm i -g github:afaraha8403/mental
 mental login          # pair this machine with your Pro account
 mental sync           # link this repo and sync it now
 mental pro status     # show the last result; no network
@@ -323,7 +326,7 @@ The dashboard also shows the link with a copy button, in case the email does not
 The person opens the link, signs in as the invited address and accepts. The page then shows a join ticket (`mtl_join_…`, valid 30 minutes) and three ways to connect:
 
 1. **I have Mental.** In the project's repository, run `mental join mtl_join_…`.
-2. **I don't have Mental.** Check `node -v` (22.13 or newer). Run `npx -y @balacode/mental@latest join mtl_join_…`. Or install with `npm i -g @balacode/mental`, then run `mental join mtl_join_…`. The first command sets up the skill and rule.
+2. **I don't have Mental.** Check `node -v` (22.13 or newer). Run `npx -y github:afaraha8403/mental join mtl_join_…`. Or install with `npm i -g github:afaraha8403/mental`, then run `mental join mtl_join_…`. The first command sets up the skill and rule.
 3. **Let my agent do it.** Copy the prompt from the page.
 
 `mental join` does three things:

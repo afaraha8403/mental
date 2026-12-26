@@ -1,6 +1,7 @@
 /**
  * One project's continuity, packed for a teammate. Never personal files, hours, or keys.
  */
+import { isUtf8 } from "node:buffer";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { BACKUP_MANIFEST, BACKUP_VERSION } from "./backup.mjs";
@@ -150,7 +151,9 @@ export function packProject({ home, id, out, cwd, env = process.env, since = nul
     const target = join(dest, "slices", id, ...rel.split("/"));
     mkdirSync(dirname(target), { recursive: true });
     const bytes = readFileSync(abs);
-    writeAtomic(target, rel.endsWith(".md") ? withoutT3Refs(rel.startsWith("journal/") ? "journal" : "note", bytes.toString("utf8")) : bytes);
+    // Latin-1 reads and writes any byte unchanged, so a file in an old encoding survives.
+    const encoding = isUtf8(bytes) ? "utf8" : "latin1";
+    writeAtomic(target, Buffer.from(withoutT3Refs(rel.startsWith("journal/") ? "journal" : "note", bytes.toString(encoding)), encoding));
   }
   const name = binding.name || id;
   writeAtomic(join(dest, "HANDOFF.md"), coverMarkdown(root, name));

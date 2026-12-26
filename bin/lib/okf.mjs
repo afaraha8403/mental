@@ -245,11 +245,80 @@ export function parseFrontmatter(text) {
   return { data, body: m[4] };
 }
 
+/** Frontmatter lines of a record, or null when it has none that parse. @param {string} text @returns {string[] | null} */
+const frontmatterLines = (text) => String(text).match(FRONTMATTER)?.[2].split(/\r?\n/) ?? null;
+
+/** `Visibility: "Private" # note` → `private`. */
+const normalizeValue = (raw) =>
+  raw.replace(/\s+#.*$/, "").trim().replace(/^[\s[\]"']+|[\s[\]"']+$/g, "").trim().toLowerCase();
+
+/**
+ * Every `key: value` line of the frontmatter, in order, with the key lowercased and the value
+ * normalized. Duplicate keys are all kept. Null when there is no parseable frontmatter.
+ * @param {string} text
+ * @returns {Array<[string, string]> | null}
+ */
+export function frontmatterPairs(text) {
+  const lines = frontmatterLines(text);
+  if (!lines) return null;
+  const out = [];
+  for (const line of lines) {
+    const kv = line.match(/^\s*([A-Za-z0-9_]+)\s*:(.*)$/);
+    if (kv) out.push([kv[1].toLowerCase(), normalizeValue(kv[2])]);
+  }
+  return out;
+}
+
+/**
+ * What a record's own text says about who may see it. Fails closed: `own` is `team` only when the
+ * frontmatter parses and nothing in it asks for privacy, with keys and values compared without
+ * regard to case or surrounding whitespace, and any duplicate key able to make it private.
+ * `status/current.md` is always private, because it lists the titles of private records.
+ * @param {string} key @param {string} text
+ * @returns {{ own: "team" | "private", explicit: boolean, at: number | null }} `explicit`: the text
+ * says `visibility: team`. `at`: its frontmatter timestamp in ms.
+ */
+export function classifyText(key, text) {
+  const pairs = key === "status/current.md" ? null : frontmatterPairs(text);
+  if (!pairs) return { own: "private", explicit: false, at: null };
+  // normalizeValue lowercases, which is harmless for an ISO timestamp.
+  const at = Date.parse((pairs.find(([k]) => k === "timestamp")?.[1] ?? "").toUpperCase());
+  const asksPrivacy = pairs.some(
+    ([k, v]) =>
+      (k === "visibility" && v !== "team") ||
+      (k === "kind" && key.startsWith("attention/") && (v === "direction" || v === "concern")) ||
+      k === "from" ||
+      (k === "redact" && ["false", "no", "off", "0"].includes(v)),
+  );
+  return { own: asksPrivacy ? "private" : "team", explicit: pairs.some(([k, v]) => k === "visibility" && v === "team"), at: Number.isFinite(at) ? at : null };
+}
+
+/**
+ * What a journal file asks for the whole day: `team`, `private`, or null when it says nothing. It
+ * reads the frontmatter as strictly as {@link classifyText} does for a note.
+ * @param {string} text @returns {"team" | "private" | null}
+ */
+export function journalAsks(text) {
+  const facts = classifyText("journal", text);
+  return facts.own === "private" ? "private" : facts.explicit ? "team" : null;
+}
+
 /** @param {string} k @param {string | string[]} v */
 function frontmatterLine(k, v) {
   if (Array.isArray(v)) return `${k}: ${quoteFrontmatterList(v)}`;
   if (k === "redact" && (/** @type {unknown} */ (v) === false || v === "false")) return "redact: false";
   return `${k}: ${quoteFrontmatterScalar(v)}`;
+}
+
+/**
+ * Index after a bracketed list that starts at `at` and ends on a later line, else `at + 1`. A line that
+ * looks like a field ends the search, so a list with no end cannot swallow a privacy mark.
+ * @param {string[]} lines @param {number} at
+ */
+function bracketEnd(lines, at) {
+  if (!/^\w+:\s*\[[^\]]*$/.test(lines[at])) return at + 1;
+  const stop = lines.findIndex((l, i) => i > at && (/\]\s*(?:#.*)?$/.test(l) || /^\s*\w+\s*:(?:\s|$)/.test(l)));
+  return stop > 0 && /\]\s*(?:#.*)?$/.test(lines[stop]) ? stop + 1 : at + 1;
 }
 
 /**
@@ -275,6 +344,7 @@ export function rewriteFrontmatter(raw, data, body) {
     let end = at + 1;
     // The items of a list written over several lines belong to the value that is replaced.
     while (end < lines.length && /^\s*-(\s|$)/.test(lines[end])) end += 1;
+    end = Math.max(end, bracketEnd(lines, at));
     lines.splice(at, end - at, frontmatterLine(k, v));
   }
   const head = lines.filter((l) => !Object.keys(old).some((k) => data[k] == null && l.startsWith(`${k}:`)));
@@ -1508,7 +1578,10 @@ export function mergeJournalFile(destAbs, packAbs, { dryRun = false, viaImport =
   const destBlocks = destHops.map((h) => `## ${h.heading}\n${h.body.replace(/\s+$/, "")}`).join("\n\n");
   const extraBlocks = extra.map((h) => `## ${h.heading}\n${h.body.replace(/\s+$/, "")}`).join("\n\n");
   const nextBody = [preamble.replace(/\s+$/, ""), destBlocks, extraBlocks].filter(Boolean).join("\n\n") + "\n";
-  writeAtomic(destAbs, rewriteJournal(destRaw, nextBody, new Date()));
+  const next = rewriteJournal(destRaw, nextBody, new Date());
+  // The mark holds for the whole day, so a private backup makes the day private.
+  const hide = journalAsks(packRaw) === "private" && journalAsks(next) !== "private";
+  writeAtomic(destAbs, hide ? rewriteFrontmatter(next, { ...parseFrontmatter(next).data, visibility: "private" }, nextBody) : next);
   return { changed: true };
 }
 

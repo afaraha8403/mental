@@ -29,7 +29,7 @@ const gone = (c: { key: string; hash: string }, visibility = "team") => change({
 describe("T3 thread links", () => {
   it("a teammate gets the entry without the link, under the hash of what they get; the author keeps it", async () => {
     const { owner, project, seen } = await pair();
-    const linked = await hop(`Via: cli\nRef: https://example.com/spec\nRef: ${LINK}`);
+    const linked = await hop(`Via: cli\nRef: https://example.com/spec\nRef:\t ${LINK}\nRef: ${LINK}`);
     await push(owner.device.token, project, [linked]);
     const plain = await hop("Via: cli\nRef: https://example.com/spec");
     expect(await seen()).toMatchObject([{ key: plain.key, hash: plain.key, body: plain.body, deleted: false }]);

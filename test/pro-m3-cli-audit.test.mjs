@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { networkStatus } from "../bin/lib/network.mjs";
 import { removeHop } from "../bin/lib/pro-hops.mjs";
@@ -57,6 +57,30 @@ test("a team hop turned private is retracted: peers drop that hop from the overl
     assert.match(left, /Paul second hop/);
     // The last hop takes the file with it.
     await flipPrivate(t, paul, hopRecords(t, paul).find((r) => r.body.includes("Paul second hop")));
+    await ali.sync();
+    assert.deepEqual(peerJournal(ali, paul), []);
+  } finally {
+    await t.close();
+  }
+});
+
+test("a withdrawal that meets an unreadable folder is tried again", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+  const t = await enrolled(["ali", "paul"]);
+  try {
+    const { ali, paul } = t.devices;
+    await paul.hop("Paul first hop");
+    await paul.sync();
+    await ali.sync();
+    const dir = join(ali.overlay(paul), "journal");
+    await flipPrivate(t, paul, hopRecords(t, paul)[0]);
+    // The names can be listed, but no file can be looked at.
+    chmodSync(dir, 0o400);
+    try {
+      await ali.sync();
+    } finally {
+      chmodSync(dir, 0o700);
+    }
+    assert.equal(peerJournal(ali, paul).length, 1);
     await ali.sync();
     assert.deepEqual(peerJournal(ali, paul), []);
   } finally {

@@ -1,5 +1,5 @@
 const THREADS = "https://app.t3.codes/threads/";
-const REF_LINE = /^Ref: https:\/\/app\.t3\.codes\/threads\/\S+[ \t]*(?:\r?\n|$)/gm;
+const REF_LINE = /^Ref:[ \t]*https:\/\/app\.t3\.codes\/threads\/\S+[ \t]*(?:\r?\n|$)/gm;
 /** A link up to its end. Mental encodes its links, so they hold no space, comma, double quote or bracket, but they can hold a `'`. */
 const URL_TEXT = String.raw`https://app\.t3\.codes/threads/(?:[^\s,"'\]]|'(?=[^\s,"'\]]))*`;
 const LINK = new RegExp(URL_TEXT, "g");

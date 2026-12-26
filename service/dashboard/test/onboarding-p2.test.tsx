@@ -19,7 +19,7 @@ describe('Get started checklist', () => {
       'Connect this computer',
       'Sync a repository',
     ]);
-    expect(screen.getByText('npm i -g @balacode/mental')).toBeInTheDocument();
+    expect(screen.getByText('npm i -g github:afaraha8403/mental')).toBeInTheDocument();
     expect(screen.getByText('mental login')).toBeInTheDocument();
     expect(screen.getByText('mental sync')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Enter the code' })).toHaveAttribute('href', '/device');
@@ -70,7 +70,7 @@ describe('copy button', () => {
     mockApi({ ...signedIn, ...none, 'GET /v1/dash/me': me() });
     renderAt('/');
     await userEvent.click(await screen.findByRole('button', { name: 'Copy install command' }));
-    expect(writeText).toHaveBeenCalledWith('npm i -g @balacode/mental');
+    expect(writeText).toHaveBeenCalledWith('npm i -g github:afaraha8403/mental');
     expect(await screen.findByText('Copied')).toHaveAttribute('role', 'status');
   });
 

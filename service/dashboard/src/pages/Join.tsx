@@ -4,7 +4,7 @@ import { describeError, formatTime, useAction } from '../hooks';
 import { Link } from '../router';
 import { accountLabel, useSession } from '../session';
 import { CopyBlock, LoadError, Notice, PageHeader, Steps } from '../ui';
-import { Tabs } from '../widgets';
+import { MENTAL_PACKAGE, Tabs } from '../widgets';
 import { GitHubSignIn } from './Auth';
 
 const TICKET_MINUTES = 30;
@@ -41,14 +41,14 @@ export function cloneCommand(origin: string): string | null {
  * The prompt never contains a project name (an admin chooses it); it names an origin only when it is a strict host/path.
  */
 export function joinCommands(ticket: string, origins: string[]) {
-  const npx = `npx -y @balacode/mental@latest join ${ticket}`;
+  const npx = `npx -y ${MENTAL_PACKAGE} join ${ticket}`;
   const origin = origins.map(safeOrigin).find((o): o is string => o !== null);
   const where = origin ? `a clone of the repository at ${origin}` : "the project's repository";
   return {
     have: `mental join ${ticket}`,
     nodeCheck: 'node -v',
     npx,
-    install: ['npm i -g @balacode/mental', 'mental install', `mental join ${ticket}`],
+    install: [`npm i -g ${MENTAL_PACKAGE}`, 'mental install', `mental join ${ticket}`],
     prompt: `In ${where}, run \`${npx}\` and follow its instructions.`,
   };
 }
