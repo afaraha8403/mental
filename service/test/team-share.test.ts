@@ -251,6 +251,65 @@ describe("sharing older notes", () => {
   });
 });
 
+describe("the lists on the web", () => {
+  const list = (p: Person, path: string) => call(`/v1/dash/${path}`, { cookie: p.session.cookie });
+  const doc = (title: string) => `---\ntitle: ${title}\ntimestamp: 2026-03-02T10:00:00.000Z\n---\n`;
+
+  it("offers the older notes that can be shared, and shares the ones that the person picks", async () => {
+    const { id, ada, ben } = await pair({ join: false });
+    await ada.note("notes/a.md", doc("A"));
+    await ada.note("notes/b.md", doc("B"));
+    await ada.note("notes/p.md", doc("P"), { visibility: "private" });
+    const own = `projects/${ada.project}/notes`;
+    expect((await list(ada, `${own}?older=1`)).body.error.code).toBe("team_not_joined");
+    expect((await call(`/v1/dash/repositories/${id}/team/share`, { json: { keys: ["notes/a.md"] }, cookie: ada.session.cookie })).body.error.code).toBe("team_off");
+    await ada.act("on");
+    for (const p of [ada, ben]) await p.act("join");
+    await ada.note("notes/new.md", doc("New"), { join: 1 });
+
+    const older = async () => (await list(ada, `${own}?older=1`)).body.notes.map((n: { key: string }) => n.key);
+    expect(await older()).toEqual(["notes/b.md", "notes/a.md"]);
+    const shared = await call(`/v1/dash/repositories/${id}/team/share`, { json: { keys: ["notes/a.md", "notes/p.md"] }, cookie: ada.session.cookie });
+    expect(shared.body).toMatchObject({ shared: ["notes/a.md"], refused: [{ key: "notes/p.md", reason: "private" }] });
+    expect(await older()).toEqual(["notes/b.md"]);
+    const sharing = Object.fromEntries((await list(ada, own)).body.notes.map((n: { key: string; sharing: string | null }) => [n.key, n.sharing]));
+    expect(sharing).toEqual({ "notes/a.md": "team", "notes/new.md": "team", "notes/b.md": null, "notes/p.md": "private" });
+
+    await ada.act("leave");
+    expect((await list(ada, own)).body.notes.every((n: { sharing: string | null }) => n.sharing !== "team")).toBe(true);
+    expect((await call(`/v1/dash/repositories/${id}/team/share`, { json: { keys: ["notes/b.md"] }, cookie: ada.session.cookie })).body.error.code).toBe("team_not_joined");
+  });
+
+  it("shows the notes of the team with their authors, only to the people who joined", async () => {
+    const { id, ada, ben } = await pair();
+    await ada.note("notes/a.md", doc("From Ada"), { join: 1 });
+    await ada.note("notes/p.md", doc("Mine"), { join: 1, visibility: "private" });
+    await ada.deliver();
+    await ben.note("notes/b.md", doc("From Ben"), { join: 1 });
+    await ben.deliver();
+    const team = `repositories/${id}/team/notes`;
+    const { body } = await list(ben, team);
+    expect(body.next).toBeNull();
+    expect(body.notes.map((n: { title: string; author: object }) => [n.title, n.author])).toEqual([
+      ["From Ben", { id: ben.id, name: ben.login, me: true }],
+      ["From Ada", { id: ada.id, name: ada.login, me: false }],
+    ]);
+    await ben.act("leave");
+    expect((await list(ben, team)).body.error.code).toBe("team_not_joined");
+  });
+
+  it("says what still waits to be shared, and why", async () => {
+    const { id, ada } = await pair();
+    const waiting = async () => (await list(ada, `repositories/${id}/team`)).body.team.waiting;
+    expect(await waiting()).toEqual({ copies: 0, withdrawals: 0, reason: null });
+    await grantPro("account", ada.id);
+    await run("UPDATE entitlements SET ends_at = ? WHERE owner_id = ?", Date.now() - 1000, id);
+    await ada.note("notes/a.md", doc("A"), { join: 1 });
+    await ada.deliver();
+    expect(await waiting()).toEqual({ copies: 1, withdrawals: 0, reason: "read_only" });
+  });
+});
+
 describe("taking back", () => {
   it("withdraws a note that is deleted or marked private, and shares it again when the mark goes", async () => {
     const { ada, ben } = await pair();

@@ -47,6 +47,8 @@ export function RepositoryBadges({ repository: r }: { repository: Repository }) 
   return (
     <>
       {r.frozen && <Badge tone="warn">Team sync stopped</Badge>}
+      {!r.frozen && r.team === 'joined' && <Badge tone="ok">Team sync</Badge>}
+      {!r.frozen && r.team === 'on' && <Badge>Team sync: not joined</Badge>}
       {r.archived && <Badge>Archived</Badge>}
       {r.app === 'suspended' && <Badge tone="warn">App suspended</Badge>}
       {r.app === 'not_installed' && <Badge>App not installed</Badge>}

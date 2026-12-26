@@ -41,7 +41,7 @@ function Routes() {
         <LoadError message={state.message} onRetry={() => void refresh()} />
       </Message>
     );
-  if (state.status === 'out') return <SignIn returnToDevice={path === '/device'} />;
+  if (state.status === 'out') return <SignIn returnTo={path === '/device' || path.startsWith('/repositories/') ? path : '/'} />;
 
   const team = /^\/teams\/([^/]+)$/.exec(path);
   if (team) return <TeamPage id={decodeURIComponent(team[1]!)} key={team[1]} />;

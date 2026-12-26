@@ -249,6 +249,8 @@ export interface Repository {
   team: 'on' | 'joined' | 'removed' | null;
   /** The viewer's own synced notes of this repository. */
   project: { id: string; name: string } | null;
+  /** The repository where the viewer can still take shared notes back, when GitHub gives them no right on it now. */
+  take_back: string | null;
 }
 
 export interface RepositoryList {
@@ -268,6 +270,50 @@ export interface NoteRow {
   title: string;
   status: string | null;
   at: string;
+}
+
+/** One of the viewer's own notes. `sharing`: `team` when the team gets it, `private` when it is marked so, null when only the viewer has it. */
+export interface OwnNote extends NoteRow {
+  sharing: 'team' | 'private' | null;
+}
+
+/** A note that someone shares with the team. */
+export interface TeamNote extends NoteRow {
+  author: { id: string; name: string | null; me: boolean };
+}
+
+/** `next` is the `before` of the following page; null at the end. */
+export interface NotePage<T> {
+  notes: T[];
+  next: number | null;
+}
+
+/** Someone in the team sync of a repository. Only admins get the removed ones. */
+export interface TeamPerson {
+  id: string;
+  name: string | null;
+  login: string | null;
+  status: 'joined' | 'removed';
+  joined_at: number;
+  me: boolean;
+}
+
+/** The team sync of one repository, as the viewer finds it. */
+export interface TeamSync {
+  on: boolean;
+  frozen: Repository['frozen'];
+  archived: boolean;
+  /** An admin turned it off, so only an admin turns it on again. */
+  admin_lock: boolean;
+  enabled: { at: number; by: string | null } | null;
+  disabled: { at: number; by: string | null } | null;
+  permission: 'push' | 'admin';
+  /** The viewer's own standing; null when they never joined. */
+  status: 'joined' | 'left' | 'removed' | null;
+  /** What still has to reach the team, or to be removed from it. `reason` says what stops it. */
+  waiting: { copies: number; withdrawals: number; reason: string | null } | null;
+  plan: { active: boolean; grace_until: number | null };
+  people: TeamPerson[];
 }
 
 async function request<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<T> {
@@ -305,6 +351,7 @@ async function request<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?
 
 const post = (path: string, body?: unknown) => request<{ ok: true }>('POST', path, body);
 const enc = encodeURIComponent;
+const teamPath = (repository: string) => `/v1/dash/repositories/${enc(repository)}/team`;
 /** A raw JSON envelope. Each mapper below narrows it into the typed shapes above. */
 type Raw = Record<string, any>;
 
@@ -405,8 +452,24 @@ const core = {
   refreshRepositories: () => request<RepositoryList>('POST', '/v1/dash/repositories/refresh', {}),
   /** Plain link, not fetch: it goes on to GitHub's install page, with the repository of `project` selected. */
   installUrl: (project?: string) => `/v1/dash/repositories/install${project ? `?project=${enc(project)}` : ''}`,
-  notes: (project: string, before?: number) =>
-    request<{ notes: NoteRow[]; next: number | null }>('GET', `/v1/dash/projects/${enc(project)}/notes${before ? `?before=${before}` : ''}`),
+  /** With `older`, only the notes that the viewer can still share with the team they joined. */
+  notes: (project: string, { before, older }: { before?: number; older?: boolean } = {}) => {
+    const query = [older && 'older=1', before && `before=${before}`].filter(Boolean).join('&');
+    return request<NotePage<OwnNote>>('GET', `/v1/dash/projects/${enc(project)}/notes${query && `?${query}`}`);
+  },
+  teamNotes: (repository: string, before?: number) => request<NotePage<TeamNote>>('GET', `${teamPath(repository)}/notes${before ? `?before=${before}` : ''}`),
+  teamSync: async (repository: string) => (await request<{ team: TeamSync }>('GET', teamPath(repository))).team,
+  turnTeamOn: (repository: string) => post(`${teamPath(repository)}/on`, {}),
+  turnTeamOff: (repository: string, delete_notes: boolean) => post(`${teamPath(repository)}/off`, { delete_notes }),
+  joinTeam: (repository: string) => post(`${teamPath(repository)}/join`, {}),
+  /** With `withdraw`, what the viewer shared is taken back too. Also works after they left. */
+  leaveTeamSync: (repository: string, withdraw: boolean) => post(`${teamPath(repository)}/leave`, { withdraw }),
+  removePerson: (repository: string, account: string, delete_notes: boolean) => post(`${teamPath(repository)}/people/${enc(account)}/remove`, { delete_notes }),
+  letBack: (repository: string, account: string) => post(`${teamPath(repository)}/people/${enc(account)}/let-back`, {}),
+  /** Continues team sync under the new owner of the repository. */
+  confirmOwner: (repository: string, start_empty: boolean) => post(`${teamPath(repository)}/confirm`, { start_empty }),
+  shareNotes: (repository: string, keys: string[]) =>
+    request<{ shared: string[]; refused: { key: string; reason: string }[] }>('POST', `${teamPath(repository)}/share`, { keys }),
   projects: async (): Promise<{ projects: Project[] }> => {
     const r = await request<Raw>('GET', '/v1/dash/projects');
     return {

@@ -42,6 +42,8 @@ export interface RepositoryRow {
   team: "on" | "joined" | "removed" | null;
   /** The person's own synced project for this repository. */
   project: { id: string; name: string } | null;
+  /** The repository where the person once joined, when the platform gives them no right on it now. They can still take their notes back. */
+  take_back: string | null;
 }
 
 /**
@@ -159,15 +161,15 @@ async function rows(env: Env, platform: CodePlatform, accountId: string): Promis
        WHERE a.account_id = ? AND a.permission != 'none' AND a.checked_at > COALESCE(r.invalidated_at, 0) AND r.provider = ? AND r.host = ?`,
     ).bind(accountId, platform.provider, platform.host),
     env.DB.prepare(
-      `SELECT p.id, p.name, p.repository_id, r.frozen_reason, (SELECT MIN(origin_norm) FROM project_origins o WHERE o.project_id = p.id) AS origin
+      `SELECT p.id, p.name, p.repository_id, r.frozen_reason, (SELECT m.repository_id FROM memberships m WHERE m.repository_id = p.repository_id AND m.account_id = p.owner_id) AS take_back, (SELECT MIN(origin_norm) FROM project_origins o WHERE o.project_id = p.id) AS origin
        FROM projects p LEFT JOIN repositories r ON r.id = p.repository_id WHERE p.owner_type = 'account' AND p.owner_id = ? AND p.deleted_at IS NULL ORDER BY p.created_at, p.id`,
     ).bind(accountId),
   ]);
   const out = new Map<string, RepositoryRow>();
   for (const r of reachable.results as { id: string; full_name: string; archived: number; frozen_reason: string | null; permission: Permission; app: RepositoryRow["app"]; team: RepositoryRow["team"] }[]) {
-    out.set(r.id, { id: r.id, name: r.full_name, app: r.app, permission: r.permission, archived: r.archived === 1, frozen: r.frozen_reason, team: r.team, project: null });
+    out.set(r.id, { id: r.id, name: r.full_name, app: r.app, permission: r.permission, archived: r.archived === 1, frozen: r.frozen_reason, team: r.team, project: null, take_back: null });
   }
-  for (const p of projects.results as { id: string; name: string; repository_id: string | null; frozen_reason: string | null; origin: string | null }[]) {
+  for (const p of projects.results as { id: string; name: string; repository_id: string | null; frozen_reason: string | null; origin: string | null; take_back: string | null }[]) {
     const project = { id: p.id, name: p.name };
     const row = p.repository_id === null ? undefined : out.get(p.repository_id);
     if (row && !row.project) {
@@ -175,7 +177,7 @@ async function rows(env: Env, platform: CodePlatform, accountId: string): Promis
       continue;
     }
     const here = p.origin?.startsWith(`${platform.host}/`) ? p.origin.slice(platform.host.length + 1) : null;
-    out.set(p.id, { id: null, name: here ?? p.name, app: here ? "not_installed" : null, permission: null, archived: false, frozen: p.frozen_reason, team: null, project });
+    out.set(p.id, { id: null, name: here ?? p.name, app: here ? "not_installed" : null, permission: null, archived: false, frozen: p.frozen_reason, team: null, project, take_back: p.take_back });
   }
   return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
 }

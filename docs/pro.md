@@ -321,7 +321,7 @@ Each person joins for themselves, on the Team page. Mental cannot join for you, 
 
 After you join, run `mental sync` on each computer. From then on, a computer shares what you write. See [Privacy rules](#privacy-rules).
 
-Team sync needs a plan. The plan of the repository pays for everyone in it, or each person has their own.
+Team sync needs a plan for the repository. It pays for everyone who can push to it, and it also covers their own sync of that repository. A plan of your own covers only your own sync.
 
 ### Leave, or be removed
 

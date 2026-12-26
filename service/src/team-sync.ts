@@ -3,7 +3,8 @@ import { ApiError, ok, readJson } from "./http";
 import { noticeStatement } from "./identity";
 import type { CodePlatform } from "./platform";
 import { type RepositoryStanding, refused, repositoryStanding, teamAccess } from "./repo-access";
-import type { SyncSpace } from "./sync-space";
+import { spaceStub } from "./spaces";
+import type { SyncSpace, Waiting } from "./sync-space";
 
 /** Most people who can be joined to the team sync of one repository. */
 const MAX_JOINED = 50;
@@ -11,6 +12,12 @@ const MAX_JOINED = 50;
 /** The team space of a repository. Every generation is a space of its own. Only call it after {@link teamAccess}. */
 export function teamSpace(env: Env, repositoryId: string, generation: number): DurableObjectStub<SyncSpace> {
   return env.SYNC_SPACE.get(env.SYNC_SPACE.idFromName(`team:${repositoryId}:${generation}`));
+}
+
+/** The id of the person's own project of a repository, or null. */
+export async function ownProject(env: Env, accountId: string, repositoryId: string): Promise<string | null> {
+  const row = await env.DB.prepare("SELECT id FROM projects WHERE repository_id = ? AND owner_type = 'account' AND owner_id = ? AND deleted_at IS NULL").bind(repositoryId, accountId).first<{ id: string }>();
+  return row?.id ?? null;
 }
 
 interface Caller {
@@ -50,7 +57,8 @@ async function tellAdmins(c: Caller, name: string): Promise<void> {
 
 /**
  * GET /v1/dash/repositories/:id/team: whether team sync is on, who turned it on, who joined, and the
- * viewer's own state. People who were removed are shown to admins only.
+ * viewer's own state, with what still waits to reach the team or to be removed from it (`waiting`). People
+ * who were removed are shown to admins only.
  */
 export async function teamState(ctx: Ctx, platform: CodePlatform): Promise<Response> {
   const c = await caller(ctx, platform);
@@ -73,6 +81,8 @@ async function describe(c: Caller, s: RepositoryStanding) {
        WHERE m.repository_id = ?1 AND (m.status = 'joined' OR (m.status = 'removed' AND ?2)) ORDER BY m.status, m.joined_at, m.account_id`,
     ).bind(c.repositoryId, s.permission === "admin" ? 1 : 0),
   ]);
+  const project = s.status === null ? null : await ownProject(c.env, c.accountId, c.repositoryId);
+  const waiting: Waiting | null = project ? await spaceStub(c.env, project).waiting() : null;
   const t = sync.results[0] as { enabled_at: number; disabled_at: number | null; admin_lock: number; enabled_by: string | null; disabled_by: string | null } | undefined;
   return {
     team: {
@@ -84,6 +94,7 @@ async function describe(c: Caller, s: RepositoryStanding) {
       disabled: t?.disabled_at ? { at: t.disabled_at, by: t.disabled_by } : null,
       permission: s.permission,
       status: s.status,
+      waiting,
       plan: { active: s.plan.active, grace_until: s.plan.grace_until },
       people: (people.results as { id: string; name: string; login: string | null; status: string; joined_at: number }[]).map((p) => ({ ...p, me: p.id === c.accountId })),
     },

@@ -677,6 +677,14 @@ input[type='radio'] {
   height: 1.25rem;
   flex: none;
 }
+.radio.detailed {
+  align-items: flex-start;
+  padding: var(--space-2) 0;
+}
+.radio.detailed strong,
+.radio.detailed .row-sub {
+  display: block;
+}
 .check {
   display: flex;
   align-items: center;
@@ -1016,6 +1024,57 @@ tbody th {
   .row-link .row-meta > span:first-child {
     min-width: 8rem;
   }
+}
+.row-pick {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  font-size: inherit;
+  font-weight: 400;
+  cursor: pointer;
+}
+.row-pick:hover {
+  background: var(--hover-wash);
+}
+.row-pick input,
+.check input {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+}
+.columns {
+  display: grid;
+  gap: var(--space-2) var(--space-6);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+}
+.columns h3 {
+  margin: 0 0 var(--space-2);
+}
+.segment {
+  display: inline-flex;
+  justify-self: start;
+  padding: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+.segment button {
+  min-width: 5rem;
+  min-height: 2.75rem;
+  padding: var(--space-1) var(--space-4);
+  font: 500 var(--text-sm) / 1.4 var(--font-body);
+  color: var(--ink-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.segment button[aria-pressed='true'] {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
 }
 .field.inline {
   display: flex;

@@ -214,13 +214,13 @@ describe('Repository page', () => {
 
   it('keeps the tab in the address and shows the plan once, with its end date', async () => {
     const pro = { active: false, source: 'account', ends_at: Date.UTC(2026, 4, 1, 12), grace_until: Date.UTC(2026, 4, 15, 12) };
-    mockApi({ ...withRepo({}), 'GET /v1/dash/me': ok({ ...ME, pro }) });
+    mockApi({ ...withRepo({}), 'GET /v1/dash/me': ok({ ...ME, pro }), [`GET /v1/dash/repositories/${REPO.id}/team`]: fail(403, 'team_no_access') });
     renderAt(`/repositories/${REPO.id}`);
     expect(await screen.findByText(/syncing is read-only until/)).toBeInTheDocument();
     await userEvent.click(await screen.findByRole('tab', { name: 'Plan' }));
     expect(window.location.pathname).toBe(`/repositories/${REPO.id}/plan`);
+    expect(await screen.findAllByRole('button', { name: 'Request access' })).toHaveLength(1);
     expect(screen.getAllByText(/syncing is read-only until/)).toHaveLength(1);
-    expect(screen.getAllByRole('button', { name: 'Request access' })).toHaveLength(1);
   });
 
   it('explains a repository that is not in the list, and does not know other addresses', async () => {

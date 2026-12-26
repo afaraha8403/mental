@@ -22,16 +22,16 @@ export function GitHubSignIn({ returnTo }: { returnTo: string }) {
   );
 }
 
-/** The signed-out page. GitHub is the only way in, for new and existing accounts. */
-export function SignIn({ returnToDevice }: { returnToDevice: boolean }) {
+/** The signed-out page. GitHub is the only way in, for new and existing accounts. `returnTo` opens afterwards. */
+export function SignIn({ returnTo }: { returnTo: string }) {
   const { search } = useRouter();
   const deleted = new URLSearchParams(search).has('deleted');
   return (
     <section className="card narrow">
       <PageHeader title="Sign in" eyebrow="Mental Pro" />
       {deleted && <Notice tone="success">Your account and its data were deleted.</Notice>}
-      {returnToDevice && <p className="muted">Sign in first, then approve your device.</p>}
-      <GitHubSignIn returnTo={returnToDevice ? '/device' : '/'} />
+      {returnTo === '/device' && <p className="muted">Sign in first, then approve your device.</p>}
+      <GitHubSignIn returnTo={returnTo} />
     </section>
   );
 }

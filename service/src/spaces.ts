@@ -203,7 +203,7 @@ async function teamPart(env: Env, grant: ProjectGrant, repository: RepositoryTea
 }
 
 /** What the people of a repository are called: their name on its platform, or else in Mental. */
-async function names(env: Env, repositoryId: string, accountIds: string[]): Promise<{ id: string; name: string }[]> {
+export async function names(env: Env, repositoryId: string, accountIds: string[]): Promise<{ id: string; name: string }[]> {
   if (accountIds.length === 0) return [];
   const { results } = await env.DB.prepare(
     `SELECT a.id, COALESCE(k.login, a.display_name) AS name FROM accounts a JOIN repositories r ON r.id = ?1
@@ -222,7 +222,7 @@ async function names(env: Env, repositoryId: string, accountIds: string[]): Prom
  */
 export async function share(ctx: Ctx): Promise<Response> {
   const grant = await authorizeProject(ctx, ctx.params.projectId, "write");
-  return ok(await shareNotes(ctx, grant.projectId, principalOf(grant), grant.repository?.join ?? null));
+  return ok(await shareNotes(ctx, grant.projectId, grant.accountId, grant.repository?.join ?? null));
 }
 
 /**
@@ -245,13 +245,13 @@ export async function presence(ctx: Ctx): Promise<Response> {
 }
 
 /** Shares the records that the body of a request names. Only call it after authorization. */
-export async function shareNotes(ctx: Ctx, projectId: string, principal: Principal, join: number | null): Promise<{ shared: string[]; refused: { key: string; reason: ShareRefusal }[] }> {
+export async function shareNotes(ctx: Ctx, projectId: string, accountId: string, join: number | null): Promise<{ shared: string[]; refused: { key: string; reason: ShareRefusal }[] }> {
   const { keys } = parseObject(await readText(ctx.request, MAX_SHARE_BYTES));
   if (!Array.isArray(keys) || keys.length > MAX_PUSH_CHANGES || !keys.every((k) => typeof k === "string")) {
     throw new ApiError(400, "bad_request", `keys must be a list of at most ${MAX_PUSH_CHANGES} records`);
   }
   if (join === null) throw new ApiError(409, "team_not_joined", REFUSED.not_joined);
-  return liveSpace(spaceStub(ctx.env, projectId).share(principal, keys, { projectId, join }));
+  return liveSpace(spaceStub(ctx.env, projectId).share(accountId, keys, { projectId, join }));
 }
 
 function parseObject(text: string): Record<string, unknown> {

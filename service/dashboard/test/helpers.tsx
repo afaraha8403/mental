@@ -58,8 +58,8 @@ export const PROJECTS = [
 
 /** `GET /v1/dash/repositories`: two repositories, the first with synced notes. */
 export const REPOSITORIES = [
-  { id: 'repo_aaaaaaaaaaaaaaaaaaaa', name: 'balacode/mental', app: 'installed', permission: 'admin', archived: false, frozen: null, team: null, project: { id: PROJECTS[0]!.id, name: 'mental' } },
-  { id: 'repo_bbbbbbbbbbbbbbbbbbbb', name: 'acme/app', app: 'installed', permission: 'push', archived: false, frozen: null, team: null, project: null },
+  { id: 'repo_aaaaaaaaaaaaaaaaaaaa', name: 'balacode/mental', app: 'installed', permission: 'admin', archived: false, frozen: null, team: null, project: { id: PROJECTS[0]!.id, name: 'mental' }, take_back: null },
+  { id: 'repo_bbbbbbbbbbbbbbbbbbbb', name: 'acme/app', app: 'installed', permission: 'push', archived: false, frozen: null, team: null, project: null, take_back: null },
 ];
 export const repositoryList = (repositories: object[] = REPOSITORIES, extra: object = {}) =>
   ok({ status: 'current', checked_at: NOW - 60_000, problems: [], truncated: false, repositories, ...extra });

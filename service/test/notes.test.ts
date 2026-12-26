@@ -24,8 +24,8 @@ describe("GET /v1/dash/projects/:id/notes", () => {
       ok: true,
       next: null,
       notes: [
-        { key: "decisions/x.md", kind: "decision", title: 'Use "x": yes', status: "accepted", at: "2026-03-02T10:00:00.000Z" },
-        { key: "a".repeat(64), kind: "hop", title: "09:00 — First hop", status: null, at: "2026-03-01" },
+        { key: "decisions/x.md", kind: "decision", title: 'Use "x": yes', status: "accepted", at: "2026-03-02T10:00:00.000Z", sharing: "private" },
+        { key: "a".repeat(64), kind: "hop", title: "09:00 — First hop", status: null, at: "2026-03-01", sharing: null },
       ],
     });
   });
@@ -63,7 +63,7 @@ describe("GET /v1/dash/projects/:id/notes", () => {
 
 describe("noteRow", () => {
   const at = Date.UTC(2026, 0, 5);
-  const row = (head: string, key = "notes/my-file.md", kind = "note") => noteRow({ key, kind, seq: 1, updated_at: at, marked_private: 0, shared_from: null, head });
+  const row = (head: string, key = "notes/my-file.md", kind = "note") => noteRow({ key, kind, updated_at: at, head });
 
   it("falls back to the file name and the time of the sync when a person removed the frontmatter", () => {
     expect(row("# Just text\ntitle: not frontmatter")).toEqual({ key: "notes/my-file.md", kind: "note", title: "my-file", status: null, at: "2026-01-05T00:00:00.000Z" });

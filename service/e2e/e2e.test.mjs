@@ -1815,3 +1815,147 @@ describe("Mental Pro GitHub sign-in end to end", { concurrency: false }, () => {
     for (const c of [ctx1, ctx2, ctx3, owner.ctx]) await c.close();
   });
 });
+
+describe("Mental Pro team sync end to end", { concurrency: false }, () => {
+  const org = `org-${rid}`;
+  const name = `${org}/app`;
+  /** One person with a browser and a computer that has the repository. */
+  async function person(tag, level) {
+    const email = uniq(tag);
+    const { login } = gitHubUser(email);
+    server.github.fake.setPermission(name, login, level);
+    const { ctx, page, account } = await signIn(email, undefined, { pro: false });
+    const h = makeHome({ origin: `git@github.com:${name}.git` });
+    const p = { ctx, page, account, login, h };
+    s[`team-${tag}`] = h;
+    return p;
+  }
+  const write = async (p, kind, title, ...extra) => {
+    const { r, env } = await cliJson(p.h, [kind, "--title", title, "--body", `Body of ${title}.`, "--tag", "e2e", ...extra, "--json"]);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    return env.data.path;
+  };
+  /** Whether the computer of a person holds a teammate's note with this text. */
+  const finds = (p, text) => {
+    const cache = join(p.h.home, ".cache", "mental", "pro");
+    return filesUnder(cache).some((f) => f.includes("/peers/") && readFileSync(join(cache, f), "utf8").includes(text));
+  };
+  const tab = (p) => p.page.getByRole("tabpanel");
+  const click = (p, button) => p.page.getByRole("button", { name: button, exact: true }).click();
+
+  test("38. two people of one repository: turn on, join, share, pick older notes, remove, let back, leave and take back", async () => {
+    server.github.fake.addRepo({ owner: org, name: "app" });
+    server.github.fake.install(org);
+    const ali = await person("tsali", "admin");
+    const paul = await person("tspaul", "write");
+    s.tsAli = ali;
+    s.tsPaul = paul;
+
+    // The plan of the repository pays for both, also for their own sync.
+    await ali.page.goto(`${base()}/`);
+    await ali.page.getByRole("link", { name: new RegExp(name) }).click();
+    await ali.page.getByRole("tab", { name: "Team" }).click();
+    await tab(ali).getByText(/needs a plan for this repository/).waitFor();
+    server.grantRepo(name);
+    for (const p of [ali, paul]) {
+      await pair(p.h, p.page, `${p.login}-laptop`);
+      await write(p, "decide", `Old decision of ${p.login}`);
+      await sync(p.h);
+    }
+
+    // `mental team join` leads to the page. Ali turns it on and joins.
+    const lead = await cliJson(ali.h, ["team", "join", "--no-open", "--json"]);
+    assert.equal(lead.r.status, 0, lead.r.stderr);
+    await ali.page.goto(lead.env.data.url.includes("/team") ? lead.env.data.url : ali.page.url().replace(/\/device.*/, "/"));
+    if (!lead.env.data.url.includes("/team")) {
+      await ali.page.getByRole("link", { name: new RegExp(name) }).click();
+      await ali.page.getByRole("tab", { name: "Team" }).click();
+    }
+    await click(ali, "Turn on team sync");
+    await tab(ali).getByText(/Nobody has joined yet/).waitFor();
+    await axeCheck(ali.page, "team tab before joining");
+    await click(ali, "Join team sync");
+    await tab(ali).getByText(/You joined/).first().waitFor();
+
+    // Paul hears about it from his own sync, and joins from the address that the CLI gives.
+    await sync(paul.h);
+    const url = (await cliJson(paul.h, ["team", "join", "--no-open", "--json"])).env.data.url;
+    assert.match(new URL(url).pathname, /^\/repositories\/repo_\w+\/team$/);
+    await paul.page.goto(url);
+    await click(paul, "Join team sync");
+    await tab(paul).getByText(/You joined/).first().waitFor();
+    for (const p of [ali, paul]) await sync(p.h);
+
+    // Only what is new is shared, and never what is private.
+    const fresh = await write(ali, "decide", "Fresh decision of Ali");
+    await write(ali, "note", "Secret thought of Ali", "--private");
+    await journal(ali.h, "Hop of Ali after joining");
+    await sync(ali.h);
+    await waitFor(async () => (await sync(paul.h), finds(paul, "Fresh decision of Ali")), { what: "Ali's new decision at Paul's computer" });
+    assert.equal(finds(paul, `Old decision of ${ali.login}`), false, "nothing from before joining");
+    assert.equal(finds(paul, "Secret thought of Ali"), false, "nothing private");
+    assert.equal(existsSync(join(paul.h.bundle, fresh)), false, "not in Paul's own notes");
+
+    // The web shows the same to Paul, with the author.
+    const id = new URL(url).pathname.split("/")[2];
+    await paul.page.goto(`${base()}/repositories/${id}`);
+    await click(paul, "Team");
+    const list = paul.page.getByRole("list", { name: "Notes" });
+    await list.getByText("Fresh decision of Ali").waitFor();
+    assert.match(await list.innerText(), new RegExp(`${ali.login} · Decision`));
+    assert.doesNotMatch(await list.innerText(), /Old decision|Secret thought/);
+
+    // Ali picks the older decision on the page.
+    await ali.page.goto(url);
+    await click(ali, "Show my older notes");
+    const older = ali.page.getByRole("list", { name: "Older notes" });
+    await older.getByText(`Old decision of ${ali.login}`).waitFor();
+    assert.doesNotMatch(await older.innerText(), /Secret thought|Fresh decision/);
+    await ali.page.getByRole("checkbox", { name: new RegExp(`Old decision of ${ali.login}`) }).check();
+    await axeCheck(ali.page, "team tab with older notes");
+    await click(ali, "Share 1 note with the team");
+    await tab(ali).getByText("1 note is shared with the team now.").waitFor();
+    await waitFor(async () => (await sync(paul.h), finds(paul, `Old decision of ${ali.login}`)), { what: "the older decision at Paul's computer" });
+
+    // Ali removes Paul and keeps his notes. Paul's computer loses the notes of Ali and keeps his own.
+    await write(paul, "decide", "Decision of Paul");
+    await sync(paul.h);
+    await waitFor(async () => (await sync(ali.h), finds(ali, "Decision of Paul")), { what: "Paul's decision at Ali's computer" });
+    const own = bundleBytes(paul.h);
+    await click(ali, `Remove ${paul.login}`);
+    await ali.page.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).click();
+    await tab(ali).getByText(`${paul.login} is removed from this team sync.`).waitFor();
+    await sync(paul.h);
+    assert.equal(finds(paul, "Fresh decision of Ali"), false, "Ali's notes left Paul's computer");
+    assert.deepEqual(bundleBytes(paul.h), own, "Paul's own notes are untouched");
+    await paul.page.goto(url);
+    await paul.page.getByRole("heading", { name: "An admin removed you" }).waitFor();
+    await sync(ali.h);
+    assert.equal(finds(ali, "Decision of Paul"), true, "Paul's notes stay with the team");
+
+    // Let back is not a join. Paul joins again, then leaves and takes his notes back.
+    await click(ali, `Let ${paul.login} join again`);
+    await tab(ali).getByText(`${paul.login} can join again.`).waitFor();
+    await paul.page.reload();
+    await click(paul, "Join team sync");
+    await tab(paul).getByText(/You joined/).first().waitFor();
+    await sync(paul.h);
+    assert.equal(finds(paul, "Fresh decision of Ali"), true);
+    await click(paul, "Leave team sync");
+    await paul.page.getByRole("radio", { name: /Take them back/ }).check();
+    await axeCheck(paul.page, "leave dialog");
+    await paul.page.getByRole("dialog").getByRole("button", { name: "Leave", exact: true }).click();
+    await tab(paul).getByText(/your notes are removed from the team/).waitFor();
+    await sync(ali.h);
+    assert.equal(finds(ali, "Decision of Paul"), false, "Paul took his notes back");
+
+    // On a phone nothing is wider than the screen.
+    for (const p of [ali, paul]) {
+      await p.page.setViewportSize({ width: 390, height: 844 });
+      await p.page.goto(url);
+      await tab(p).getByRole("heading").first().waitFor();
+      await noOverflow(p.page, `team tab of ${p.login}`);
+      await p.ctx.close();
+    }
+  });
+});

@@ -12,7 +12,7 @@ import { ApiError, failure, ok } from "./http";
 import { dashRevokeAllDevices, deviceRevokeAll, markNoticeRead } from "./identity";
 import { isDevMode, readOutbox } from "./mail";
 import { github } from "./platform-github";
-import { dashNotes } from "./notes";
+import { dashNotes, dashShare, teamNotes } from "./notes";
 import * as projects from "./projects";
 import { dashRepositories, installApp, refreshRepositories } from "./repositories";
 import { rotate } from "./rotation";
@@ -50,6 +50,8 @@ const ROUTES: Route[] = [
   { method: "POST", pattern: "/v1/dash/repositories/refresh", handler: (ctx) => refreshRepositories(ctx, github(ctx.env)) },
   { method: "GET", pattern: "/v1/dash/repositories/install", handler: (ctx) => installApp(ctx, github(ctx.env)) },
   { method: "GET", pattern: "/v1/dash/repositories/:id/team", handler: (ctx) => teamSync.teamState(ctx, github(ctx.env)) },
+  { method: "GET", pattern: "/v1/dash/repositories/:id/team/notes", handler: (ctx) => teamNotes(ctx, github(ctx.env)) },
+  { method: "POST", pattern: "/v1/dash/repositories/:id/team/share", handler: (ctx) => dashShare(ctx, github(ctx.env)) },
   { method: "POST", pattern: "/v1/dash/repositories/:id/team/on", handler: (ctx) => teamSync.turnOn(ctx, github(ctx.env)) },
   { method: "POST", pattern: "/v1/dash/repositories/:id/team/off", handler: (ctx) => teamSync.turnOff(ctx, github(ctx.env)) },
   { method: "POST", pattern: "/v1/dash/repositories/:id/team/join", handler: (ctx) => teamSync.join(ctx, github(ctx.env)) },

@@ -235,6 +235,14 @@ export interface NoteHead {
   head: string;
 }
 
+/** SQL for {@link NoteHead.marked_private}. A journal entry from before the marks were sent says nothing about privacy. */
+const MARKED_PRIVATE = "(visibility = 'private' AND NOT (kind = 'hop' AND seq <= (SELECT CAST(v AS INTEGER) FROM meta WHERE k = 'marks_from')))";
+/** SQL for the records that a list of notes shows. */
+const LISTED = "deleted = 0 AND kind IN ('hop', 'decision', 'attention', 'note')";
+
+/** A {@link NoteHead} of a team space, with the person who wrote it. */
+export type TeamNoteHead = Omit<NoteHead, "marked_private" | "shared_from"> & { author_id: string };
+
 /** Characters of a body in a {@link NoteHead}. The frontmatter that the CLI writes is shorter. */
 export const HEAD_LENGTH = 8000;
 
@@ -510,30 +518,30 @@ export class SyncSpace extends DurableObject<Env> {
    *
    * @returns The keys that are shared now, and why others are not.
    */
-  async share(principal: Principal, keys: string[], own: { projectId: string; join: number }): Promise<{ shared: string[]; refused: { key: string; reason: ShareRefusal }[] }> {
+  async share(accountId: string, keys: string[], own: { projectId: string; join: number }): Promise<{ shared: string[]; refused: { key: string; reason: ShareRefusal }[] }> {
     const shared: string[] = [];
     const refused: { key: string; reason: ShareRefusal }[] = [];
     this.counted((n) => {
       const marksFrom = Number(this.meta("marks_from"));
       for (const key of new Set(keys)) {
-        const row = this.storedRow(principal.accountId, key);
+        const row = this.storedRow(accountId, key);
         if (!row || row.deleted || !SHARED_KINDS.has(row.kind)) refused.push({ key, reason: "not_found" });
         else if (row.visibility === "private" && !(row.kind === "hop" && row.seq <= marksFrom)) refused.push({ key, reason: "private" });
         else {
           shared.push(key);
           if (row.shared_from === own.join) continue;
-          this.ctx.storage.sql.exec("UPDATE records SET visibility = 'team', shared_from = ?, seq = ? WHERE author_id = ? AND key = ?", own.join, (n.last_seq += 1), principal.accountId, key);
+          this.ctx.storage.sql.exec("UPDATE records SET visibility = 'team', shared_from = ?, seq = ? WHERE author_id = ? AND key = ?", own.join, (n.last_seq += 1), accountId, key);
           this.note(key, n.last_seq, false);
         }
       }
-      this.sendSoon(principal.accountId, own.projectId);
+      this.sendSoon(accountId, own.projectId);
     });
     await this.arm();
     return { shared, refused };
   }
 
   /** What the team space has not confirmed yet. */
-  private waiting(): Waiting {
+  waiting(): Waiting {
     const lines = this.ctx.storage.sql.exec<{ withdraw: number; n: number; full: number }>("SELECT withdraw, COUNT(*) AS n, COUNT(refused) AS full FROM outbox GROUP BY withdraw").toArray();
     const count = (withdraw: number) => lines.find((l) => l.withdraw === withdraw)?.n ?? 0;
     const reason = lines.length === 0 ? null : lines.some((l) => l.full > 0) ? "team_space_full" : (this.meta("outbox_reason") as Waiting["reason"]);
@@ -899,17 +907,33 @@ export class SyncSpace extends DurableObject<Env> {
     return this.page(this.live(), accountId, since, limit, ownOnly ? "own" : "all");
   }
 
-  /** The newest `limit` notes with `seq < before` that the account itself wrote: no status, no presence, nothing deleted. */
-  noteHeads(accountId: string, before: number, limit: number): NoteHead[] {
+  /**
+   * The newest `limit` notes with `seq < before` that the account itself wrote: no status, no presence, nothing
+   * deleted. With `join` only those that it could share under that join and has not.
+   */
+  noteHeads(accountId: string, before: number, limit: number, join: number | null = null): NoteHead[] {
     this.live();
     return this.ctx.storage.sql
       .exec<NoteHead & Record<string, SqlStorageValue>>(
-        `SELECT key, kind, seq, updated_at, shared_from, substr(body, 1, ${HEAD_LENGTH}) AS head,
-           visibility = 'private' AND NOT (kind = 'hop' AND seq <= (SELECT CAST(v AS INTEGER) FROM meta WHERE k = 'marks_from')) AS marked_private
+        `SELECT key, kind, seq, updated_at, shared_from, substr(body, 1, ${HEAD_LENGTH}) AS head, ${MARKED_PRIVATE} AS marked_private
          FROM records INDEXED BY records_seq
-         WHERE seq < ?1 AND author_id = ?2 AND deleted = 0 AND kind IN ('hop', 'decision', 'attention', 'note') ORDER BY seq DESC LIMIT ?3`,
+         WHERE seq < ?1 AND author_id = ?2 AND ${LISTED} AND (?4 IS NULL OR (COALESCE(shared_from, -1) NOT IN (${REPLACED}, ?4) AND NOT ${MARKED_PRIVATE})) ORDER BY seq DESC LIMIT ?3`,
         before,
         accountId,
+        limit,
+        join,
+      )
+      .toArray();
+  }
+
+  /** A team space: the newest `limit` notes with `seq < before`, of everyone. */
+  teamHeads(before: number, limit: number): TeamNoteHead[] {
+    this.live();
+    return this.ctx.storage.sql
+      .exec<TeamNoteHead & Record<string, SqlStorageValue>>(
+        `SELECT author_id, key, kind, seq, updated_at, substr(body, 1, ${HEAD_LENGTH}) AS head
+         FROM records INDEXED BY records_seq WHERE seq < ?1 AND ${LISTED} ORDER BY seq DESC LIMIT ?2`,
+        before,
         limit,
       )
       .toArray();
