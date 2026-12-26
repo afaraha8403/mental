@@ -95,11 +95,11 @@ function rightOf(f: Facts, now: number): Right {
   // An event that came after the answer makes it void. So does a new sign-in: the one before it can have
   // ended because the person lost the right.
   const since = f.signed_in_at ?? 0;
-  const checkedAt = f.checked_at !== null && f.checked_at > (f.invalidated_at ?? 0) && f.checked_at >= since ? f.checked_at : 0;
+  const checkedAt = f.checked_at !== null && f.checked_at > (f.invalidated_at ?? 0) && f.checked_at > since ? f.checked_at : 0;
   const answer: Right = { state: "known", permission: f.permission ?? "none" };
   // A newer "no" also ends an old pause: the app came back without this repository, or it is gone.
   if ((f.suspended_at === null || f.permission === "none") && checkedAt > now - ANSWER_MS) return answer;
-  if (f.problem === null || f.tried_at === null || f.tried_at < since || f.tried_at <= now - RETRY_MS) return { state: "ask" };
+  if (f.problem === null || f.tried_at === null || f.tried_at <= since || f.tried_at <= now - RETRY_MS) return { state: "ask" };
   if (f.problem === "refused") return { state: "unavailable" };
   if (f.problem !== "unavailable") return { state: "sign_in", url: f.problem };
   return f.suspended_at === null && checkedAt > now - OUTAGE_MS ? answer : { state: "unavailable" };

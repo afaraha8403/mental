@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FakeGitHub } from "../e2e/fake-github-core.mjs";
 import { userToken } from "../src/connections";
 import { github } from "../src/platform-github";
-import { type TeamAction, teamAccess } from "../src/repo-access";
+import type { ProState } from "../src/entitlements";
+import { planFor, type TeamAction, teamAccess } from "../src/repo-access";
 import { saveList } from "../src/repositories";
 import { useFakeGitHub } from "./github-fake";
 import { call, change, db, grantPro, newProject, pairDevice, pull, push, signIn, unique } from "./helpers";
@@ -552,7 +553,7 @@ describe("the plan of a repository in private sync", () => {
     expect(await s.send()).toBe(200);
   });
 
-  it("a list that leaves the repository out keeps the turn and the pause of a check, and the right only when it was cut short", async () => {
+  it("a list that leaves the repository out is a no, unless it was cut short", async () => {
     const p = await person();
     await grantPro("repository", p.id);
     const s = await synced(p);
@@ -568,8 +569,27 @@ describe("the plan of a repository in private sync", () => {
     await run("UPDATE repo_access SET tried_at = ?1, problem = 'unavailable', lease_until = ?1 + 30000 WHERE repository_id = ?2", now + 1000, p.id);
     await saveList(env, platform, p.account, none, now);
     expect(await db().prepare("SELECT permission, checked_at, tried_at, problem, lease_until FROM repo_access WHERE repository_id = ?").bind(p.id).first())
-      .toEqual({ permission: "none", checked_at: 0, tried_at: now + 1000, problem: "unavailable", lease_until: now + 31000 });
-    expect(await s.send()).toBe(503);
+      .toEqual({ permission: "none", checked_at: now, tried_at: now + 1000, problem: "unavailable", lease_until: now + 31000 });
+    expect(await s.send()).toBe(402);
+    expect(asked()).toBe(1);
+  });
+
+  it("a check that began before a list without the repository gives no right", async () => {
+    const p = await person();
+    await grantPro("repository", p.id);
+    const s = await synced(p);
+    const platform = github(env);
+    const none = { ...(await platform.repositories(await userToken(env, platform, p.account))), repositories: [] };
+    await age(p, 11 * MINUTE);
+    const hold = gh.holdNext(`/repositories/${p.repo.id}`);
+    const slow = planFor(env, platform, p.account, p.id, { active: false, ends_at: null, grace_until: null } as ProState, true);
+    await hold.reached;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await run("UPDATE connections SET repositories_at = NULL WHERE account_id = ?", p.account);
+    await saveList(env, platform, p.account, none, Date.now());
+    hold.release();
+    expect((await slow).active).toBe(false);
+    expect(await s.send()).toBe(402);
   });
 
   it("says why when the person must sign in to GitHub again", async () => {

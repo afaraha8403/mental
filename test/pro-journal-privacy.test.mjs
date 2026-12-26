@@ -224,6 +224,7 @@ test("a new value replaces a bracketed list that is written over several lines",
     assert.match(update(refs), /\nrefs: \[[^\n]*new[^\n]*\]\nstatus: decided\n {2}visibility: private\n/);
   }
   assert.match(update("refs: [\n  visibility: private # [personal]"), /\n {2}visibility: private # \[personal\]\nstatus: decided\n/);
+  assert.match(update('refs: ["https://example.com/a?b[]=1",\nvisibility:[private]'), /\nvisibility:\[private\]\nstatus: decided\n/);
   // A list that never ends must not swallow the lines after it.
   assert.match(update("refs: [\n  https://example.com/a,"), /\nstatus: decided\n {2}visibility: private\ntimestamp: /);
 });

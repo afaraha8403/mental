@@ -319,7 +319,7 @@ function bracketEnd(lines, at) {
   // A bracket in quotes or in a comment is text.
   const bare = (l) => l.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, "").replace(/(?:^|\s)#.*$/, "");
   if (!/^\w+:\s*\[[^\]]*$/.test(bare(lines[at]))) return at + 1;
-  for (let i = at + 1; i < lines.length && !/^\s*\w+\s*:(?:\s|$)/.test(lines[i]); i += 1) {
+  for (let i = at + 1; i < lines.length && !/^\s*\w+\s*:(?!\/\/)/.test(lines[i]); i += 1) {
     if (/\]\s*$/.test(bare(lines[i]))) return i + 1;
   }
   return at + 1;

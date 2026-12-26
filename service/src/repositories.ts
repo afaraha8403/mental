@@ -61,7 +61,7 @@ export async function saveList(env: Env, platform: CodePlatform, accountId: stri
   await env.DB.batch([
     env.DB.prepare(
       `UPDATE connections SET repositories_at = ?4, repositories_info = ?5 WHERE account_id = ?1 AND provider = ?2 AND host = ?3
-         AND COALESCE(repositories_at, 0) < ?4 AND COALESCE(repositories_void_at, 0) < ?4 AND COALESCE(signed_in_at, 0) <= ?4
+         AND COALESCE(repositories_at, 0) < ?4 AND COALESCE(repositories_void_at, 0) < ?4 AND COALESCE(signed_in_at, 0) < ?4
          AND NOT EXISTS (SELECT 1 FROM json_each(?6) j CROSS JOIN installations i ON i.provider = ?2 AND i.installation_id = j.value WHERE i.void_at >= ?4)`,
     ).bind(accountId, provider, host, at, infoText, JSON.stringify(list.installations.map((i) => i.id))),
     env.DB.prepare(
@@ -90,11 +90,11 @@ export async function saveList(env: Env, platform: CodePlatform, accountId: stri
        WHERE checked_at < excluded.checked_at`,
     ).bind(accountId, provider, host, infoText, at, repositories),
     // What the platform no longer lists is out of reach. An installation that could not be read says nothing about
-    // its repositories, and a list that was cut short says nothing about the rest. The row stays, without a right:
-    // it holds the turn of a check that runs now, and the pause after one that failed.
+    // its repositories, and a list that was cut short says nothing about the rest. The row stays as a "no" of this
+    // moment, so a check that began earlier cannot bring the right back.
     env.DB.prepare(
-      `UPDATE repo_access SET permission = 'none', checked_at = 0, problem = CASE WHEN tried_at > ?5 THEN problem END, tried_at = CASE WHEN tried_at > ?5 THEN tried_at END
-       WHERE account_id = ?1 AND checked_at > 0 AND checked_at < ?5 AND ?7 = 0 AND ${stored} AND EXISTS (
+      `UPDATE repo_access SET permission = 'none', checked_at = ?5, problem = CASE WHEN tried_at > ?5 THEN problem END, tried_at = CASE WHEN tried_at > ?5 THEN tried_at END
+       WHERE account_id = ?1 AND checked_at < ?5 AND ?7 = 0 AND ${stored} AND EXISTS (
          SELECT 1 FROM repositories r WHERE r.id = repo_access.repository_id AND r.provider = ?2 AND r.host = ?3
            AND (r.installation_id IS NULL OR r.installation_id NOT IN (SELECT value FROM json_each(?6))))`,
     ).bind(accountId, provider, host, infoText, at, JSON.stringify(unread.map((i) => i.id)), Number(list.truncated)),

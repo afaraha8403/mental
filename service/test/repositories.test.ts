@@ -308,9 +308,9 @@ describe("GET /v1/dash/repositories", () => {
     const p = await person();
     const platform = github(env);
     const old = { ...(await platform.repositories(await userToken(env, platform, p.session.accountId))), repositories: [] };
-    const at = Date.now();
-    await new Promise((resolve) => setTimeout(resolve, 5));
     await signIn(p.session.email);
+    // At the latest in the same millisecond.
+    const { signed_in_at: at } = (await db().prepare("SELECT signed_in_at FROM connections WHERE account_id = ?").bind(p.session.accountId).first<{ signed_in_at: number }>())!;
     await saveList(env, platform, p.session.accountId, old, at);
     expect((await list(p.session)).repositories.map((r) => r.name)).toEqual([p.name]);
   });
@@ -339,7 +339,7 @@ describe("GET /v1/dash/repositories", () => {
 
     gh.transferRepo(p.name, `new-${p.owner}`);
     expect((await refresh(p.session)).repositories.map((r) => r.name)).toEqual([`${p.owner}/stays`]);
-    expect(await rights(p.session.accountId)).toEqual(["push"]);
+    expect((await rights(p.session.accountId)).sort()).toEqual(["none", "push"]);
 
     gh.install(`new-${p.owner}`);
     const back = (await refresh(p.session)).repositories.find((r) => r.name === `new-${p.owner}/app`);
