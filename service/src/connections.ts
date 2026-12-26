@@ -183,11 +183,14 @@ export async function withUserToken<T>(env: Env, platform: CodePlatform, account
   for (let calls = 1; ; ) {
     const { token, version } = await currentToken(env, platform, accountId);
     if (version === refused) {
+      const now = Date.now();
+      // Not while another request refreshes the pair: the next round waits for what it stores.
       const deleted = await env.DB.prepare(
         `UPDATE connections SET access_enc = NULL, access_expires_at = NULL, refresh_enc = NULL, refresh_expires_at = NULL,
-           repositories_at = NULL, repositories_void_at = ?1, updated_at = ?1 WHERE account_id = ?2 AND provider = ?3 AND host = ?4 AND token_version = ?5`,
+           repositories_at = NULL, repositories_void_at = ?1, updated_at = ?1 WHERE account_id = ?2 AND provider = ?3 AND host = ?4 AND token_version = ?5
+           AND (refresh_lease_until IS NULL OR refresh_lease_until <= ?1)`,
       )
-        .bind(Date.now(), accountId, platform.provider, platform.host, version)
+        .bind(now, accountId, platform.provider, platform.host, version)
         .run();
       if (deleted.meta.changes === 1) throw signInAgain();
       continue;

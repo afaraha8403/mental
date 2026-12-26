@@ -304,6 +304,17 @@ describe("GET /v1/dash/repositories", () => {
     expect((await list(p.session)).repositories.map((r) => r.name)).toEqual([p.name]);
   });
 
+  it("a list that was read before a new sign-in and arrives after it is not stored", async () => {
+    const p = await person();
+    const platform = github(env);
+    const old = { ...(await platform.repositories(await userToken(env, platform, p.session.accountId))), repositories: [] };
+    const at = Date.now();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await signIn(p.session.email);
+    await saveList(env, platform, p.session.accountId, old, at);
+    expect((await list(p.session)).repositories.map((r) => r.name)).toEqual([p.name]);
+  });
+
   it("an older answer that arrives late changes nothing", async () => {
     const p = await person();
     const platform = github(env);
@@ -368,6 +379,54 @@ describe("GET /v1/dash/repositories", () => {
     };
     expect((await list(p.session)).status).toBe("current");
     expect(raced).toBe(true);
+  });
+
+  it("does not delete a refused pair while another request refreshes it", async () => {
+    const p = await person();
+    const old = await userToken(env, github(env), p.session.accountId);
+    let calls = 0;
+    const answer = withUserToken(env, github(env), p.session.accountId, async (token) => {
+      if (++calls > 1) return token;
+      await db().prepare("UPDATE connections SET access_expires_at = 1 WHERE account_id = ?").bind(p.session.accountId).run();
+      throw new PlatformError("repositories", 401);
+    });
+    expect(await answer).not.toBe(old);
+
+    // The other request took the lease between the second look at the pair and the delete.
+    const q = await person();
+    let raced = false;
+    const DB = new Proxy(env.DB, {
+      get(target, key) {
+        if (key !== "prepare") return Reflect.get(target, key).bind(target);
+        return (sql: string) => {
+          const statement = target.prepare(sql);
+          if (raced || !sql.includes("SET access_enc = NULL")) return statement;
+          return {
+            bind: (...values: unknown[]) => ({
+              run: async () => {
+                raced = true;
+                await target.prepare("UPDATE connections SET refresh_lease_until = ? WHERE account_id = ?").bind(Date.now() + 300, q.session.accountId).run();
+                return statement.bind(...values).run();
+              },
+            }),
+          };
+        };
+      },
+    });
+    let refusals = 0;
+    const refused = withUserToken({ ...env, DB } as Env, github(env), q.session.accountId, async () => {
+      if (raced) return "never";
+      refusals++;
+      throw new PlatformError("repositories", 401);
+    });
+    const pair = () => db().prepare("SELECT access_enc IS NOT NULL AS kept FROM connections WHERE account_id = ?").bind(q.session.accountId).first();
+    await vi.waitFor(() => expect(raced).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(await pair()).toEqual({ kept: 1 });
+    // The lease ended and the pair is still the refused one.
+    await expect(refused).rejects.toMatchObject({ code: "platform_sign_in_again" });
+    expect(await pair()).toEqual({ kept: 0 });
+    expect(refusals).toBe(1);
   });
 
   it("uses the pair that another request stored just before the refused one is deleted", async () => {

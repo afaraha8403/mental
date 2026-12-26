@@ -100,7 +100,6 @@ function rightOf(f: Facts, now: number): Right {
   // A newer "no" also ends an old pause: the app came back without this repository, or it is gone.
   if ((f.suspended_at === null || f.permission === "none") && checkedAt > now - ANSWER_MS) return answer;
   if (f.problem === null || f.tried_at === null || f.tried_at < since || f.tried_at <= now - RETRY_MS) return { state: "ask" };
-  if (f.problem === "sign_in_again") return { state: "sign_in_again" };
   if (f.problem === "refused") return { state: "unavailable" };
   if (f.problem !== "unavailable") return { state: "sign_in", url: f.problem };
   return f.suspended_at === null && checkedAt > now - OUTAGE_MS ? answer : { state: "unavailable" };
@@ -126,8 +125,11 @@ function readFacts(env: Env, platform: CodePlatform, accountId: string, reposito
 /**
  * Asks the platform and stores what it says. The caller then reads the facts again and decides from
  * those: an event or a removal that came during the request must win over its answer.
+ *
+ * Returns true when the person must sign in again. That is not stored: another request can be about to
+ * save a new token pair, and the person has the right back at that moment.
  */
-async function ask(env: Env, platform: CodePlatform, accountId: string, repositoryId: string, f: Facts): Promise<void> {
+async function ask(env: Env, platform: CodePlatform, accountId: string, repositoryId: string, f: Facts): Promise<boolean> {
   // Taken before the request: the answer can be older than the moment it arrives.
   const at = Date.now();
   let answer: RepositoryAnswer | null = null;
@@ -141,7 +143,7 @@ async function ask(env: Env, platform: CodePlatform, accountId: string, reposito
       // Only an outage lets the last answer count longer. A person can use up their own requests, and
       // must not keep a right with that.
       problem = error.status === 0 || error.status >= 500 ? "unavailable" : "refused";
-    } else if (error instanceof ApiError && error.status === 403) problem = "sign_in_again";
+    } else if (error instanceof ApiError && error.status === 403) return true;
     else throw error;
   }
 
@@ -201,6 +203,7 @@ async function ask(env: Env, platform: CodePlatform, accountId: string, reposito
     );
   }
   await env.DB.batch(statements);
+  return false;
 }
 
 /** SQL for a new answer in `repo_access`: it ends the pause of a refusal that came before it. */
@@ -248,12 +251,14 @@ async function settle(env: Env, platform: CodePlatform, accountId: string, repos
     if (!now || now.right.state !== "ask" || !needed(now.f, now.plan)) return now;
     const lease = await claim(env, accountId, repositoryId);
     if (lease !== null) {
+      let signedOut = false;
       try {
-        await ask(env, platform, accountId, repositoryId, now.f);
+        signedOut = await ask(env, platform, accountId, repositoryId, now.f);
       } finally {
         await env.DB.prepare("UPDATE repo_access SET lease_until = NULL WHERE repository_id = ? AND account_id = ? AND lease_until = ?").bind(repositoryId, accountId, lease).run();
       }
-      return read();
+      const after = await read();
+      return after && signedOut && after.right.state === "ask" ? { ...after, right: { state: "sign_in_again" as const } } : after;
     }
     if (Date.now() >= deadline) return now;
     await new Promise((done) => setTimeout(done, POLL_MS));
@@ -308,19 +313,19 @@ export async function teamAccess(env: Env, platform: CodePlatform, accountId: st
 /**
  * The plan that pays for a person's private sync of one repository: their own (`own`), or else the plan
  * of the repository when the platform confirms that the person can push. The git address that a computer
- * reports proves nothing.
+ * reports proves nothing. `write`: whether the person wants to send something, which a plan that ended does not cover.
  *
  * @throws ApiError 503 `platform_unavailable` when only the repository's plan could pay and nobody can say now whether the person can push.
  * @throws ApiError 402 `pro_required` with `reason` when the person must sign in to the platform first.
  */
-export async function planFor(env: Env, platform: CodePlatform, accountId: string, repositoryId: string, own: ProState): Promise<ProState> {
+export async function planFor(env: Env, platform: CodePlatform, accountId: string, repositoryId: string, own: ProState, write: boolean): Promise<ProState> {
   if (own.active) return own;
   const better = (plan: ProState) => plan.active || (plan.grace_until ?? 0) > (own.grace_until ?? 0);
   const now = await settle(env, platform, accountId, repositoryId, (_, plan) => better(plan));
   if (!now || !better(now.plan)) return own;
   const { right } = now;
   if (right.state === "known" && (right.permission === "push" || right.permission === "admin")) return now.plan;
-  if (right.state === "known" || own.grace_until !== null) return own;
+  if (right.state === "known" || (own.grace_until !== null && !(write && now.plan.active))) return own;
   if (right.state === "sign_in" || right.state === "sign_in_again" || right.state === "suspended") {
     throw new ApiError(402, "pro_required", "The plan of this repository cannot be used until your access to it is confirmed", { reason: right.state });
   }

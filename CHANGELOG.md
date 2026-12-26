@@ -58,6 +58,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mental handoff --share` keeps a file that is not in UTF-8 as it is, and takes T3 Code thread links out of editor backups in the journal folder, too.
 - Mental Pro: teammates no longer get the T3 Code thread links that Mental adds to journal entries and notes. The server takes them out. Your own devices still get them.
 - `mental handoff --share` also takes T3 Code thread links out of the frontmatter of notes. Before, it only did so in the journal.
+- Mental Pro: when two requests renew the GitHub sign-in at the same moment, sync goes on at once. Before, it could stop for a minute, or for as long as GitHub was down, and in rare cases you had to sign in again.
+- Mental Pro: when your own plan has ended and GitHub cannot confirm your access to a repository with a plan, sync says so. Before, it only said that Pro has ended.
+- Mental Pro dashboard: a list that was read before a new sign-in no longer replaces the one after it. A list that was cut short no longer takes rights away.
 - Mental Pro dashboard: a GitHub token refresh on one server no longer makes a request on another server ask for a new sign-in. A cut-off answer from GitHub counts as an outage.
 - Mental Pro: when you delete your account, an old address of yours that now belongs to another person stays in the activity log of that person's teams.
 - Mental Pro operator: `pro.mjs grant` refuses an account that is being deleted, and `link` reports when the account or the GitHub user changed in the meantime.

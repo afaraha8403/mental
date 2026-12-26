@@ -522,6 +522,56 @@ describe("the plan of a repository in private sync", () => {
     expect(asked()).toBe(0);
   });
 
+  it("works again as soon as the token pair is back, also while GitHub is down", async () => {
+    const p = await person();
+    await grantPro("repository", p.id);
+    const s = await synced(p);
+    await age(p, 11 * MINUTE);
+    // The pair looks spent to this request, because the one that refreshed it has not saved the new one yet.
+    await run("UPDATE connections SET access_expires_at = 1, refresh_expires_at = 1 WHERE account_id = ?", p.account);
+    const { status, body } = await s.read();
+    expect(status).toBe(402);
+    expect(body.error).toMatchObject({ code: "pro_required", reason: "sign_in_again" });
+    await run("UPDATE connections SET access_expires_at = NULL, refresh_expires_at = NULL WHERE account_id = ?", p.account);
+    gh.setOutage({ status: 503 });
+    expect(await s.send()).toBe(200);
+  });
+
+  it("says what to do when the person's own plan ended and the repository's cannot be confirmed", async () => {
+    const p = await person();
+    await grantPro("repository", p.id);
+    await grantPro("account", p.account);
+    await run("UPDATE entitlements SET ends_at = ? WHERE owner_type = 'account' AND owner_id = ?", Date.now() - DAY, p.account);
+    const s = await synced(p);
+    await age(p, 61 * MINUTE);
+    gh.setOutage({ status: 503 });
+    expect((await s.read()).status).toBe(200);
+    expect(await s.send()).toBe(503);
+    gh.setOutage(null);
+    await age(p, 2 * MINUTE);
+    expect(await s.send()).toBe(200);
+  });
+
+  it("a list that leaves the repository out keeps the turn and the pause of a check, and the right only when it was cut short", async () => {
+    const p = await person();
+    await grantPro("repository", p.id);
+    const s = await synced(p);
+    const platform = github(env);
+    const none = { ...(await platform.repositories(await userToken(env, platform, p.account))), repositories: [] };
+    await age(p, 11 * MINUTE);
+    await saveList(env, platform, p.account, { ...none, truncated: true }, Date.now());
+    gh.setOutage({ status: 503 });
+    expect(await s.send()).toBe(200);
+
+    const now = Date.now();
+    await run("UPDATE connections SET repositories_at = NULL WHERE account_id = ?", p.account);
+    await run("UPDATE repo_access SET tried_at = ?1, problem = 'unavailable', lease_until = ?1 + 30000 WHERE repository_id = ?2", now + 1000, p.id);
+    await saveList(env, platform, p.account, none, now);
+    expect(await db().prepare("SELECT permission, checked_at, tried_at, problem, lease_until FROM repo_access WHERE repository_id = ?").bind(p.id).first())
+      .toEqual({ permission: "none", checked_at: 0, tried_at: now + 1000, problem: "unavailable", lease_until: now + 31000 });
+    expect(await s.send()).toBe(503);
+  });
+
   it("says why when the person must sign in to GitHub again", async () => {
     const p = await person();
     await grantPro("repository", p.id);

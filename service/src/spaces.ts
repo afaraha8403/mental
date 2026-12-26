@@ -98,7 +98,7 @@ export async function authorizeProject(
   if (pro) {
     let plan = pro.state(entitled.results);
     // The plan of a repository also covers the private sync of the people who can push to it.
-    if (!plan.active && row.owner_type === "account" && row.repository_id) plan = await planFor(ctx.env, github(ctx.env), row.account_id, row.repository_id, plan);
+    if (!plan.active && row.owner_type === "account" && row.repository_id) plan = await planFor(ctx.env, github(ctx.env), row.account_id, row.repository_id, plan, requirePro === "write");
     requireSpacePro(plan, requirePro === "write");
   }
   return { accountId: row.account_id, deviceId: row.device_id, projectId: row.project_id, ownerType: row.owner_type };

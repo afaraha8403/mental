@@ -801,7 +801,7 @@ describe("Mental Pro M3 end to end", { concurrency: false }, () => {
     await page.getByRole("button", { name: "Copy npx command" }).click();
     await page.getByText("Copied").first().waitFor();
     const copied = await page.evaluate(() => navigator.clipboard.readText());
-    assert.match(copied, /^npx -y @balacode\/mental@latest join mtl_join_[A-Za-z0-9]{32}$/);
+    assert.match(copied, /^npx -y github:afaraha8403\/mental join mtl_join_[A-Za-z0-9]{32}$/);
     s.ticket = JOIN_TICKET_RE.exec(copied)[0];
     assert.ok(await page.getByText(s.ticket).first().isVisible(), "the ticket is on the page too");
     s.paulAccount = (await dash(ctx, "GET", "/v1/dash/me")).json.account.id;
