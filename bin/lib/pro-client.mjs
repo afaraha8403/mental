@@ -63,9 +63,9 @@ export class ProError extends Error {
   /**
    * @param {string} code
    * @param {string} message
-   * @param {{ status?: number, purge?: boolean, graceUntil?: number, timedOut?: boolean }} [extra]
+   * @param {{ status?: number, graceUntil?: number, timedOut?: boolean }} [extra]
    */
-  constructor(code, message, { status, purge, graceUntil, timedOut } = {}) {
+  constructor(code, message, { status, graceUntil, timedOut } = {}) {
     super(message);
     this.name = "ProError";
     this.code = code;
@@ -74,7 +74,6 @@ export class ProError extends Error {
     /** True for a `network` error that was a timeout: the same request in smaller parts may work. */
     this.timedOut = timedOut === true;
     /** True when the server says this account was removed from the project: delete what it left here. */
-    this.purge = purge === true;
     /** Epoch ms when the grace period ends (`pro_lapsed` only), else null. */
     this.graceUntil = Number.isFinite(graceUntil) ? graceUntil : null;
   }
@@ -298,7 +297,7 @@ export function createProClient({ server, token = null, reloadToken = undefined 
     }
     const code = HTTP_CODES[res.status] ?? (serverCode || (res.ok ? "bad_response" : "server_error"));
     const message = serverMessage || `Mental Pro server answered ${res.status}.`;
-    throw new ProError(code, message, { status: res.status, purge: res.status === 403 && json?.error?.purge === true });
+    throw new ProError(code, message, { status: res.status });
   }
 
   return {
@@ -320,16 +319,18 @@ export function createProClient({ server, token = null, reloadToken = undefined 
     listProjects: (origin) => request("GET", `/v1/projects${origin ? `?origin=${encodeURIComponent(origin)}` : ""}`),
     /** @param {{ name: string, kind: string, origin?: string }} project */
     createProject: (project) => request("POST", "/v1/projects", { body: project }),
-    /** @param {string} ticket @param {string} name @param {string} platform */
-    joinStart: (ticket, name, platform) => request("POST", "/v1/join/start", { body: { join_ticket: ticket, name, platform }, auth: false }),
-    /** @param {string} ticket */
-    joinRedeem: (ticket) => request("POST", "/v1/join/redeem", { body: { join_ticket: ticket } }),
-    /** @param {string} projectId */
-    getProject: (projectId) => request("GET", `/v1/projects/${encodeURIComponent(projectId)}`),
     /** @param {string} projectId @param {object[]} changes */
     push: (projectId, changes) => request("POST", `/v1/spaces/${encodeURIComponent(projectId)}/push`, { body: { changes } }),
-    /** @param {string} projectId @param {number} since @param {number} [limit] */
-    changes: (projectId, since, limit = 500) =>
-      request("GET", `/v1/spaces/${encodeURIComponent(projectId)}/changes?since=${since}&limit=${limit}`),
+    /**
+     * @param {string} projectId @param {number} since
+     * @param {{ limit?: number, teamSince?: string | null }} [opts] `teamSince`: the cursor of the teammates' notes,
+     * empty for a first read. Without one the answer has no team part.
+     */
+    changes: (projectId, since, { limit = 500, teamSince = null } = {}) =>
+      request("GET", `/v1/spaces/${encodeURIComponent(projectId)}/changes?since=${since}&limit=${limit}${teamSince === null ? "" : `&team_since=${encodeURIComponent(teamSince)}`}`),
+    /** Shares notes with the team that were there before the person joined. @param {string} projectId @param {string[]} keys */
+    share: (projectId, keys) => request("POST", `/v1/spaces/${encodeURIComponent(projectId)}/share`, { body: { keys } }),
+    /** Says to the team what this person works on now. @param {string} projectId @param {{ hash: string, body: string }} now */
+    presence: (projectId, now) => request("POST", `/v1/spaces/${encodeURIComponent(projectId)}/presence`, { body: now }),
   };
 }

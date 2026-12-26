@@ -1,45 +1,44 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { gitEnv, git, tempDir } from "./helpers.mjs";
-import { enrollAll, startTeam } from "./pro-team-helpers.mjs";
-import { serverRecords } from "./pro-concept-helpers.mjs";
+import { enrolled } from "./pro-team-helpers.mjs";
 import { envelope } from "./pro-helpers.mjs";
 
 /** A team of three (Ali, Paul, Sam), everyone joined and synced once. */
 export async function m4Team() {
-  const team = await startTeam();
-  const { ali, paul, sam } = team.devices;
-  await enrollAll(team, [ali, paul, sam]);
-  for (const d of [ali, paul, sam]) {
-    d.gitRun = (args) => git(d.root, args, d.home);
-    /** Publishes this person's presence the way the CLI does after a command. */
-    d.publish = async () => {
-      const r = await d.run(["sync", "--background", "--json"]);
-      assert.equal(r.status, 0, r.stderr + r.stdout);
-      return r;
-    };
-    /** Pulls everyone's records into this person's overlay (foreground sync). */
-    d.pull = async () => {
-      const r = await d.sync();
-      assert.equal(r.status, 0, JSON.stringify(r));
-      return r.data;
-    };
-    d.focus = async (task, flags = [], extraEnv) => {
-      const r = await d.run(["focus", task, ...flags, "--json"], extraEnv);
-      assert.equal(r.status, 0, r.stderr + r.stdout);
-      return envelope(r).data;
-    };
-    d.cmd = async (args, extraEnv) => {
-      const r = await d.run([...args, "--json"], extraEnv);
-      return { r, out: r.stdout.trim().startsWith("{") ? envelope(r) : null };
-    };
-    /** `presence` records of one person on the fake server. */
-    d.presenceOnServer = (who = d) => serverRecords(team.fake, team.pid).filter((r) => r.kind === "presence" && !r.deleted && r.author_id === who.account);
-  }
-  return { ...team, ali, paul, sam, requestCount: () => team.fake.state.log.length };
+  const team = await enrolled();
+  for (const d of Object.values(team.devices)) readyForPresence(team, d);
+  return team;
 }
+
+/** Adds what presence tests need to a computer of `team`. */
+export function readyForPresence(team, d) {
+  d.gitRun = (args) => git(d.root, args, d.home);
+  /** Publishes this person's presence the way the CLI does after a command. */
+  d.publish = async () => {
+    const r = await d.run(["sync", "--background", "--json"]);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    return r;
+  };
+  d.focus = async (task, flags = [], extraEnv) => {
+    const r = await d.run(["focus", task, ...flags, "--json"], extraEnv);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    return envelope(r).data;
+  };
+  d.cmd = async (args, extraEnv) => {
+    const r = await d.run([...args, "--json"], extraEnv);
+    return { r, out: r.stdout.trim().startsWith("{") ? envelope(r) : null };
+  };
+  /** What this person tells the team they do, a record per computer. */
+  d.presenceOnServer = () => Object.values(team.shared(d)).filter((r) => r.kind === "presence");
+  return d;
+}
+
+/** Plants what a teammate does, as text or as an object. */
+export const plantPresence = (team, who, body, device = "dev_planted") =>
+  team.fake.injectPeer(team.sync, { author_id: who.account, key: `presence/${device}`, kind: "presence", body: typeof body === "string" ? body : JSON.stringify(body) });
 
 /** Presence body a record carries, parsed. */
 export const presenceBody = (rec) => JSON.parse(rec.body);
@@ -47,8 +46,7 @@ export const presenceBody = (rec) => JSON.parse(rec.body);
 /** Rewrites the stored time of a teammate's presence in `viewer`'s overlay (the server's stamp). */
 export function ageOverlayPresence(viewer, who, ageMs) {
   const dir = viewer.overlay(who);
-  const files = [join(dir, "presence.json"), ...(existsSync(join(dir, "presence")) ? readdirSync(join(dir, "presence")).map((n) => join(dir, "presence", n)) : [])].filter((f) => existsSync(f));
-  for (const file of files) {
+  for (const file of readdirSync(join(dir, "presence")).map((n) => join(dir, "presence", n))) {
     const j = JSON.parse(readFileSync(file, "utf8"));
     j.at = Date.now() - ageMs;
     writeFileSync(file, JSON.stringify(j));

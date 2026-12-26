@@ -84,11 +84,11 @@ test("two homes on one account converge over three rounds with no duplicates", a
     }
     assert.deepEqual([readJournalBytes(a.bundle), readJournalBytes(b.bundle)], before);
 
-    // Every pushed change is a private hop (M1).
+    // The text asks for the team, and no team sync is on: that shares nothing.
     for (const req of fake.requests("POST", "/v1/spaces/")) {
       for (const c of req.body.changes) {
         assert.equal(c.kind, "hop");
-        assert.equal(c.visibility, "private");
+        assert.deepEqual([c.visibility, c.join], ["team", undefined]);
         assert.equal(c.base, null);
       }
     }

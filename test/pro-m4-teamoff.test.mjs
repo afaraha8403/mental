@@ -59,7 +59,7 @@ test("team off: why <file> and why <branch> use local git; heartbeat, status and
   assert.equal("team" in search, false);
   const show = mental(home, repo.root, ["team", "show"]);
   assert.equal(show.status, 0);
-  assert.match(show.stdout, /Not a team project/);
+  assert.match(show.stdout, /No team sync here/);
 });
 
 test("team off: with no teammate commits focus returns an empty list, and the focus is stored locally only", () => {
@@ -79,7 +79,7 @@ test("the peer text index is an FTS5 table in the cache sqlite and is rebuilt on
   try {
     await t.paul.focus("rework restore merge logic");
     await t.paul.publish();
-    await t.ali.pull();
+    await t.ali.ok();
     await t.ali.focus("rework restore merge");
     const read = () => {
       const db = new DatabaseSync(syncDbPath(t.ali.home, t.ali.id, { XDG_CACHE_HOME: join(t.ali.home, ".cache") }));
@@ -96,7 +96,7 @@ test("the peer text index is an FTS5 table in the cache sqlite and is rebuilt on
     assert.equal(read().sig, one.sig, "an unchanged overlay is not rebuilt");
     await t.paul.focus("rework restore merge logic again");
     await t.paul.publish();
-    await t.ali.pull();
+    await t.ali.ok();
     await t.ali.focus("rework restore merge");
     const two = read();
     assert.notEqual(two.sig, one.sig);
@@ -111,7 +111,7 @@ test("without node:sqlite the same text rule still applies (in-memory fallback)"
   try {
     await t.paul.focus("rework restore merge logic");
     await t.paul.publish();
-    await t.ali.pull();
+    await t.ali.ok();
     const noSqlite = join(t.ali.home, "no-sqlite.mjs");
     writeFileSync(noSqlite, 'import { syncBuiltinESMExports } from "node:module"; import { createRequire } from "node:module"; const r = createRequire(import.meta.url); const orig = r("node:module")._load; r("node:module")._load = function (req, ...a) { if (req === "node:sqlite" || req === "sqlite") throw new Error("no sqlite"); return orig.call(this, req, ...a); };\n');
     const run = (task) => {

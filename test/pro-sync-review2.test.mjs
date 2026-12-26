@@ -13,9 +13,9 @@ import { syncHops } from "../bin/lib/pro-sync.mjs";
 import { cacheMentalDir } from "../bin/lib/watermark.mjs";
 import { startFakeProServer } from "./fixtures/fake-pro-server.mjs";
 import { tempDir } from "./helpers.mjs";
-import { conceptDevice, conceptText, serverRecords, visibilityByKey } from "./pro-concept-helpers.mjs";
+import { conceptDevice, conceptText, serverRecords } from "./pro-concept-helpers.mjs";
 import { loginHome, waitFor } from "./pro-helpers.mjs";
-import { accountId, enrollAll, startTeam } from "./pro-team-helpers.mjs";
+import { enrolled } from "./pro-team-helpers.mjs";
 
 const withServer = (fn) => async () => {
   const fake = await startFakeProServer();
@@ -26,9 +26,8 @@ const withServer = (fn) => async () => {
   }
 };
 const withTeam = (names, fn) => async () => {
-  const team = await startTeam(names);
+  const team = await enrolled(names);
   try {
-    await enrollAll(team, names.map((n) => team.devices[n]));
     await fn(team, team.devices);
   } finally {
     await team.close();
@@ -37,7 +36,6 @@ const withTeam = (names, fn) => async () => {
 const projectId = (fake) => [...fake.state.projects.keys()][0];
 const record = (fake, key) => serverRecords(fake, projectId(fake)).find((r) => r.key === key);
 const envOf = (dev) => ({ XDG_CACHE_HOME: join(dev.home, ".cache") });
-const at = (text, ms) => text.replace(/timestamp: .*/, `timestamp: ${new Date(ms).toISOString()}`);
 const purge = (fake) => {
   const space = fake.state.spaces.get(projectId(fake));
   for (const [k, r] of space.records) if (r.deleted) space.records.delete(k);
@@ -138,13 +136,11 @@ test("an older version from a backup is held when the server forgot the delete, 
   assert.equal(record(fake, "notes/doc.md"), undefined);
 }));
 
-test("a conflict answer without a visibility does not take a shared note back", withTeam(["ali"], async ({ fake, pid }, { ali }) => {
-  const now = Date.now();
-  ali.put("notes/plan.md", at(conceptText({ title: "Plan" }), now));
-  await ali.sync();
-  assert.equal(visibilityByKey(fake, pid)["notes/plan.md"], "team");
-  ali.put("notes/plan.md", at(conceptText({ title: "Plan", body: "Mine." }), now));
-  const team = { projectDir: ali.projectDir, linkedAt: ali.binding().teamLinkedAt };
+test("a conflict answer without a visibility does not take a shared note back", withTeam(["ali"], async ({ fake, sharedKeys }, { ali }) => {
+  ali.put("notes/plan.md", conceptText({ title: "Plan" }));
+  await ali.ok();
+  assert.deepEqual(sharedKeys(ali), ["notes/plan.md"]);
+  ali.put("notes/plan.md", conceptText({ title: "Plan", body: "Mine." }));
   await direct(ali, fake, (c) => ({
     push: async (_p, changes) => ({
       ok: true, last_seq: 1,
@@ -153,15 +149,14 @@ test("a conflict answer without a visibility does not take a shared note back", 
         return { key: x.key, status: "conflict", server: { hash: s.hash, seq: s.seq, deleted: false, body: s.body } };
       }),
     }),
-  }), { team });
-  ali.put("notes/plan.md", at(conceptText({ title: "Plan", body: "Next edit." }), now));
-  const r = await ali.sync();
-  assert.equal(r.data.keptPrivate, 0);
-  assert.equal(visibilityByKey(fake, pid)["notes/plan.md"], "team");
+  }), { projectDir: ali.projectDir });
+  ali.put("notes/plan.md", conceptText({ title: "Plan", body: "Next edit." }));
+  await ali.ok();
+  assert.deepEqual(sharedKeys(ali), ["notes/plan.md"]);
 }));
 
 test("text a teammate took back is gone from the search index right after the sync", withTeam(["ali", "paul"], async (_team, { ali, paul }) => {
-  const text = (extra) => at(conceptText({ type: "Decision", title: "Merger", body: "Xylophone plan.", extra }), Date.now());
+  const text = (extra) => conceptText({ type: "Decision", title: "Merger", body: "Xylophone plan.", extra }).replace(/timestamp: .*/, `timestamp: ${new Date().toISOString()}`);
   paul.put("decisions/merger.md", text(""));
   await paul.sync();
   await ali.sync();
@@ -184,22 +179,6 @@ test("text a teammate took back is gone from the search index right after the sy
   assert.equal(existsSync(index) && /Xylophone/.test(readFileSync(index, "utf8")), false);
 }));
 
-test("a note from before the team link stays private after it was marked private for a while", withTeam(["ali"], async ({ fake, pid }, { ali }) => {
-  const now = Date.now();
-  ali.put("notes/old.md", conceptText({ title: "Old" }));
-  await ali.sync();
-  ali.put("notes/old.md", at(conceptText({ title: "Old", extra: "from: boss\n" }), now));
-  await ali.sync();
-  ali.put("notes/old.md", at(conceptText({ title: "Old", body: "Again." }), now));
-  await ali.sync();
-  assert.equal(visibilityByKey(fake, pid)["notes/old.md"], "private");
-  ali.put("notes/marked.md", conceptText({ title: "Marked", extra: "visibility: private\n" }));
-  await ali.sync();
-  ali.put("notes/marked.md", at(conceptText({ title: "Marked" }), now));
-  await ali.sync();
-  assert.equal(visibilityByKey(fake, pid)["notes/marked.md"], "private", "also when it was marked from the start");
-}));
-
 test("a server that only manages small pages is asked for smaller and smaller ones", withServer(async (fake) => {
   const a = conceptDevice(fake);
   const b = conceptDevice(fake);
@@ -218,14 +197,14 @@ test("a lock file dated in the future does not block for good", () => {
   assert.equal(withFileLock(lock, () => 1), 1);
 });
 
-test("a focus set while another sync runs is published after it", withTeam(["ali"], async ({ fake, pid }, { ali }) => {
+test("a focus set while another sync runs is published after it", withTeam(["ali"], async ({ shared }, { ali }) => {
   await ali.sync();
   const lock = join(cacheMentalDir(ali.home, envOf(ali)), `${ali.id}.pro-sync.lock`);
   writeFileSync(lock, "1 other\n");
   await ali.run(["focus", "Write the plan", "--json"], { MENTAL_PRO_BACKGROUND: "1" });
   await new Promise((done) => setTimeout(done, 700));
   rmSync(lock);
-  await waitFor(() => serverRecords(fake, pid).some((r) => r.kind === "presence" && !r.deleted && /Write the plan/.test(r.body)), { what: "the focus on the server" });
+  await waitFor(() => Object.values(shared(ali)).some((r) => r.kind === "presence" && /Write the plan/.test(r.body)), { what: "the focus on the server" });
 }));
 
 test("heartbeat hears about a full space, a lapsed plan and restored files that wait", () => {
@@ -243,7 +222,7 @@ test("heartbeat hears about a full space, a lapsed plan and restored files that 
   assert.equal(code({ heldRecords: [{ path: "notes/a.md", kinds: ["restored_deleted"] }] }), "restored_deleted");
 });
 
-test("a private hop that came back from the server is not told through presence", withTeam(["ali"], async ({ fake, pid }, { ali }) => {
+test("a private hop that came back from the server is not told through presence", withTeam(["ali"], async ({ shared }, { ali }) => {
   const day = new Date(Date.now() - 60_000);
   const two = (n) => String(n).padStart(2, "0");
   const date = `${day.getFullYear()}-${two(day.getMonth() + 1)}-${two(day.getDate())}`;
@@ -253,35 +232,37 @@ test("a private hop that came back from the server is not told through presence"
   await ali.sync(["--background"]);
   await ali.sync(["--background"]);
   assert.match(ali.read(`journal/${date}.md`), /quiet resume/);
-  const presence = serverRecords(fake, pid).filter((r) => r.kind === "presence" && !r.deleted);
+  const presence = Object.values(shared(ali)).filter((r) => r.kind === "presence");
   assert.equal(presence.length, 1);
   assert.doesNotMatch(presence[0].body, /quiet/i);
 }));
 
-test("a lost folder does not hide that someone else signed in", withTeam(["ali", "paul"], async ({ fake, pid }, { ali }) => {
+test("a lost folder does not hide that someone else signed in", withTeam(["ali", "paul"], async ({ fake, sharedKeys }, { ali, paul }) => {
   ali.put("notes/a.md", conceptText({ title: "a" }));
-  await ali.sync();
-  const ledger = openLedger(ali.home, ali.id, pid, envOf(ali));
+  await ali.ok();
+  const ledger = openLedger(ali.home, ali.id, ali.pid, envOf(ali));
   ledger.setInfo("account", null);
   ledger.close();
-  loginHome(ali.home, fake, accountId("paul"));
+  fake.state.projects.get(ali.pid).ownerId = paul.account;
+  loginHome(ali.home, fake, paul.account);
   renameSync(ali.bundle, `${ali.bundle}.away`);
-  ali.put("notes/before.md", at(conceptText({ title: "before" }), Date.now() - 1000));
-  await ali.sync();
-  assert.equal(visibilityByKey(fake, pid)["notes/before.md"], "private");
+  ali.put("notes/before.md", conceptText({ title: "before" }));
+  await ali.ok();
+  assert.ok(fake.liveKeys(ali.pid, paul.account).includes("notes/before.md"));
+  assert.deepEqual(sharedKeys(paul), []);
 }));
 
-test("a teammate's folder that could not be emptied is emptied by a later sync", { skip: process.getuid?.() === 0 || process.platform === "win32" }, withTeam(["ali", "paul"], async ({ fake, pid }, { ali, paul }) => {
-  paul.put("notes/plan.md", at(conceptText({ title: "Plan" }), Date.now()));
+test("a teammate's folder that could not be emptied is emptied by a later sync", { skip: process.getuid?.() === 0 || process.platform === "win32" }, withTeam(["ali", "paul"], async ({ sync }, { ali, paul }) => {
+  paul.put("notes/plan.md", conceptText({ title: "Plan" }));
   await paul.sync();
   await ali.sync();
   const dir = join(ali.overlay(paul), "notes");
   assert.ok(existsSync(join(dir, "plan.md")));
   paul.rm("notes/plan.md");
   await paul.sync();
-  const space = fake.state.spaces.get(pid);
-  for (const [k, r] of space.records) if (r.deleted) space.records.delete(k);
-  space.purgedSeq = space.lastSeq;
+  // The team space has forgotten that delete, so only a read from the start shows that the note is gone.
+  for (const [k, r] of sync.space) if (r.deleted) sync.space.delete(k);
+  sync.purgedSeq = sync.lastSeq;
   chmodSync(dir, 0o555);
   try {
     assert.equal((await ali.sync()).ok, true);
@@ -317,7 +298,7 @@ test("a folder lost in the middle of a restore does not turn into deletes", with
   const restoredAt = new Date(Date.now() + 1000).toISOString();
   let calls = 0;
   const r = await direct(a, fake, (c) => ({
-    changes: async (p, since) => ((calls += 1) === 1 ? { ...(await c.changes(p, since, 1)), more: true } : { ok: true, changes: [], last_seq: 999, more: true }),
+    changes: async (p, since) => ((calls += 1) === 1 ? { ...(await c.changes(p, since, { limit: 1 })), more: true } : { ok: true, changes: [], last_seq: 999, more: true }),
   }), { restoredAt });
   assert.equal(r.partial, "stalled");
   rmSync(a.bundle, { recursive: true });

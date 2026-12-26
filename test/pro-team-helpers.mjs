@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { startFakeProServer } from "./fixtures/fake-pro-server.mjs";
 import { conceptDevice } from "./pro-concept-helpers.mjs";
@@ -31,41 +31,61 @@ export function walkFiles(dir) {
   return out.sort();
 }
 
+/** A computer of a team member: a `conceptDevice` that also knows its project, its copies of the others' notes and its hops. */
+function teamDevice(fake, name) {
+  const dev = conceptDevice(fake, {}, accountId(name));
+  dev.name = name;
+  dev.account = accountId(name);
+  dev.binding = () => JSON.parse(readFileSync(join(dev.home, ".mental", "bindings.json"), "utf8")).bindings.find((b) => b.id === dev.id);
+  Object.defineProperty(dev, "pid", { get: () => dev.binding()?.serverProjectId });
+  Object.defineProperty(dev, "projectDir", { get: () => join(dev.home, ".cache", "mental", "pro", dev.pid) });
+  dev.overlay = (who) => join(dev.projectDir, "peers", who.account ?? who);
+  dev.overlayFiles = (who) => walkFiles(dev.overlay(who));
+  dev.teamInfo = () => JSON.parse(readFileSync(join(dev.projectDir, "team.json"), "utf8"));
+  dev.hop = async (title) => {
+    const r = await dev.run(["journal", "--title", title, "--resume", "next", "--json"]);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+  };
+  /** A sync that must work. Returns its data. */
+  dev.ok = async (flags = []) => {
+    const r = await dev.sync(flags);
+    assert.equal(r.ok, true, `${name}: ${JSON.stringify(r)}`);
+    return r.data;
+  };
+  return dev;
+}
+
 /**
- * A fake server with one team project and a device per person (same repo origin, own home).
- * Nobody is bound yet: call `enroll`.
+ * A fake server with a team sync for the test repository, and a computer per person (same origin, own home). Each
+ * person has a project of their own. Nobody has synced or joined yet: call `enroll`.
  * @param {string[]} [names]
  * @param {object} [fakeOpts]
  */
 export async function startTeam(names = ["ali", "paul", "sam"], fakeOpts = {}) {
-  const fake = await startFakeProServer({ ticketApproveAfterPolls: 2, ...fakeOpts });
-  const pid = fake.createTeamProject({ name: "Garde Robe", origins: [ORIGIN_NORM], ownerAccountId: accountId("ali"), ownerHandle: "ali" });
-  const team = { fake, pid, devices: {}, close: () => fake.close() };
+  const fake = await startFakeProServer(fakeOpts);
+  const sync = fake.startTeam(ORIGIN_NORM);
+  /** @type {Record<string, ReturnType<typeof teamDevice>>} */
+  const devices = {};
   for (const name of names) {
-    const dev = conceptDevice(fake, {}, accountId(name));
-    dev.name = name;
-    dev.account = accountId(name);
-    dev.projectDir = join(dev.home, ".cache", "mental", "pro", pid);
-    dev.overlay = (who) => join(dev.projectDir, "peers", who.account ?? who);
-    dev.overlayFiles = (who) => walkFiles(dev.overlay(who));
-    dev.binding = () => JSON.parse(readFileSync(join(dev.home, ".mental", "bindings.json"), "utf8")).bindings.find((b) => b.id === dev.id);
-    dev.hop = async (title) => {
-      const r = await dev.run(["journal", "--title", title, "--resume", "next", "--json"]);
-      assert.equal(r.status, 0, r.stderr + r.stdout);
-    };
-    team.devices[name] = dev;
+    fake.state.proAccounts.add(accountId(name));
+    devices[name] = teamDevice(fake, name);
   }
-  return team;
+  return {
+    fake, sync, devices, close: () => fake.close(),
+    /** What the others can read of this person: key to record. */
+    shared: (dev) => fake.teamNotes(sync, dev.account),
+    /** The keys of the notes and hops that this person shares, without presence. */
+    sharedKeys: (dev) => Object.values(fake.teamNotes(sync, dev.account)).filter((r) => r.kind !== "presence").map((r) => r.key).sort(),
+    /** Another computer of the same person. It has not synced yet. */
+    secondComputer: (dev) => teamDevice(fake, dev.name),
+  };
 }
 
-/** Admits a person to the team project and runs `mental join --yes` for them. Returns the CLI envelope. */
-export async function enroll(team, dev, handle = dev.name) {
-  team.fake.addMember(team.pid, dev.account, handle);
-  const ticket = team.fake.createJoinTicket({ accountId: dev.account, projectId: team.pid });
-  const r = await dev.run(["join", ticket, "--yes", "--json"]);
-  assert.equal(r.status, 0, `join ${dev.name}: ${r.stderr}${r.stdout}`);
-  backdateTeamLink(dev);
-  return JSON.parse(r.stdout);
+/** A person syncs, joins on the dashboard and syncs again, so that this computer knows of the join. */
+export async function enroll(team, dev) {
+  await dev.ok();
+  team.fake.join(team.sync, dev.account, dev.name);
+  return dev.ok();
 }
 
 /**
@@ -81,18 +101,11 @@ export async function enrollAll(team, devices) {
   }
 }
 
-/**
- * Moves `teamLinkedAt` two minutes back. Hops carry a heading time with minute precision, and a hop
- * from the minute of linking counts as history, so tests that write a hop right after joining
- * need the cut-off to be in the past. Tests of the cut-off itself do not call this.
- */
-export function backdateTeamLink(dev) {
-  const file = join(dev.home, ".mental", "bindings.json");
-  const data = JSON.parse(readFileSync(file, "utf8"));
-  const b = data.bindings.find((x) => x.id === dev.id);
-  assert.ok(b?.teamLinkedAt, "join stamped the binding");
-  b.teamLinkedAt = new Date(Date.parse(b.teamLinkedAt) - 120_000).toISOString();
-  writeFileSync(file, JSON.stringify(data, null, 2));
+/** A team in which everyone has joined. The people are also fields of the result. */
+export async function enrolled(names = ["ali", "paul", "sam"], fakeOpts = {}) {
+  const team = await startTeam(names, fakeOpts);
+  await enrollAll(team, Object.values(team.devices));
+  return { ...team, ...team.devices };
 }
 
 /** The dashboard's approval of a device code, as a browser sends it. */

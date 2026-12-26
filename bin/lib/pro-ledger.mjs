@@ -4,17 +4,21 @@
  *
  * Data shapes, all per server project unless noted:
  * - `sync_ledger`: key → `baseHash` (the hash both sides last agreed on, `"-"` for a tombstone),
- *   `seq`, `visibility`, and `history` (1: kept private only because it is older than the team link).
- *   For a private hop, `history` 0 means that its day already said `visibility: team` here when the
- *   private record arrived: someone asked for privacy elsewhere, and only a new mark may undo that.
+ *   `seq`, `visibility`, `sharedFrom` (the join under which teammates get it, null when they do not, 0
+ *   when a newer version took its place) and `teamAsked`. For a private hop, `teamAsked` means that its
+ *   day already said `visibility: team` here when the private record arrived: someone asked for
+ *   privacy elsewhere, and only a new mark may undo that.
+ * - `sync_baseline`: keys that were on this computer before it knew of the join, and that the server
+ *   does not have yet. They are never shared by themselves.
  * - `sync_state.last_seq`: the pull cursor.
  * - `sync_inbox`: records that were pulled but not applied yet (deletes waiting for the end of the
  *   pull or for a confirmation, records the disk refused). The cursor may move past them.
  * - `sync_held`: files a restore brought back that the server had deleted.
  * - `sync_info`: small facts: `account`, `reconcile` (the unfinished re-read), `restored`, `purged`
  *   (the server's purge mark when that re-read began), `root` (which folder the rows describe),
- *   `guard` (how many live records there were when deletes were held), `overlay` (`stale` when the
- *   teammates' folder must be emptied and read again).
+ *   `guard` (how many live records there were when deletes were held), `join` (the join that the
+ *   baseline belongs to), `team` (where the next read of the teammates' notes goes on; without it the
+ *   teammates' folder says nothing and is emptied).
  * - `sync_seen`: keys met so far by an unfinished re-read.
  * - `sync_files` (per bundle): what one version of a file says, so an unchanged file is not read again.
  *   It lives in this database on purpose: ledger and cache are always lost together.
@@ -26,21 +30,24 @@ import { loadDatabaseSync, syncDbPath } from "./index.mjs";
 import { ProError } from "./pro-client.mjs";
 
 /** Bump when the meaning of a cached file fact changes; older rows are then ignored. */
-const FILE_FACTS_VERSION = 2;
+const FILE_FACTS_VERSION = 3;
 /** Finished pages are written at most this often; the last one is always written. */
 const FLUSH_GAP_MS = 250;
-const TABLES = ["sync_ledger", "sync_state", "sync_held", "sync_meta", "sync_inbox", "sync_info", "sync_seen"];
+const TABLES = ["sync_ledger", "sync_state", "sync_held", "sync_meta", "sync_inbox", "sync_info", "sync_seen", "sync_baseline"];
+/** The stamp of no file. @type {[number, number, number]} */
+const NEVER = [-1, -1, -1];
 const SQLITE_CORRUPT = 11;
 const SQLITE_NOTADB = 26;
 
 const SCHEMA = `
-CREATE TABLE IF NOT EXISTS sync_ledger (project TEXT NOT NULL, key TEXT NOT NULL, base_hash TEXT NOT NULL, seq INTEGER NOT NULL, visibility TEXT NOT NULL DEFAULT 'private', PRIMARY KEY (project, key));
+CREATE TABLE IF NOT EXISTS sync_ledger (project TEXT NOT NULL, key TEXT NOT NULL, base_hash TEXT NOT NULL, seq INTEGER NOT NULL, visibility TEXT NOT NULL DEFAULT 'private', shared_from INTEGER, team_asked INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (project, key));
 CREATE TABLE IF NOT EXISTS sync_state (project TEXT PRIMARY KEY, last_seq INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sync_held (project TEXT NOT NULL, key TEXT NOT NULL, seq INTEGER NOT NULL, visibility TEXT NOT NULL, PRIMARY KEY (project, key));
 CREATE TABLE IF NOT EXISTS sync_meta (project TEXT PRIMARY KEY, completed_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sync_inbox (project TEXT NOT NULL, author TEXT NOT NULL, key TEXT NOT NULL, reason TEXT NOT NULL, change TEXT NOT NULL, PRIMARY KEY (project, author, key));
 CREATE TABLE IF NOT EXISTS sync_info (project TEXT NOT NULL, k TEXT NOT NULL, v TEXT NOT NULL, PRIMARY KEY (project, k));
 CREATE TABLE IF NOT EXISTS sync_seen (project TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (project, key));
+CREATE TABLE IF NOT EXISTS sync_baseline (project TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (project, key));
 CREATE TABLE IF NOT EXISTS sync_files (path TEXT PRIMARY KEY, version INTEGER NOT NULL, mtime REAL NOT NULL, ctime REAL NOT NULL, size INTEGER NOT NULL, facts TEXT NOT NULL);
 `;
 
@@ -63,7 +70,7 @@ const cacheError = (err) => new ProError("cache_error", `Mental could not use it
 /** Adds the columns that older caches lack. Each step runs once. @param {import("node:sqlite").DatabaseSync} db */
 function upgrade(db) {
   const has = (name) => db.prepare("PRAGMA table_info(sync_ledger)").all().some((c) => c.name === name);
-  if (has("visibility") && has("history")) return;
+  if (has("visibility") && has("shared_from")) return;
   db.exec("BEGIN IMMEDIATE");
   try {
     // A cache from the M1 CLI has no visibility column. That CLI pulled every change and ignored
@@ -72,7 +79,10 @@ function upgrade(db) {
       db.exec("ALTER TABLE sync_ledger ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private'");
       db.exec("UPDATE sync_state SET last_seq = 0");
     }
-    if (!has("history")) db.exec("ALTER TABLE sync_ledger ADD COLUMN history INTEGER");
+    if (!has("shared_from")) {
+      db.exec("ALTER TABLE sync_ledger ADD COLUMN shared_from INTEGER");
+      db.exec("ALTER TABLE sync_ledger ADD COLUMN team_asked INTEGER NOT NULL DEFAULT 0");
+    }
     db.exec("COMMIT");
   } catch (err) {
     db.exec("ROLLBACK");
@@ -117,7 +127,7 @@ function openDatabase(file, read) {
 }
 
 /**
- * @typedef {{ baseHash: string, seq: number, visibility: "team" | "private", history: boolean | null }} LedgerRow
+ * @typedef {{ baseHash: string, seq: number, visibility: "team" | "private", sharedFrom: number | null, teamAsked: boolean }} LedgerRow
  * @typedef {{ author: string, key: string, reason: string, change: any }} InboxItem
  */
 
@@ -135,14 +145,15 @@ function readStored(db, project) {
   return {
     /** @type {Map<string, LedgerRow>} */
     rows: new Map(
-      select("SELECT key, base_hash, seq, visibility, history FROM sync_ledger WHERE project = ?").map((r) => [
+      select("SELECT key, base_hash, seq, visibility, shared_from, team_asked FROM sync_ledger WHERE project = ?").map((r) => [
         String(r.key),
-        { baseHash: String(r.base_hash), seq: Number(r.seq), visibility: team(r.visibility), history: r.history === null ? null : Number(r.history) === 1 },
+        { baseHash: String(r.base_hash), seq: Number(r.seq), visibility: team(r.visibility), sharedFrom: r.shared_from === null ? null : Number(r.shared_from), teamAsked: Number(r.team_asked) === 1 },
       ]),
     ),
     held: new Map(select("SELECT key, seq, visibility FROM sync_held WHERE project = ?").map((r) => [String(r.key), { seq: Number(r.seq), visibility: team(r.visibility) }])),
     info: new Map(select("SELECT k, v FROM sync_info WHERE project = ?").map((r) => [String(r.k), String(r.v)])),
     seen: new Set(select("SELECT key FROM sync_seen WHERE project = ?").map((r) => String(r.key))),
+    baseline: new Set(select("SELECT key FROM sync_baseline WHERE project = ?").map((r) => String(r.key))),
     inbox,
     cursor: Number(select("SELECT last_seq FROM sync_state WHERE project = ?")[0]?.last_seq ?? 0),
     completedAt: select("SELECT completed_at FROM sync_meta WHERE project = ?")[0]?.completed_at ?? null,
@@ -165,7 +176,7 @@ function readStored(db, project) {
  */
 export function openLedger(home, localId, serverProjectId, env, lock = null) {
   const { db, stored } = openDatabase(syncDbPath(home, localId, env), (d) => readStored(d, serverProjectId));
-  const { rows, held, info, seen, inbox } = stored;
+  const { rows, held, info, seen, inbox, baseline } = stored;
   let { cursor, completedAt } = stored;
   /** @type {Map<string, { stamp: [number, number, number], facts: any }> | null} */
   let files = null;
@@ -221,19 +232,21 @@ export function openLedger(home, localId, serverProjectId, env, lock = null) {
     get: (key) => rows.get(key) ?? null,
     /**
      * @param {string} key @param {string} baseHash @param {number} seq @param {"team" | "private"} [visibility]
-     * @param {boolean | null} [history] Whether it is private only because it is older than the team link.
+     * @param {{ sharedFrom?: number | null, teamAsked?: boolean }} [team]
      */
-    set(key, baseHash, seq, visibility = "private", history = null) {
+    set(key, baseHash, seq, visibility = "private", { sharedFrom = null, teamAsked = false } = {}) {
       if (!isSeq(seq)) throw malformedSeq("ledger");
       const was = rows.get(key);
-      if (was && was.baseHash === baseHash && was.seq === seq && was.visibility === visibility && was.history === history) return;
-      rows.set(key, { baseHash, seq, visibility, history });
-      later(`row ${key}`, "INSERT OR REPLACE INTO sync_ledger (project, key, base_hash, seq, visibility, history) VALUES (?, ?, ?, ?, ?, ?)", serverProjectId, key, baseHash, seq, visibility, history === null ? null : history ? 1 : 0);
+      if (was && was.baseHash === baseHash && was.seq === seq && was.visibility === visibility && was.sharedFrom === sharedFrom && was.teamAsked === teamAsked) return;
+      rows.set(key, { baseHash, seq, visibility, sharedFrom, teamAsked });
+      later(`row ${key}`, "INSERT OR REPLACE INTO sync_ledger (project, key, base_hash, seq, visibility, shared_from, team_asked) VALUES (?, ?, ?, ?, ?, ?, ?)", serverProjectId, key, baseHash, seq, visibility, sharedFrom, teamAsked ? 1 : 0);
     },
     /** Forgets one key. @param {string} key */
     drop(key) {
       if (rows.delete(key)) later(`row ${key}`, "DELETE FROM sync_ledger WHERE project = ? AND key = ?", serverProjectId, key);
     },
+    /** Whether the server holds a live record of this key, as far as this computer knows. @param {string} key */
+    isLive: (key) => rows.has(key) && rows.get(key)?.baseHash !== "-",
     /** Every row of this project, by key. */
     all: () => new Map(rows),
     lastSeq: () => cursor,
@@ -278,9 +291,9 @@ export function openLedger(home, localId, serverProjectId, env, lock = null) {
       const id = inboxId(author, key);
       if (inbox.delete(id)) later(`inbox ${id}`, "DELETE FROM sync_inbox WHERE project = ? AND author = ? AND key = ?", serverProjectId, author, key);
     },
-    /** @param {"account" | "reconcile" | "restored" | "purged" | "root" | "guard" | "overlay"} k @returns {string | null} */
+    /** @param {"account" | "reconcile" | "restored" | "purged" | "root" | "guard" | "join" | "team"} k @returns {string | null} */
     info: (k) => info.get(k) ?? null,
-    /** @param {"account" | "reconcile" | "restored" | "purged" | "root" | "guard" | "overlay"} k @param {string | null} v */
+    /** @param {"account" | "reconcile" | "restored" | "purged" | "root" | "guard" | "join" | "team"} k @param {string | null} v */
     setInfo(k, v) {
       if ((info.get(k) ?? null) === v) return;
       if (v === null) {
@@ -294,6 +307,19 @@ export function openLedger(home, localId, serverProjectId, env, lock = null) {
     inboxClear() {
       for (const { author, key } of [...inbox.values()]) ledger.inboxDrop(author, key);
     },
+    /** @param {string} key */
+    inBaseline: (key) => baseline.has(key),
+    /** Notes that a key must not be shared by itself. @param {string} key */
+    addBaseline(key) {
+      if (baseline.has(key)) return;
+      baseline.add(key);
+      later(`baseline ${key}`, "INSERT OR IGNORE INTO sync_baseline (project, key) VALUES (?, ?)", serverProjectId, key);
+    },
+    /** @param {string} key */
+    dropBaseline(key) {
+      if (baseline.delete(key)) later(`baseline ${key}`, "DELETE FROM sync_baseline WHERE project = ? AND key = ?", serverProjectId, key);
+    },
+    baseline: () => [...baseline],
     /** Keys met by the unfinished re-read. */
     seen: () => seen,
     /** @param {string} key */
@@ -328,7 +354,9 @@ export function openLedger(home, localId, serverProjectId, env, lock = null) {
     lastFacts: (path) => loadFiles().get(path)?.facts ?? null,
     /** @param {string} path @param {[number, number, number]} stamp @param {any} facts */
     setFileFacts(path, stamp, facts) {
-      if (!db || !isSettled(stamp)) return;
+      if (!db) return;
+      // Too new to trust for reading less, but it still says what an edit replaces.
+      if (!isSettled(stamp)) stamp = NEVER;
       const known = loadFiles().get(path);
       if (known && sameStamp(known.stamp, stamp) && JSON.stringify(known.facts) === JSON.stringify(facts)) return;
       loadFiles().set(path, { stamp, facts });
@@ -350,6 +378,7 @@ export function openLedger(home, localId, serverProjectId, env, lock = null) {
       inbox.clear();
       info.clear();
       seen.clear();
+      baseline.clear();
       cursor = 0;
       completedAt = null;
       for (const t of TABLES) later(`reset ${t}`, `DELETE FROM ${t} WHERE project = ?`, serverProjectId);

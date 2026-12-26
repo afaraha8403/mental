@@ -6,26 +6,22 @@ import { sha256 } from "../bin/lib/pro-concepts.mjs";
 import { hopWireBody } from "../bin/lib/pro-hops.mjs";
 import { conceptText } from "./pro-concept-helpers.mjs";
 import { symlinkSkip, tempHome } from "./helpers.mjs";
-import { enroll, startTeam, walkFiles } from "./pro-team-helpers.mjs";
+import { enrolled, walkFiles } from "./pro-team-helpers.mjs";
 
-async function twoPeople() {
-  const t = await startTeam(["ali", "paul"]);
-  for (const d of [t.devices.ali, t.devices.paul]) await enroll(t, d);
-  return { ...t, ali: t.devices.ali, paul: t.devices.paul };
-}
+const twoPeople = () => enrolled(["ali", "paul"]);
 
 const NOTE = (title) => conceptText({ title });
 const HOP = (heading, rest = "Resume: next") => hopWireBody("2026-03-02", { heading, body: rest });
 // Files the sync itself may create next to the overlay: the cache database and sync state.
-const CACHE_NOISE = /(\.sqlite(-wal|-shm)?|\.pro-sync\.(json|stamp|lock)|\/project\.json)$/;
+const CACHE_NOISE = /(\.sqlite(-wal|-shm)?|\.pro-sync\.(json|stamp|lock)|\/team\.json)$/;
 
 /** Plants hostile records as `paul` and syncs Ali. Returns the rejections and what appeared on disk. */
 async function attack(t, records) {
   const before = new Set(walkFiles(t.ali.home));
-  for (const r of records) t.fake.inject(t.pid, { author_id: t.paul.account, kind: "note", ...r });
+  for (const r of records) t.fake.injectPeer(t.sync, { author_id: t.paul.account, kind: "note", ...r });
   const out = await t.ali.sync();
   assert.equal(out.ok, true, JSON.stringify(out));
-  const peerRoot = `.cache/mental/pro/${t.pid}/peers/${t.paul.account}/`;
+  const peerRoot = `.cache/mental/pro/${t.ali.pid}/peers/${t.paul.account}/`;
   const created = walkFiles(t.ali.home).filter((f) => !before.has(f));
   const stray = created.filter((f) => !f.startsWith(peerRoot) && !CACHE_NOISE.test(f));
   return { out: out.data, created, stray, peerRoot, reasons: Object.fromEntries(out.data.rejectedRecords.map((x) => [x.key, x.reason])) };
@@ -106,7 +102,7 @@ test("a hostile author id never becomes a path", async () => {
   try {
     const ids = ["../../evil", "acc_x/../../y", "..", ".", "a/b", "acc\u0000x", "", "x".repeat(65), "acc x"];
     for (const author_id of ids) {
-      t.fake.inject(t.pid, { author_id, kind: "note", key: "notes/a.md", body: NOTE("hostile author") });
+      t.fake.injectPeer(t.sync, { author_id, kind: "note", key: "notes/a.md", body: NOTE("hostile author") });
     }
     const before = new Set(walkFiles(t.ali.home));
     const out = await t.ali.sync();
@@ -149,9 +145,9 @@ test("a peer cannot delete outside the overlay, nor with a forged tombstone", as
   try {
     const own = await t.ali.decide("Ali's decision");
     await t.ali.sync();
-    t.fake.inject(t.pid, { author_id: t.paul.account, kind: "decision", key: own, deleted: true });
-    t.fake.inject(t.pid, { author_id: t.paul.account, kind: "decision", key: "decisions/../../bindings.md", deleted: true });
-    t.fake.inject(t.pid, { author_id: t.paul.account, kind: "decision", key: "decisions/forged.md", deleted: true, hash: "a".repeat(64) });
+    t.fake.injectPeer(t.sync, { author_id: t.paul.account, kind: "decision", key: own, deleted: true });
+    t.fake.injectPeer(t.sync, { author_id: t.paul.account, kind: "decision", key: "decisions/../../bindings.md", deleted: true });
+    t.fake.injectPeer(t.sync, { author_id: t.paul.account, kind: "decision", key: "decisions/forged.md", deleted: true, hash: "a".repeat(64) });
     const out = await t.ali.sync();
     assert.equal(out.ok, true, JSON.stringify(out));
     assert.notEqual(t.ali.read(own), null, "a teammate's tombstone for the same path never touches Ali's file");
@@ -162,11 +158,11 @@ test("a peer cannot delete outside the overlay, nor with a forged tombstone", as
   }
 });
 
-test("a peer's status is not stored, and a presence that is not valid presence is rejected, not stored (M4 reads presence)", async () => {
+test("a peer's status is not stored, and a presence that is not valid presence is rejected", async () => {
   const t = await twoPeople();
   try {
     const r = await attack(t, [
-      { kind: "presence", key: "presence", body: '{"branch":"x"}' },
+      { kind: "presence", key: "presence/dev_x", body: '{"branch":"x"}' },
       { kind: "status", key: "status/current.md", body: "---\ntype: Status\n---\nsecret titles\n" },
     ]);
     assert.deepEqual(r.created.filter((f) => f.startsWith(r.peerRoot)), []);
@@ -200,7 +196,7 @@ test("a symlinked peer folder is refused as a whole", { skip: symlinkSkip }, asy
     const outside = tempHome("mental-outside-");
     mkdirSync(join(t.ali.projectDir, "peers"), { recursive: true });
     symlinkSync(outside, join(t.ali.projectDir, "peers", t.paul.account), "dir");
-    t.fake.inject(t.pid, { author_id: t.paul.account, kind: "note", key: "notes/a.md", body: NOTE("folder link") });
+    t.fake.injectPeer(t.sync, { author_id: t.paul.account, kind: "note", key: "notes/a.md", body: NOTE("folder link") });
     const out = await t.ali.sync();
     assert.equal(out.ok, true, JSON.stringify(out));
     assert.deepEqual(walkFiles(outside), []);

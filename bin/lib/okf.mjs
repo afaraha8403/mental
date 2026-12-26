@@ -275,14 +275,11 @@ export function frontmatterPairs(text) {
  * regard to case or surrounding whitespace, and any duplicate key able to make it private.
  * `status/current.md` is always private, because it lists the titles of private records.
  * @param {string} key @param {string} text
- * @returns {{ own: "team" | "private", explicit: boolean, at: number | null }} `explicit`: the text
- * says `visibility: team`. `at`: its frontmatter timestamp in ms.
+ * @returns {{ own: "team" | "private", explicit: boolean }} `explicit`: the text says `visibility: team`.
  */
 export function classifyText(key, text) {
   const pairs = key === "status/current.md" ? null : frontmatterPairs(text);
-  if (!pairs) return { own: "private", explicit: false, at: null };
-  // normalizeValue lowercases, which is harmless for an ISO timestamp.
-  const at = Date.parse((pairs.find(([k]) => k === "timestamp")?.[1] ?? "").toUpperCase());
+  if (!pairs) return { own: "private", explicit: false };
   const asksPrivacy = pairs.some(
     ([k, v]) =>
       (k === "visibility" && v !== "team") ||
@@ -290,7 +287,7 @@ export function classifyText(key, text) {
       k === "from" ||
       (k === "redact" && ["false", "no", "off", "0"].includes(v)),
   );
-  return { own: asksPrivacy ? "private" : "team", explicit: pairs.some(([k, v]) => k === "visibility" && v === "team"), at: Number.isFinite(at) ? at : null };
+  return { own: asksPrivacy ? "private" : "team", explicit: pairs.some(([k, v]) => k === "visibility" && v === "team") };
 }
 
 /**

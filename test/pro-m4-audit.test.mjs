@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { commitFile, m4Team } from "./pro-m4-helpers.mjs";
+import { commitFile, m4Team, plantPresence } from "./pro-m4-helpers.mjs";
 import { waitFor } from "./pro-helpers.mjs";
 import { plain, redactPresenceText, validatePresence } from "../bin/lib/team-presence.mjs";
 import * as teamRelated from "../bin/lib/team-related.mjs";
@@ -31,14 +31,11 @@ const ftsRows = (dev) => {
 /** Paul has a hostile handle and branch, a presence on shared paths, and a decided decision. */
 async function hostileTeam() {
   const t = await m4Team();
-  t.fake.addMember(t.pid, t.paul.account, HOSTILE);
-  t.fake.inject(t.pid, {
-    author_id: t.paul.account, key: "presence", kind: "presence",
-    body: JSON.stringify({ v: 1, branch: HOSTILE, paths: ["src/real.ts"], focus: { text: "auth session token cache rework", paths: [], tags: ["auth"], source: "focus" } }),
-  });
+  t.sync.members.get(t.paul.account).handle = HOSTILE;
+  plantPresence(t, t.paul, { v: 1, branch: HOSTILE, paths: ["src/real.ts"], focus: { text: "auth session token cache rework", paths: [], tags: ["auth"], source: "focus" } });
   await t.paul.decide(TITLE, "Merge law beats last-writer-wins.", ["--tag", "sync", "--status", "decided"]);
   await t.paul.sync();
-  await t.ali.pull();
+  await t.ali.ok();
   return t;
 }
 
@@ -78,12 +75,9 @@ test("fix 2: a conflict is fenced as data under the untrusted header, with the i
 test("fix 2: json overlap and conflict rows are marked untrusted; handle and branch are capped and plain", async () => {
   const t = await hostileTeam();
   try {
-    t.fake.addMember(t.pid, t.sam.account, `${"h".repeat(100)}\u202e`);
-    t.fake.inject(t.pid, {
-      author_id: t.sam.account, key: "presence", kind: "presence",
-      body: JSON.stringify({ v: 1, branch: "b".repeat(300), paths: ["src/real.ts"] }),
-    });
-    await t.ali.pull();
+    t.sync.members.get(t.sam.account).handle = `${"h".repeat(100)}\u202e`;
+    plantPresence(t, t.sam, { v: 1, branch: "b".repeat(300), paths: ["src/real.ts"] });
+    await t.ali.ok();
     commitFile(t.ali, "src/real.ts");
     writeFileSync(join(t.ali.root, "src", "real.ts"), "edit\n");
     const d = await t.ali.json(["decide", "--title", "Use polling for sync", "--body", "Simpler.", "--tag", "sync"]);
@@ -134,15 +128,14 @@ test("fix 4: an emptied overlay resets the peer text index on the next text quer
   }
 });
 
-test("fix 4: a purge drops the peer text index", async () => {
+test("fix 4: leaving the team sync empties the peer text index", async () => {
   const t = await hostileTeam();
   try {
     await t.ali.json(["search", QUERY]);
     assert.ok(ftsRows(t.ali) > 0);
-    t.fake.removeMember(t.pid, t.ali.account);
-    const r = await t.ali.run(["sync"]);
-    assert.match(r.stdout, /You were removed/);
-    assert.equal(ftsRows(t.ali), 0, "purge clears the text index");
+    t.fake.leave(t.sync, t.ali.account);
+    await t.ali.ok();
+    assert.equal(ftsRows(t.ali), 0);
   } finally {
     await t.close();
   }

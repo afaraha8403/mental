@@ -226,14 +226,14 @@ Free Mental has **no account, no telemetry, and no Mental server**. Your data st
 
 ## Mental Pro (preview)
 
-Mental Pro is an optional preview that syncs your records across your computers and shares team projects. Free Mental never needs it and never turns it on.
+Mental Pro is an optional preview that syncs your records across your computers and shares new notes with teammates when you join a team sync. Free Mental never needs it and never turns it on.
 
 ```bash
 mental login     # pair this computer; approve the code at app.getmental.dev
 mental sync      # link this repository and sync it
 ```
 
-Teams, invites, and what Pro sends and never sends: [Mental Pro guide](docs/pro.md).
+Team sync, and what Pro sends and never sends: [Mental Pro guide](docs/pro.md).
 
 ## Why this exists
 
@@ -293,7 +293,7 @@ Set `MENTAL_AUTO_SETUP=off`, for example in a CI image. `mental uninstall` also 
 | [Decision models](docs/decide.md) | Providers, keys, budget, and doctor checks |
 | [Time tracking](docs/track.md) | The optional clock and client export |
 | [Identity](docs/identity.md) | UUIDs, remap, split, and local stores |
-| [Mental Pro](docs/pro.md) | Sync, teams, invites, and privacy rules |
+| [Mental Pro](docs/pro.md) | Sync, team sync, and privacy rules |
 | [Benchmarks](docs/benchmarks.md) | p50 and p95, and how to reproduce them |
 | [The research](docs/research.md) | The studies behind the product |
 | [Skill](skill/mental/SKILL.md) | The procedure your agents follow |

@@ -1,6 +1,6 @@
 /**
  * `mental focus "<task>" [--path <p>]... [--tag <t>]...` — say what you are starting. Stores the
- * focus locally, queues a presence push when this is a team project, and returns the teammate work
+ * focus locally, queues a presence push when team sync is on, and returns the teammate work
  * that relates to the task (`data.team.related`, at most 3 rows). With team off it still returns
  * `commit` rows from local git. No network call is made here.
  */

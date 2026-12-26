@@ -75,9 +75,9 @@ If `mental heartbeat --json` includes `data.track.enabled`, follow the Mental Tr
 - Not live folder sync. Do not Syncthing, Dropbox, or git `~/.mental`.
   Cross-PC is `mental backup --out` / `mental restore --from`, or Mental Pro
   (`mental login` + `mental sync`) if the user opted in.
-- Mental Pro commands (`login`, `logout`, `sync`, `project link`, `join`) send
+- Mental Pro commands (`login`, `logout`, `sync`, `project link`, `team share`) send
   data off the machine. Run them only when the user asked for Pro. Never run
-  `mental login` or `mental join` unprompted.
+  `mental login` or `mental team share` unprompted.
 
 ## Commands (always `--json`)
 
@@ -355,7 +355,7 @@ Mental CLI is not only a start/finish ritual. Step back in cheaply whenever:
 - **"Why is it like this?"** — `mental why <file>` (or `path:line`, or a commit)
   before changing code you did not write, then `mental search <the thing> --json`
   and `show` the path. Follow `backlinks` instead of grepping.
-- **Team awareness (Mental Pro team projects)** — when you begin a task (build,
+- **Team awareness (Mental Pro team sync)** — when you begin a task (build,
   fix, refactor, investigate), run `mental focus "<task>" --path <files you expect
   to touch> --json` before planning. If `data.team.related`, `data.team.overlap`
   or `data.team.conflict` is present (on focus, search, why, a write, heartbeat or

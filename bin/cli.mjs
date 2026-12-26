@@ -74,7 +74,6 @@ export const COMMANDS = {
   login: async () => (await import("./commands/login.mjs")).cmdLogin,
   logout: async () => (await import("./commands/login.mjs")).cmdLogout,
   sync: async () => (await import("./commands/sync.mjs")).cmdSync,
-  join: async () => (await import("./commands/join.mjs")).cmdJoin,
   project: async () => (await import("./commands/project.mjs")).cmdProject,
   pro: async () => (await import("./commands/pro.mjs")).cmdPro,
   profile: async () => (await import("./commands/profile.mjs")).cmdProfile,

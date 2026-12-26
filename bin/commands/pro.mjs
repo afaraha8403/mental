@@ -5,9 +5,10 @@ import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { formatGraceDate, ProError, resolveStoredServer } from "../lib/pro-client.mjs";
 import { countConflictCopies } from "../lib/pro-concepts.mjs";
 import { BACKGROUND_INTERVAL_MS, readSyncState, resolveProTarget } from "../lib/pro-run.mjs";
-import { overlayCounts, readProjectInfo } from "../lib/pro-team.mjs";
+import { overlayCounts, projectCacheDir, readTeamInfo } from "../lib/pro-team.mjs";
 import { chooseProfile } from "../lib/pro-profile.mjs";
 import { loadProSnapshot, proEnabled } from "../lib/pro.mjs";
+import { teamLines } from "./sync.mjs";
 
 /**
  * The cached account Pro state as one line. It comes from the last sync, never from the network.
@@ -30,9 +31,10 @@ function formatStatus(d) {
   else {
     lines.push(`project: ${d.project.name} → ${d.project.serverProjectId ?? "not linked (run `mental sync`)"}`);
     if (d.team) {
-      lines.push(`team project: ${d.team.name} — ${d.team.memberCount} member(s)`);
-      if (d.team.overlay.length === 0) lines.push("teammate records here: none yet");
-      for (const o of d.team.overlay) lines.push(`teammate ${o.handle}: ${o.records} record(s) in the read-only overlay`);
+      if (d.team.state === "on") lines.push(`team sync: ${d.team.repository}`);
+      lines.push(...teamLines(d.team));
+      if (d.team.state === "on" && d.team.overlay.length === 0) lines.push("notes of teammates here: none yet");
+      for (const o of d.team.overlay) lines.push(`teammate ${o.handle}: ${o.records} note(s) here, read-only`);
     }
     const s = d.lastSync;
     if (!s) lines.push("last sync: never");
@@ -92,19 +94,18 @@ export function cmdPro(args, io = {}) {
     return EXIT_USAGE;
   }
   const lastSync = target ? readSyncState(home, target.localId, env) : null;
-  const info = target?.serverProjectId ? readProjectInfo(home, env, target.serverProjectId) : null;
-  const team =
-    info?.ownerType === "team" && target?.serverProjectId
-      ? {
-          name: info.name,
-          memberCount: info.members.length,
-          overlay: overlayCounts(home, env, target.serverProjectId).map((o) => ({
-            handle: info.members.find((m) => m.accountId === o.accountId)?.handle ?? o.accountId,
-            accountId: o.accountId,
-            records: o.records,
-          })),
-        }
-      : null;
+  const dir = target?.serverProjectId ? projectCacheDir(home, env, target.serverProjectId) : null;
+  const info = dir && readTeamInfo(dir);
+  const team = info
+    ? {
+        repository: info.repository, state: info.state, reason: info.reason, message: info.message, url: info.url, joined: info.join !== null, waiting: info.waiting,
+        overlay: info.state === "none" ? [] : overlayCounts(home, env, target.serverProjectId).map((o) => ({
+          handle: info.people.find((p) => p.accountId === o.accountId)?.handle ?? o.accountId,
+          accountId: o.accountId,
+          records: o.records,
+        })),
+      }
+    : null;
   const data = {
     loggedIn: true,
     profile,

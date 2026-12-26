@@ -19,7 +19,7 @@ At each stopping point, your agent writes a [journal](./why.md#journal "A dated 
 - [The research](./research.md). Verification load, supervisory work and stealth context switching (2024–2026).
 - [Optional time tracking](./track.md). Wall time and a customer export. It stays off until you turn it on.
 - [For agents](./agents.md). The skill, the rule, `--json`, MCP, receipts and [fail open](./why.md#fail-open "If Mental is missing or breaks, your coding work still continues.").
-- [Mental Pro (preview)](./pro.md). Optional sync across devices, teams and invites. It stays off until you run `mental login`.
+- [Mental Pro (preview)](./pro.md). Optional sync across devices and with your teammates. It stays off until you run `mental login`.
 - [Identity](./identity.md). UUID bindings, remap, split and `mental local`.
 - [Benchmarks](./benchmarks.md). Measured numbers, and how to reproduce them.
 

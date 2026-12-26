@@ -348,37 +348,3 @@ test("pro status shows the cached Pro state and profile without opening a socket
   }
 });
 
-test("join redeems with --profile, else the repo's pinned profile; a missing pinned profile is profile_missing", async () => {
-  const fakeP = await startFakeProServer();
-  const fakeW = await startFakeProServer();
-  try {
-    const PAUL = "acc_paul0000000000000";
-    const h = makeHome();
-    loginProfile(h.home, fakeP, "personal", ACC_P);
-    const dW = loginProfile(h.home, fakeW, "work", PAUL);
-    const pid = fakeW.createTeamProject({ name: "Team", origins: ["github.com/afaraha8403/mental"], ownerAccountId: PAUL, ownerHandle: "paul" });
-    const run = (args) => mentalAsync(h.home, h.root, [...args, "--json"], NO_BG);
-
-    const first = await run(["join", fakeW.createJoinTicket({ accountId: PAUL, projectId: pid }), "--yes", "--profile", "work"]);
-    assert.equal(first.status, 0, first.stderr + first.stdout);
-    assert.equal(fakeP.state.log.length, 0, "the default profile's server was never contacted");
-    assert.equal(loadBindings(h.home).bindings.find((b) => b.id === h.id).proProfile, "work");
-    assert.deepEqual([...tokensSeen(fakeW)], [`Bearer ${dW.token}`]);
-
-    // No flag: the repo is pinned to work, so work redeems even though personal is the default.
-    const second = await run(["join", fakeW.createJoinTicket({ accountId: PAUL, projectId: pid }), "--yes"]);
-    assert.equal(second.status, 0, second.stderr + second.stdout);
-    assert.equal(fakeP.state.log.length, 0);
-
-    assert.equal((await run(["logout", "--profile", "work"])).status, 0);
-    const wBefore = fakeW.state.log.length;
-    const third = await run(["join", fakeW.createJoinTicket({ accountId: PAUL, projectId: pid }), "--yes"]);
-    assert.equal(third.status, 1);
-    assert.equal(envelope(third).error.code, "profile_missing");
-    assert.equal(fakeP.state.log.length, 0, "no fallback to the default profile");
-    assert.equal(fakeW.state.log.length, wBefore);
-  } finally {
-    await fakeP.close();
-    await fakeW.close();
-  }
-});

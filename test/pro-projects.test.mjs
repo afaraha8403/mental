@@ -7,7 +7,7 @@ import { loadBindings, projectSliceDir, resolveOrCreateBinding } from "../bin/li
 import { startFakeProServer } from "./fixtures/fake-pro-server.mjs";
 import { NO_BG, envelope, mentalAsync } from "./pro-helpers.mjs";
 import { initRepo } from "./helpers.mjs";
-import { conceptDevice, conceptText, pushedChanges, readTree, serverRecords, visibilityByKey } from "./pro-concept-helpers.mjs";
+import { conceptDevice, conceptText, pushedChanges, readTree, serverRecords } from "./pro-concept-helpers.mjs";
 
 const prjOf = (r) => r.data.project.serverProjectId;
 const ledgerRows = (d, prj) => {
@@ -150,10 +150,9 @@ test("a non-git personal bundle syncs to the account's single personal project",
     assert.equal(first.ok, true, JSON.stringify(first));
     assert.equal(first.data.project.id, "personal");
     assert.equal(first.data.records.pushed, 1);
-    // Personal records are always private, and nothing from the project slices or bindings travels.
-    const vis = visibilityByKey(fake, prj);
-    assert.deepEqual(Object.values(vis), ["private"]);
-    assert.deepEqual(Object.keys(vis), [rel]);
+    // A personal project never shares, and nothing from the project slices or bindings travels.
+    assert.deepEqual(pushedChanges(fake).map((c) => [c.key, c.join]), [[rel, undefined]]);
+    assert.equal(fake.requests("GET", `/v1/spaces/${prj}/changes`).some((r) => r.query.includes("team_since")), false, "it asks for no teammate's notes");
     assert.equal(fake.sawText("bindings.json"), false);
     assert.equal(fake.sawText(a.home), false);
     assert.equal(pushedChanges(fake).some((c) => c.key.startsWith("projects/")), false);

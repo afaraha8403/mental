@@ -61,7 +61,7 @@ export function parseHopWire(wire) {
  * One dated journal file, split into hops. A hop that cannot be sent (control characters, a
  * malformed heading, too large) is listed in `bad`.
  * @param {string} root @param {string} name `YYYY-MM-DD.md`.
- * @returns {{ asks: "team" | "private" | null, hops: Array<{ date: string, heading: string, wire: string, key: string, text: string, explicitTeam: boolean }>, bad: Array<{ time: string | null, kinds: string[] }> }}
+ * @returns {{ asks: "team" | "private" | null, hops: Array<{ date: string, heading: string, wire: string, key: string, text: string }>, bad: Array<{ time: string | null, kinds: string[] }> }}
  * `asks` is what the file's frontmatter asks for, which holds for the whole day.
  */
 export function readJournalFile(root, name) {
@@ -75,7 +75,7 @@ export function readJournalFile(root, name) {
     const wire = hopWireBody(date, hop);
     const parsed = parseHopWire(wire);
     if (Buffer.byteLength(wire) > MAX_HOP_BYTES) bad.push({ time: headingTime(String(hop.heading)), kinds: ["size"] });
-    else if (parsed) hops.push({ date, heading: parsed.heading, wire, key: hopKey(wire), text: `${parsed.heading}\n${parsed.rest}`, explicitTeam: asks === "team" });
+    else if (parsed) hops.push({ date, heading: parsed.heading, wire, key: hopKey(wire), text: `${parsed.heading}\n${parsed.rest}` });
     else bad.push({ time: headingTime(String(hop.heading)), kinds: [wire.includes("\r") || CONTROL_CHARS.test(wire) ? "control" : "invalid"] });
   }
   return { asks, hops, bad };
@@ -100,7 +100,8 @@ export const listLocalHops = (root) => journalFiles(root).flatMap((name) => read
 /**
  * Which hops of a journal file are edited versions of others: new key → the keys that were there at
  * the same time of day and are gone. An edit gives a hop a new key, and nothing in the file says
- * that the old one was private.
+ * that the old one was private. When the edit changed the time too, nobody can say which hop it was, so
+ * every new hop counts as the next version of the ones that are gone.
  * @param {Array<[string, string]>} hops @param {{ hops: Array<[string, string]>, replaces?: Record<string, string[]> } | null} last
  */
 function replacedHops(hops, last) {
@@ -109,8 +110,12 @@ function replacedHops(hops, last) {
   if (!last) return out;
   const now = new Set(hops.map(([key]) => key));
   const before = new Set(last.hops.map(([key]) => key));
+  const lost = last.hops.filter(([k]) => !now.has(k));
+  const added = hops.filter(([key]) => !before.has(key));
+  const unclear = lost.filter(([, t]) => !added.some(([, time]) => time === t));
   for (const [key, time] of hops) {
-    const gone = before.has(key) ? [] : last.hops.filter(([k, t]) => t === time && !now.has(k)).map(([k]) => k);
+    const same = lost.filter(([, t]) => t === time);
+    const gone = before.has(key) ? [] : (same.length > 0 ? same : unclear).map(([k]) => k);
     const all = [...new Set([...(last.replaces?.[key] ?? []), ...gone.flatMap((k) => [k, ...(last.replaces?.[k] ?? [])])])];
     if (all.length > 0) out[key] = all;
   }
@@ -122,8 +127,7 @@ function replacedHops(hops, last) {
  * read only when one of its hops is wanted.
  * @param {string} root
  * @param {import("./pro-concepts.mjs").FileCache | null} cache
- * @param {(hop: { key: string, date: string, heading: string, explicitTeam: boolean }, asks: "team" | "private" | null) => boolean} wanted
- * `heading` holds only the time when the file was not read.
+ * @param {(key: string, asks: "team" | "private" | null, replaces: string[]) => boolean} wanted
  * @returns {{ hops: Array<ReturnType<typeof readJournalFile>["hops"][number] & { asks: "team" | "private" | null, replaces: string[] }>, bad: Array<{ date: string, time: string | null, kinds: string[] }> }}
  */
 export function hopsToSend(root, cache, wanted) {
@@ -150,48 +154,17 @@ export function hopsToSend(root, cache, wanted) {
     }
     for (const b of facts.bad) bad.push({ date, ...b });
     const { asks } = facts;
-    const keys = new Set(facts.hops.filter(([key, heading]) => wanted({ key, date, heading, explicitTeam: asks === "team" }, asks)).map(([key]) => key));
+    const keys = new Set(facts.hops.filter(([key]) => wanted(key, asks, facts.replaces[key] ?? [])).map(([key]) => key));
     if (keys.size === 0) continue;
     for (const hop of (read ?? readJournalFile(root, name)).hops) if (keys.has(hop.key)) hops.push({ ...hop, asks, replaces: facts.replaces[hop.key] ?? [] });
   }
   return { hops, bad };
 }
 
-/**
- * Whether a hop is older than the team link (Appendix C addendum 1), so it must stay private.
- * Journal dates and heading times are local. A hop counts as new only when its minute is after the
- * minute of linking; a hop with no readable time counts as new only on a later day. The journal
- * file's frontmatter can opt a whole day in with `visibility: team`.
- * @param {{ date: string, heading: string, explicitTeam?: boolean }} hop
- * @param {string | null | undefined} linkedAt ISO time of linking, or none.
- */
-export function hopIsHistory(hop, linkedAt) {
-  if (!linkedAt || hop.explicitTeam) return false;
-  const linked = new Date(linkedAt);
-  if (Number.isNaN(linked.getTime())) return true;
-  const [y, mo, d] = hop.date.split("-").map(Number);
-  const mins = headingMinutes(hop.heading);
-  const linkDay = new Date(linked.getFullYear(), linked.getMonth(), linked.getDate()).getTime();
-  if (mins === null) return new Date(y, mo - 1, d).getTime() <= linkDay;
-  const hopMinute = new Date(y, mo - 1, d, Math.floor(mins / 60), mins % 60).getTime();
-  const linkMinute = new Date(linked.getFullYear(), linked.getMonth(), linked.getDate(), linked.getHours(), linked.getMinutes()).getTime();
-  return hopMinute <= linkMinute;
-}
-
 const headingMinutes = (heading) => {
   const t = heading.match(/^(\d{1,2}):(\d{2})\b/);
   return t ? Number(t[1]) * 60 + Number(t[2]) : null;
 };
-
-/**
- * `team` or `private` for one hop of a team project. Everything that shares journal text asks here:
- * the hop upload and presence.
- * @param {{ date: string, heading: string }} hop
- * @param {"team" | "private" | null} asks The `visibility` of its journal file.
- * @param {string | null | undefined} linkedAt
- */
-export const hopVisibility = (hop, asks, linkedAt) =>
-  asks === "private" || hopIsHistory({ ...hop, explicitTeam: asks === "team" }, linkedAt) ? "private" : "team";
 
 /** Whether the bundle holds any dated journal file. @param {string} root */
 export function hasJournal(root) {

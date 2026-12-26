@@ -41,13 +41,12 @@ export function openVerification(url) {
 /**
  * Runs the RFC 8628 device grant.
  * @param {ReturnType<typeof createProClient>} client
- * @param {{ name: string, env: NodeJS.ProcessEnv, stderr: NodeJS.WritableStream, open: boolean, start?: () => Promise<any> }} opts
- * `start` replaces the request that asks for a code (`mental join` sends its ticket there).
+ * @param {{ name: string, env: NodeJS.ProcessEnv, stderr: NodeJS.WritableStream, open: boolean }} opts
  * @returns {Promise<{ token: string, device_id: string, userCode: string, verificationUri: string }>}
  * @throws {ProError} `access_denied`, `expired_token`, `network`, or a server code.
  */
-export async function deviceGrant(client, { name, env, stderr, open, start }) {
-  const code = await (start ? start() : client.deviceCode(name, process.platform));
+export async function deviceGrant(client, { name, env, stderr, open }) {
+  const code = await client.deviceCode(name, process.platform);
   const userCode = String(code.user_code);
   const verificationUri = String(code.verification_uri);
   stderr.write(`Open ${verificationUri} and enter the code ${userCode}\n`);
