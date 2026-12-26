@@ -1207,11 +1207,11 @@ describe("Mental Pro team sync end to end", { concurrency: false }, () => {
     // `mental team join` leads to the page. Ali turns it on and joins.
     const lead = await cliJson(ali.h, ["team", "join", "--no-open", "--json"]);
     assert.equal(lead.r.status, 0, lead.r.stderr);
-    await ali.page.goto(lead.env.data.url.includes("/team") ? lead.env.data.url : ali.page.url().replace(/\/device.*/, "/"));
-    if (!lead.env.data.url.includes("/team")) {
-      await ali.page.getByRole("link", { name: new RegExp(name) }).click();
-      await ali.page.getByRole("tab", { name: "Team" }).click();
-    }
+    // The CLI does not know the page of the repository before somebody turned team sync on, so it opens the list.
+    assert.equal(new URL(lead.env.data.url).pathname, "/repositories");
+    await ali.page.goto(lead.env.data.url);
+    await ali.page.getByRole("link", { name: new RegExp(name) }).click();
+    await ali.page.getByRole("tab", { name: "Team" }).click();
     await click(ali, "Turn on team sync");
     await tab(ali).getByText(/Nobody has joined yet/).waitFor();
     await axeCheck(ali.page, "team tab before joining");

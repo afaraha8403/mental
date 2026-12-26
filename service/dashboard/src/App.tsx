@@ -43,6 +43,8 @@ function Routes() {
   if (tab) return <RepositoryPage id={decodeURIComponent(repository[1]!)} tab={tab.id} me={state.me} key={repository[1]} />;
 
   if (path === '/account' || path.startsWith('/account/')) return <Redirect to={legacyAccountTarget(path, window.location.hash)} />;
+  // The address that the CLI opens when it does not know the repository yet.
+  if (path === '/repositories') return <Redirect to="/" />;
   const settings = SETTINGS_SECTIONS.find((s) => s.path === path);
   if (settings) return <SettingsPage me={state.me} section={settings.id} />;
 

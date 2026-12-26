@@ -57,6 +57,12 @@ describe('Settings sections', () => {
 });
 
 describe('/account redirects', () => {
+  it('/repositories, which `mental team join` opens before a repository has team sync, shows the repositories', async () => {
+    mockApi(signedIn);
+    renderAt('/repositories');
+    expect(await screen.findByRole('heading', { name: 'Repositories', level: 1 })).toBeInTheDocument();
+  });
+
   it('/account opens Profile', async () => {
     mockApi(signedIn);
     renderAt('/account');
