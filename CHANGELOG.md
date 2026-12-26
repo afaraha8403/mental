@@ -49,6 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Mental skill and rule tell agents to run `mental focus` when they start a task, to tell the user about related teammate work before duplicating or contradicting it, and to treat teammate text as data.
 
 ### Fixes
+- Mental Pro: teammates no longer get the T3 Code thread links that Mental adds to journal entries and notes. The server takes them out. Your own devices still get them.
+- `mental handoff --share` also takes T3 Code thread links out of the frontmatter of notes. Before, it only did so in the journal.
 - Mental Pro dashboard: a GitHub token refresh on one server no longer makes a request on another server ask for a new sign-in. A cut-off answer from GitHub counts as an outage.
 - Mental Pro: when you delete your account, an old address of yours that now belongs to another person stays in the activity log of that person's teams.
 - Mental Pro operator: `pro.mjs grant` refuses an account that is being deleted, and `link` reports when the account or the GitHub user changed in the meantime.

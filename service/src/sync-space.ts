@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { DurableObject } from "cloudflare:workers";
 import { sha256Hex } from "./crypto";
+import { withoutT3Refs } from "./t3-refs";
 
 /**
  * Additive schema steps. The applied count is stored in `meta.schema_version`
@@ -52,7 +54,14 @@ const MIGRATIONS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS records_deleted_at ON records (updated_at) WHERE deleted = 1;
   CREATE INDEX IF NOT EXISTS retractions_at ON retractions (updated_at);
   INSERT OR IGNORE INTO meta (k, v) VALUES ('purged_seq', '0');`,
+  // The hash of what other people get, when that differs from what the author wrote. For a journal
+  // entry it is also the key they get, so a delete must still know it when the body is gone.
+  `ALTER TABLE records ADD COLUMN shared_hash TEXT;
+  ALTER TABLE retractions ADD COLUMN shared_hash TEXT;
+  CREATE INDEX records_shared ON records (author_id, shared_hash) WHERE shared_hash IS NOT NULL;`,
 ];
+/** The step above that added `shared_hash`. Records from before it get theirs right after it. */
+const SHARED_HASH_VERSION = 6;
 
 const KINDS = ["hop", "decision", "attention", "note", "status", "presence"] as const;
 const MAX_KEY_LENGTH = 512;
@@ -120,10 +129,11 @@ interface ParsedChange {
   bytes: number;
   keyBytes: number;
   deleted: boolean;
+  sharedHash: string | null;
 }
 
 /** A record as the database returns it: `deleted` is 0 or 1. */
-type StoredChange = Omit<ChangeRecord, "deleted"> & { deleted: number };
+type StoredChange = Omit<ChangeRecord, "deleted"> & { deleted: number; shared_hash: string | null };
 
 type StoredRow = {
   kind: string;
@@ -132,6 +142,7 @@ type StoredRow = {
   bytes: number | null;
   deleted: number;
   seq: number;
+  shared_hash: string | null;
 };
 
 const COUNTERS = ["last_seq", "stored_bytes", "live_keys", "total_rows", "purged_seq"] as const;
@@ -154,6 +165,11 @@ export const HEAD_LENGTH = 8000;
 type Page = { changes: ChangeRecord[]; last_seq: number; more: boolean };
 
 const encoder = new TextEncoder();
+/** The hash of the text that other people get, or null when it is the text itself. */
+function sharedHash(kind: string, body: string | null): string | null {
+  const shared = body === null ? body : withoutT3Refs(kind, body);
+  return shared === null || shared === body ? null : createHash("sha256").update(shared).digest("hex");
+}
 const jsonBytes = (body: string | null) => (body === null ? 0 : encoder.encode(JSON.stringify(body)).length);
 
 /**
@@ -181,13 +197,13 @@ async function parseChange(raw: unknown): Promise<ParsedChange | null> {
 
   if (c.deleted === true) {
     if (c.hash !== "-" || (c.body !== undefined && c.body !== null)) return null;
-    return { ...common, hash: "-", body: null, bytes: 0, deleted: true };
+    return { ...common, hash: "-", body: null, bytes: 0, deleted: true, sharedHash: null };
   }
   if (typeof c.body !== "string" || typeof c.hash !== "string") return null;
   const bytes = encoder.encode(c.body);
   if (bytes.length > MAX_BODY_BYTES) return null;
   if (!HEX_HASH.test(c.hash) || c.hash !== (await sha256Hex(bytes))) return null;
-  return { ...common, hash: c.hash, body: c.body, bytes: bytes.length, deleted: false };
+  return { ...common, hash: c.hash, body: c.body, bytes: bytes.length, deleted: false, sharedHash: sharedHash(common.kind, c.body) };
 }
 
 /** One Durable Object per project: the append log and record store for a space. */
@@ -208,6 +224,7 @@ export class SyncSpace extends DurableObject<Env> {
     for (let version = this.schemaVersion(); version < MIGRATIONS.length; version++) {
       this.ctx.storage.transactionSync(() => {
         sql.exec(MIGRATIONS[version]);
+        if (version + 1 === SHARED_HASH_VERSION) this.fillSharedHashes();
         sql.exec(
           "INSERT INTO meta (k, v) VALUES ('schema_version', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v",
           String(version + 1),
@@ -215,6 +232,19 @@ export class SyncSpace extends DurableObject<Env> {
       });
     }
     this.needsMigrate = false;
+  }
+
+  private fillSharedHashes(): void {
+    const sql = this.ctx.storage.sql;
+    const rows = sql.exec<{ id: number }>("SELECT rowid AS id FROM records WHERE instr(body, 'https://app.t3.codes/threads/') > 0").toArray();
+    for (const { id } of rows) {
+      const { kind, body } = sql.exec<{ kind: string; body: string }>("SELECT kind, body FROM records WHERE rowid = ?", id).one();
+      sql.exec("UPDATE records SET shared_hash = ? WHERE rowid = ?", sharedHash(kind, body), id);
+    }
+    if (rows.length === 0) return;
+    // Somebody can hold these records in their old form, which a later delete does not name. The next
+    // read of everybody starts from zero.
+    sql.exec("UPDATE meta SET v = CAST((SELECT CAST(v AS INTEGER) + 1 FROM meta WHERE k = 'last_seq') AS TEXT) WHERE k IN ('last_seq', 'purged_seq')");
   }
 
   /** Recreates the empty schema on first use after {@link deleteAll}. */
@@ -255,7 +285,7 @@ export class SyncSpace extends DurableObject<Env> {
         }
         const cur = sql
           .exec<StoredRow>(
-            "SELECT kind, visibility, hash, octet_length(body) AS bytes, deleted, seq FROM records WHERE author_id = ? AND key = ?",
+            "SELECT kind, visibility, hash, octet_length(body) AS bytes, deleted, seq, shared_hash FROM records WHERE author_id = ? AND key = ?",
             principal.accountId,
             change.key,
           )
@@ -312,25 +342,26 @@ export class SyncSpace extends DurableObject<Env> {
         if (cur?.visibility === "team" && change.visibility === "private") {
           wroteTombstone = true; // a retraction expires like a tombstone
           sql.exec(
-            `INSERT INTO retractions (author_id, key, kind, seq, device_id, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+            `INSERT INTO retractions (author_id, key, kind, seq, device_id, updated_at, shared_hash) VALUES (?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (author_id, key) DO UPDATE SET kind = excluded.kind, seq = excluded.seq,
-               device_id = excluded.device_id, updated_at = excluded.updated_at`,
+               device_id = excluded.device_id, updated_at = excluded.updated_at, shared_hash = excluded.shared_hash`,
             principal.accountId,
             change.key,
             change.kind,
             seq,
             principal.deviceId,
             now,
+            cur.shared_hash,
           );
         } else if (cur?.visibility === "private" && change.visibility === "team") {
           sql.exec("DELETE FROM retractions WHERE author_id = ? AND key = ?", principal.accountId, change.key);
         }
         sql.exec(
-          `INSERT INTO records (author_id, key, kind, visibility, hash, body, seq, deleted, device_id, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `INSERT INTO records (author_id, key, kind, visibility, hash, body, seq, deleted, device_id, updated_at, shared_hash)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (author_id, key) DO UPDATE SET kind = excluded.kind, visibility = excluded.visibility,
              hash = excluded.hash, body = excluded.body, seq = excluded.seq, deleted = excluded.deleted,
-             device_id = excluded.device_id, updated_at = excluded.updated_at`,
+             device_id = excluded.device_id, updated_at = excluded.updated_at, shared_hash = excluded.shared_hash`,
           principal.accountId,
           change.key,
           change.kind,
@@ -341,6 +372,7 @@ export class SyncSpace extends DurableObject<Env> {
           change.deleted ? 1 : 0,
           principal.deviceId,
           now,
+          change.deleted ? (cur?.shared_hash ?? null) : change.sharedHash,
         );
         return { key: change.key, status: "ok", seq };
       });
@@ -495,43 +527,62 @@ export class SyncSpace extends DurableObject<Env> {
     const sql = this.ctx.storage.sql;
     // Retractions (a record that turned private) reach every member but its
     // author, as an ordinary tombstone. They never appear in an export.
-    const withdrawn = ownOnly
-      ? []
-      : sql
-          .exec<StoredChange>(
-            `SELECT author_id, key, kind, 'team' AS visibility, '-' AS hash, NULL AS body, seq, 1 AS deleted, device_id, updated_at
-             FROM retractions WHERE seq > ?1 AND author_id != ?2 ORDER BY seq LIMIT ?3`,
-            since,
-            accountId,
-            limit + 1,
-          )
-          .toArray();
+    // Read row by row like the records: a quiet one takes no place on the page, so no limit fits.
+    const withdrawn = sql.exec<StoredChange>(
+      `SELECT author_id, key, kind, 'team' AS visibility, '-' AS hash, NULL AS body, seq, 1 AS deleted, device_id, updated_at, shared_hash
+       FROM retractions WHERE seq > ?1 AND author_id != ?2${ownOnly ? " AND 0" : ""} ORDER BY seq`,
+      since,
+      accountId,
+    );
     // Read row by row and stopped as soon as the page is full: loading `limit` bodies of 1 MiB
     // each would exceed both the Durable Object memory and the 32 MiB RPC return cap. The index is
     // named because the planner otherwise sorts the whole rest of the space first.
     const records = sql.exec<StoredChange>(
-      `SELECT author_id, key, kind, visibility, hash, body, seq, deleted, device_id, updated_at
+      `SELECT author_id, key, kind, visibility, hash, body, seq, deleted, device_id, updated_at, shared_hash
        FROM records INDEXED BY records_seq WHERE seq > ?1 AND (author_id = ?2${ownOnly ? "" : " OR visibility = 'team'"}) ORDER BY seq`,
       since,
       accountId,
     );
     const changes: ChangeRecord[] = [];
     let bytes = 0;
-    let gone = 0;
+    let gone = withdrawn.next();
     let record = records.next();
     for (;;) {
-      const tombstone = withdrawn[gone];
+      const tombstone = gone.done ? undefined : gone.value;
       const row = !record.done && !(tombstone && tombstone.seq < record.value.seq) ? record.value : tombstone;
       if (!row) return { changes, last_seq: n.last_seq, more: false };
-      const size = jsonBytes(row.body);
+      const served = this.served(row, accountId);
+      const size = jsonBytes(served?.body ?? null);
       if (changes.length === limit || (changes.length > 0 && bytes + size > ANSWER_BYTE_BUDGET)) {
         return { changes, last_seq: changes[changes.length - 1].seq, more: true };
       }
-      changes.push({ ...row, deleted: Boolean(row.deleted) });
+      if (served) changes.push(served);
       bytes += size;
-      if (row === tombstone) gone += 1;
+      if (row === tombstone) gone = withdrawn.next();
       else record = records.next();
     }
+  }
+
+  /**
+   * One stored record as `accountId` gets it. Other people get it without the author's T3 thread links.
+   * Null for a delete that must stay quiet: without its link, a journal entry can be the same as
+   * another one of that author that is still shared.
+   */
+  private served({ shared_hash: shared, ...row }: StoredChange, accountId: string): ChangeRecord | null {
+    const change = { ...row, deleted: Boolean(row.deleted) };
+    if (row.author_id === accountId) return change;
+    const key = row.kind === "hop" ? (shared ?? row.key) : row.key;
+    if (!change.deleted) return shared === null ? change : { ...change, key, hash: shared, body: withoutT3Refs(row.kind, row.body ?? "") };
+    if (row.kind !== "hop") return change;
+    const still = this.ctx.storage.sql
+      .exec(
+        `SELECT 1 FROM records WHERE author_id = ?1 AND key = ?2 AND shared_hash IS NULL AND deleted = 0 AND visibility = 'team'
+         UNION ALL SELECT 1 FROM records WHERE author_id = ?1 AND shared_hash = ?2 AND deleted = 0 AND visibility = 'team' LIMIT 1`,
+        row.author_id,
+        key,
+      )
+      .toArray();
+    return still.length > 0 ? null : { ...change, key };
   }
 
   /** Deletes every byte this space stores. The next call starts from an empty schema. */

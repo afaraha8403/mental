@@ -16,11 +16,61 @@ export const T3_PROMPT_MAX = 8000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const THREAD_ID_MAX = 512;
 
+const THREADS = `${T3_APP_ORIGIN}/threads/`;
+const REF_LINE = /^Ref: https:\/\/app\.t3\.codes\/threads\/\S+[ \t]*(?:\r?\n|$)/gm;
+/** A link up to its end. Mental encodes its links, so they hold no space, comma, double quote or bracket, but they can hold a `'`. */
+const URL_TEXT = String.raw`https://app\.t3\.codes/threads/(?:[^\s,"'\]]|'(?=[^\s,"'\]]))*`;
+const LINK = new RegExp(URL_TEXT, "g");
+const ITEM = `["']?${URL_TEXT}["']?`;
+const LINE_END = String.raw`[ \t]*(?:#[^\n]*)?\r?\n`;
+/** A link that is an item of a block list, also on the line after its `-`. */
+const BLOCK_ITEM = new RegExp(String.raw`^[ \t]*-[ \t]*(?:\r?\n[ \t]+)?${ITEM}${LINE_END}`, "gm");
+/** A link that is an item of a list in brackets, but not the first one. */
+const NEXT_ITEM = new RegExp(String.raw`,\s*${ITEM}(?=\s*[,\]])`, "g");
+const FIRST_ITEM = new RegExp(String.raw`(\[\s*)${ITEM}\s*(?:,\s*|(?=\]))`, "g");
+const ONLY_VALUE = new RegExp(String.raw`^(refs:[ \t]*)${ITEM}(?=${LINE_END})`, "gm");
+/** `refs` with nothing in it: the next line that says something is another field, or there is none. */
+const EMPTY_REFS = new RegExp(String.raw`^refs:(?:\s*\[\s*\][^\n]*\n|${LINE_END}(?=(?:${LINE_END})*(?:[^\s#\[-]|(?![\s\S]))))`, "m");
+
 /**
- * A journal `Ref:` line that links a T3 thread. Shares drop it: the link names this machine
- * and a thread, which only this user can open.
+ * The text of a Mental file without the T3 thread links that Mental adds: the `Ref:` lines of a
+ * journal and those in the front matter of a note. A link names this machine and a thread, which only
+ * this user can open. A link that a person wrote into the text stays.
+ *
+ * Mental Pro does the same on its server (`service/src/t3-refs.ts`). Change both together.
+ * @param {"journal" | "note"} kind
+ * @param {string} raw
+ * @returns {string}
  */
-export const T3_THREAD_REF_LINE = /^Ref: https:\/\/app\.t3\.codes\/threads\/\S+[ \t]*(?:\r?\n|$)/gm;
+export function withoutT3Refs(kind, raw) {
+  if (!raw.includes(THREADS)) return raw;
+  const text = kind === "journal" ? raw.split(/^(?=## )/m).map(withoutEntryLinks).join("") : raw.replace(REF_LINE, "");
+  return withoutFrontLinks(text);
+}
+
+/** @param {string} entry */
+function withoutEntryLinks(entry) {
+  const text = entry.replace(REF_LINE, "");
+  if (text === entry || !text.startsWith("## ")) return text;
+  const at = text.indexOf("\n") + 1;
+  const body = text.slice(at);
+  // Mental trims an entry when it syncs or imports it. At the start of a line this would turn into a heading or an import mark.
+  return /^(?:## |Via: import )/.test(body.replace(/^Via: import .+\n?/gm, "").trimStart()) ? `${text.slice(0, at)}Ref: T3 Code thread\n${body}` : text;
+}
+
+/**
+ * A front matter without its T3 thread links. Every one goes, in any field and any form: an item of a
+ * list as a whole, and a link inside other text by name. So no form that nobody thought of keeps its link.
+ * @param {string} text
+ */
+function withoutFrontLinks(text) {
+  const front = /^\uFEFF?\s*---[ \t]*\r?\n[\s\S]*?\n(?=---[ \t]*(?:\r?\n|$))/.exec(text)?.[0];
+  if (!front?.includes(THREADS)) return text;
+  const left = front.replace(BLOCK_ITEM, "").replace(NEXT_ITEM, "").replace(FIRST_ITEM, "$1").replace(ONLY_VALUE, "$1").replace(LINK, "T3 Code thread");
+  const rest = left.replace(EMPTY_REFS, "");
+  // Two fences with nothing between them are no front matter.
+  return (/^\uFEFF?\s*---\s*$/.test(rest) ? left : rest) + text.slice(front.length);
+}
 
 /**
  * The T3 Code home folder: `T3CODE_HOME`, else `~/.t3`.

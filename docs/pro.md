@@ -225,6 +225,8 @@ Pro stores every record on the server so that your devices can sync. In a team p
 
 **Team-visible.** In a team project, every other record written after you linked the project to the team is team-visible. Your history from before you joined stays private. An older record stays private when you edit it, and `mental sync` says how many did. It goes to the team only when its frontmatter says `visibility: team`.
 
+**T3 Code thread links stay with you.** In a T3 Code thread, Mental adds a link to that thread to your journal entries and to an attention item from `mental park`. The link names your computer, and only you can open it. Your own devices get it. The server takes it out of what teammates get. A link that you write into the text of a note or an entry yourself is sent as you wrote it. In the frontmatter of a note, every such link is taken out.
+
 Teammates' records never enter your Mental files. Mental keeps them in a read-only cache outside your project.
 
 ## Team awareness

@@ -953,6 +953,35 @@ describe("Mental Pro M3 end to end", { concurrency: false }, () => {
     assert.ok(filesUnder(overlayDir(s.AH, s.projectId, s.paulAccount)).includes(s.paulKey));
   });
 
+  test("19b. a T3 thread link stays with Ali: Paul gets the entry without it, and loses the entry when Ali makes that day private", async () => {
+    const t3 = join(s.AH.home, "t3");
+    mkdirSync(join(t3, "userdata"), { recursive: true });
+    writeFileSync(join(t3, "userdata", "environment-id"), "11111111-2222-3333-4444-555555555555\n");
+    await journal(s.AH, "Ali hop in a thread", { T3CODE_HOME: t3, T3CODE_THREAD_ID: "ali-thread" });
+    const dir = join(s.AH.bundle, "journal");
+    const file = filesUnder(dir).map((f) => join(dir, f)).find((f) => /Ali hop in a thread/.test(readFileSync(f, "utf8")));
+    const link = /^Ref: https:\/\/app\.t3\.codes\/threads\/.*ali-thread\n/m;
+    assert.match(readFileSync(file, "utf8"), link, "Ali's own journal has the link");
+    // An entry of the minute in which the project was linked counts as history, so this one gets a later time.
+    writeFileSync(file, readFileSync(file, "utf8").replace(/^## \d\d:\d\d(?= — Ali hop in a thread)/m, "## 23:59"));
+    const overlay = overlayDir(s.PH, s.projectId, s.aliAccount);
+    const paulHas = async () => {
+      await sync(s.AH);
+      await sync(s.PH);
+      return filesUnder(overlay).filter((f) => f.startsWith("journal/")).map((f) => readFileSync(join(overlay, f), "utf8")).join("\n");
+    };
+
+    const paul = await paulHas();
+    assert.match(paul, /Ali hop in a thread[\s\S]*Resume: next after Ali hop in a thread/);
+    assert.doesNotMatch(paul, /t3\.codes|ali-thread/);
+    assert.doesNotMatch(JSON.stringify((await deviceChanges(s.paulCreds.token, s.projectId)).json), /t3\.codes|ali-thread/);
+    assert.match(JSON.stringify((await deviceChanges(s.aliCreds.token, s.projectId)).json), /ali-thread/, "Ali's other computers still get it");
+
+    // Paul holds it under another key than Ali does, and the withdrawal must still find it.
+    writeFileSync(file, readFileSync(file, "utf8").replace("---\n", "---\nvisibility: private\n"));
+    assert.doesNotMatch(await paulHas(), /Ali hop in a thread/);
+  });
+
   test("20. removal: Ali removes Paul in the dashboard; Paul's next sync purges and unlinks, a further sync creates nothing, the audit log shows it", async () => {
     const page = s.ali.page;
     await page.goto(`${base()}/teams/${s.teamId}`);

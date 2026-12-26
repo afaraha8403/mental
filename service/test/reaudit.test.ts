@@ -160,13 +160,15 @@ describe("N1: tombstones and key bytes count toward the space quota", () => {
     await push(device.token, project, [await change({ key: "kk", body: "12345" }), await change({ key: "gone", deleted: true })]);
     await runInDurableObject(spaceOf(project), (inst, s) => {
       s.storage.sql.exec("DELETE FROM meta WHERE k = 'total_rows'");
+      s.storage.sql.exec("DROP INDEX records_shared");
+      for (const table of ["records", "retractions"]) s.storage.sql.exec(`ALTER TABLE ${table} DROP COLUMN shared_hash`);
       s.storage.sql.exec("UPDATE meta SET v = '5' WHERE k = 'stored_bytes'");
       s.storage.sql.exec("UPDATE meta SET v = '2' WHERE k = 'schema_version'");
       (inst as unknown as { migrate(): void }).migrate();
     });
     expect(await meta(project, "total_rows")).toBe("2");
     expect(await meta(project, "stored_bytes")).toBe(String(5 + 2 + 64 + 4 + 64));
-    expect(await meta(project, "schema_version")).toBe("5");
+    expect(await meta(project, "schema_version")).toBe("6");
   });
 });
 
