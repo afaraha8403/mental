@@ -9,7 +9,9 @@ export type NoticeKind =
   | "device.approved_in_browser"
   | "device.revoked_all"
   | "pro.lapsed"
-  | "device.cloned";
+  | "device.cloned"
+  | "team.on"
+  | "team.removed";
 
 /**
  * Notice kinds that mean a credential may be in the wrong hands. The dashboard

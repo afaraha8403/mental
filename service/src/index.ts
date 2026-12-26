@@ -6,6 +6,7 @@ import { dashExport } from "./export";
 import * as device from "./device";
 import { githubWebhook } from "./github-webhook";
 import * as invites from "./invites";
+import * as teamSync from "./team-sync";
 import * as teams from "./teams";
 import { ApiError, failure, ok } from "./http";
 import { dashRevokeAllDevices, deviceRevokeAll, markNoticeRead } from "./identity";
@@ -48,6 +49,14 @@ const ROUTES: Route[] = [
   { method: "GET", pattern: "/v1/dash/repositories", handler: (ctx) => dashRepositories(ctx, github(ctx.env)) },
   { method: "POST", pattern: "/v1/dash/repositories/refresh", handler: (ctx) => refreshRepositories(ctx, github(ctx.env)) },
   { method: "GET", pattern: "/v1/dash/repositories/install", handler: (ctx) => installApp(ctx, github(ctx.env)) },
+  { method: "GET", pattern: "/v1/dash/repositories/:id/team", handler: (ctx) => teamSync.teamState(ctx, github(ctx.env)) },
+  { method: "POST", pattern: "/v1/dash/repositories/:id/team/on", handler: (ctx) => teamSync.turnOn(ctx, github(ctx.env)) },
+  { method: "POST", pattern: "/v1/dash/repositories/:id/team/off", handler: (ctx) => teamSync.turnOff(ctx, github(ctx.env)) },
+  { method: "POST", pattern: "/v1/dash/repositories/:id/team/join", handler: (ctx) => teamSync.join(ctx, github(ctx.env)) },
+  { method: "POST", pattern: "/v1/dash/repositories/:id/team/leave", handler: (ctx) => teamSync.leave(ctx, github(ctx.env)) },
+  { method: "POST", pattern: "/v1/dash/repositories/:id/team/confirm", handler: (ctx) => teamSync.confirmOwner(ctx, github(ctx.env)) },
+  { method: "POST", pattern: "/v1/dash/repositories/:id/team/people/:acc/remove", handler: (ctx) => teamSync.removePerson(ctx, github(ctx.env)) },
+  { method: "POST", pattern: "/v1/dash/repositories/:id/team/people/:acc/let-back", handler: (ctx) => teamSync.letBack(ctx, github(ctx.env)) },
   { method: "GET", pattern: "/v1/dash/projects", handler: projects.dashProjects },
   { method: "POST", pattern: "/v1/dash/projects", handler: projects.dashCreateProject },
   { method: "GET", pattern: "/v1/dash/projects/:id", handler: teams.dashProject },

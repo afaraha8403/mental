@@ -59,6 +59,10 @@ const MIGRATIONS: readonly string[] = [
   `ALTER TABLE records ADD COLUMN shared_hash TEXT;
   ALTER TABLE retractions ADD COLUMN shared_hash TEXT;
   CREATE INDEX records_shared ON records (author_id, shared_hash) WHERE shared_hash IS NOT NULL;`,
+  // Team spaces only. A copy that belongs to an earlier join than min_generation came too late.
+  // source_seq is the seq of the copied record in its author's own space.
+  `CREATE TABLE authors (author_id TEXT NOT NULL PRIMARY KEY, min_generation INTEGER NOT NULL);
+  ALTER TABLE records ADD COLUMN source_seq INTEGER;`,
 ];
 /** The step above that added `shared_hash`. Records from before it get theirs right after it. */
 const SHARED_HASH_VERSION = 6;
@@ -104,6 +108,18 @@ export type PushResult =
       /** `body` is also null for a live record when the answer is full; the caller gets it by pulling. */
       server: { hash: string | null; body: string | null; deleted: boolean; seq: number; visibility: string | null };
     };
+
+/** One shared note on its way from its author's own space to a team space. `seq` is its seq in the own space. */
+export interface SharedCopy {
+  key: string;
+  kind: string;
+  hash: string;
+  body?: string;
+  deleted?: boolean;
+  seq: number;
+}
+/** What a team space did with a {@link SharedCopy}. */
+export type CopyResult = "ok" | "bad_request" | "quota_exceeded";
 
 /** One record as served by `changes`. */
 export interface ChangeRecord {
@@ -283,13 +299,7 @@ export class SyncSpace extends DurableObject<Env> {
           const key = (changes[index] as { key?: unknown } | null)?.key;
           return { key: typeof key === "string" ? key : null, status: "rejected", code: "bad_request" };
         }
-        const cur = sql
-          .exec<StoredRow>(
-            "SELECT kind, visibility, hash, octet_length(body) AS bytes, deleted, seq, shared_hash FROM records WHERE author_id = ? AND key = ?",
-            principal.accountId,
-            change.key,
-          )
-          .toArray()[0];
+        const cur = this.storedRow(principal.accountId, change.key);
         // Kind and visibility are part of the record: a re-push that only flips
         // one of them is a real change, not a retry.
         if (
@@ -319,24 +329,9 @@ export class SyncSpace extends DurableObject<Env> {
               : { hash: null, body: null, deleted: false, seq: 0, visibility: null },
           };
         }
-        // Every row, tombstones included, costs its key, a fixed overhead and its body.
-        const rowCost = (body: number) => change.keyBytes + ROW_OVERHEAD_BYTES + body;
-        const byteDelta = rowCost(change.bytes) - (cur ? rowCost(cur.bytes ?? 0) : 0);
-        const keyDelta = (change.deleted ? 0 : 1) - (cur && !cur.deleted ? 1 : 0);
-        const rowDelta = cur ? 0 : 1;
-        // Only growth is refused, so a full space can always shrink.
-        if (
-          (byteDelta > 0 && n.stored_bytes + byteDelta > MAX_SPACE_BYTES) ||
-          (keyDelta > 0 && n.live_keys + keyDelta > MAX_SPACE_KEYS) ||
-          (rowDelta > 0 && n.total_rows + rowDelta > MAX_SPACE_ROWS)
-        ) {
-          return { key: change.key, status: "rejected", code: "quota_exceeded" };
-        }
-        n.stored_bytes += byteDelta;
-        n.live_keys += keyDelta;
-        n.total_rows += rowDelta;
+        const seq = this.store(n, principal, change, cur, now);
+        if (seq === null) return { key: change.key, status: "rejected", code: "quota_exceeded" };
         if (change.deleted) wroteTombstone = true;
-        const seq = (n.last_seq += 1);
         // A record that was visible to the team and is no longer must be withdrawn
         // from the peers that already hold it. A flip back to team supersedes it.
         if (cur?.visibility === "team" && change.visibility === "private") {
@@ -356,30 +351,67 @@ export class SyncSpace extends DurableObject<Env> {
         } else if (cur?.visibility === "private" && change.visibility === "team") {
           sql.exec("DELETE FROM retractions WHERE author_id = ? AND key = ?", principal.accountId, change.key);
         }
-        sql.exec(
-          `INSERT INTO records (author_id, key, kind, visibility, hash, body, seq, deleted, device_id, updated_at, shared_hash)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT (author_id, key) DO UPDATE SET kind = excluded.kind, visibility = excluded.visibility,
-             hash = excluded.hash, body = excluded.body, seq = excluded.seq, deleted = excluded.deleted,
-             device_id = excluded.device_id, updated_at = excluded.updated_at, shared_hash = excluded.shared_hash`,
-          principal.accountId,
-          change.key,
-          change.kind,
-          change.visibility,
-          change.hash,
-          change.body,
-          seq,
-          change.deleted ? 1 : 0,
-          principal.deviceId,
-          now,
-          change.deleted ? (cur?.shared_hash ?? null) : change.sharedHash,
-        );
         return { key: change.key, status: "ok", seq };
       });
       return { results, last_seq: n.last_seq };
     });
     if (wroteTombstone) await this.armTombstoneAlarm();
     return answer;
+  }
+
+  /**
+   * Writes one record with the next seq and counts it. `sourceSeq` is its seq in the author's own space, for a copy.
+   *
+   * @returns The new seq, or null when the space is full.
+   */
+  private store(n: Counters, author: Principal, change: ParsedChange, cur: StoredRow | undefined, now: number, sourceSeq: number | null = null): number | null {
+    // Every row, tombstones included, costs its key, a fixed overhead and its body.
+    const rowCost = (body: number) => change.keyBytes + ROW_OVERHEAD_BYTES + body;
+    const byteDelta = rowCost(change.bytes) - (cur ? rowCost(cur.bytes ?? 0) : 0);
+    const keyDelta = (change.deleted ? 0 : 1) - (cur && !cur.deleted ? 1 : 0);
+    const rowDelta = cur ? 0 : 1;
+    // Only growth is refused, so a full space can always shrink.
+    if (
+      (byteDelta > 0 && n.stored_bytes + byteDelta > MAX_SPACE_BYTES) ||
+      (keyDelta > 0 && n.live_keys + keyDelta > MAX_SPACE_KEYS) ||
+      (rowDelta > 0 && n.total_rows + rowDelta > MAX_SPACE_ROWS)
+    ) {
+      return null;
+    }
+    n.stored_bytes += byteDelta;
+    n.live_keys += keyDelta;
+    n.total_rows += rowDelta;
+    const seq = (n.last_seq += 1);
+    this.ctx.storage.sql.exec(
+      `INSERT INTO records (author_id, key, kind, visibility, hash, body, seq, deleted, device_id, updated_at, shared_hash, source_seq)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (author_id, key) DO UPDATE SET kind = excluded.kind, visibility = excluded.visibility,
+         hash = excluded.hash, body = excluded.body, seq = excluded.seq, deleted = excluded.deleted,
+         device_id = excluded.device_id, updated_at = excluded.updated_at, shared_hash = excluded.shared_hash, source_seq = excluded.source_seq`,
+      author.accountId,
+      change.key,
+      change.kind,
+      change.visibility,
+      change.hash,
+      change.body,
+      seq,
+      change.deleted ? 1 : 0,
+      author.deviceId,
+      now,
+      change.deleted ? (cur?.shared_hash ?? null) : change.sharedHash,
+      sourceSeq,
+    );
+    return seq;
+  }
+
+  private storedRow(accountId: string, key: string): (StoredRow & { source_seq: number | null }) | undefined {
+    return this.ctx.storage.sql
+      .exec<StoredRow & { source_seq: number | null }>(
+        "SELECT kind, visibility, hash, octet_length(body) AS bytes, deleted, seq, shared_hash, source_seq FROM records WHERE author_id = ? AND key = ?",
+        accountId,
+        key,
+      )
+      .toArray()[0];
   }
 
   /**
@@ -471,6 +503,43 @@ export class SyncSpace extends DurableObject<Env> {
     });
     if (erased > 0) await this.armTombstoneAlarm();
     return erased;
+  }
+
+  /**
+   * Team spaces: from now on refuses every copy of this author's notes that belongs to an earlier join
+   * than `generation`. It does not depend on how long that copy was on its way.
+   */
+  closeAuthor(authorId: string, generation: number): void {
+    this.live();
+    this.ctx.storage.sql.exec(
+      `INSERT INTO authors (author_id, min_generation) VALUES (?, ?)
+       ON CONFLICT (author_id) DO UPDATE SET min_generation = MAX(min_generation, excluded.min_generation)`,
+      authorId,
+      generation,
+    );
+  }
+
+  /**
+   * Team spaces: writes copies of an author's shared notes, in order. A copy that is older than the one
+   * the space has is skipped, also when that one is a delete, so a late retry never brings a note back.
+   *
+   * @returns One outcome per copy, or null when the join they belong to is over. Then nothing was written.
+   */
+  async copyIn(author: Principal, generation: number, copies: SharedCopy[]): Promise<CopyResult[] | null> {
+    const parsed = await Promise.all(copies.map((c) => parseChange({ ...c, visibility: "team", base: null })));
+    const now = Date.now();
+    const results = this.counted((n) => {
+      const min = this.ctx.storage.sql.exec<{ g: number }>("SELECT min_generation AS g FROM authors WHERE author_id = ?", author.accountId).toArray()[0]?.g ?? 0;
+      if (generation < min) return null;
+      return parsed.map((change, i): CopyResult => {
+        if (!change) return "bad_request";
+        const cur = this.storedRow(author.accountId, change.key);
+        if ((cur?.source_seq ?? -1) >= copies[i].seq || (!cur && change.deleted)) return "ok";
+        return this.store(n, author, change, cur, now, copies[i].seq) === null ? "quota_exceeded" : "ok";
+      });
+    });
+    if (results && copies.some((c) => c.deleted)) await this.armTombstoneAlarm();
+    return results;
   }
 
   /** Schedules the purge for when the oldest tombstone or retraction turns 30 days old. No-op when one is already set. */

@@ -72,7 +72,7 @@ describe("GET /v1/dash/repositories", () => {
     const first = await list(p.session);
     expect(first.status).toBe("current");
     expect(first.repositories).toEqual([
-      { id: expect.stringMatching(/^repo_/), name: p.name, app: "installed", permission: "admin", archived: false, frozen: null, project: null },
+      { id: expect.stringMatching(/^repo_/), name: p.name, app: "installed", permission: "admin", archived: false, frozen: null, team: null, project: null },
     ]);
     expect(JSON.stringify(first)).not.toContain(other.full_name);
     const calls = apiCalls();
@@ -622,7 +622,7 @@ describe("POST /v1/webhooks/github", () => {
     const now = await github(env).repositories(token);
     await new Promise((r) => setTimeout(r, 5));
     await saveList(env, github(env), p.session.accountId, { ...now, installations: [], repositories: [] }, Date.now());
-    expect((await list(p.session)).repositories).toEqual([{ id: null, name: p.name, app: "not_installed", permission: null, archived: false, frozen: "app_removed", project: { id: project, name: expect.any(String) } }]);
+    expect((await list(p.session)).repositories).toEqual([{ id: null, name: p.name, app: "not_installed", permission: null, archived: false, frozen: "app_removed", team: null, project: { id: project, name: expect.any(String) } }]);
   });
 
   it("a suspension shows at once, and the end of it only after GitHub confirmed", async () => {

@@ -1,6 +1,7 @@
 import { deleteAccountData } from "./dash";
 import { SECURITY_KINDS_SQL } from "./identity";
 import { deleteProjectData } from "./projects";
+import { wipeOldSpaces } from "./team-sync";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Matches the failed-lookup window in device.ts, plus the same day of grace. */
@@ -51,6 +52,7 @@ export async function runCleanup(env: Env, now = Date.now()): Promise<void> {
     ["purge token history", () => purgeTokenHistory(env, now)],
     ["finish stuck project deletes", () => finishStuckDeletes(env, now)],
     ["finish stuck account deletes", () => finishStuckAccountDeletes(env, now)],
+    ["wipe old team spaces", () => wipeOldSpaces(env)],
   ];
   for (const [name, step] of steps) {
     try {

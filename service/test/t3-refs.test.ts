@@ -112,6 +112,8 @@ describe("T3 thread links", () => {
     const body = `2026-12-25\n15:09 — Parked\nOld\nRef: ${LINK}`;
     await runInDurableObject(stub, (instance: SyncSpace, state) => {
       const sql = state.storage.sql;
+      sql.exec("DROP TABLE authors");
+      sql.exec("ALTER TABLE records DROP COLUMN source_seq");
       sql.exec("DROP INDEX records_shared");
       sql.exec("ALTER TABLE records DROP COLUMN shared_hash");
       sql.exec("ALTER TABLE retractions DROP COLUMN shared_hash");

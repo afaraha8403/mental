@@ -245,6 +245,8 @@ export interface Repository {
   archived: boolean;
   /** Why team sync is stopped; null when it is not. */
   frozen: 'new_owner' | 'app_removed' | 'deleted' | null;
+  /** `on`: team sync is on and the viewer has not joined. Null when it is off. */
+  team: 'on' | 'joined' | 'removed' | null;
   /** The viewer's own synced notes of this repository. */
   project: { id: string; name: string } | null;
 }

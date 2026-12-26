@@ -28,8 +28,8 @@ describe('Repositories page', () => {
       'GET /v1/dash/repositories': repositoryList([
         { ...REPO, id: 'repo_1', name: 'a/frozen', frozen: 'new_owner', archived: true },
         { ...REPO, id: 'repo_2', name: 'b/suspended', app: 'suspended' },
-        { id: null, name: 'c/none', app: 'not_installed', permission: null, archived: false, frozen: null, project: { id: 'prj_1', name: 'c' } },
-        { id: null, name: 'folder', app: null, permission: null, archived: false, frozen: null, project: { id: 'prj_2', name: 'folder' } },
+        { id: null, name: 'c/none', app: 'not_installed', permission: null, archived: false, frozen: null, team: null, project: { id: 'prj_1', name: 'c' } },
+        { id: null, name: 'folder', app: null, permission: null, archived: false, frozen: null, team: null, project: { id: 'prj_2', name: 'folder' } },
       ]),
     });
     renderAt('/');
