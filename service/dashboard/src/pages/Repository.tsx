@@ -129,7 +129,6 @@ function SettingsTab({ repository: r }: { repository: Repository }) {
           description={`Deletes your notes of this repository from Mental Pro.${r.app === null ? '' : ' The copies that you share with a team go too, and you leave its team sync.'} The notes on your computers stay. It cannot be undone.`}
           scope="from Mental Pro"
           after="/"
-          personal
         />
       ) : (
         r.app === null && <p>There is nothing to set here.</p>

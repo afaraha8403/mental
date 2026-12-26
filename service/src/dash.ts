@@ -1,21 +1,18 @@
 import { openAccessRequest } from "./access";
 import { type Ctx, clearedSessionCookie, okWithCookie, requireSession } from "./auth";
-import { accountPro, ownerLapseStatement, teamPro } from "./entitlements";
+import { accountPro } from "./entitlements";
 import { ApiError, ok, readJson, readText, requireString } from "./http";
 import { liveDevicesAmong, parseAlso, revokeDevices, unreadNotices } from "./identity";
-import { RETIRED } from "./sync-space";
 import { spaceStub } from "./spaces";
-import type { DeleteOptions } from "./projects";
 import { withdrawAll } from "./team-sync";
-import { deleteTeamData } from "./teams";
 
 /**
  * GET /v1/dash/me: the account, its addresses, entitlements and Pro state (`pro: { active, source, ends_at, grace_until }`).
- * `team_pro` lists the teams (`{ id, name }`) the account is an active member of that have active Pro, whether or not the account has Pro of its own.
+ * `repository_pro` lists the repositories (`{ id, name }`) with an active plan of their own that the person can push to, as far as Mental knows now.
  */
 export async function dashMe(ctx: Ctx): Promise<Response> {
   const { accountId, sessionHash } = await requireSession(ctx);
-  const [account, emails, entitlements] = await ctx.env.DB.batch([
+  const [account, emails, entitlements, repositories] = await ctx.env.DB.batch([
     ctx.env.DB.prepare("SELECT id, display_name, (SELECT login FROM connections WHERE account_id = accounts.id AND provider = 'github' AND host = 'github.com') AS github_login FROM accounts WHERE id = ?").bind(accountId),
     ctx.env.DB.prepare(
       "SELECT email_norm AS email, verified_at, is_primary FROM account_emails WHERE account_id = ? ORDER BY is_primary DESC, email_norm",
@@ -23,30 +20,28 @@ export async function dashMe(ctx: Ctx): Promise<Response> {
     ctx.env.DB.prepare(
       "SELECT feature, source, starts_at, ends_at FROM entitlements WHERE owner_type = 'account' AND owner_id = ? ORDER BY starts_at",
     ).bind(accountId),
+    ctx.env.DB.prepare(
+      `SELECT r.id, r.full_name AS name FROM repo_access a JOIN repositories r ON r.id = a.repository_id
+       WHERE a.account_id = ?1 AND a.permission IN ('push', 'admin') AND a.checked_at > COALESCE(r.invalidated_at, 0)
+         AND EXISTS (SELECT 1 FROM entitlements e WHERE e.owner_type = 'repository' AND e.owner_id = r.id AND e.feature = 'pro' AND e.starts_at <= ?2 AND (e.ends_at IS NULL OR e.ends_at > ?2))
+       ORDER BY r.full_name`,
+    ).bind(accountId, Date.now()),
   ]);
   const { github_login: githubLogin, ...row } = account.results[0] as { id: string; display_name: string | null; github_login: string | null };
-  const memberships = await ctx.env.DB.prepare(
-    `SELECT t.id, t.name FROM team_members m JOIN teams t ON t.id = m.team_id
-     WHERE m.account_id = ? AND m.status = 'active' ORDER BY t.created_at, t.id`,
-  )
-    .bind(accountId)
-    .all<{ id: string; name: string }>();
-  const teamsWithPro: { id: string; name: string }[] = [];
-  for (const t of memberships.results) if ((await teamPro(ctx.env, t.id)).active) teamsWithPro.push(t);
   return ok({
     account: { ...row, emails: emails.results },
     github: githubLogin ? { login: githubLogin } : null,
     entitlements: entitlements.results,
     notices: await unreadNotices(ctx.env, accountId, sessionHash),
     pro: await accountPro(ctx.env, accountId),
-    team_pro: teamsWithPro,
+    repository_pro: repositories.results,
     access_request: await openAccessRequest(ctx.env, accountId),
   });
 }
 
 const DISPLAY_NAME = /^[A-Za-z0-9 ._-]+$/;
 
-/** POST /v1/dash/account/name: sets the display name that teammates see as the account's handle. */
+/** POST /v1/dash/account/name: sets the name that teammates see next to the account's name on GitHub. */
 export async function dashSetName(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireSession(ctx);
   const name = requireString((await readJson(ctx.request)).display_name, "display_name", 40);
@@ -135,25 +130,6 @@ export async function dashDeleteAccount(ctx: Ctx): Promise<Response> {
   if (body.confirm !== "DELETE") {
     throw new ApiError(400, "bad_request", 'Send { "confirm": "DELETE" } to delete the account');
   }
-  // Owning a team only blocks deletion while other members still depend on it.
-  const blocking = await ctx.env.DB.prepare(
-    `SELECT t.id, t.name FROM team_members me JOIN teams t ON t.id = me.team_id
-     WHERE me.account_id = ?1 AND me.role = 'owner' AND me.status = 'active'
-       AND NOT EXISTS (SELECT 1 FROM team_members o WHERE o.team_id = me.team_id AND o.role = 'owner' AND o.status = 'active' AND o.account_id != ?1)
-       AND EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = me.team_id AND m.status = 'active' AND m.account_id != ?1)
-     ORDER BY t.name`,
-  )
-    .bind(accountId)
-    .all<{ id: string; name: string }>();
-  if (blocking.results.length > 0) {
-    throw new ApiError(
-      409,
-      "sole_owner",
-      `Transfer ownership first. You are the only owner of: ${blocking.results.map((t) => t.name).join(", ")}`,
-      { teams: blocking.results },
-    );
-  }
-
   try {
     await deleteAccountData(ctx.env, accountId);
   } catch (error) {
@@ -173,20 +149,11 @@ export async function dashDeleteAccount(ctx: Ctx): Promise<Response> {
  *    account, so nothing can push or create a project during the wipe.
  * 2. Wipe: what the account shared is withdrawn, and each owned SyncSpace is retired, so a push that was authorized
  *    before the lock cannot recreate data.
- * 3. Remove: teams in which this account is the only active member are
- *    deleted with everything in them (a team nobody else uses must not make
- *    the account undeletable); then one D1 batch deletes the rows. Memberships
- *    in other teams cascade away, and `teams.created_by` is set to null. Before
- *    that batch, the account's records in every other team space it wrote to
- *    (also after being removed from it) are tombstoned, so peers drop them.
- *    The batch also revokes the invites the account sent and scrubs its
- *    addresses from audit detail.
+ * 3. Remove: one D1 batch deletes the rows.
  *
- * Never unlocks the account on failure; the caller decides. A team project it
- * deletes is unlocked on failure unless `unlockOnFailure` is false (the hourly
- * cleanup, which keeps every lock and retries).
+ * Never unlocks the account on failure; the caller decides.
  */
-export async function deleteAccountData(env: Env, accountId: string, options: DeleteOptions = {}): Promise<void> {
+export async function deleteAccountData(env: Env, accountId: string): Promise<void> {
   await env.DB.prepare("UPDATE accounts SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ?").bind(Date.now(), accountId).run();
   const owned = await env.DB.prepare(
     "SELECT id FROM projects WHERE owner_type = 'account' AND owner_id = ?",
@@ -195,54 +162,7 @@ export async function deleteAccountData(env: Env, accountId: string, options: De
     .all<{ id: string }>();
   await withdrawAll(env, accountId);
   for (const { id } of owned.results) await spaceStub(env, id).retire();
-  const lone = await env.DB.prepare(
-    `SELECT me.team_id FROM team_members me WHERE me.account_id = ?1 AND me.status = 'active'
-       AND NOT EXISTS (SELECT 1 FROM team_members o WHERE o.team_id = me.team_id AND o.account_id != ?1 AND o.status = 'active')`,
-  )
-    .bind(accountId)
-    .all<{ team_id: string }>();
-  for (const { team_id } of lone.results) await deleteTeamData(env, team_id, options);
-
-  // The account's records in the team spaces it wrote to (also after being removed
-  // from them): tombstoned so peers drop them, then purged by the normal alarm.
-  const written = await env.DB.prepare(
-    `SELECT DISTINCT p.id FROM projects p JOIN project_members m ON m.project_id = p.id
-     WHERE p.owner_type = 'team' AND m.account_id = ?`,
-  )
-    .bind(accountId)
-    .all<{ id: string }>();
-  for (const { id } of written.results) {
-    try {
-      await spaceStub(env, id).eraseAuthor(accountId);
-    } catch (error) {
-      if (!(error instanceof Error && error.message.includes(RETIRED))) throw error; // a deleted project has nothing left
-    }
-  }
-
-  // An invite this account accepted can carry an address it had before. When that address now belongs
-  // to somebody else, only the teams where this account used it forget it.
-  const emails = await env.DB.prepare(
-    "SELECT email_norm FROM account_emails WHERE account_id = ?1 UNION SELECT email_norm FROM invites WHERE accepted_by = ?1",
-  )
-    .bind(accountId)
-    .all<{ email_norm: string }>();
-  const ownedTeams = await env.DB.prepare("SELECT team_id FROM team_members WHERE account_id = ? AND role = 'owner' AND status = 'active'")
-    .bind(accountId)
-    .all<{ team_id: string }>();
   await env.DB.batch([
-    // A team that lived on this owner's Pro gets its grace period; the rows are written before the entitlements go.
-    ...ownedTeams.results.map((t) => ownerLapseStatement(env, t.team_id, accountId)),
-    // Invites this account sent stop working, and its addresses leave the audit text of other people's invites.
-    env.DB.prepare(
-      "UPDATE invites SET revoked_at = ? WHERE invited_by = ? AND accepted_at IS NULL AND revoked_at IS NULL",
-    ).bind(Date.now(), accountId),
-    ...emails.results.map((e) =>
-      env.DB.prepare(
-        `UPDATE audit_log SET detail = REPLACE(detail, ?1, '[deleted address]') WHERE detail LIKE '%' || ?2 || '%' ESCAPE '\\'
-           AND (NOT EXISTS (SELECT 1 FROM account_emails WHERE email_norm = ?1 AND account_id != ?3)
-             OR team_id IN (SELECT team_id FROM invites WHERE accepted_by = ?3 AND email_norm = ?1))`,
-      ).bind(e.email_norm, e.email_norm.replace(/[\\%_]/g, (c) => `\\${c}`), accountId),
-    ),
     env.DB.prepare("DELETE FROM projects WHERE owner_type = 'account' AND owner_id = ?").bind(accountId),
     env.DB.prepare("DELETE FROM entitlements WHERE owner_type = 'account' AND owner_id = ?").bind(accountId),
     env.DB.prepare("DELETE FROM accounts WHERE id = ?").bind(accountId),

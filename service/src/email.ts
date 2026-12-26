@@ -10,13 +10,3 @@ export function normalizeEmail(input: unknown): string | null {
   if (email.length > 254 || !EMAIL_PATTERN.test(email)) return null;
   return email.indexOf("@") <= MAX_LOCAL_PART ? email : null;
 }
-
-/**
- * Key for the per-address mail limit: the address without a `+tag` in the
- * local part. Only the limit uses it; the account identity stays the full address.
- */
-export function rateKey(email: string): string {
-  const at = email.indexOf("@");
-  const plus = email.indexOf("+");
-  return plus > 0 && plus < at ? email.slice(0, plus) + email.slice(at) : email;
-}

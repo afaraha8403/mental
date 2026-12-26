@@ -6,7 +6,7 @@ describe("projects API", () => {
     const { session, device } = await account();
     const repo = await call("/v1/projects", { json: { name: "app", kind: "repo", origin: "github.com/acme/app" }, bearer: device.token });
     expect(repo.status).toBe(200);
-    expect(repo.body.project).toEqual({ id: expect.stringMatching(/^prj_[A-Za-z0-9]{20}$/), name: "app", kind: "repo", owner_type: "account" });
+    expect(repo.body.project).toEqual({ id: expect.stringMatching(/^prj_[A-Za-z0-9]{20}$/), name: "app", kind: "repo" });
     const personal = await call("/v1/projects", { json: { name: "me", kind: "personal" }, bearer: device.token });
     expect(personal.status).toBe(200);
     expect(personal.body.project.kind).toBe("personal");
@@ -55,7 +55,7 @@ describe("projects API", () => {
     const none = await newProject(device.token, "repo");
     const filtered = await call("/v1/projects?origin=github.com/acme/a", { bearer: device.token });
     expect(filtered.body.projects.map((p: any) => p.id)).toEqual([a]);
-    expect(filtered.body.projects[0]).toEqual({ id: a, name: expect.any(String), kind: "repo", owner_type: "account" });
+    expect(filtered.body.projects[0]).toEqual({ id: a, name: expect.any(String), kind: "repo" });
     expect((await call("/v1/projects?origin=github.com/acme/zzz", { bearer: device.token })).body.projects).toEqual([]);
     const all = await call("/v1/projects", { bearer: device.token });
     expect(all.body.projects.map((p: any) => p.id).sort()).toEqual([a, b, none].sort());
@@ -84,19 +84,5 @@ describe("projects API", () => {
   it("requires a device token", async () => {
     expect((await call("/v1/projects")).status).toBe(401);
     expect((await call("/v1/projects", { json: { name: "x", kind: "repo" } })).status).toBe(401);
-  });
-
-  it("lists projects with origins on the dashboard", async () => {
-    const { session, device } = await account();
-    const id = await newProject(device.token, "repo", "github.com/acme/dash");
-    const empty = await newProject(device.token, "personal");
-    const res = await call("/v1/dash/projects", { cookie: session.cookie });
-    expect(res.status).toBe(200);
-    const byId = Object.fromEntries(res.body.projects.map((p: any) => [p.id, p]));
-    expect(byId[id]).toMatchObject({ kind: "repo", owner_type: "account", origins: ["github.com/acme/dash"], created_at: expect.any(Number) });
-    expect(byId[empty].origins).toEqual([]);
-    const other = await account();
-    expect((await call("/v1/dash/projects", { cookie: other.session.cookie })).body.projects).toEqual([]);
-    expect((await call("/v1/dash/projects")).status).toBe(401);
   });
 });

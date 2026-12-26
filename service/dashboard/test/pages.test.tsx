@@ -88,19 +88,6 @@ describe('devices', () => {
   });
 });
 
-describe('projects', () => {
-  it('lists name, origins, owner, members and role as rows', async () => {
-    mockApi(signedIn);
-    renderAt('/projects');
-    const row = (await screen.findByRole('link', { name: /^mental/ })).closest('li')!;
-    expect(row).toHaveTextContent('github.com/balacode/mental');
-    expect(row).toHaveTextContent('Personal');
-    expect(row).toHaveTextContent('1 member');
-    expect(row).toHaveTextContent('Owner');
-    expect(screen.getByText('No repository linked')).toBeInTheDocument();
-  });
-});
-
 describe('account', () => {
   it('shows the notice address', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': ok({ ...ME, pro: { active: true, source: 'account', ends_at: null, grace_until: null } }) });
@@ -154,5 +141,15 @@ describe('account', () => {
     await userEvent.type(await screen.findByLabelText('Type DELETE to confirm'), 'DELETE');
     await userEvent.click(screen.getByRole('button', { name: 'Delete my account' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Nothing was deleted');
+  });
+});
+
+describe('export my data', () => {
+  it('is a plain download link to the export route on the account page', async () => {
+    mockApi(signedIn);
+    renderAt('/settings/data');
+    const link = await screen.findByRole('link', { name: 'Export my data' });
+    expect(link).toHaveAttribute('href', '/v1/dash/export');
+    expect(link).toHaveAttribute('download');
   });
 });

@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import migration from "../migrations/0015_github_identity.sql?raw";
-import { account, createTeam, db, grantPro, newProject, unique } from "./helpers";
+import { account, db, grantPro, newProject, unique } from "./helpers";
 
 /** Runs the rebuild section of 0015 again on a populated database, as D1 would on live data. */
 async function rerunRebuild() {
@@ -19,9 +19,8 @@ async function rerunRebuild() {
 describe("migration 0015 (platform identity)", () => {
   it("rebuilds entitlements without losing a row, its id or its note", async () => {
     const owner = await account();
-    const teamId = await createTeam(owner.session);
     await db().prepare("UPDATE entitlements SET note = 'comp' WHERE owner_id = ?").bind(owner.session.accountId).run();
-    await grantPro("team", teamId);
+    await grantPro("repository", `repo_${unique()}`);
     const read = async () => (await db().prepare("SELECT rowid, * FROM entitlements ORDER BY rowid").all()).results;
     const before = await read();
     expect(before.length).toBeGreaterThan(1);

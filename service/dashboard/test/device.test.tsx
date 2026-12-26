@@ -1,8 +1,8 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { normalizeUserCode } from '../src/pages/Device';
-import { DEVICE_REQUEST, ME, fail, mockApi, ok, renderAt, signedIn } from './helpers';
+import { DEVICE_REQUEST, fail, mockApi, ok, renderAt, signedIn } from './helpers';
 
 const lookupPath = '/v1/dash/device?user_code=BCDF-GHJK';
 

@@ -1,6 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { sha256Hex } from "../src/crypto";
 import type { SyncSpace } from "../src/sync-space";
 
 const namespace = env.SYNC_SPACE as DurableObjectNamespace<SyncSpace>;
@@ -25,5 +26,21 @@ describe("SyncSpace", () => {
       insert("hop");
       expect(() => insert("journal")).toThrow(/CHECK/i);
     });
+  });
+
+  it("erases an author under increasing numbers, so that a reader in pages misses nothing", async () => {
+    const stub = namespace.get(namespace.idFromName("team:erase"));
+    const names = ["a", "b", "c", "d"];
+    const copies = await Promise.all(names.map(async (key, i) => ({ key, kind: "note", hash: await sha256Hex(key), body: key, seq: i + 1 })));
+    await stub.copyIn({ accountId: "author", deviceId: "" }, 1, copies);
+    let since = (await stub.teamChanges("reader", 0, 10, 1000, true)).last_seq;
+    expect(await stub.eraseAuthor("author")).toBe(4);
+    const gone: string[] = [];
+    for (let more = true; more; ) {
+      const page = await stub.teamChanges("reader", since, 1, 1000, true);
+      gone.push(...page.changes.filter((c) => c.deleted).map((c) => c.key));
+      ({ last_seq: since, more } = page);
+    }
+    expect(gone).toEqual(names);
   });
 });

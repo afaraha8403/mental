@@ -121,7 +121,7 @@ describe("POST /v1/dash/account/delete", () => {
         }
       });
     const who = { accountId: session.accountId, deviceId: device.deviceId };
-    expect(await attempt((i) => i.push(who, [late]))).toContain("space_retired");
+    expect(await attempt((i) => i.push(who, [late], { projectId: project, join: null }))).toContain("space_retired");
     expect(await attempt(async (i) => i.changes(who, 0, 10))).toContain("space_retired");
     expect(await recordCount(project)).toBe(0);
   });

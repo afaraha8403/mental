@@ -14,24 +14,22 @@ export interface TabSpec {
 }
 
 /**
- * WAI-ARIA tabs: arrow keys move between tabs, only the active panel is rendered. `initial` names the tab that opens first.
+ * WAI-ARIA tabs: arrow keys move between tabs, only the active panel is rendered.
  * A page that keeps the tab in its URL passes `selected` and `onSelect` to control it.
  */
 export function Tabs({
   label,
   tabs,
-  initial,
   selected,
   onSelect,
 }: {
   label: string;
   tabs: TabSpec[];
-  initial?: string;
   selected?: string;
   onSelect?: (id: string) => void;
 }) {
   const base = useId();
-  const [own, setOwn] = useState(initial ?? tabs[0]!.id);
+  const [own, setOwn] = useState(tabs[0]!.id);
   const active = selected ?? own;
   const setActive = (id: string) => {
     setOwn(id);
@@ -86,39 +84,10 @@ export function Tabs({
   );
 }
 
-/** Inline confirmation for a destructive action. Focus moves to the Cancel button so a stray Enter does nothing. */
-export function Confirm({
-  message,
-  confirmLabel,
-  busy,
-  onConfirm,
-  onCancel,
-}: {
-  message: ReactNode;
-  confirmLabel: string;
-  busy: boolean;
-  onConfirm: () => void;
-  onCancel: () => void;
-}) {
-  return (
-    <div className="confirm" role="group" aria-label="Confirm">
-      <p>{message}</p>
-      <div className="actions">
-        <button type="button" className="btn danger" disabled={busy} onClick={onConfirm}>
-          {busy ? 'Working…' : confirmLabel}
-        </button>
-        <button type="button" className="btn secondary" autoFocus onClick={onCancel}>
-          Cancel
-        </button>
-      </div>
-    </div>
-  );
-}
-
 /** Plain-language Pro state for the account, with the date that matters. */
 export function proMessage(pro: ProState): string {
   if (pro.state === 'active') {
-    const source = pro.source === 'account' || pro.source === 'grant' ? 'preview grant' : pro.source === 'owner' ? 'through a team owner' : pro.source;
+    const source = pro.source === 'account' || pro.source === 'grant' ? 'preview grant' : pro.source;
     const bits = [source, pro.ends_at ? `until ${formatDate(pro.ends_at)}` : null].filter(Boolean).join(', ');
     return bits ? `Pro is active (${bits}).` : 'Pro is active.';
   }
@@ -174,33 +143,32 @@ export function RequestAccess({ request }: { request: AccessRequest | null }) {
   );
 }
 
-/** "Acme", "Acme and Beta", "Acme, Beta and Gamma": the names of the teams that lend the account Pro. */
-export function teamNames(teams: { name: string }[]): string {
-  const names = teams.map((t) => t.name);
-  return names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+/** What the plans of `repositories` give an account that has no Pro of its own. */
+export function repositoryProMessage(repositories: { name: string }[]): string {
+  const names = repositories.map((r) => r.name);
+  const list = names.length < 2 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return `Pro through ${list}. ${names.length < 2 ? 'That repository syncs' : 'Those repositories sync'}. Your other repositories need Pro on your account.`;
 }
 
 /**
  * Account-level Pro line inside the status area. Static text, so it is not announced on each navigation.
  * Without Pro it also offers Request access.
- * An account with no Pro of its own but in a team that has Pro reads "Pro through Acme" and offers no request.
+ * An account with no Pro of its own that can push to a repository with a plan reads "Pro through acme/app" and offers no request.
  */
 export function ProBanner({
   pro,
   request,
-  teamPro = [],
+  repositories,
 }: {
   pro: ProState;
   request: AccessRequest | null;
-  teamPro?: { id: string; name: string }[];
+  repositories: { id: string; name: string }[];
 }) {
-  if (pro.state !== 'active' && teamPro.length > 0)
+  if (pro.state !== 'active' && repositories.length > 0)
     return (
-      <aside className="probanner active" aria-label="Pro status" data-pro="team">
+      <aside className="probanner active" aria-label="Pro status" data-pro="repository">
         <Badge tone="ok">Pro</Badge>
-        <span>
-          Pro through {teamNames(teamPro)}. Projects of {teamPro.length === 1 ? 'that team' : 'those teams'} sync. Your own projects need Pro on your account.
-        </span>
+        <span>{repositoryProMessage(repositories)}</span>
       </aside>
     );
   return (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { account, admit, call, change, createTeam, createTeamProject, db, newProject, pairDevice, pull, push, sha256 } from "./helpers";
+import { account, call, change, db, newProject, pairDevice, pull, push, sha256 } from "./helpers";
 
 async function setup() {
   const acc = await account();
@@ -380,76 +380,5 @@ describe("two devices of one account (the M1 exit scenario)", () => {
     const y = await pull(second.token, project);
     expect(keys(x)).toEqual(["hop-a1", "hop-a2", "hop-b1"]);
     expect(keys(y)).toEqual(keys(x));
-  });
-});
-
-describe("visibility", () => {
-  async function twoMembers() {
-    // Two accounts in one team project.
-    const owner = await account();
-    const mate = await account();
-    const teamId = await createTeam(owner.session);
-    const project = await createTeamProject(owner.session, teamId);
-    await admit(teamId, project, mate.session.accountId);
-    return { owner, mate, project };
-  }
-
-  it("never returns another author's private records, but returns team records", async () => {
-    const { owner, mate, project } = await twoMembers();
-    await push(owner.device.token, project, [
-      await change({ key: "shared", body: "team", visibility: "team" }),
-      await change({ key: "secret", body: "mine", visibility: "private" }),
-    ]);
-    await push(mate.device.token, project, [await change({ key: "mate-private", body: "x", visibility: "private" })]);
-
-    const seenByMate = await pull(mate.device.token, project);
-    expect(seenByMate.body.changes.map((c: any) => c.key).sort()).toEqual(["mate-private", "shared"]);
-    expect(JSON.stringify(seenByMate.body)).not.toContain("mine");
-    const seenByOwner = await pull(owner.device.token, project);
-    expect(seenByOwner.body.changes.map((c: any) => c.key).sort()).toEqual(["secret", "shared"]);
-  });
-
-  it("hides a record again when its author flips it to private, and shows it when flipped to team", async () => {
-    const { owner, mate, project } = await twoMembers();
-    const v1 = await change({ key: "k", body: "v", visibility: "team" });
-    await push(owner.device.token, project, [v1]);
-    expect((await pull(mate.device.token, project)).body.changes).toHaveLength(1);
-    await push(owner.device.token, project, [await change({ key: "k", body: "v2", visibility: "private", base: v1.hash })]);
-    const retracted = await pull(mate.device.token, project, "?since=0");
-    expect(retracted.body.changes).toHaveLength(1);
-    expect(retracted.body.changes[0]).toMatchObject({ key: "k", deleted: true, body: null, hash: "-" });
-    expect(JSON.stringify(retracted.body)).not.toContain("v2");
-    expect((await pull(owner.device.token, project)).body.changes).toHaveLength(1);
-    expect((await pull(owner.device.token, project)).body.changes[0]).toMatchObject({ deleted: false, visibility: "private" });
-  });
-
-  it("keeps keys scoped to the author: the same key from two authors never collides", async () => {
-    const { owner, mate, project } = await twoMembers();
-    const r1 = await push(owner.device.token, project, [await change({ key: "same", body: "owner" })]);
-    const r2 = await push(mate.device.token, project, [await change({ key: "same", body: "mate" })]);
-    expect(res0(r1).status).toBe("ok");
-    expect(res0(r2).status).toBe("ok");
-    const seen = (await pull(owner.device.token, project)).body.changes;
-    expect(seen.map((c: any) => [c.author_id, c.body]).sort()).toEqual(
-      [[owner.session.accountId, "owner"], [mate.session.accountId, "mate"]].sort(),
-    );
-  });
-
-  it("does not let one author delete another author's record, and a conflict never exposes it", async () => {
-    const { owner, mate, project } = await twoMembers();
-    const v = await change({ key: "k", body: "owner-secret", visibility: "private" });
-    await push(owner.device.token, project, [v]);
-    // The mate's "k" is their own record (author-scoped): base mismatch reports an empty server side.
-    const r = res0(await push(mate.device.token, project, [await change({ key: "k", deleted: true, base: v.hash })]));
-    expect(r).toMatchObject({ key: "k", status: "conflict", server: { hash: null, body: null, deleted: false, seq: 0, visibility: null } });
-    expect((await pull(owner.device.token, project)).body.changes[0].deleted).toBe(false);
-  });
-
-  it("returns nothing, and no more pages, when a space holds only others' private records", async () => {
-    const { owner, mate, project } = await twoMembers();
-    await push(owner.device.token, project, [await change({ key: "p", body: "x", visibility: "private" })]);
-    const seen = await pull(mate.device.token, project, "?limit=1");
-    expect(seen.body.changes).toEqual([]);
-    expect(seen.body.more).toBe(false);
   });
 });

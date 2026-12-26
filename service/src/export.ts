@@ -14,9 +14,7 @@ interface ExportProject {
   id: string;
   name: string;
   kind: string;
-  owner_type: string;
   created_at: number;
-  owned: number;
 }
 
 /**
@@ -25,9 +23,7 @@ interface ExportProject {
  *
  * Records are paged out of each space by byte budget and written to the
  * response as they arrive, so neither the Worker nor a Durable Object RPC
- * (32 MiB cap) ever holds a whole large space. Owned projects export every
- * record the account may see; team projects export only the records the
- * account wrote itself. Other authors' private records never appear.
+ * (32 MiB cap) ever holds a whole large space. What other people shared in a repository is not part of it.
  *
  * At most 5 exports start per account per hour (429 `rate_limited`).
  *
@@ -55,20 +51,12 @@ export async function dashExport(ctx: Ctx): Promise<Response> {
       "SELECT email_norm AS email, verified_at, is_primary FROM account_emails WHERE account_id = ? ORDER BY is_primary DESC, email_norm",
     ).bind(accountId),
     ctx.env.DB.prepare(
-      `SELECT p.id, p.name, p.kind, p.owner_type, p.created_at,
-         (p.owner_type = 'account' AND p.owner_id = ?1) AS owned
-       FROM projects p
-       WHERE p.deleted_at IS NULL AND (
-         (p.owner_type = 'account' AND p.owner_id = ?1)
-         OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.account_id = ?1 AND m.status = 'active')
-       )
-       ORDER BY p.created_at, p.id`,
+      "SELECT id, name, kind, created_at FROM projects WHERE owner_type = 'account' AND owner_id = ? AND deleted_at IS NULL ORDER BY created_at, id",
     ).bind(accountId),
   ]);
   const origins = await ctx.env.DB.prepare(
     `SELECT o.project_id, o.origin_norm FROM project_origins o JOIN projects p ON p.id = o.project_id
-     WHERE p.deleted_at IS NULL AND ((p.owner_type = 'account' AND p.owner_id = ?1)
-       OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.account_id = ?1 AND m.status = 'active'))
+     WHERE p.deleted_at IS NULL AND p.owner_type = 'account' AND p.owner_id = ?
      ORDER BY o.origin_norm`,
   )
     .bind(accountId)
@@ -113,7 +101,6 @@ export async function dashExport(ctx: Ctx): Promise<Response> {
             id: p.id,
             name: p.name,
             kind: p.kind,
-            owner_type: p.owner_type,
             created_at: p.created_at,
             origins: originsOf.get(p.id) ?? [],
           });
@@ -126,9 +113,7 @@ export async function dashExport(ctx: Ctx): Promise<Response> {
           return;
         }
         const p = list[index];
-        const page = await liveSpace(
-          spaceStub(ctx.env, p.id).exportPage(accountId, since, PAGE_LIMIT, !p.owned),
-        );
+        const page = await liveSpace(spaceStub(ctx.env, p.id).exportPage(accountId, since, PAGE_LIMIT));
         let text = "";
         for (const record of page.changes as ChangeRecord[]) {
           text += (wroteRecord ? "," : "") + JSON.stringify(record);

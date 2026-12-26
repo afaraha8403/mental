@@ -4,109 +4,11 @@ import { describe, expect, it } from "vitest";
 import { sha256Hex } from "../src/crypto";
 import type { SyncSpace } from "../src/sync-space";
 import { withoutT3Refs } from "../src/t3-refs";
-import { account, admit, change, createTeam, createTeamProject, pull, push } from "./helpers";
 
 const LINK = "https://app.t3.codes/threads/11111111-2222-3333-4444-555555555555/thread-abc";
 const spaceOf = (id: string) => env.SYNC_SPACE.get(env.SYNC_SPACE.idFromName(id)) as DurableObjectStub<SyncSpace>;
 
-async function pair() {
-  const owner = await account();
-  const teamId = await createTeam(owner.session);
-  const project = await createTeamProject(owner.session, teamId);
-  const mate = await account();
-  await admit(teamId, project, mate.session.accountId);
-  const seen = async (who = mate, since = 0) => (await pull(who.device.token, project, `?since=${since}`)).body.changes as any[];
-  return { owner, mate, project, seen };
-}
-
-/** A journal entry as the CLI sends it: the key is the hash of the body. */
-async function hop(rest: string) {
-  const body = `2026-12-25\n15:09 — Parked\n${rest}`;
-  return change({ key: await sha256Hex(new TextEncoder().encode(body)), kind: "hop", visibility: "team", body }) as Promise<{ key: string; kind: string; visibility: string; base: string | null; hash: string; body: string }>;
-}
-const gone = (c: { key: string; hash: string }, visibility = "team") => change({ key: c.key, kind: "hop", visibility, base: c.hash, deleted: true });
-
 describe("T3 thread links", () => {
-  it("a teammate gets the entry without the link, under the hash of what they get; the author keeps it", async () => {
-    const { owner, project, seen } = await pair();
-    const linked = await hop(`Via: cli\nRef: https://example.com/spec\nRef:\t ${LINK}\nRef: ${LINK}`);
-    await push(owner.device.token, project, [linked]);
-    const plain = await hop("Via: cli\nRef: https://example.com/spec");
-    expect(await seen()).toMatchObject([{ key: plain.key, hash: plain.key, body: plain.body, deleted: false }]);
-    expect(await seen(owner)).toMatchObject([{ key: linked.key, hash: linked.hash, body: linked.body }]);
-  });
-
-  it("a teammate gets a decision without the link in its refs", async () => {
-    const { owner, project, seen } = await pair();
-    const text = (refs: string) => `---\ntype: Decision\ntitle: Use z\n${refs}---\n\n# Use z\n`;
-    await push(owner.device.token, project, [
-      await change({ key: "decisions/a.md", kind: "decision", visibility: "team", body: text(`refs: ["${LINK}", "https://example.com/a,b"]\n`) }),
-      await change({ key: "attention/b.md", kind: "attention", visibility: "team", body: text(`refs: ["${LINK}"]\n`) }),
-    ]);
-    const [a, b] = await seen();
-    expect(a.body).toBe(text(`refs: ["https://example.com/a,b"]\n`));
-    expect(b.body).toBe(text(""));
-    for (const c of [a, b]) expect(c.hash).toBe(await sha256Hex(new TextEncoder().encode(c.body)));
-    expect(a.key).toBe("decisions/a.md");
-  });
-
-  it("a delete and a withdrawal name the entry that the teammate holds", async () => {
-    const { owner, project, seen } = await pair();
-    const one = await hop(`One\nRef: ${LINK}`);
-    const two = await hop(`Two\nRef: ${LINK}`);
-    await push(owner.device.token, project, [one, two]);
-    const held = (await seen()).map((c) => c.key);
-    await push(owner.device.token, project, [await gone(one), { ...two, visibility: "private", base: two.hash }]);
-    const after = await seen();
-    expect(after.map((c) => [c.key, c.deleted, c.hash, c.body])).toEqual(held.map((key) => [key, true, "-", null]));
-    expect(await seen(owner)).toMatchObject([{ key: one.key, deleted: true }, { key: two.key, visibility: "private", body: two.body }]);
-  });
-
-  it("removing the link from an entry does not take the entry away from the teammate", async () => {
-    const { owner, project, seen } = await pair();
-    const linked = await hop(`Same\nRef: ${LINK}`);
-    const plain = await hop("Same");
-    await push(owner.device.token, project, [linked]);
-    await push(owner.device.token, project, [plain, await gone(linked)]);
-    expect(await seen()).toMatchObject([{ key: plain.key, deleted: false }]);
-    // The other way round: the link is added to an entry that had none.
-    await push(owner.device.token, project, [{ ...linked, base: "-" }, await gone(plain)]);
-    expect(await seen()).toMatchObject([{ key: plain.key, deleted: false, body: plain.body }]);
-    // When the last one goes, the teammate hears it.
-    await push(owner.device.token, project, [await gone(linked)]);
-    expect((await seen()).every((c) => c.key === plain.key && c.deleted)).toBe(true);
-  });
-
-  it("an account that is erased takes its linked entries away too", async () => {
-    const { owner, project, seen } = await pair();
-    await push(owner.device.token, project, [await hop(`Same\nRef: ${LINK}`)]);
-    const [held] = await seen();
-    await spaceOf(project).eraseAuthor(owner.session.accountId);
-    expect(await seen()).toMatchObject([{ key: held.key, deleted: true }]);
-  });
-
-  it("a page that is full of quiet withdrawals does not end the reading early", async () => {
-    const stub = spaceOf(`space-quiet-${crypto.randomUUID()}`);
-    const author = { accountId: "a", deviceId: "d" };
-    const peer = { accountId: "b", deviceId: "e" };
-    const pairs = await Promise.all(["A", "B", "C"].map(async (t) => [await hop(t), await hop(`${t}\nRef: ${LINK}`)]));
-    const others = await Promise.all(Array.from({ length: 6 }, (_, i) => hop(`Other ${i}`)));
-    await stub.push(author, [...pairs.map(([, linked]) => linked), ...pairs.map(([plain]) => plain), ...others]);
-    const hide = (c: { hash: string }) => ({ ...c, visibility: "private", base: c.hash });
-    const { last_seq: start } = await stub.push(author, []);
-    // Each linked entry goes, but the teammate still has the same text from its twin.
-    await stub.push(author, [...pairs.map(([, linked]) => hide(linked)), ...others.map(hide)]);
-    for (const limit of [1, 2, 4, 5, 100]) {
-      const got: string[] = [];
-      for (let since = start, more = true; more; ) {
-        const page = await stub.changes(peer, since, limit);
-        got.push(...page.changes.map((c) => c.key));
-        ({ last_seq: since, more } = page);
-      }
-      expect(got, `pages of ${limit}`).toEqual(others.map((c) => c.key));
-    }
-  });
-
   it("covers entries that were stored before links were taken out", async () => {
     const stub = spaceOf("space-before-t3-refs");
     const body = `2026-12-25\n15:09 — Parked\nOld\nRef: ${LINK}`;
@@ -123,12 +25,12 @@ describe("T3 thread links", () => {
       sql.exec("INSERT INTO records (author_id, key, kind, visibility, hash, body, seq, device_id, updated_at) VALUES ('a', 'k', 'hop', 'team', 'h', ?, 1, 'd', 1)", body);
       (instance as unknown as { migrate(): void }).migrate();
     });
-    const { changes, last_seq, purged_seq } = await stub.changes({ accountId: "b", deviceId: "d" }, 0, 10);
+    const { last_seq, purged_seq } = await stub.changes({ accountId: "a", deviceId: "d" }, 0, 10);
     // Whoever has read the old form reads once more from zero: a later delete no longer names that form.
     expect(purged_seq).toBeGreaterThan(1);
     expect(last_seq).toBe(purged_seq);
-    const plain = await hop("Old");
-    expect(changes).toMatchObject([{ key: plain.key, hash: plain.key, body: plain.body }]);
+    const [{ shared_hash }] = await runInDurableObject(stub, (_, state) => state.storage.sql.exec("SELECT shared_hash FROM records").toArray());
+    expect(shared_hash).toBe(await sha256Hex("2026-12-25\n15:09 — Parked\nOld"));
   });
 
   it.each(["  Via: import other\nX", "  ## Not a heading\nX"])("keeps the first line of an entry harmless when the link stood above it: %j", (rest) => {

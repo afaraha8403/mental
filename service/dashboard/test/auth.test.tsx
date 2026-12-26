@@ -41,7 +41,7 @@ describe('navigation and sign out', () => {
     renderAt('/');
     await screen.findByRole('heading', { name: 'Repositories' });
     const nav = screen.getByRole('navigation', { name: 'Main' });
-    expect(nav).toHaveTextContent('RepositoriesTeamsDevicesSettings');
+    expect(nav).toHaveTextContent('RepositoriesDevicesSettings');
     expect(within(nav).getByRole('link', { name: 'Repositories' })).toHaveAttribute('aria-current', 'page');
     await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();

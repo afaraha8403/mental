@@ -209,7 +209,7 @@ describe('Repository page', () => {
     await userEvent.type(dialog.getByRole('textbox'), 'mental');
     await userEvent.click(dialog.getByRole('button', { name: 'Delete synced notes' }));
     await waitFor(() => expect(window.location.pathname).toBe('/'));
-    expect(api.calls.find((c) => c.method === 'POST')!.body).toEqual({ confirm: 'mental', personal: true });
+    expect(api.calls.find((c) => c.method === 'POST')!.body).toEqual({ confirm: 'mental' });
   });
 
   it('keeps the tab in the address and shows the plan once, with its end date', async () => {

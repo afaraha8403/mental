@@ -39,9 +39,7 @@ const MIGRATIONS: readonly string[] = [
   UPDATE meta SET v = (
     SELECT CAST(COALESCE(SUM(COALESCE(LENGTH(CAST(body AS BLOB)), 0) + LENGTH(CAST(key AS BLOB)) + 64), 0) AS TEXT) FROM records
   ) WHERE k = 'stored_bytes';`,
-  // One row per (author, key) whose record was team-visible and then turned
-  // private. Served to every other member as a tombstone, so their overlays drop
-  // the record. The record row itself is then hidden from them by its visibility.
+  // Not used any more: from when several people wrote to one space.
   `CREATE TABLE IF NOT EXISTS retractions (
     author_id TEXT NOT NULL,
     key TEXT NOT NULL,
@@ -197,7 +195,7 @@ interface ParsedChange {
 }
 
 /** A record as the database returns it: `deleted` is 0 or 1. */
-type StoredChange = Omit<ChangeRecord, "deleted"> & { deleted: number; shared_hash: string | null; shared_from: number | null };
+type StoredChange = Omit<ChangeRecord, "deleted"> & { deleted: number };
 
 type StoredRow = {
   kind: string;
@@ -314,7 +312,7 @@ async function parseChange(raw: unknown): Promise<ParsedChange | null> {
   return { ...common, hash: c.hash, body: c.body, bytes: bytes.length, deleted: false, sharedHash: sharedHash(common.kind, c.body) };
 }
 
-/** One Durable Object per project: the append log and record store for a space. */
+/** The records of one space: a project of one person, or what the people of a repository share (see `teamSpace`). */
 export class SyncSpace extends DurableObject<Env> {
   private needsMigrate = false;
 
@@ -369,12 +367,11 @@ export class SyncSpace extends DurableObject<Env> {
   }
 
   /**
-   * Applies pushed changes in order and returns one outcome per change. The
+   * A person's own space: applies pushed changes in order and returns one outcome per change. The
    * author, device and timestamp are stamped here from the verified principal;
    * any such fields the client sends are ignored.
    *
-   * `own` is given for a person's own space. There, a new record is shared only when its computer named the
-   * join that is in force. An existing one keeps its answer: only {@link share} changes that. Copies and
+   * A new record is shared only when its computer named the join that is in force. An existing one keeps its answer: only {@link share} changes that. Copies and
    * withdrawals for the team space are noted in the same transaction, and {@link alarm} sends them.
    *
    * Hashes are computed before the synchronous write section so that no other
@@ -383,7 +380,7 @@ export class SyncSpace extends DurableObject<Env> {
   async push(
     principal: Principal,
     changes: unknown[],
-    own: OwnSpace | null = null,
+    own: OwnSpace,
   ): Promise<{ results: PushResult[]; last_seq: number }> {
     const parsed = await Promise.all(changes.map(parseChange));
     const sql = this.ctx.storage.sql;
@@ -398,7 +395,7 @@ export class SyncSpace extends DurableObject<Env> {
           return { key: typeof key === "string" ? key : null, status: "rejected", code: "bad_request" };
         }
         const cur = this.storedRow(principal.accountId, change.key);
-        const replaced = own ? this.replacedBy(principal.accountId, change) : [];
+        const replaced = this.replacedBy(principal.accountId, change);
         // Kind and visibility are part of the record: a re-push that only flips
         // one of them is a real change, not a retry. So is an entry that takes back its place, when a person undoes an edit.
         if (
@@ -412,7 +409,7 @@ export class SyncSpace extends DurableObject<Env> {
           return { key: change.key, status: "ok", seq: cur.seq, visibility: cur.visibility, shared_from: cur.shared_from };
         }
         // A mark can change without the text. So sharing a private record again must also name the version it saw.
-        const unseen = own !== null && cur !== undefined && !cur.deleted && cur.shared_from && cur.visibility === "private" && change.visibility === "team" && change.baseSeq !== cur.seq;
+        const unseen = cur !== undefined && !cur.deleted && cur.shared_from && cur.visibility === "private" && change.visibility === "team" && change.baseSeq !== cur.seq;
         // A tombstone stores hash "-", so `base` is simply the stored hash (null when absent).
         if (unseen || change.base !== (cur ? cur.hash : null)) {
           let body: string | null = null;
@@ -432,29 +429,10 @@ export class SyncSpace extends DurableObject<Env> {
           };
         }
         if (replaced.some((r) => r.shared_from && r.visibility === "private")) change.visibility = "private";
-        const sharedFrom = own ? answerFor(change, cur, replaced, own.join) : null;
+        const sharedFrom = answerFor(change, cur, replaced, own.join);
         const seq = this.store(n, principal, change, cur, now, { sharedFrom });
         if (seq === null) return { key: change.key, status: "rejected", code: "quota_exceeded" };
         if (change.deleted) wroteTombstone = true;
-        // A record that was visible to the team and is no longer must be withdrawn
-        // from the peers that already hold it. A flip back to team supersedes it.
-        if (cur?.visibility === "team" && change.visibility === "private") {
-          wroteTombstone = true; // a retraction expires like a tombstone
-          sql.exec(
-            `INSERT INTO retractions (author_id, key, kind, seq, device_id, updated_at, shared_hash) VALUES (?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT (author_id, key) DO UPDATE SET kind = excluded.kind, seq = excluded.seq,
-               device_id = excluded.device_id, updated_at = excluded.updated_at, shared_hash = excluded.shared_hash`,
-            principal.accountId,
-            change.key,
-            change.kind,
-            seq,
-            principal.deviceId,
-            now,
-            cur.shared_hash,
-          );
-        } else if (cur?.visibility === "private" && change.visibility === "team") {
-          sql.exec("DELETE FROM retractions WHERE author_id = ? AND key = ?", principal.accountId, change.key);
-        }
         const shared = isShared({ kind: change.kind, visibility: change.visibility, deleted: change.deleted, shared_from: sharedFrom });
         if (shared || isShared(cur)) {
           this.note(change.key, seq, !shared);
@@ -470,7 +448,7 @@ export class SyncSpace extends DurableObject<Env> {
         }
         return { key: change.key, status: "ok", seq, visibility: change.visibility, shared_from: sharedFrom };
       });
-      if (noted) this.sendSoon(principal.accountId, own!.projectId);
+      if (noted) this.sendSoon(principal.accountId, own.projectId);
       return { results, last_seq: n.last_seq };
     });
     if (wroteTombstone || noted) await this.arm();
@@ -726,18 +704,12 @@ export class SyncSpace extends DurableObject<Env> {
   }
 
   /**
-   * Purges tombstones and retractions older than {@link TOMBSTONE_TTL_MS}, releases the tombstones'
-   * quota and remembers the newest seq that was forgotten. A delete that the team space has not confirmed stays.
+   * Purges tombstones older than {@link TOMBSTONE_TTL_MS}, releases their quota and remembers the newest seq that was forgotten. A delete that the team space has not confirmed stays.
    */
   private purge(): void {
     const sql = this.ctx.storage.sql;
     this.counted((n) => {
       const cutoff = Date.now() - TOMBSTONE_TTL_MS;
-      const withdrawn = sql.exec<{ seq: number | null }>("SELECT MAX(seq) AS seq FROM retractions WHERE updated_at < ?", cutoff).one().seq;
-      if (withdrawn !== null) {
-        sql.exec("DELETE FROM retractions WHERE updated_at < ?", cutoff);
-        n.purged_seq = Math.max(n.purged_seq, withdrawn);
-      }
       const old = sql
         .exec<{ n: number; bytes: number; seq: number | null }>(
           `SELECT COUNT(*) AS n, COALESCE(SUM(octet_length(key) + ?), 0) AS bytes, MAX(seq) AS seq
@@ -755,34 +727,8 @@ export class SyncSpace extends DurableObject<Env> {
   }
 
   /**
-   * Makes every team-visible record private, each with a new seq so the author's devices read it
-   * again, and drops the retractions. Used when a personal project moves to a team: what was synced
-   * before the move stays private, as history does for a project that is linked to a team
-   * (Appendix C addendum 1). Idempotent.
-   *
-   * @returns The number of rows that were team-visible.
-   */
-  async hideHistory(): Promise<number> {
-    const sql = this.ctx.storage.sql;
-    return this.counted((n) => {
-      sql.exec("DELETE FROM retractions");
-      const shared = sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM records WHERE visibility = 'team'").one().n;
-      if (shared === 0) return 0;
-      sql.exec(
-        `UPDATE records SET visibility = 'private', seq = ?1 + t.rn
-         FROM (SELECT author_id AS a, key AS k, ROW_NUMBER() OVER (ORDER BY seq) AS rn FROM records WHERE visibility = 'team') AS t
-         WHERE records.author_id = t.a AND records.key = t.k`,
-        n.last_seq,
-      );
-      n.last_seq += shared;
-      return shared;
-    });
-  }
-
-  /**
-   * Tombstones every live record of one author, so peers' overlays drop them and
-   * the normal 30-day purge then removes the rows. Used when an account is
-   * deleted and when an admin erases a removed member's records. With `kind` only those. Idempotent.
+   * Team spaces: tombstones every live record of one author, so the computers of the others drop them and
+   * the normal 30-day purge then removes the rows. With `kind` only those. Idempotent.
    *
    * @returns The number of records that were live.
    */
@@ -858,14 +804,12 @@ export class SyncSpace extends DurableObject<Env> {
     return results;
   }
 
-  /** Schedules the next {@link alarm}: for the outbox, or for when the oldest delete or retraction turns 30 days old. */
+  /** Schedules the next {@link alarm}: for the outbox, or for when the oldest delete turns 30 days old. */
   private async arm(): Promise<void> {
     const sql = this.ctx.storage.sql;
     const { oldest } = sql
       .exec<{ oldest: number | null }>(
-        `SELECT MIN(t) AS oldest FROM (
-           SELECT MIN(updated_at) AS t FROM records WHERE deleted = 1 AND key NOT IN (SELECT key FROM outbox)
-           UNION ALL SELECT MIN(updated_at) FROM retractions)`,
+        "SELECT MIN(updated_at) AS oldest FROM records WHERE deleted = 1 AND key NOT IN (SELECT key FROM outbox)",
       )
       .one();
     const times = oldest === null ? [] : [oldest + TOMBSTONE_TTL_MS];
@@ -877,8 +821,7 @@ export class SyncSpace extends DurableObject<Env> {
   }
 
   /**
-   * Returns records with `seq > since` that the caller may see: team records
-   * and the caller's own. When more remain, `last_seq` is the last returned
+   * A person's own space: returns their records with `seq > since`. When more remain, `last_seq` is the last returned
    * seq so the caller can page on; otherwise it is the space's newest seq.
    *
    * `purged_seq` is the newest delete this space has forgotten. A caller that last read before it
@@ -886,7 +829,7 @@ export class SyncSpace extends DurableObject<Env> {
    */
   changes(principal: Principal, since: number, limit: number): Page & { purged_seq: number; waiting: Waiting } {
     const n = this.live();
-    return { ...this.page(n, principal.accountId, since, limit, "all"), purged_seq: n.purged_seq, waiting: this.waiting() };
+    return { ...this.page(n, principal.accountId, since, limit, true), purged_seq: n.purged_seq, waiting: this.waiting() };
   }
 
   /**
@@ -895,16 +838,12 @@ export class SyncSpace extends DurableObject<Env> {
    */
   teamChanges(accountId: string, since: number, limit: number, budget: number, whole: boolean): Page & { purged_seq: number } {
     const n = this.live();
-    return { ...this.page(n, accountId, since, limit, "others", budget, whole), purged_seq: n.purged_seq };
+    return { ...this.page(n, accountId, since, limit, false, budget, whole), purged_seq: n.purged_seq };
   }
 
-  /**
-   * Like {@link changes} for the data export: tombstones included, and with
-   * `ownOnly` just the records the account itself wrote (its share of a team
-   * space). Pages by the same byte budget, so a caller loops until `more` is false.
-   */
-  exportPage(accountId: string, since: number, limit: number, ownOnly: boolean): Page {
-    return this.page(this.live(), accountId, since, limit, ownOnly ? "own" : "all");
+  /** Like {@link changes} for the data export. Pages by the same byte budget, so a caller loops until `more` is false. */
+  exportPage(accountId: string, since: number, limit: number): Page {
+    return this.page(this.live(), accountId, since, limit, true);
   }
 
   /**
@@ -939,66 +878,28 @@ export class SyncSpace extends DurableObject<Env> {
       .toArray();
   }
 
-  private page(n: Counters, accountId: string, since: number, limit: number, whose: "all" | "own" | "others", budget = ANSWER_BYTE_BUDGET, whole = true): Page {
-    const sql = this.ctx.storage.sql;
-    // Retractions (a record that turned private) reach every member but its
-    // author, as an ordinary tombstone. They never appear in an export.
-    // Read row by row like the records: a quiet one takes no place on the page, so no limit fits.
-    const withdrawn = sql.exec<StoredChange>(
-      `SELECT author_id, key, kind, 'team' AS visibility, '-' AS hash, NULL AS body, seq, 1 AS deleted, device_id, updated_at, shared_hash, NULL AS shared_from
-       FROM retractions WHERE seq > ?1 AND author_id != ?2${whose === "own" ? " AND 0" : ""} ORDER BY seq`,
-      since,
-      accountId,
-    );
+  /** One page of what the account wrote itself (`own`), or of what the others did. */
+  private page(n: Counters, accountId: string, since: number, limit: number, own: boolean, budget = ANSWER_BYTE_BUDGET, whole = true): Page {
     // Read row by row and stopped as soon as the page is full: loading `limit` bodies of 1 MiB
     // each would exceed both the Durable Object memory and the 32 MiB RPC return cap. The index is
     // named because the planner otherwise sorts the whole rest of the space first.
-    const records = sql.exec<StoredChange>(
-      `SELECT author_id, key, kind, visibility, hash, body, seq, deleted, device_id, updated_at, shared_hash, shared_from
-       FROM records INDEXED BY records_seq WHERE seq > ?1 AND (${{ own: "author_id = ?2", others: "author_id != ?2 AND visibility = 'team'", all: "author_id = ?2 OR visibility = 'team'" }[whose]}) ORDER BY seq`,
+    const records = this.ctx.storage.sql.exec<StoredChange>(
+      `SELECT author_id, key, kind, visibility, hash, body, seq, deleted, device_id, updated_at${own ? ", shared_from" : ""}
+       FROM records INDEXED BY records_seq WHERE seq > ?1 AND author_id ${own ? "=" : "!="} ?2 ORDER BY seq`,
       since,
       accountId,
     );
     const changes: ChangeRecord[] = [];
     let bytes = 0;
-    let gone = withdrawn.next();
-    let record = records.next();
-    for (;;) {
-      const tombstone = gone.done ? undefined : gone.value;
-      const row = !record.done && !(tombstone && tombstone.seq < record.value.seq) ? record.value : tombstone;
-      if (!row) return { changes, last_seq: n.last_seq, more: false };
-      const served = this.served(row, accountId);
-      const size = jsonBytes(served?.body ?? null);
+    for (const row of records) {
+      const size = jsonBytes(row.body);
       if (changes.length === limit || ((changes.length > 0 || !whole) && bytes + size > budget)) {
         return { changes, last_seq: changes.at(-1)?.seq ?? since, more: true };
       }
-      if (served) changes.push(served);
+      changes.push({ ...row, deleted: Boolean(row.deleted) });
       bytes += size;
-      if (row === tombstone) gone = withdrawn.next();
-      else record = records.next();
     }
-  }
-
-  /**
-   * One stored record as `accountId` gets it. Other people get it without the author's T3 thread links.
-   * Null for a delete that must stay quiet: without its link, a journal entry can be the same as
-   * another one of that author that is still shared.
-   */
-  private served({ shared_hash: shared, shared_from, ...row }: StoredChange, accountId: string): ChangeRecord | null {
-    const change = { ...row, deleted: Boolean(row.deleted) };
-    if (row.author_id === accountId) return { ...change, shared_from };
-    const key = row.kind === "hop" ? (shared ?? row.key) : row.key;
-    if (!change.deleted) return shared === null ? change : { ...change, key, hash: shared, body: withoutT3Refs(row.kind, row.body ?? "") };
-    if (row.kind !== "hop") return change;
-    const still = this.ctx.storage.sql
-      .exec(
-        `SELECT 1 FROM records WHERE author_id = ?1 AND key = ?2 AND shared_hash IS NULL AND deleted = 0 AND visibility = 'team'
-         UNION ALL SELECT 1 FROM records WHERE author_id = ?1 AND shared_hash = ?2 AND deleted = 0 AND visibility = 'team' LIMIT 1`,
-        row.author_id,
-        key,
-      )
-      .toArray();
-    return still.length > 0 ? null : { ...change, key };
+    return { changes, last_seq: n.last_seq, more: false };
   }
 
   /** Deletes every byte this space stores. The next call starts from an empty schema. */

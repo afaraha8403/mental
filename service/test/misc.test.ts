@@ -42,7 +42,7 @@ describe("dev outbox", () => {
 
 describe("routing", () => {
   it("serves the SPA for browser pages that are not API routes", async () => {
-    for (const path of ["/auth/github/done?error=denied", "/auth/anything", "/device", "/join/mtl_inv_abc"]) {
+    for (const path of ["/auth/github/done?error=denied", "/auth/anything", "/device"]) {
       const res = await call(path);
       expect(res.status, path).toBe(200);
       expect(String(res.body), path).toContain("<html");
@@ -50,8 +50,8 @@ describe("routing", () => {
     }
   });
 
-  it("serves the SPA on a refresh of a client-side route such as /projects", async () => {
-    for (const path of ["/projects", "/account", "/devices"]) {
+  it("serves the SPA on a refresh of a client-side route such as /settings", async () => {
+    for (const path of ["/settings", "/repositories/prj_x", "/devices"]) {
       const res = await call(path);
       expect(res.status, path).toBe(200);
       expect(String(res.body), path).toContain("<html");

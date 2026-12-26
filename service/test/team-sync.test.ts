@@ -58,9 +58,9 @@ async function joined() {
 const membership = (t: Team, p: Person) => db().prepare("SELECT status, generation FROM memberships WHERE repository_id = ? AND account_id = ?").bind(t.id, p.id).first<{ status: string; generation: number }>();
 const note = async (key: string, body: string, seq: number): Promise<SharedCopy> => ({ key, kind: "note", hash: await sha256(body), body, seq });
 const copy = (t: Team, p: Person, generation: number, copies: SharedCopy[], space = 1) => teamSpace(env, t.id, space).copyIn({ accountId: p.id, deviceId: "dev_1" }, generation, copies);
-/** What `reader` finds in the team space: `body` of every live note by its key. */
-async function notes(t: Team, reader: Person, space = 1) {
-  const page = await teamSpace(env, t.id, space).changes({ accountId: reader.id, deviceId: "dev_2" }, 0, 100);
+/** What somebody who shared nothing finds in the team space: `body` of every live note by its key. */
+async function notes(t: Team, space = 1) {
+  const page = await teamSpace(env, t.id, space).teamChanges("acc_reader", 0, 100, 1_000_000, true);
   return Object.fromEntries(page.changes.map((c) => [c.key, c.deleted ? null : c.body]));
 }
 /** What a late copy gets from a team space. Runs inside the object, because vitest reports an error that crosses to it as unhandled. */
@@ -143,13 +143,13 @@ describe("joining and leaving", () => {
     expect((await t.act(t.ben, "leave")).status).toBe(200);
     expect(await copy(t, t.ben, 1, [await note("notes/late.md", "late", 2)])).toEqual(["late"]);
     // What was shared stays for the others.
-    expect(await notes(t, t.ada)).toEqual({ "notes/a.md": "a" });
+    expect(await notes(t)).toEqual({ "notes/a.md": "a" });
 
     await t.act(t.ben, "join");
     expect(await membership(t, t.ben)).toEqual({ status: "joined", generation: 3 });
     expect(await copy(t, t.ben, 1, [await note("notes/late.md", "late", 2)])).toEqual(["late"]);
     expect(await copy(t, t.ben, 3, [await note("notes/new.md", "new", 3)])).toEqual(["ok"]);
-    expect(await notes(t, t.ada)).toEqual({ "notes/a.md": "a", "notes/new.md": "new" });
+    expect(await notes(t)).toEqual({ "notes/a.md": "a", "notes/new.md": "new" });
   });
 
   it("takes the person's notes back when they ask for it, also after they lost their access", async () => {
@@ -160,7 +160,7 @@ describe("joining and leaving", () => {
     await run("UPDATE repo_access SET permission = 'none' WHERE account_id = ?", t.ben.id);
     await t.act(t.ben, "leave");
     expect((await t.act(t.ben, "leave", { withdraw: true })).status).toBe(200);
-    expect(await notes(t, t.ada)).toEqual({ "notes/ben.md": null, "notes/ada.md": "ada" });
+    expect(await notes(t)).toEqual({ "notes/ben.md": null, "notes/ada.md": "ada" });
   });
 
   it("has room for 50 people", async () => {
@@ -196,7 +196,7 @@ describe("what an admin does", () => {
     const removed = await t.act(t.ada, `people/${t.ben.id}/remove`);
     expect(removed.body.team.people).toMatchObject([{ id: t.ada.id, status: "joined" }, { id: t.ben.id, status: "removed" }]);
     expect(await copy(t, t.ben, 1, [await note("notes/late.md", "late", 2)])).toEqual(["late"]);
-    expect(await notes(t, t.ada)).toEqual({ "notes/ben.md": "ben" });
+    expect(await notes(t)).toEqual({ "notes/ben.md": "ben" });
     expect(code(await t.act(t.ben, "join"))).toBe("403 team_removed");
     // Leaving is no way around it.
     await t.act(t.ben, "leave");
@@ -207,7 +207,7 @@ describe("what an admin does", () => {
     expect((await t.state(cy)).people).toHaveLength(1);
 
     await t.act(t.ada, `people/${t.ben.id}/remove`, { delete_notes: true });
-    expect(await notes(t, t.ada)).toEqual({ "notes/ben.md": null });
+    expect(await notes(t)).toEqual({ "notes/ben.md": null });
     expect(await noticesOf(t.ben)).toHaveLength(1);
 
     await t.act(t.ada, `people/${t.ben.id}/let-back`);
@@ -268,7 +268,7 @@ describe("after the repository got a new owner", () => {
     const t = await moved();
     expect(code(await t.act(t.ben, "confirm"))).toBe("403 admin_required");
     expect((await t.act(t.ada, "confirm")).body.team).toMatchObject({ on: true, frozen: null, status: "joined" });
-    expect(await notes(t, t.ada)).toEqual({ "notes/ben.md": "ben" });
+    expect(await notes(t)).toEqual({ "notes/ben.md": "ben" });
   });
 
   it("lets a new admin start only with an empty team space", async () => {
@@ -286,17 +286,17 @@ describe("a copy in the team space", () => {
     const t = await joined();
     await copy(t, t.ben, 1, [await note("notes/a.md", "two", 2)]);
     expect(await copy(t, t.ben, 1, [await note("notes/a.md", "one", 1)])).toEqual(["ok"]);
-    expect(await notes(t, t.ada)).toEqual({ "notes/a.md": "two" });
+    expect(await notes(t)).toEqual({ "notes/a.md": "two" });
     expect(await copy(t, t.ben, 1, [{ key: "notes/a.md", kind: "note", hash: "-", deleted: true, seq: 3 }])).toEqual(["ok"]);
     await copy(t, t.ben, 1, [await note("notes/a.md", "two", 2)]);
-    expect(await notes(t, t.ada)).toEqual({ "notes/a.md": null });
+    expect(await notes(t)).toEqual({ "notes/a.md": null });
     await copy(t, t.ben, 1, [await note("notes/a.md", "four", 4)]);
-    expect(await notes(t, t.ada)).toEqual({ "notes/a.md": "four" });
+    expect(await notes(t)).toEqual({ "notes/a.md": "four" });
   });
 
   it("is checked like any other record, and one bad copy does not stop the rest", async () => {
     const t = await joined();
     expect(await copy(t, t.ben, 1, [{ key: "notes/a.md", kind: "note", hash: "0".repeat(64), body: "x", seq: 1 }, await note("notes/b.md", "b", 2)])).toEqual(["bad_request", "ok"]);
-    expect(await notes(t, t.ada)).toEqual({ "notes/b.md": "b" });
+    expect(await notes(t)).toEqual({ "notes/b.md": "b" });
   });
 });

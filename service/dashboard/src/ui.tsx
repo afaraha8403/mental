@@ -229,29 +229,3 @@ export function CopyBlock({ text, label }: { text: string; label: string }) {
     </div>
   );
 }
-
-/**
- * A short row of numbered steps with the current one marked (`aria-current="step"`).
- * Steps before `current` read as done. `current` is 1-based.
- */
-export function Steps({ label, steps, current }: { label: string; steps: ReactNode[]; current: number }) {
-  return (
-    <ol className="steps" aria-label={label}>
-      {steps.map((step, i) => {
-        const n = i + 1;
-        const state = n < current ? 'done' : n === current ? 'current' : 'todo';
-        return (
-          <li key={n} className={state} aria-current={state === 'current' ? 'step' : undefined}>
-            <span className="step-mark" aria-hidden="true">
-              {state === 'done' ? '✓' : n}
-            </span>
-            <span>
-              {step}
-              {state === 'done' && <span className="sr-only"> (done)</span>}
-            </span>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}

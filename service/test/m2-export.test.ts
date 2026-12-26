@@ -6,26 +6,12 @@ const MIB = 1024 * 1024;
 interface ExportFile {
   account: { id: string; display_name: string | null; emails: { email: string }[] };
   exported_at: number;
-  projects: { project: { id: string; name: string; kind: string; owner_type: string; origins: string[] }; records: any[] }[];
+  projects: { project: { id: string; name: string; kind: string; origins: string[] }; records: any[] }[];
 }
 
 async function exportOf(cookie: string) {
   const res = await call<ExportFile>("/v1/dash/export", { cookie });
   return res;
-}
-
-/** A team project with two members, both holding the Pro grant through the team. */
-async function sharedTeamProject(a: string, b: string): Promise<string> {
-  const teamId = `team_${unique()}`;
-  const projectId = `prj_${unique()}`;
-  await db().batch([
-    db().prepare("INSERT INTO teams (id, name, slug, created_by, created_at) VALUES (?, 'T', ?, ?, 1)").bind(teamId, teamId, a),
-    db().prepare("INSERT INTO team_members (team_id, account_id, role, status, joined_at) VALUES (?, ?, 'owner', 'active', 1), (?, ?, 'member', 'active', 1)").bind(teamId, a, teamId, b),
-    db().prepare("INSERT INTO projects (id, owner_type, owner_id, name, kind, created_at) VALUES (?, 'team', ?, 'shared', 'repo', 1)").bind(projectId, teamId),
-    db().prepare("INSERT INTO project_members (project_id, account_id, role, status) VALUES (?, ?, 'maintainer', 'active'), (?, ?, 'member', 'active')").bind(projectId, a, projectId, b),
-    db().prepare("INSERT INTO entitlements (owner_type, owner_id, feature, source, starts_at) VALUES ('team', ?, 'pro', 'grant', 1)").bind(teamId),
-  ]);
-  return projectId;
 }
 
 describe("GET /v1/dash/export", () => {
@@ -67,7 +53,7 @@ describe("GET /v1/dash/export", () => {
     expect(res.status).toBe(200);
     expect(res.body.projects.map((p) => p.project.id).sort()).toEqual([repo, personal, empty].sort());
     const byId = Object.fromEntries(res.body.projects.map((p) => [p.project.id, p]));
-    expect(byId[repo].project).toMatchObject({ kind: "repo", owner_type: "account", origins: ["github.com/acme/exp"] });
+    expect(byId[repo].project).toMatchObject({ kind: "repo", origins: ["github.com/acme/exp"] });
     expect(byId[empty].records).toEqual([]);
     const records = Object.fromEntries(byId[repo].records.map((r: any) => [r.key, r]));
     expect(records["notes/keep.md"]).toMatchObject({ kind: "note", visibility: "private", body: 'unicode "quotes" \\ é 日本語 \n newline', deleted: false, hash: keep.hash, author_id: session.accountId });
@@ -86,31 +72,6 @@ describe("GET /v1/dash/export", () => {
     expect(text).toContain("alice only");
     expect(text).not.toContain("bob only");
     expect(text).not.toContain(pb);
-  });
-
-  it("in a team project exports only the caller's own records, never another author's private or team ones", async () => {
-    const a = await account();
-    const b = await account();
-    const project = await sharedTeamProject(a.session.accountId, b.session.accountId);
-    await push(a.device.token, project, [
-      await change({ key: "a-team", kind: "decision", visibility: "team", body: "alice team" }),
-      await change({ key: "a-private", kind: "note", visibility: "private", body: "alice private" }),
-    ]);
-    await push(b.device.token, project, [
-      await change({ key: "b-team", kind: "decision", visibility: "team", body: "bob team" }),
-      await change({ key: "b-private", kind: "note", visibility: "private", body: "bob private secret" }),
-    ]);
-
-    const mine = await exportOf(a.session.cookie);
-    const p = mine.body.projects.find((x) => x.project.id === project)!;
-    expect(p.project.owner_type).toBe("team");
-    expect(p.records.map((r) => r.key).sort()).toEqual(["a-private", "a-team"]);
-    expect(JSON.stringify(mine.body)).not.toContain("bob");
-
-    const theirs = await exportOf(b.session.cookie);
-    const q = theirs.body.projects.find((x) => x.project.id === project)!;
-    expect(q.records.map((r) => r.key).sort()).toEqual(["b-private", "b-team"]);
-    expect(JSON.stringify(theirs.body)).not.toContain("alice");
   });
 
   it("omits a project that a delete has locked, and a project that was deleted", async () => {

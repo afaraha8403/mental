@@ -9,7 +9,6 @@ import { ProBanner } from './widgets';
 
 const NAV = [
   { to: '/', label: 'Repositories', icon: icons.repositories, also: '/repositories/' },
-  { to: '/teams', label: 'Teams', icon: icons.teams },
   { to: '/devices', label: 'Devices', icon: icons.devices },
   { to: '/settings', label: 'Settings', icon: icons.settings },
 ];
@@ -46,7 +45,7 @@ function StatusArea() {
   if (state.status !== 'in') return null;
   return (
     <div role="group" aria-label="Account status" className="status-area">
-      {!path.endsWith('/plan') && <ProBanner pro={state.me.pro} request={state.me.access_request} teamPro={state.me.team_pro} />}
+      {!path.endsWith('/plan') && <ProBanner pro={state.me.pro} request={state.me.access_request} repositories={state.me.repository_pro} />}
       <SecurityNoticeBanner notices={state.me.notices} />
     </div>
   );

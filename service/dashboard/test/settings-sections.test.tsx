@@ -1,7 +1,7 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { ADA, BOB, ME, NOW, TEAM_ID, TEAM_PROJECT_ID, mockApi, ok, projectDetail, renderAt, signedIn, teamDetail, type PM } from './helpers';
+import { ME, NOW, mockApi, ok, renderAt, signedIn } from './helpers';
 
 const tabNames = () => screen.getAllByRole('tab').map((t) => t.textContent);
 
@@ -95,27 +95,7 @@ describe('the Review link of a security notice', () => {
 describe('sidebar footer', () => {
   it('links the signed-in email to Profile', async () => {
     mockApi(signedIn);
-    renderAt('/projects');
+    renderAt('/devices');
     expect(await screen.findByRole('link', { name: 'Account: ada@example.com' })).toHaveAttribute('href', '/settings');
-  });
-});
-
-describe('role labels', () => {
-  it('show sentence case on the project Members list and send the same value', async () => {
-    const ada: PM = { account_id: ADA, handle: 'ada', email: 'ada@example.com', role: 'maintainer', status: 'active' };
-    const bob: PM = { account_id: BOB, handle: 'bob', email: 'bob@example.com', role: 'member', status: 'active' };
-    const path = `/v1/dash/projects/${TEAM_PROJECT_ID}`;
-    const api = mockApi({
-      ...signedIn,
-      ['GET ' + path]: projectDetail('member', { projectRole: 'maintainer', members: [ada, bob] }),
-      ['GET /v1/dash/teams/' + TEAM_ID]: teamDetail('member'),
-      ['POST ' + path + '/members']: ok(),
-    });
-    renderAt(`/projects/${TEAM_PROJECT_ID}/members`);
-    const select = await screen.findByLabelText('Project role for bob');
-    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Member', 'Maintainer']);
-    await userEvent.selectOptions(select, 'Maintainer');
-    await waitFor(() => expect(api.calls.find((c) => c.method === 'POST' && c.path === path + '/members')).toBeTruthy());
-    expect(api.calls.find((c) => c.method === 'POST' && c.path === path + '/members')!.body).toMatchObject({ role: 'maintainer' });
   });
 });

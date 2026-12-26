@@ -9,7 +9,6 @@ import { type CodePlatform, PlatformError, type PlatformUser, type Tokens } from
 export const STATE_COOKIE = "__Host-mtl_ghs";
 const STATE_TTL_MS = 10 * 60 * 1000;
 const VERIFIER_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
-const JOIN_PATH = /^\/join\/mtl_inv_[A-Za-z0-9]{1,64}$/;
 const REPOSITORY_PATH = /^\/repositories\/(?:repo|prj)_[A-Za-z0-9]{1,64}(?:\/(?:team|plan|settings))?$/;
 
 /** Error codes the callback sends to `/auth/github/done?error=`. The dashboard maps each to its own text. */
@@ -25,7 +24,7 @@ export type SignInError =
  */
 export function safeReturnTo(value: string | null): string {
   if (value === "/" || value === "/device") return value;
-  return value !== null && (JOIN_PATH.test(value) || REPOSITORY_PATH.test(value)) ? value : "/";
+  return value !== null && REPOSITORY_PATH.test(value) ? value : "/";
 }
 
 // SameSite=Lax, not Strict: the callback is a cross-site top-level navigation from the platform,
@@ -115,7 +114,7 @@ export async function finishSignIn(ctx: Ctx, platform: CodePlatform): Promise<Re
 
 /**
  * The statements that make the account's address the one the platform reports. An address belongs to
- * the account with the newest proof: it only receives notices and matches invites, it never signs
+ * the account with the newest proof: it only receives notices, it never signs
  * anyone in, so taking it over gives no access to the account that had it before.
  */
 function emailStatements(env: Env, accountId: string, email: string | null): D1PreparedStatement[] {

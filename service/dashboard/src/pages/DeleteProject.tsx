@@ -3,7 +3,6 @@ import { api } from '../api';
 import { useAction } from '../hooks';
 import { useRouter } from '../router';
 import { Dialog, Section } from '../ui';
-import { teamError } from './Teams';
 
 /** Deletes a project and its synced notes, after the person typed its name. `after` is the page that opens then. */
 export function DeleteProject({
@@ -12,7 +11,6 @@ export function DeleteProject({
   description,
   scope,
   after,
-  personal,
 }: {
   project: { id: string; name: string };
   title: string;
@@ -20,8 +18,6 @@ export function DeleteProject({
   /** Whose copy goes, as the end of a sentence: "for every member". */
   scope: string;
   after: string;
-  /** True when only the person's own project may be deleted, never one of a team. */
-  personal: boolean;
 }) {
   const { navigate } = useRouter();
   const [open, setOpen] = useState(false);
@@ -36,7 +32,7 @@ export function DeleteProject({
   async function destroy(e: FormEvent) {
     e.preventDefault();
     if (confirm !== project.name) return;
-    if (await run(() => api.deleteProject(project.id, confirm, personal), (err) => teamError(err, 'We could not delete it. Nothing was deleted. Try again.'))) navigate(after);
+    if (await run(() => api.deleteProject(project.id, confirm), 'We could not delete it. Nothing was deleted. Try again.')) navigate(after);
   }
 
   return (

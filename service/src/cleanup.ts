@@ -19,8 +19,6 @@ export async function purgeExpired(env: Env, now = Date.now()): Promise<void> {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM device_codes WHERE expires_at < ?").bind(cutoff),
     env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(cutoff),
-    env.DB.prepare("DELETE FROM join_tickets WHERE expires_at < ?").bind(cutoff),
-    env.DB.prepare("DELETE FROM invites WHERE expires_at < ?").bind(now - 30 * DAY_MS),
     env.DB.prepare("DELETE FROM sign_in_states WHERE expires_at < ?").bind(now),
     env.DB.prepare("DELETE FROM account_notices WHERE read_at IS NOT NULL AND read_at < ?").bind(now - NOTICE_KEEP_MS),
     env.DB.prepare(`DELETE FROM account_notices WHERE read_at IS NULL AND created_at < ? AND kind NOT IN (${SECURITY_KINDS_SQL})`).bind(now - NOTICE_KEEP_MS),
@@ -118,7 +116,7 @@ export async function finishStuckAccountDeletes(env: Env, now = Date.now()): Pro
     .all<{ id: string }>();
   for (const { id } of results) {
     try {
-      await deleteAccountData(env, id, { unlockOnFailure: false });
+      await deleteAccountData(env, id);
     } catch (error) {
       console.warn("stuck account delete failed; keeping the lock, retrying next hour", id, error);
     }

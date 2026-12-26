@@ -529,6 +529,18 @@ describe("delivery", () => {
   });
 });
 
+describe("the plan of a repository", () => {
+  it("shows on the account of everyone who can push, until it ends or they cannot", async () => {
+    const { id, name, ada, ben } = await pair({ join: false });
+    const paid = async (p: Person) => (await call("/v1/dash/me", { cookie: p.session.cookie })).body.repository_pro;
+    for (const p of [ada, ben]) expect(await paid(p)).toEqual([{ id, name }]);
+    await run("UPDATE repo_access SET permission = 'read' WHERE account_id = ?", ben.id);
+    expect(await paid(ben)).toEqual([]);
+    await run("UPDATE entitlements SET ends_at = ? WHERE owner_id = ?", Date.now() - 1, id);
+    expect(await paid(ada)).toEqual([]);
+  });
+});
+
 describe("the team part of an answer", () => {
   it("tells about a team sync that the person has not joined, and nothing where there is none", async () => {
     const { id, name, ada, ben } = await pair({ join: false });
@@ -588,9 +600,11 @@ describe("the team part of an answer", () => {
     expect((await show("one")).status).toBe(200);
     expect((await show("two")).status).toBe(200);
     expect(await ben.sees()).toEqual({ [`presence/${ada.device.deviceId}`]: "two" });
+    expect((await show(`Ref: ${THREAD}\nthree`)).status).toBe(200);
+    expect(await ben.sees()).toEqual({ [`presence/${ada.device.deviceId}`]: "three" });
     expect((await call(`/v1/spaces/${ada.project}/presence`, { json: { body: "x", hash: await sha256("y") }, bearer: ada.device.token })).status).toBe(400);
     await ada.act("leave");
-    expect((await show("three")).body.error.code).toBe("team_not_joined");
+    expect((await show("four")).body.error.code).toBe("team_not_joined");
     expect(await ben.sees()).toEqual({});
     expect((await stored(id)).every((r) => r.body === null)).toBe(true);
   });
