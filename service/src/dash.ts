@@ -22,6 +22,7 @@ export async function dashMe(ctx: Ctx): Promise<Response> {
     ).bind(accountId),
     ctx.env.DB.prepare(
       `SELECT r.id, r.full_name AS name FROM repo_access a JOIN repositories r ON r.id = a.repository_id
+         JOIN installations i ON i.provider = r.provider AND i.installation_id = r.installation_id AND i.suspended_at IS NULL
        WHERE a.account_id = ?1 AND a.permission IN ('push', 'admin') AND a.checked_at > COALESCE(r.invalidated_at, 0)
          AND EXISTS (SELECT 1 FROM entitlements e WHERE e.owner_type = 'repository' AND e.owner_id = r.id AND e.feature = 'pro' AND e.starts_at <= ?2 AND (e.ends_at IS NULL OR e.ends_at > ?2))
        ORDER BY r.full_name`,

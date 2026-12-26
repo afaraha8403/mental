@@ -53,20 +53,22 @@ function NotesTab({ repository: r }: { repository: Repository }) {
   );
 }
 
-/** What the plan of the repository covers. Null when it has none, or when the person cannot push. */
+/** The plan of the repository. `unconfirmed`: nobody can say now that the person can push, so it may have one. Null when it can have none. */
 const repositoryPlan = async (r: Repository) => {
-  if (r.id === null || (r.permission !== 'push' && r.permission !== 'admin')) return null;
+  if (r.id === null) return null;
+  if (r.permission !== 'push' && r.permission !== 'admin') return 'unconfirmed' as const;
   try {
     return (await api.teamSync(r.id)).plan;
   } catch (e) {
-    if (e instanceof ApiError && e.code.startsWith('team_')) return null;
+    if (e instanceof ApiError && e.code.startsWith('team_')) return 'unconfirmed' as const;
     throw e;
   }
 };
 
 function PlanTab({ repository, me }: { repository: Repository; me: Me }) {
   const [load, reload] = useLoad(() => repositoryPlan(repository), 'We could not load the plan of this repository.');
-  const plan = load.status === 'ready' ? load.data : null;
+  const unconfirmed = load.status === 'ready' && load.data === 'unconfirmed';
+  const plan = load.status === 'ready' && load.data !== 'unconfirmed' ? load.data : null;
   return (
     <div className="stack">
       <Section title="This repository">
@@ -74,6 +76,8 @@ function PlanTab({ repository, me }: { repository: Repository; me: Me }) {
           <p role="status">Loading plan…</p>
         ) : load.status === 'error' ? (
           <LoadError message={load.message} onRetry={reload} />
+        ) : unconfirmed ? (
+          <p>A plan of a repository covers the people who can push to it. GitHub does not confirm now that you can, so we cannot say more about it here.</p>
         ) : plan?.active ? (
           <p>This repository has a plan. It pays for its team sync, and for the sync of this repository of everyone who can push to it.</p>
         ) : plan?.grace_until ? (

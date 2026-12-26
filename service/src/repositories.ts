@@ -42,7 +42,7 @@ export interface RepositoryRow {
   team: "on" | "joined" | "removed" | null;
   /** The person's own synced project for this repository. */
   project: { id: string; name: string } | null;
-  /** The repository where the person once joined, when the platform gives them no right on it now. They can still take their notes back. */
+  /** The repository of the person's project when they once joined its team sync. They can take their notes back there, also without a right on the platform. */
   take_back: string | null;
 }
 
@@ -174,6 +174,7 @@ async function rows(env: Env, platform: CodePlatform, accountId: string): Promis
     const row = p.repository_id === null ? undefined : out.get(p.repository_id);
     if (row && !row.project) {
       row.project = project;
+      row.take_back = p.take_back;
       continue;
     }
     const here = p.origin?.startsWith(`${platform.host}/`) ? p.origin.slice(platform.host.length + 1) : null;

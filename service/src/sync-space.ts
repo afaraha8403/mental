@@ -503,7 +503,7 @@ export class SyncSpace extends DurableObject<Env> {
       const marksFrom = Number(this.meta("marks_from"));
       for (const key of new Set(keys)) {
         const row = this.storedRow(accountId, key);
-        if (!row || row.deleted || !SHARED_KINDS.has(row.kind)) refused.push({ key, reason: "not_found" });
+        if (!row || row.deleted || !SHARED_KINDS.has(row.kind) || row.shared_from === REPLACED) refused.push({ key, reason: "not_found" });
         else if (row.visibility === "private" && !(row.kind === "hop" && row.seq <= marksFrom)) refused.push({ key, reason: "private" });
         else {
           shared.push(key);
@@ -585,7 +585,7 @@ export class SyncSpace extends DurableObject<Env> {
       for (const line of some) {
         const row = this.storedRow(accountId, line.key);
         // Another entry that looks the same to teammates is still shared: they must keep it.
-        if (!row || (row.kind === "hop" && this.sameIsShared(accountId, row.shared_hash ?? line.key))) settle([line], ["ok"]);
+        if (!row || (row.kind === "hop" && this.sameIsShared(accountId, row.shared_hash ?? line.key, part.generation))) settle([line], ["ok"]);
         else {
           sent.push(line);
           copies.push({ key: row.kind === "hop" ? (row.shared_hash ?? line.key) : line.key, kind: row.kind, hash: "-", deleted: true, seq: line.seq });
@@ -627,12 +627,15 @@ export class SyncSpace extends DurableObject<Env> {
     return null;
   }
 
-  /** Whether the author shares a journal entry whose key for teammates is `key`. */
-  private sameIsShared(accountId: string, key: string): boolean {
-    const still = `deleted = 0 AND visibility = 'team' AND shared_from > ${REPLACED}`;
+  /**
+   * Whether the author shares a journal entry whose key for teammates is `key` under the join `generation`. One of
+   * an earlier join says nothing: it can have been taken back when that join ended.
+   */
+  private sameIsShared(accountId: string, key: string, generation: number): boolean {
+    const still = "deleted = 0 AND visibility = 'team' AND shared_from = ?3";
     return (
       this.ctx.storage.sql
-        .exec(`SELECT 1 FROM records WHERE author_id = ?1 AND key = ?2 AND shared_hash IS NULL AND ${still} UNION ALL SELECT 1 FROM records WHERE author_id = ?1 AND shared_hash = ?2 AND ${still} LIMIT 1`, accountId, key)
+        .exec(`SELECT 1 FROM records WHERE author_id = ?1 AND key = ?2 AND shared_hash IS NULL AND ${still} UNION ALL SELECT 1 FROM records WHERE author_id = ?1 AND shared_hash = ?2 AND ${still} LIMIT 1`, accountId, key, generation)
         .toArray().length > 0
     );
   }

@@ -517,6 +517,13 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
     await page.getByRole("button", { name: "Rename e2e-device-C" }).click();
     await labelled(page, "devices (rename form)");
     await noOverflow(page, "devices (rename form)");
+    for (const section of ["", "/security", "/plan", "/data"]) {
+      await page.goto(`${base()}/settings${section}`);
+      await page.getByRole("tabpanel").getByRole("heading").first().waitFor();
+      await labelled(page, `settings${section}`);
+      await noOverflow(page, `settings${section}`);
+      await axe(page, `settings${section}`);
+    }
     await ctx.close();
   });
 
@@ -1289,6 +1296,12 @@ describe("Mental Pro team sync end to end", { concurrency: false }, () => {
       await p.page.goto(url);
       await tab(p).getByRole("heading").first().waitFor();
       await noOverflow(p.page, `team tab of ${p.login}`);
+      for (const part of ["", "/plan", "/settings"]) {
+        await p.page.goto(url.replace(/\/team$/, part));
+        await p.page.getByRole("tabpanel").filter({ hasNotText: /Loading/, hasText: /\w/ }).waitFor();
+        await noOverflow(p.page, `repository page${part} of ${p.login}`);
+        await axeCheck(p.page, `repository page${part} of ${p.login}`);
+      }
       await p.ctx.close();
     }
   });

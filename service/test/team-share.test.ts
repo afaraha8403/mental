@@ -507,6 +507,61 @@ describe("delivery", () => {
     expect(await ben.sees()).toEqual({ "notes/a.md": "a" });
   });
 
+  it.each<[string, (id: string, p: Person) => Promise<unknown>, (id: string, p: Person) => Promise<unknown>]>([
+    ["the person cannot push", (id, p) => run("UPDATE repo_access SET permission = 'read' WHERE repository_id = ? AND account_id = ?", id, p.id), (id, p) => run("UPDATE repo_access SET permission = 'push' WHERE repository_id = ? AND account_id = ?", id, p.id)],
+    ["nobody confirmed the new owner", (id) => run("UPDATE repositories SET frozen_reason = 'new_owner' WHERE id = ?", id), (id) => run("UPDATE repositories SET frozen_reason = NULL WHERE id = ?", id)],
+  ])("never shares later what was written while %s", async (_, stop, resume) => {
+    const { id, ada, ben } = await pair();
+    await grantPro("account", ada.id);
+    await stop(id, ada);
+    expect((await ada.sync()).join).toBeNull();
+    expect((await ada.note("notes/meanwhile.md", "not for the team", { join: 1 })).shared_from).toBeNull();
+    expect((await ada.share("notes/meanwhile.md")).status).toBe(403);
+    await resume(id, ada);
+    expect((await ada.sync()).join).toBe(1);
+    await ada.note("notes/after.md", "again for the team", { join: 1 });
+    await ada.own.retryOutbox();
+    await ada.deliver();
+    expect(await ben.sees()).toEqual({ "notes/after.md": "again for the team" });
+  });
+
+  it("takes a note back also when an entry of an earlier join looks the same", async () => {
+    const { id, ada } = await pair();
+    const text = "2026-12-26\n10:00 — Done\nNext";
+    await ada.hop(`${text}\nRef: ${THREAD}`, { join: 1 });
+    await ada.deliver();
+    const [key] = await live(id);
+    const body = (await stored(id))[0].body!;
+    await ada.act("leave", { withdraw: true });
+    await ada.act("join");
+    const again = await ada.hop(body, { join: 3 });
+    expect(again.key).toBe(key);
+    await ada.deliver();
+    expect(await live(id)).toEqual([key]);
+    await ada.hop(body, { base: key, visibility: "private", base_seq: again.seq });
+    await ada.deliver();
+    expect(await live(id)).toEqual([]);
+  });
+
+  it("does not share an entry again that a newer version replaced", async () => {
+    const { ada } = await pair();
+    const old = await ada.hop("2026-12-26\n10:00 — Old", { join: 1 });
+    await ada.hop("2026-12-26\n10:00 — New", { join: 1, replaces: [old.key] });
+    expect((await ada.share(old.key)).body).toMatchObject({ shared: [], refused: [{ key: old.key, reason: "not_found" }] });
+  });
+
+  it("does not try again with every sync while that cannot help", async () => {
+    const { id, ada } = await pair();
+    await run("UPDATE repositories SET archived = 1 WHERE id = ?", id);
+    await ada.note("notes/a.md", "a", { join: 1 });
+    await ada.deliver();
+    const due = () => runInDurableObject(ada.own, (_: SyncSpace, s) => Number(s.storage.sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = 'outbox_at'").one().v));
+    const at = await due();
+    expect(at).toBeGreaterThan(Date.now());
+    expect((await ada.sync()).waiting.reason).toBe("archived");
+    expect(await due()).toBe(at);
+  });
+
   it("shares nothing with a new repository that takes over the address of a deleted one", async () => {
     const { id, name, ada } = await pair();
     await run("UPDATE repositories SET frozen_reason = 'deleted' WHERE id = ?", id);
@@ -624,6 +679,11 @@ describe("the plan of a repository", () => {
     for (const p of [ada, ben]) expect(await paid(p)).toEqual([{ id, name }]);
     await run("UPDATE repo_access SET permission = 'read' WHERE account_id = ?", ben.id);
     expect(await paid(ben)).toEqual([]);
+    const installation = "WHERE installation_id = (SELECT installation_id FROM repositories WHERE id = ?)";
+    await run(`UPDATE installations SET suspended_at = 1 ${installation}`, id);
+    expect(await paid(ada)).toEqual([]);
+    await run(`UPDATE installations SET suspended_at = NULL ${installation}`, id);
+    expect(await paid(ada)).toEqual([{ id, name }]);
     await run("UPDATE entitlements SET ends_at = ? WHERE owner_id = ?", Date.now() - 1, id);
     expect(await paid(ada)).toEqual([]);
   });

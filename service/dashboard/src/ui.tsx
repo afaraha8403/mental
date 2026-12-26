@@ -117,8 +117,18 @@ export function Notice({ tone = 'info', children }: { tone?: keyof typeof ICON; 
  * so screen readers announce it when it appears.
  */
 export function LiveNotice({ message }: { message: string }) {
-  if (!message) return <p role="status" className="sr-only" />;
-  return <Notice tone="success">{message}</Notice>;
+  return (
+    <div className={message ? 'notice success' : 'sr-only'} role="status">
+      {message && (
+        <>
+          <span className="notice-mark" aria-hidden="true">
+            {ICON.success}
+          </span>
+          <span>{message}</span>
+        </>
+      )}
+    </div>
+  );
 }
 
 /** A failed load with its message and a retry button. */

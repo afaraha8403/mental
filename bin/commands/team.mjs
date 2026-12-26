@@ -151,11 +151,17 @@ async function share(args, io, names) {
   const s = session(args);
   if (s.error) return fail(s.error);
   const { root } = s.target.where;
+  const asked = names.map((name) => noteKey(name, root));
+  const wrong = asked.indexOf(null);
+  if (wrong >= 0) return fail({ code: "usage", message: `${plain(names[wrong]).slice(0, 200)} is not a note, a decision, an attention item or a journal day.`, hint: "mental team share decisions/use-sqlite.md 2026-03-01" }, EXIT_USAGE);
+  // The server shares what it has, so it must have the notes as they are now. This can also bring entries of a day from another computer.
+  let answer = "";
+  await cmdSync({ ...args, rest: [], flags: {}, json: true }, { stdout: /** @type {any} */ ({ write: (text) => (answer += text) }) });
+  const synced = JSON.parse(answer);
+  if (!synced.ok) return fail(synced.error);
   /** Record key to the name that the person knows. @type {Map<string, string>} */
   const wanted = new Map();
-  for (const name of names) {
-    const found = noteKey(name, root);
-    if (!found) return fail({ code: "usage", message: `${plain(name).slice(0, 200)} is not a note, a decision, an attention item or a journal day.`, hint: "mental team share decisions/use-sqlite.md 2026-03-01" }, EXIT_USAGE);
+  for (const found of asked) {
     if (found.key) wanted.set(found.key, found.key);
     else {
       try {
@@ -166,11 +172,6 @@ async function share(args, io, names) {
       }
     }
   }
-  // The server shares what it has, so it must have the notes as they are now.
-  let answer = "";
-  await cmdSync({ ...args, rest: [], flags: {}, json: true }, { stdout: /** @type {any} */ ({ write: (text) => (answer += text) }) });
-  const synced = JSON.parse(answer);
-  if (!synced.ok) return fail(synced.error);
   const { serverProjectId, info } = s.team();
   if (!info?.join) return fail({ code: "not-joined", message: info?.message ? `${info.message}.` : "This repository has no team sync.", hint: `${JOIN_HINT}.` });
   const client = createProClient({ server: s.server, token: loadProCredentials(s.home, s.profile)?.token ?? null });

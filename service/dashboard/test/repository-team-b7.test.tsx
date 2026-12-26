@@ -89,6 +89,16 @@ describe('Team tab: on, off and joining', () => {
     await waitFor(() => expect(sent()).toEqual([['/leave', { withdraw: true }]]));
   });
 
+  it.each([
+    [REPO.id, true],
+    [null, false],
+  ])('offers to take notes back where GitHub refuses only to a person who once joined (%s)', async (take_back, offered) => {
+    open({}, { [`GET ${TEAM}`]: fail(403, 'team_no_access') }, { take_back });
+    await screen.findByText(/GitHub says that one of them is missing/);
+    if (offered) expect(await screen.findByText(/If you are still in the team sync, you also leave it/)).toBeInTheDocument();
+    expect(screen.queryAllByRole('button', { name: 'Take my notes back' })).toHaveLength(offered ? 1 : 0);
+  });
+
   it('asks a signed-out person to sign in and comes back', async () => {
     mockApi({ 'GET /v1/dash/me': fail(401, 'unauthorized') });
     renderAt(PAGE);
@@ -223,5 +233,15 @@ describe('Plan tab', () => {
     renderAt(`/repositories/${REPO.id}/plan`);
     expect(await screen.findByText(/This repository has a plan/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Request access' })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['GitHub refuses', {}, { [`GET ${TEAM}`]: fail(403, 'team_no_access') }],
+    ['the person can only read', { permission: 'read' }, {}],
+  ])('does not say that there is no plan when %s', async (_what, row, routes) => {
+    mockApi({ ...signedIn, 'GET /v1/dash/repositories': repositoryList([{ ...REPO, ...row }]), ...routes });
+    renderAt(`/repositories/${REPO.id}/plan`);
+    expect(await screen.findByText(/GitHub does not confirm now that you can/)).toBeInTheDocument();
+    expect(screen.queryByText(/has no plan/)).not.toBeInTheDocument();
   });
 });

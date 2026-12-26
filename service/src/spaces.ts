@@ -42,7 +42,10 @@ interface RepositoryTeam {
   id: string;
   name: string;
   on: boolean;
-  /** The join that is in force: the notes that are written now belong to it. */
+  /**
+   * The join that is in force: the notes that are written now belong to it. Null also while the person cannot
+   * push or nobody confirmed a new owner, so that what they write then is not shared when that is over.
+   */
   join: number | null;
   status: "joined" | "left" | "removed" | null;
 }
@@ -80,13 +83,14 @@ export async function authorizeProject(
   const [found, entitled] = await ctx.env.DB.batch([
     ctx.env.DB.prepare(
       `SELECT d.id AS device_id, d.account_id, d.token_hash, d.prev_token_hash, p.id AS project_id, p.repository_id,
-       r.full_name AS repository, t.disabled_at IS NULL AS sync_on, m.status, m.generation, t.repository_id IS NOT NULL AS has_sync
+       r.full_name AS repository, t.disabled_at IS NULL AS sync_on, r.frozen_reason IS NOT 'new_owner' AND NOT COALESCE(a2.checked_at > 0 AND a2.permission NOT IN ('push', 'admin'), 0) AS may_share, m.status, m.generation, t.repository_id IS NOT NULL AS has_sync
      FROM devices d
      JOIN accounts a ON a.id = d.account_id AND a.deleted_at IS NULL
      LEFT JOIN projects p ON p.id = ?2 AND p.owner_type = 'account' AND p.owner_id = d.account_id AND p.deleted_at IS NULL
      LEFT JOIN repositories r ON r.id = p.repository_id
      LEFT JOIN team_syncs t ON t.repository_id = r.id
      LEFT JOIN memberships m ON m.repository_id = r.id AND m.account_id = d.account_id
+     LEFT JOIN repo_access a2 ON a2.repository_id = r.id AND a2.account_id = d.account_id
      WHERE (d.token_hash = ?1 OR d.prev_token_hash = ?1) AND d.revoked_at IS NULL`,
     ).bind(tokenHash, projectId),
     ...(pro ? [pro.statement] : []),
@@ -102,6 +106,7 @@ export async function authorizeProject(
         repository: string | null;
         has_sync: number;
         sync_on: number;
+        may_share: number;
         status: RepositoryTeam["status"];
         generation: number | null;
       }
@@ -119,7 +124,7 @@ export async function authorizeProject(
     requireSpacePro(plan, requirePro === "write");
   }
   const on = row.sync_on === 1;
-  const repository = row.has_sync ? { id: row.repository_id!, name: row.repository!, on, status: row.status, join: on && row.status === "joined" ? row.generation : null } : null;
+  const repository = row.has_sync ? { id: row.repository_id!, name: row.repository!, on, status: row.status, join: on && row.may_share === 1 && row.status === "joined" ? row.generation : null } : null;
   return { accountId: row.account_id, deviceId: row.device_id, projectId: row.project_id, repository };
 }
 
@@ -159,11 +164,12 @@ async function teamPart(env: Env, grant: ProjectGrant, repository: RepositoryTea
   const access = await teamAccess(env, github(env), grant.accountId, repository.id, "read");
   if (!access.allowed) {
     const { reason, url } = access;
-    const why = { ...about, reason, message: REFUSED[reason] };
+    // This answer can be newer than what `about` was read from.
+    const why = { ...about, ...(reason === "no_access" ? { join: null } : {}), reason, message: REFUSED[reason] };
     return access.purge ? { ...why, state: "none" } : { ...why, state: "paused", waiting, ...(url ? { url } : {}) };
   }
-  // What stopped the copies can be over since the last try.
-  if (waiting.copies + waiting.withdrawals > 0 && waiting.reason && (access.paid || waiting.reason !== "read_only")) await spaceStub(env, grant.projectId).retryOutbox();
+  // What stopped the copies can be over since the last try. A full space is tried again by the alarm only.
+  if (waiting.copies + waiting.withdrawals > 0 && waiting.reason && waiting.reason !== "team_space_full" && access.writable) await spaceStub(env, grant.projectId).retryOutbox();
   // `known`: the deletes that were forgotten when the first page was read. That read never had to report them.
   const [, space, seq, known] = /^(\d{1,9})\.(\d{1,15})\.(\d{1,15})$/.exec(cursor) ?? [];
   let reset = Number(space) !== access.spaceGeneration;
@@ -198,10 +204,14 @@ export async function names(env: Env, repositoryId: string, accountIds: string[]
 /**
  * POST /v1/spaces/:projectId/share `{ keys }`: shares notes that were there before the person joined.
  *
- * @throws ApiError 409 `team_not_joined` when no join is in force.
+ * @throws ApiError 409 `team_not_joined` when the repository has no team sync, and `team_<reason>` when the person may not share now.
  */
 export async function share(ctx: Ctx): Promise<Response> {
   const grant = await authorizeProject(ctx, ctx.params.projectId, "write");
+  if (grant.repository) {
+    const access = await teamAccess(ctx.env, github(ctx.env), grant.accountId, grant.repository.id, "share");
+    if (!access.allowed) throw refused(access.reason, access.url);
+  }
   return ok(await shareNotes(ctx, grant.projectId, grant.accountId, grant.repository?.join ?? null));
 }
 
@@ -222,6 +232,7 @@ export async function presence(ctx: Ctx): Promise<Response> {
   const now = { key: `presence/${grant.deviceId}`, kind: "presence", hash, body, seq: Date.now() };
   const [result] = await liveSpace(teamSpace(ctx.env, grant.repository!.id, access.spaceGeneration).copyIn(principalOf(grant), access.generation, [now]));
   if (result === "bad_request") throw new ApiError(400, "bad_request", "The hash does not match the body");
+  if (result === "quota_exceeded") throw new ApiError(413, "quota_exceeded", "The team space of this repository is full");
   if (result !== "ok") throw refused("not_joined");
   return ok();
 }

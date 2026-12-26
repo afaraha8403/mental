@@ -43,7 +43,7 @@ function DisplayName({ current }: { current: string | null }) {
   return (
     <Section
       title="Your name"
-      description="People in the same team sync see this name next to your GitHub name."
+      description="The Team page shows this name next to your GitHub name. Everywhere else your team sees your GitHub name."
       form={{ onSubmit: save }}
     >
       <div className="field">

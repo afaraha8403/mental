@@ -316,10 +316,10 @@ function Leave({ id, name, onDone }: { id: string; name: string; onDone: (messag
   );
 }
 
-/** For a person who is not in the team sync any more: removes the notes that they left there. */
-function TakeBack({ id, onDone }: { id: string; onDone: (message: string) => void }) {
+/** Removes the notes that a person left in a team sync. `leaves`: they can still be in it, and this ends that, too. */
+function TakeBack({ id, leaves = false, onDone }: { id: string; leaves?: boolean; onDone: (message: string) => void }) {
   return (
-    <Section title="Notes you shared before" description="Notes that you shared while you were in this team sync can still be with the team. You can take them back at any time.">
+    <Section title="Notes you shared before" description={`Notes that you shared in this team sync can still be with the team. You can take them back at any time.${leaves ? ' If you are still in the team sync, you also leave it.' : ''}`}>
       <Act label="Take my notes back" busyLabel="Taking back…" action={() => api.leaveTeamSync(id, true)} onDone={() => onDone('The team has none of your notes now.')} />
     </Section>
   );
@@ -505,7 +505,6 @@ export function TeamTab({ repository: r, install, onChange }: { repository: Repo
 
   if (load.status === 'loading') return <p role="status">Loading team sync…</p>;
   if (load.status === 'error') return <LoadError message={load.message} onRetry={reload} />;
-  const id = r.id ?? r.take_back;
   if (load.data === null)
     return (
       <div className="stack">
@@ -517,7 +516,7 @@ export function TeamTab({ repository: r, install, onChange }: { repository: Repo
         ) : (
           <Section title="Team sync needs the Mental app">{install}</Section>
         )}
-        {id && <TakeBack id={id} onDone={onDone} />}
+        {r.take_back && <TakeBack id={r.take_back} leaves onDone={onDone} />}
       </div>
     );
   if ('code' in load.data)
@@ -525,7 +524,7 @@ export function TeamTab({ repository: r, install, onChange }: { repository: Repo
       <div className="stack">
         <LiveNotice message={message} />
         <Refused code={load.data.code} url={load.data.url} />
-        {id && r.project && <TakeBack id={id} onDone={onDone} />}
+        {r.take_back && <TakeBack id={r.take_back} leaves onDone={onDone} />}
       </div>
     );
 

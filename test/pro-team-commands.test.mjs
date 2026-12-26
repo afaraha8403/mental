@@ -70,6 +70,12 @@ test("team share shares the named notes and journal days, as they are now, and n
   assert.match(t.shared(ali)["notes/old.md"].body, /Edited later/, "it stays shared");
 }));
 
+test("team share of a day includes the entries of another computer", withOld(async (t, ali) => {
+  const second = t.secondComputer(ali);
+  const r = await second.json(["team", "share", "2026-03-01"]);
+  assert.deepEqual(r.data.shared, ["2026-03-01 09:00 — First", "2026-03-01 10:00 — Second"]);
+}));
+
 test("team share names what it could not share", withOld(async (t, ali) => {
   const r = await ali.run(["team", "share", "notes/private.md", "notes/old.md", "notes/none.md"]);
   assert.equal(r.status, 0);
