@@ -176,6 +176,12 @@ export async function wipeOldSpaces(env: Env, repositoryId?: string): Promise<vo
   }
 }
 
+/**
+ * The number of a new join. No other join of the person has it, in any repository: their project can move to
+ * another repository, and what they shared with the first must not count for the second. `?2` is the person.
+ */
+const NEXT_JOIN = "(SELECT COALESCE(MAX(generation), 0) + 1 FROM memberships WHERE account_id = ?2)";
+
 /** POST /v1/dash/repositories/:id/team/join: from now on the person's new notes are shared, and they read the notes of the others. */
 export async function join(ctx: Ctx, platform: CodePlatform): Promise<Response> {
   const c = await caller(ctx, platform);
@@ -183,12 +189,12 @@ export async function join(ctx: Ctx, platform: CodePlatform): Promise<Response> 
   if (!access.allowed) throw refused(access.reason, access.url);
   // Everything that can have changed since the check is read again in the statement itself.
   await c.env.DB.prepare(
-    `INSERT INTO memberships (repository_id, account_id, status, joined_at, changed_by)
-     SELECT ?1, ?2, 'joined', ?3, ?2 WHERE EXISTS (
+    `INSERT INTO memberships (repository_id, account_id, status, joined_at, changed_by, generation)
+     SELECT ?1, ?2, 'joined', ?3, ?2, ${NEXT_JOIN} WHERE EXISTS (
          SELECT 1 FROM team_syncs t JOIN repositories r ON r.id = t.repository_id
          WHERE t.repository_id = ?1 AND t.disabled_at IS NULL AND t.space_generation = ?4 AND r.frozen_reason IS NULL)
        AND (SELECT COUNT(*) FROM memberships WHERE repository_id = ?1 AND status = 'joined') < ?5
-     ON CONFLICT (repository_id, account_id) DO UPDATE SET status = 'joined', joined_at = excluded.joined_at, changed_by = excluded.changed_by, generation = generation + 1
+     ON CONFLICT (repository_id, account_id) DO UPDATE SET status = 'joined', joined_at = excluded.joined_at, changed_by = excluded.changed_by, generation = excluded.generation
        WHERE status = 'left'`,
   )
     .bind(c.repositoryId, c.accountId, Date.now(), access.spaceGeneration, MAX_JOINED)
@@ -211,18 +217,18 @@ interface Part {
 }
 
 /**
- * Runs `change`, which ends the join of a person. What it ended is read in the same transaction, so that the
+ * Runs `changes`, which end the join of a person. What they ended is read in the same transaction, so that the
  * clean-up after it never touches a join that comes later.
  *
  * @returns Null when the person never joined.
  */
-async function endJoin(c: Caller, accountId: string, change: D1PreparedStatement): Promise<(Part & { changed: boolean }) | null> {
-  const [done, found] = await c.env.DB.batch([
-    change,
+async function endJoin(c: Caller, accountId: string, changes: D1PreparedStatement[]): Promise<Part | null> {
+  const results = await c.env.DB.batch([
+    ...changes,
     c.env.DB.prepare("SELECT t.space_generation, m.generation FROM memberships m JOIN team_syncs t ON t.repository_id = m.repository_id WHERE m.repository_id = ? AND m.account_id = ?").bind(c.repositoryId, accountId),
   ]);
-  const row = found.results[0] as { space_generation: number; generation: number } | undefined;
-  return row ? { accountId, spaceGeneration: row.space_generation, generation: row.generation, changed: changed(done) } : null;
+  const row = results[changes.length].results[0] as { space_generation: number; generation: number } | undefined;
+  return row ? { accountId, spaceGeneration: row.space_generation, generation: row.generation } : null;
 }
 
 /**
@@ -257,7 +263,7 @@ export async function leave(ctx: Ctx, platform: CodePlatform): Promise<Response>
   const c = await caller(ctx, platform);
   const { withdraw } = await readJson(ctx.request);
   const left = c.env.DB.prepare("UPDATE memberships SET status = 'left', generation = generation + 1, changed_by = ?2 WHERE repository_id = ?1 AND account_id = ?2 AND status = 'joined'").bind(c.repositoryId, c.accountId);
-  const part = await endJoin(c, c.accountId, left);
+  const part = await endJoin(c, c.accountId, [left]);
   if (part) await endPart(c.env, c.repositoryId, part, withdraw === true);
   return ok();
 }
@@ -276,9 +282,13 @@ export async function removePerson(ctx: Ctx, platform: CodePlatform): Promise<Re
   const remove = c.env.DB.prepare(
     "UPDATE memberships SET status = 'removed', generation = generation + 1, changed_by = ?3 WHERE repository_id = ?1 AND account_id = ?2 AND status != 'removed'",
   ).bind(c.repositoryId, person, c.accountId);
-  const part = await endJoin(c, person, remove);
+  // Before the change, because only the first of two requests tells the person.
+  const tell = noticeStatement(c.env, person, "team.removed", { repository: s.name, repository_id: c.repositoryId }, null, {
+    sql: "EXISTS (SELECT 1 FROM memberships WHERE repository_id = ? AND account_id = ? AND status != 'removed')",
+    values: [c.repositoryId, person],
+  });
+  const part = await endJoin(c, person, [tell, remove]);
   if (!part) throw new ApiError(404, "not_found", "This person never joined");
-  if (part.changed) await noticeStatement(c.env, person, "team.removed", { repository: s.name, repository_id: c.repositoryId }).run();
   await endPart(c.env, c.repositoryId, part, erase === true);
   return done(c);
 }

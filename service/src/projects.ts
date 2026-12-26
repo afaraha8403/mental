@@ -243,13 +243,12 @@ export async function removeOrigin(ctx: Ctx): Promise<Response> {
   const origin = ctx.url.searchParams.get("origin");
   if (!origin) throw new ApiError(400, "bad_request", "origin is required");
   await ownedProject(ctx.env, accountId, ctx.params.id);
-  const shared = await ctx.env.DB.prepare("SELECT 1 FROM projects p JOIN memberships m ON m.repository_id = p.repository_id AND m.account_id = p.owner_id WHERE p.id = ? AND p.repository_origin = ?")
-    .bind(ctx.params.id, origin.trim())
-    .first();
-  if (shared) throw new ApiError(409, "conflict", "You joined the team sync of this repository, so the project keeps its address");
-  await ctx.env.DB.batch([
-    ctx.env.DB.prepare("UPDATE projects SET repository_id = NULL, repository_origin = NULL WHERE id = ? AND repository_origin = ?").bind(ctx.params.id, origin.trim()),
-    ctx.env.DB.prepare("DELETE FROM project_origins WHERE project_id = ? AND origin_norm = ?").bind(ctx.params.id, origin.trim()),
+  const joined = "EXISTS (SELECT 1 FROM projects p JOIN memberships m ON m.repository_id = p.repository_id AND m.account_id = p.owner_id WHERE p.id = ?1 AND p.repository_origin = ?2)";
+  const [kept] = await ctx.env.DB.batch<{ yes: number }>([
+    ctx.env.DB.prepare(`SELECT ${joined} AS yes`).bind(ctx.params.id, origin.trim()),
+    ctx.env.DB.prepare(`DELETE FROM project_origins WHERE project_id = ?1 AND origin_norm = ?2 AND NOT ${joined}`).bind(ctx.params.id, origin.trim()),
+    ctx.env.DB.prepare(`UPDATE projects SET repository_id = NULL, repository_origin = NULL WHERE id = ?1 AND repository_origin = ?2 AND NOT ${joined}`).bind(ctx.params.id, origin.trim()),
   ]);
+  if (kept.results[0].yes) throw new ApiError(409, "conflict", "You joined the team sync of this repository, so the project keeps its address");
   return ok();
 }

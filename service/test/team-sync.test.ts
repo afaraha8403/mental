@@ -190,6 +190,23 @@ describe("what an admin does", () => {
     expect(await t.state(t.ben)).toMatchObject({ on: true, status: "joined" });
   });
 
+  it("never removes a person without telling them", async () => {
+    const t = await joined();
+    let broken = true;
+    const noNotices = new Proxy(env.DB, {
+      get(d, p) {
+        if (p === "prepare") return (sql: string) => d.prepare(broken ? sql.replace("INTO account_notices", "INTO no_such_table") : sql);
+        const v = Reflect.get(d, p, d);
+        return typeof v === "function" ? v.bind(d) : v;
+      },
+    });
+    const remove = () => call(`/v1/dash/repositories/${t.id}/team/people/${t.ben.id}/remove`, { json: {}, cookie: t.ada.session.cookie, env: { ...env, DB: noNotices } as Env });
+    expect((await remove()).status).toBe(500);
+    broken = false;
+    for (let i = 0; i < 2; i++) expect((await remove()).status).toBe(200);
+    expect(await noticesOf(t.ben)).toEqual([{ kind: "team.removed", repository: t.name, repository_id: t.id }]);
+  });
+
   it("removes a person, who cannot join again until an admin lets them back", async () => {
     const t = await joined();
     await copy(t, t.ben, 1, [await note("notes/ben.md", "ben", 1)]);

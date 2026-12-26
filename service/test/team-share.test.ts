@@ -507,11 +507,61 @@ describe("delivery", () => {
     expect(await ben.sees()).toEqual({ "notes/a.md": "a" });
   });
 
+  it("shares nothing with a new repository that takes over the address of a deleted one", async () => {
+    const { id, name, ada } = await pair();
+    await run("UPDATE repositories SET frozen_reason = 'deleted' WHERE id = ?", id);
+    await ada.note("notes/old.md", "for the old repository", { join: 1 });
+    await ada.deliver();
+    expect(await outbox(ada)).toHaveLength(1);
+    // What the event about the deleted repository does.
+    gh.renameRepo(name, "deleted");
+    await run("UPDATE projects SET repository_id = NULL WHERE repository_id = ?", id);
+    gh.addRepo({ owner: name.split("/")[0], name: "app" });
+    gh.setPermission(name, ada.login, "admin");
+    await run("UPDATE connections SET repositories_at = NULL WHERE account_id = ?", ada.id);
+    const { repositories } = (await call("/v1/dash/repositories", { cookie: ada.session.cookie })).body;
+    const next = repositories.find((r: { name: string }) => r.name === name).id as string;
+    expect(next).not.toBe(id);
+    await grantPro("repository", next);
+    for (const action of ["on", "join"]) expect((await call(`/v1/dash/repositories/${next}/team/${action}`, { json: {}, cookie: ada.session.cookie })).status).toBe(200);
+    await ada.own.retryOutbox();
+    await ada.deliver();
+    expect(await stored(next)).toEqual([]);
+    expect(await outbox(ada)).toEqual([]);
+    // The person can still choose to share it there.
+    expect((await ada.share("notes/old.md")).body.shared).toEqual(["notes/old.md"]);
+    await ada.deliver();
+    expect(await live(next)).toEqual(["notes/old.md"]);
+  });
+
   it("keeps the repository of a project while the team can have notes of it", async () => {
     const { name, ada } = await pair();
     const remove = () => call(`/v1/projects/${ada.project}/origins?origin=${encodeURIComponent(`github.com/${name}`)}`, { method: "DELETE", bearer: ada.device.token });
-    const refused = await remove();
-    expect(refused.status).toBe(409);
+    expect((await remove()).status).toBe(409);
+    expect((await ada.sync()).state).toBe("on");
+    expect((await call(`/v1/projects?origin=github.com/${name}`, { bearer: ada.device.token })).body.projects).toHaveLength(1);
+  });
+
+  it("keeps it also when the person joins while the address is being removed", async () => {
+    const { name, ada, ben } = await pair({ join: false });
+    await ben.act("on");
+    let joined = false;
+    const slow = new Proxy(env.DB, {
+      get(t, p) {
+        if (p === "batch")
+          return async (statements: D1PreparedStatement[]) => {
+            if (!joined) {
+              joined = true;
+              expect((await ada.act("join")).status).toBe(200);
+            }
+            return t.batch(statements);
+          };
+        const v = Reflect.get(t, p, t);
+        return typeof v === "function" ? v.bind(t) : v;
+      },
+    });
+    const res = await call(`/v1/projects/${ada.project}/origins?origin=${encodeURIComponent(`github.com/${name}`)}`, { method: "DELETE", bearer: ada.device.token, env: { ...env, DB: slow } as Env });
+    expect([joined, res.status]).toEqual([true, 409]);
     expect((await ada.sync()).state).toBe("on");
   });
 
