@@ -197,6 +197,17 @@ test("a private day from a backup stays private in a day that is marked for the 
     }
   }
   const team = "---\ntype: Journal\nvisibility: team\n---\n";
+  // The backup adds no entry, and its mark still counts.
+  for (const dryRun of [true, false]) {
+    const root = tempDir("mental-restore-same-");
+    const read = put(root, `journal/${day}.md`, text(team, "10:00 — Backup"));
+    put(root, "pack.md", text(HEADS.indented, "10:00 — Backup"));
+    const merge = (opts) => mergeJournalFile(join(root, "journal", `${day}.md`), join(root, "pack.md"), opts).changed;
+    assert.equal(merge({ dryRun }), true);
+    assert.equal(journalAsks(read()), dryRun ? "team" : "private");
+    assert.equal(read().split("10:00").length, 2);
+    if (!dryRun) assert.equal(merge({}), false, "a second restore changes nothing");
+  }
   assert.equal(merged(text(team, "09:00 — Mine"), text("---\ntype: Journal\n---\n", "10:00 — Backup")), "team");
 });
 
@@ -209,6 +220,10 @@ test("a new value replaces a bracketed list that is written over several lines",
   };
   const whole = update("refs: [\n  https://example.com/a,\n  https://example.com/b\n]");
   assert.match(whole, /\nrefs: \[[^\n]*https:\/\/example\.com\/new[^\n]*\]\nstatus: decided\n {2}visibility: private\ntimestamp: /);
+  for (const refs of ['refs: [\n  "https://example.com/a?b[]=1",\n  https://example.com/b\n]', 'refs: ["https://example.com/a?b[]=1",\n  https://example.com/b # see [1]\n  ,https://example.com/c\n]']) {
+    assert.match(update(refs), /\nrefs: \[[^\n]*new[^\n]*\]\nstatus: decided\n {2}visibility: private\n/);
+  }
+  assert.match(update("refs: [\n  visibility: private # [personal]"), /\n {2}visibility: private # \[personal\]\nstatus: decided\n/);
   // A list that never ends must not swallow the lines after it.
   assert.match(update("refs: [\n  https://example.com/a,"), /\nstatus: decided\n {2}visibility: private\ntimestamp: /);
 });

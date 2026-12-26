@@ -316,9 +316,13 @@ function frontmatterLine(k, v) {
  * @param {string[]} lines @param {number} at
  */
 function bracketEnd(lines, at) {
-  if (!/^\w+:\s*\[[^\]]*$/.test(lines[at])) return at + 1;
-  const stop = lines.findIndex((l, i) => i > at && (/\]\s*(?:#.*)?$/.test(l) || /^\s*\w+\s*:(?:\s|$)/.test(l)));
-  return stop > 0 && /\]\s*(?:#.*)?$/.test(lines[stop]) ? stop + 1 : at + 1;
+  // A bracket in quotes or in a comment is text.
+  const bare = (l) => l.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, "").replace(/(?:^|\s)#.*$/, "");
+  if (!/^\w+:\s*\[[^\]]*$/.test(bare(lines[at]))) return at + 1;
+  for (let i = at + 1; i < lines.length && !/^\s*\w+\s*:(?:\s|$)/.test(lines[i]); i += 1) {
+    if (/\]\s*$/.test(bare(lines[i]))) return i + 1;
+  }
+  return at + 1;
 }
 
 /**
@@ -1572,16 +1576,20 @@ export function mergeJournalFile(destAbs, packAbs, { dryRun = false, viaImport =
     }
     extra.push({ ...hop, body: tagImportHop(hop.body, viaImport) });
   }
-  if (extra.length === 0) return { changed: false };
+  // The mark holds for the whole day, so a private backup makes the day private.
+  const hide = journalAsks(packRaw) === "private" && journalAsks(destRaw) !== "private";
+  if (extra.length === 0 && !hide) return { changed: false };
   if (dryRun) return { changed: true };
+  const mark = (text, body) => (hide ? rewriteFrontmatter(text, { ...parseFrontmatter(text).data, visibility: "private" }, body) : text);
+  if (extra.length === 0) {
+    writeAtomic(destAbs, mark(destRaw, dest.body));
+    return { changed: true };
+  }
   const preamble = journalPreamble(dest.body);
   const destBlocks = destHops.map((h) => `## ${h.heading}\n${h.body.replace(/\s+$/, "")}`).join("\n\n");
   const extraBlocks = extra.map((h) => `## ${h.heading}\n${h.body.replace(/\s+$/, "")}`).join("\n\n");
   const nextBody = [preamble.replace(/\s+$/, ""), destBlocks, extraBlocks].filter(Boolean).join("\n\n") + "\n";
-  const next = rewriteJournal(destRaw, nextBody, new Date());
-  // The mark holds for the whole day, so a private backup makes the day private.
-  const hide = journalAsks(packRaw) === "private" && journalAsks(next) !== "private";
-  writeAtomic(destAbs, hide ? rewriteFrontmatter(next, { ...parseFrontmatter(next).data, visibility: "private" }, nextBody) : next);
+  writeAtomic(destAbs, mark(rewriteJournal(destRaw, nextBody, new Date()), nextBody));
   return { changed: true };
 }
 
