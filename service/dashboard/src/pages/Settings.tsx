@@ -140,9 +140,9 @@ function DeleteAccount() {
     setBusy(true);
     setError('');
     try {
-      await api.deleteAccount();
+      const { finished } = await api.deleteAccount();
       expire();
-      navigate('/?deleted=1', { replace: true });
+      navigate(finished ? '/?deleted=1' : '/?deleted=soon', { replace: true });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) expire();
       else setError(describeError(err, 'We could not delete your account. Nothing was deleted. Try again.'));

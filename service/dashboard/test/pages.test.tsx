@@ -116,7 +116,7 @@ describe('account', () => {
   });
 
   it('deletes only after the exact word DELETE, then returns to sign in', async () => {
-    const api = mockApi({ ...signedIn, 'POST /v1/dash/account/delete': ok() });
+    const api = mockApi({ ...signedIn, 'POST /v1/dash/account/delete': ok({ finished: true }) });
     renderAt('/settings/data');
     const button = await screen.findByRole('button', { name: 'Delete my account' });
     const input = screen.getByLabelText('Type DELETE to confirm');
@@ -133,6 +133,15 @@ describe('account', () => {
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('Your account and its data were deleted.');
     expect(api.calls.find((c) => c.path === '/v1/dash/account/delete')!.body).toEqual({ confirm: 'DELETE' });
+  });
+
+  it('says that the account is closed when some data is still to be deleted', async () => {
+    mockApi({ ...signedIn, 'POST /v1/dash/account/delete': ok({ finished: false }) });
+    renderAt('/settings/data');
+    await userEvent.type(await screen.findByLabelText('Type DELETE to confirm'), 'DELETE');
+    await userEvent.click(screen.getByRole('button', { name: 'Delete my account' }));
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(/account is closed.*within a few hours/);
   });
 
   it('keeps the account screen and says nothing was deleted when the call fails', async () => {

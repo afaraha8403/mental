@@ -27,7 +27,8 @@ export async function listProjects(ctx: Ctx): Promise<Response> {
 }
 
 /**
- * Creates an account-owned project, plus its first origin when given.
+ * Creates an account-owned project, plus its first origin when given. With `reuse` a project of the account that
+ * has the origin already is the answer: two computers can link the same repository at the same time.
  *
  * @throws 409 `project_limit` at the cap, 409 `conflict` for a second personal project.
  */
@@ -37,16 +38,20 @@ export async function insertProject(
   name: string,
   kind: "repo" | "personal",
   origin: string | null,
-): Promise<string> {
+  reuse = false,
+): Promise<{ id: string; name: string; existing: boolean }> {
   const id = newId("prj_");
-  // The cap check and the insert are one statement so parallel creates cannot
-  // both pass the count. The origin row only follows a project that was created.
+  const same = `SELECT p.id, p.name FROM projects p JOIN project_origins o ON o.project_id = p.id
+     WHERE p.owner_type = 'account' AND p.owner_id = ?1 AND p.kind = 'repo' AND p.deleted_at IS NULL AND o.origin_norm = ?2 ORDER BY p.created_at, p.id LIMIT 1`;
+  // The checks and the insert are one statement so parallel creates cannot
+  // all pass them. The origin row only follows a project that was created.
   const statements = [
     env.DB.prepare(
       `INSERT INTO projects (id, owner_type, owner_id, name, kind, created_at)
-       SELECT ?1, 'account', ?2, ?3, ?4, ?5
-       WHERE (SELECT COUNT(*) FROM projects WHERE owner_type = 'account' AND owner_id = ?2) < ?6`,
-    ).bind(id, accountId, name, kind, Date.now(), MAX_PROJECTS_PER_ACCOUNT),
+       SELECT ?3, 'account', ?1, ?4, ?5, ?6
+       WHERE (SELECT COUNT(*) FROM projects WHERE owner_type = 'account' AND owner_id = ?1) < ?7
+         AND NOT (?8 AND EXISTS (${same}))`,
+    ).bind(accountId, origin, id, name, kind, Date.now(), MAX_PROJECTS_PER_ACCOUNT, reuse ? 1 : 0),
   ];
   if (origin) {
     statements.push(
@@ -59,6 +64,8 @@ export async function insertProject(
   try {
     const [created] = await env.DB.batch(statements);
     if (created.meta.changes !== 1) {
+      const found = reuse ? await env.DB.prepare(same).bind(accountId, origin).first<{ id: string; name: string }>() : null;
+      if (found) return { ...found, existing: true };
       throw new ApiError(409, "project_limit", `An account can own at most ${MAX_PROJECTS_PER_ACCOUNT} projects`);
     }
   } catch (error) {
@@ -69,10 +76,13 @@ export async function insertProject(
     }
     throw error;
   }
-  return id;
+  return { id, name, existing: false };
 }
 
-/** POST /v1/projects: creates a project owned by the caller's account. */
+/**
+ * POST /v1/projects `{ name, kind, origin?, reuse? }`: creates a project owned by the caller's account. With `reuse`
+ * it answers the project that has the origin when there is one, and `existing` is true.
+ */
 export async function createProject(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireDevice(ctx);
   const body = await readJson(ctx.request);
@@ -81,8 +91,24 @@ export async function createProject(ctx: Ctx): Promise<Response> {
   if (kind !== "repo" && kind !== "personal") throw new ApiError(400, "bad_request", "kind must be repo or personal");
   const origin =
     body.origin === undefined || body.origin === null ? null : validOrigin(body.origin);
-  const id = await insertProject(ctx.env, accountId, name, kind, origin);
-  return ok({ project: { id, name, kind } });
+  const { existing, ...project } = await insertProject(ctx.env, accountId, name, kind, origin, body.reuse === true && kind === "repo" && origin !== null);
+  return ok({ project: { ...project, kind }, existing });
+}
+
+/**
+ * GET /v1/projects/:id for a CLI from before team sync, which asks it in every sync.
+ *
+ * TODO: Remove this route when nobody uses such a preview build any more.
+ */
+export async function getProject(ctx: Ctx): Promise<Response> {
+  const { accountId } = await requireDevice(ctx);
+  const { id } = await ownedProject(ctx.env, accountId, ctx.params.id);
+  const [project, origins] = await ctx.env.DB.batch([
+    ctx.env.DB.prepare("SELECT id, name, kind, owner_type FROM projects WHERE id = ?").bind(id),
+    ctx.env.DB.prepare("SELECT origin_norm FROM project_origins WHERE project_id = ? ORDER BY origin_norm").bind(id),
+  ]);
+  const row = project.results[0] as { id: string; name: string; kind: string; owner_type: string };
+  return ok({ project: { ...row, join_policy: "admin", origins: (origins.results as { origin_norm: string }[]).map((o) => o.origin_norm) }, members: [] });
 }
 
 /**

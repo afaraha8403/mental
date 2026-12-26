@@ -150,7 +150,7 @@ function TurnOn({ id, name, team, onDone }: Part) {
       ) : (
         <>
           <p>Turning it on shares nobody’s notes. Everyone who can push to {name} can then join, each person for themselves.</p>
-          <Act label="Turn on team sync" busyLabel="Turning on…" action={() => api.turnTeamOn(id)} onDone={() => onDone('Team sync is on. Nobody has joined yet, also not you.')} />
+          <Act label="Turn on team sync" busyLabel="Turning on…" action={() => api.turnTeamOn(id)} onDone={() => onDone(team.people.some((p) => p.status === 'joined') ? 'Team sync is on again. Everyone who had joined is still in it.' : 'Team sync is on. Nobody has joined yet, also not you.')} />
         </>
       )}
     </Section>
@@ -436,7 +436,7 @@ function NewOwner({ id, team, onDone }: Part) {
       explain('That did not work. Try again.'),
     );
     if (!known) setEmpty(true);
-    else if (ok) onDone(empty ? 'Team sync continues with an empty team space.' : 'Team sync continues.');
+    else if (ok) onDone(!team.on ? 'Done. You can turn on team sync again now.' : empty ? 'Team sync continues with an empty team space.' : 'Team sync continues.');
   }
 
   if (team.permission !== 'admin')
@@ -539,8 +539,7 @@ export function TeamTab({ repository: r, install, onChange }: { repository: Repo
       {team.on && !team.plan.active && team.plan.grace_until && <Notice>The plan of this repository ended. The team notes are read-only until {formatDate(team.plan.grace_until)}.</Notice>}
       {team.on && !team.plan.active && !team.plan.grace_until && <Notice>The plan of this repository ended, so team sync is paused.</Notice>}
       {team.on && team.archived && <Notice>{REFUSED.team_archived}</Notice>}
-      {team.frozen === 'new_owner' && team.on && <NewOwner {...part} />}
-      {!team.on && <TurnOn {...part} />}
+      {team.frozen === 'new_owner' ? <NewOwner {...part} /> : !team.on && <TurnOn {...part} />}
       {working && team.status === 'removed' && (
         <Section title="An admin removed you">
           <p>You cannot join this team sync until an admin of the repository allows it. Your own notes and your own sync are not affected.</p>

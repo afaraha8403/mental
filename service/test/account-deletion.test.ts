@@ -49,7 +49,7 @@ describe("POST /v1/dash/account/delete", () => {
 
     const del = await call("/v1/dash/account/delete", { json: { confirm: "DELETE" }, cookie: session.cookie });
     expect(del.status).toBe(200);
-    expect(del.body).toEqual({ ok: true });
+    expect(del.body).toEqual({ ok: true, finished: true });
     expect(del.headers.get("Set-Cookie")).toMatch(/^__Host-mtl_ses=;.*Max-Age=0/);
 
     const id = session.accountId;

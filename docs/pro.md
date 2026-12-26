@@ -146,6 +146,8 @@ Two devices can edit the same record. Mental keeps both versions:
 
 Merge the two versions by hand. Delete the copy when you are done. `mental backup` includes `conflicts/`.
 
+Sync only ever adds journal entries. After you change an entry that was synced before, your other computers keep the old text and also get the new one. Delete the old one there by hand. Teammates see only the new text.
+
 A conflict on `status/` takes the server version and keeps no copy. Mental derives the status again anyway.
 
 ### Held deletes
@@ -251,6 +253,8 @@ mental team share decisions/use-sqlite.md 2026-03-01   # files, or whole journal
 
 **Take a note back.** Mark it `visibility: private` or delete it. The next sync removes the copy from the team. Your teammates' computers remove it on their next sync.
 
+**Take a journal entry back.** Mark the journal day `visibility: private`, or change the text of the entry. When you change it, the team gets the new text in place of the old. It is not enough to delete the entry or the file of the day: the server and the team keep an entry that was synced before.
+
 **T3 Code thread links stay with you.** In a T3 Code thread, Mental adds a link to that thread to your journal entries and to an attention item from `mental park`. The link names your computer, and only you can open it. Your own devices get it. The server takes it out of what teammates get. A link that you write into the text of a note or an entry yourself is sent as you wrote it. In the frontmatter of a note, every such link is taken out.
 
 Teammates' records never enter your Mental files. Mental keeps them in a read-only cache outside your project. It never sends them anywhere.
@@ -344,7 +348,7 @@ In each case, your next sync deletes the copies of your teammates' notes on your
 
 ### When team sync stops for a while
 
-Team sync can stop because the plan ended, because the Mental GitHub App is not on the repository any more, or because GitHub cannot answer. The copies that you have stay, and no new ones come. `mental sync` says why. Notes that you take back are still removed from the team during such a stop. Your own sync goes on as long as your own plan allows it.
+Team sync can stop because the plan ended, because the Mental GitHub App is not on the repository any more, or because GitHub cannot answer. The copies that you have stay, and no new ones come. `mental sync` says why. When the plan ended more than 14 days ago, the next sync deletes the copies of your teammates' notes on your computer. They come back when the repository has a plan again. Notes that you take back are still removed from the team during such a stop. Your own sync goes on as long as your own plan allows it.
 
 `mental sync` and the Team page also say when notes of yours wait to reach the team, or wait to be removed from it.
 

@@ -74,6 +74,7 @@ const ROUTES: Route[] = [
   { method: "GET", pattern: "/v1/me", handler: device.me },
   { method: "GET", pattern: "/v1/projects", handler: projects.listProjects },
   { method: "POST", pattern: "/v1/projects", handler: projects.createProject },
+  { method: "GET", pattern: "/v1/projects/:id", handler: projects.getProject },
   { method: "POST", pattern: "/v1/projects/:id/origins", handler: projects.addOrigin },
   { method: "DELETE", pattern: "/v1/projects/:id/origins", handler: projects.removeOrigin },
   { method: "POST", pattern: "/v1/spaces/:projectId/push", handler: spaces.push },

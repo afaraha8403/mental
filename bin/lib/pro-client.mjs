@@ -317,7 +317,7 @@ export function createProClient({ server, token = null, reloadToken = undefined 
     revokeAll: () => request("POST", "/v1/devices/revoke-all", { body: {} }),
     /** @param {string | null} origin */
     listProjects: (origin) => request("GET", `/v1/projects${origin ? `?origin=${encodeURIComponent(origin)}` : ""}`),
-    /** @param {{ name: string, kind: string, origin?: string }} project */
+    /** @param {{ name: string, kind: string, origin?: string, reuse?: boolean }} project `reuse`: answer the project that has the origin, when there is one. */
     createProject: (project) => request("POST", "/v1/projects", { body: project }),
     /** @param {string} projectId @param {object[]} changes */
     push: (projectId, changes) => request("POST", `/v1/spaces/${encodeURIComponent(projectId)}/push`, { body: { changes } }),

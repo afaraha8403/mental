@@ -70,6 +70,31 @@ describe("projects API", () => {
     expect(res.body.projects.map((p: any) => p.id).sort()).toEqual([one, two].sort());
   });
 
+  it("gives two computers that link one repository at the same time the same project", async () => {
+    const { device } = await account();
+    const origin = `github.com/acme/race-${unique()}`;
+    const create = (extra: object = {}) => call("/v1/projects", { json: { name: "app", kind: "repo", origin, reuse: true, ...extra }, bearer: device.token });
+    const rs = await Promise.all([create(), create(), create()]);
+    expect(rs.map((r) => r.status)).toEqual([200, 200, 200]);
+    expect(new Set(rs.map((r) => r.body.project.id)).size).toBe(1);
+    expect(rs.filter((r) => r.body.existing)).toHaveLength(2);
+    // Another account gets its own, and a person can still ask for a second one.
+    const other = await account();
+    const theirs = await call("/v1/projects", { json: { name: "app", kind: "repo", origin, reuse: true }, bearer: other.device.token });
+    expect(theirs.body.project.id).not.toBe(rs[0].body.project.id);
+    expect((await create({ reuse: false })).body.project.id).not.toBe(rs[0].body.project.id);
+  });
+
+  it("answers a preview CLI from before team sync that asks for one project", async () => {
+    const { session, device } = await account();
+    const id = await newProject(device.token, "repo", "github.com/acme/old-cli");
+    const res = await call(`/v1/projects/${id}`, { bearer: device.token });
+    expect(res.body).toMatchObject({ project: { id, name: expect.any(String), kind: "repo", owner_type: "account", join_policy: "admin", origins: ["github.com/acme/old-cli"] }, members: [] });
+    const other = await account();
+    expect((await call(`/v1/projects/${id}`, { bearer: other.device.token })).status).toBe(403);
+    expect(session.accountId).not.toBe(other.session.accountId);
+  });
+
   it("isolates accounts: B never sees A's projects, with or without the origin filter", async () => {
     const a = await account();
     const b = await account();

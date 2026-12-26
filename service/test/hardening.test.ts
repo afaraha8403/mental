@@ -90,12 +90,15 @@ describe("stuck deletes never resurrect a requested deletion", () => {
     expect(await db().prepare("SELECT deleted_at FROM projects WHERE id = ?").bind(id).first()).toEqual({ deleted_at: null });
   });
 
-  it("a failed account delete request unlocks the account", async () => {
+  it("a failed account delete request keeps the account closed, says so, and the cleanup finishes it", async () => {
     const { session, device } = await account();
     await newProject(device.token);
     const res = await call("/v1/dash/account/delete", { json: { confirm: "DELETE" }, cookie: session.cookie, env: failingWipe() });
-    expect(res.status).toBe(500);
-    expect(await db().prepare("SELECT deleted_at FROM accounts WHERE id = ?").bind(session.accountId).first()).toEqual({ deleted_at: null });
+    expect(res.status).toBe(200);
+    expect(res.body.finished).toBe(false);
+    expect((await call("/v1/dash/me", { cookie: session.cookie })).status).toBe(401);
+    await finishStuckAccountDeletes(env as Env, Date.now() + 2 * 3600 * 1000);
+    expect(await count("SELECT COUNT(*) AS n FROM accounts WHERE id = ?", session.accountId)).toBe(0);
   });
 });
 

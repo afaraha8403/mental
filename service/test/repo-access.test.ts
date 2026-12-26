@@ -71,7 +71,7 @@ const planEnds = (p: Person, daysAgo: number) => run("UPDATE entitlements SET en
 describe("teamAccess", () => {
   it("allows a joined person who can push, without asking GitHub again within 10 minutes", async () => {
     const p = await member();
-    expect(await may(p)).toEqual({ allowed: true, permission: "push", generation: 5, spaceGeneration: 3 });
+    expect(await may(p)).toEqual({ allowed: true, permission: "push", generation: 5, spaceGeneration: 3, paid: true });
     expect(await all(p)).toEqual(YES);
     expect(asked()).toBe(0);
   });

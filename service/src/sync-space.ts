@@ -596,8 +596,10 @@ export class SyncSpace extends DurableObject<Env> {
     if (lines(0, -1).length === 0) return null;
     const access = await teamAccess(this.env, github(this.env), accountId, part.repository_id, "share");
     if (!access.allowed) {
-      // That join is over. The notes stay as the team has them.
-      if (access.reason === "not_joined" || access.reason === "removed") sql.exec("DELETE FROM outbox WHERE withdraw = 0");
+      // That join is over. The notes stay as the team has them. A newer join can have begun since it was read.
+      if (access.reason === "not_joined" || access.reason === "removed") {
+        sql.exec("DELETE FROM outbox WHERE withdraw = 0 AND key IN (SELECT key FROM records WHERE author_id = ? AND COALESCE(shared_from, 0) <= ?)", accountId, part.generation);
+      }
       return access.reason;
     }
     for (let at = -1, some = lines(0, at); some.length > 0; some = lines(0, at)) {
@@ -605,9 +607,10 @@ export class SyncSpace extends DurableObject<Env> {
       const copies: SharedCopy[] = [];
       let bytes = 0;
       for (const line of some) {
-        const row = sql.exec<{ kind: string; hash: string; body: string; shared_hash: string | null; shared_from: number }>("SELECT kind, hash, body, shared_hash, shared_from FROM records WHERE author_id = ? AND key = ?", accountId, line.key).one();
+        const row = sql.exec<{ kind: string; hash: string; body: string; shared_hash: string | null; shared_from: number | null }>("SELECT kind, hash, body, shared_hash, shared_from FROM records WHERE author_id = ? AND key = ?", accountId, line.key).one();
         if (row.shared_from !== access.generation) {
-          settle([line], ["ok"]);
+          // A line of a newer join waits for the next try, which reads that join.
+          if ((row.shared_from ?? 0) < access.generation) settle([line], ["ok"]);
           at = line.seq;
           continue;
         }
@@ -727,31 +730,34 @@ export class SyncSpace extends DurableObject<Env> {
   }
 
   /**
-   * Team spaces: tombstones every live record of one author, so the computers of the others drop them and
-   * the normal 30-day purge then removes the rows. With `kind` only those. Idempotent.
+   * Team spaces: tombstones every live record that one author shared under a join before `generation`, so the
+   * computers of the others drop them and the normal 30-day purge then removes the rows. A request that comes
+   * late takes nothing from a newer join. With `kind` only those. Idempotent.
    *
    * @returns The number of records that were live.
    */
-  async eraseAuthor(authorId: string, kind: string | null = null): Promise<number> {
+  async eraseAuthor(authorId: string, generation: number, kind: string | null = null): Promise<number> {
     const sql = this.ctx.storage.sql;
     const erased = this.counted((n) => {
       const live = sql
         .exec<{ n: number; bytes: number }>(
-          "SELECT COUNT(*) AS n, COALESCE(SUM(octet_length(body)), 0) AS bytes FROM records WHERE author_id = ?1 AND deleted = 0 AND (?2 IS NULL OR kind = ?2)",
+          "SELECT COUNT(*) AS n, COALESCE(SUM(octet_length(body)), 0) AS bytes FROM records WHERE author_id = ?1 AND deleted = 0 AND (?2 IS NULL OR kind = ?2) AND COALESCE(source_generation, 0) < ?3",
           authorId,
           kind,
+          generation,
         )
         .one();
       if (live.n === 0) return 0;
       // One statement hands out a distinct, increasing seq per record, in old seq order.
       sql.exec(
         `UPDATE records SET deleted = 1, body = NULL, hash = '-', updated_at = ?2, seq = ?3 + t.rn
-         FROM (SELECT key AS k, ROW_NUMBER() OVER (ORDER BY seq) AS rn FROM records WHERE author_id = ?1 AND deleted = 0 AND (?4 IS NULL OR kind = ?4)) AS t
+         FROM (SELECT key AS k, ROW_NUMBER() OVER (ORDER BY seq) AS rn FROM records WHERE author_id = ?1 AND deleted = 0 AND (?4 IS NULL OR kind = ?4) AND COALESCE(source_generation, 0) < ?5) AS t
          WHERE records.author_id = ?1 AND records.key = t.k`,
         authorId,
         Date.now(),
         n.last_seq,
         kind,
+        generation,
       );
       n.last_seq += live.n;
       n.stored_bytes -= live.bytes;
@@ -775,7 +781,7 @@ export class SyncSpace extends DurableObject<Env> {
       authorId,
       generation,
     );
-    await this.eraseAuthor(authorId, "presence");
+    await this.eraseAuthor(authorId, generation, "presence");
   }
 
   /**

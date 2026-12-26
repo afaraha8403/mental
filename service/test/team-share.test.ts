@@ -471,10 +471,29 @@ describe("delivery", () => {
     expect(await outbox(ada)).toHaveLength(1);
     expect((await ada.sync()).waiting).toEqual({ copies: 1, withdrawals: 0, reason: "read_only" });
     await run("UPDATE entitlements SET ends_at = NULL WHERE owner_id = ?", id);
-    await runInDurableObject(ada.own, (_: SyncSpace, s) => void s.storage.sql.exec("UPDATE meta SET v = 'no_plan' WHERE k = 'outbox_reason'"));
     await ada.sync();
     await ada.deliver();
     expect(await ben.sees()).toEqual({ "notes/a.md": "a" });
+  });
+
+  it("keeps the copies of a join that began while an older one was being sent", async () => {
+    const { id, ada, ben } = await pair();
+    const body = "written after joining again";
+    const early = [{ key: "notes/new.md", kind: "note", visibility: "team", base: null, hash: await sha256(body), body, join: 3 }];
+    // The space hears of the third join before the running alarm reads it.
+    await ada.own.push({ accountId: ada.id, deviceId: "dev" }, early, { projectId: ada.project, join: 3 });
+    await ada.deliver();
+    expect(await outbox(ada)).toHaveLength(1);
+    await ada.act("leave");
+    await ada.own.retryOutbox();
+    await ada.deliver();
+    expect(await outbox(ada)).toHaveLength(1);
+    await ada.act("join");
+    await ada.own.retryOutbox();
+    await ada.deliver();
+    expect(await outbox(ada)).toEqual([]);
+    expect(await live(id)).toEqual(["notes/new.md"]);
+    expect(await ben.sees()).toEqual({ "notes/new.md": body });
   });
 
   it("drops the copies of a join that is over", async () => {
@@ -575,8 +594,29 @@ describe("the team part of an answer", () => {
     ben.overlay.set("notes/left-over.md", "x");
     await ada.act("off", { delete_notes: true });
     for (const [p, a] of [[ada, "on"], [ada, "join"], [ben, "join"]] as const) await p.act(a);
-    expect(await ben.sync()).toMatchObject({ cursor: "2.0", reset: true });
+    expect(await ben.sync()).toMatchObject({ cursor: "2.0.0", reset: true });
     expect(ben.overlay.size).toBe(0);
+  });
+
+  it("reads a space that forgot deletes to its end, and starts again only for deletes it can have missed", async () => {
+    const { id, ada, ben } = await pair();
+    for (let i = 0; i < 5; i++) await ada.note(`notes/a${i}.md`, `${i}`, { join: 1 });
+    await ada.deliver();
+    const purged = (seq: number) => runInDurableObject(teamSpace(env, id, 1), (_: SyncSpace, s) => void s.storage.sql.exec("UPDATE meta SET v = ? WHERE k IN ('last_seq', 'purged_seq')", String(seq)));
+    const read = async (limit: number) => {
+      const { body } = await call(`/v1/spaces/${ben.project}/changes?since=${ben.since}&team_since=${ben.cursor}&limit=${limit}`, { bearer: ben.device.token });
+      ben.cursor = body.team.cursor;
+      return { reset: body.team.reset, more: body.team.more, keys: body.team.changes.map((c: { key: string }) => c.key) };
+    };
+    await purged(50);
+    expect(await read(2)).toEqual({ reset: true, more: true, keys: ["notes/a0.md", "notes/a1.md"] });
+    expect(await read(2)).toEqual({ reset: false, more: true, keys: ["notes/a2.md", "notes/a3.md"] });
+    expect(await read(2)).toEqual({ reset: false, more: false, keys: ["notes/a4.md"] });
+    expect(await read(2)).toEqual({ reset: false, more: false, keys: [] });
+    await purged(60);
+    expect(await read(2)).toMatchObject({ reset: true, more: true });
+    await purged(70);
+    expect(await read(9)).toMatchObject({ reset: true, more: false });
   });
 
   it("keeps the notes of the others during a pause, and takes them away after a removal", async () => {
@@ -607,5 +647,51 @@ describe("the team part of an answer", () => {
     expect((await show("four")).body.error.code).toBe("team_not_joined");
     expect(await ben.sees()).toEqual({});
     expect((await stored(id)).every((r) => r.body === null)).toBe(true);
+  });
+});
+
+describe("a leave that finishes late", () => {
+  it("takes back the notes of the join it ended, and nothing of a newer one", async () => {
+    const { id, ada } = await pair();
+    await ada.note("notes/old.md", "old", { join: 1 });
+    await ada.deliver();
+    // The person joins again and shares while the first request is still at the team space.
+    const real = SyncSpace.prototype.closeAuthor;
+    vi.spyOn(SyncSpace.prototype, "closeAuthor").mockImplementationOnce(async function (this: SyncSpace, ...args) {
+      await real.apply(this, args);
+      const author = { accountId: ada.id, deviceId: "dev" };
+      const copy = async (key: string, kind: string) => ({ key, kind, hash: await sha256(key), body: key, seq: 99 });
+      expect(await this.copyIn(author, 3, [await copy("notes/new.md", "note"), await copy("presence/dev", "presence")])).toEqual(["ok", "ok"]);
+    });
+    expect((await ada.act("leave", { withdraw: true })).status).toBe(200);
+    expect((await live(id)).sort()).toEqual(["notes/new.md", "presence/dev"]);
+    // The late end of the second join does not touch the presence of the third.
+    await teamSpace(env, id, 1).closeAuthor(ada.id, 3);
+    expect((await live(id)).sort()).toEqual(["notes/new.md", "presence/dev"]);
+  });
+
+  it("still withdraws when the person has joined again by then", async () => {
+    const { id, ada } = await pair();
+    await ada.note("notes/old.md", "old", { join: 1 });
+    await ada.deliver();
+    const prepare = env.DB.prepare.bind(env.DB);
+    let joined = false;
+    const slow = new Proxy(env.DB, {
+      get(t, p) {
+        if (p === "prepare")
+          return (sql: string) => {
+            const statement = prepare(sql);
+            if (joined || !sql.startsWith("SELECT t.space_generation, m.generation")) return statement;
+            joined = true;
+            return { bind: (...v: unknown[]) => ({ first: async () => (await ada.act("join"), statement.bind(...v).first()) }) };
+          };
+        const v = Reflect.get(t, p, t);
+        return typeof v === "function" ? v.bind(t) : v;
+      },
+    });
+    const res = await call(`/v1/dash/repositories/${id}/team/leave`, { json: { withdraw: true }, cookie: ada.session.cookie, env: { ...env, DB: slow } as Env });
+    expect(res.status).toBe(200);
+    expect(joined).toBe(true);
+    expect(await live(id)).toEqual([]);
   });
 });

@@ -208,16 +208,14 @@ describe("N4: account deletion", () => {
     return envWith({ DB: db });
   }
 
-  it("unlocks the account when the final D1 batch fails, so the delete can be retried", async () => {
+  it("never gives a wiped account back when the final D1 batch fails", async () => {
     const { session, device } = await account();
     const project = await newProject(device.token);
     await push(device.token, project, [await change({ key: "a", body: "x" })]);
-    const fail = await call("/v1/dash/account/delete", { json: { confirm: "DELETE" }, cookie: session.cookie, env: failingFinalBatch() });
-    expect(fail.status).toBe(500);
-    expect(await count("SELECT COUNT(*) AS n FROM accounts WHERE id = ? AND deleted_at IS NULL", session.accountId)).toBe(1);
-    expect((await call("/v1/dash/me", { cookie: session.cookie })).status).toBe(200);
-    const retry = await call("/v1/dash/account/delete", { json: { confirm: "DELETE" }, cookie: session.cookie });
-    expect(retry.status).toBe(200);
+    const res = await call("/v1/dash/account/delete", { json: { confirm: "DELETE" }, cookie: session.cookie, env: failingFinalBatch() });
+    expect(res.body.finished).toBe(false);
+    expect((await call("/v1/dash/me", { cookie: session.cookie })).status).toBe(401);
+    await finishStuckAccountDeletes(env as Env, Date.now() + 2 * 3600 * 1000);
     expect(await count("SELECT COUNT(*) AS n FROM accounts WHERE id = ?", session.accountId)).toBe(0);
   });
 

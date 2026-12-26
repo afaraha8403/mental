@@ -169,6 +169,22 @@ describe('Team tab: in the team sync', () => {
     await waitFor(() => expect(sent()).toEqual([['/off', { delete_notes: false }]]));
   });
 
+  it('lets an admin confirm the new owner first when team sync was off, and then turn it on', async () => {
+    const { now, sent } = open({ ...OFF, permission: 'admin', frozen: 'new_owner', status: 'left' }, { [`POST ${TEAM}/confirm`]: () => ((now.team = state({ ...OFF, permission: 'admin' })), ok()) }, { frozen: 'new_owner', team: 'off' });
+    const next = await button('Continue team sync');
+    expect(screen.queryByRole('button', { name: 'Turn on team sync' })).not.toBeInTheDocument();
+    await userEvent.click(next);
+    expect(await button('Turn on team sync')).toBeEnabled();
+    expect(sent()).toEqual([['/confirm', { start_empty: false }]]);
+  });
+
+  it('says that everyone is still in it when team sync comes back on', async () => {
+    const { now } = open({ ...OFF, people: [ada, ben], status: 'joined', disabled: { at: NOW, by: 'ben' } }, { [`POST ${TEAM}/on`]: () => ((now.team = state()), ok()) });
+    await userEvent.click(await button('Turn on team sync'));
+    expect(await screen.findByText(/on again. Everyone who had joined is still in it/)).toBeInTheDocument();
+    expect(screen.queryByText(/Nobody has joined yet/)).not.toBeInTheDocument();
+  });
+
   it('continues after a new owner, and warns before the old team notes are deleted', async () => {
     let asked = 0;
     const { sent } = open({ permission: 'admin', frozen: 'new_owner', status: null, people: [] }, { [`POST ${TEAM}/confirm`]: () => (asked++ ? ok() : fail(409, 'start_empty')) }, { frozen: 'new_owner', team: 'on' });

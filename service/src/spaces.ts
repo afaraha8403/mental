@@ -163,8 +163,9 @@ async function teamPart(env: Env, grant: ProjectGrant, repository: RepositoryTea
     return access.purge ? { ...why, state: "none" } : { ...why, state: "paused", waiting, ...(url ? { url } : {}) };
   }
   // What stopped the copies can be over since the last try.
-  if (waiting.copies + waiting.withdrawals > 0 && waiting.reason && waiting.reason !== "read_only") await spaceStub(env, grant.projectId).retryOutbox();
-  const [, space, seq] = /^(\d{1,9})\.(\d{1,15})$/.exec(cursor) ?? [];
+  if (waiting.copies + waiting.withdrawals > 0 && waiting.reason && (access.paid || waiting.reason !== "read_only")) await spaceStub(env, grant.projectId).retryOutbox();
+  // `known`: the deletes that were forgotten when the first page was read. That read never had to report them.
+  const [, space, seq, known] = /^(\d{1,9})\.(\d{1,15})\.(\d{1,15})$/.exec(cursor) ?? [];
   let reset = Number(space) !== access.spaceGeneration;
   const used = own.changes.reduce((sum, c) => sum + jsonBytes(c.body), 0);
   if (own.more) return { ...about, state: "on", cursor, reset: false, more: true, changes: [], people: [], waiting };
@@ -172,12 +173,13 @@ async function teamPart(env: Env, grant: ProjectGrant, repository: RepositoryTea
   const since = reset ? 0 : Number(seq);
   let page = await read(since);
   // The space has forgotten deletes that this computer never heard of.
-  if (since > 0 && since < page.purged_seq) {
+  if (since > 0 && since < page.purged_seq && Number(known) < page.purged_seq) {
     reset = true;
     page = await read(0);
   }
+  const forgotten = since === 0 || reset ? page.purged_seq : known;
   const people = await names(env, repository.id, [...new Set(page.changes.map((c) => c.author_id))]);
-  return { ...about, state: "on", cursor: `${access.spaceGeneration}.${page.last_seq}`, reset, more: page.more, changes: page.changes, people, waiting };
+  return { ...about, state: "on", cursor: `${access.spaceGeneration}.${page.last_seq}.${forgotten}`, reset, more: page.more, changes: page.changes, people, waiting };
 }
 
 /** What the people of a repository are called: their name on its platform, or else in Mental. */

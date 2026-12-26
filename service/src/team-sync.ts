@@ -205,12 +205,13 @@ export async function join(ctx: Ctx, platform: CodePlatform): Promise<Response> 
 
 /**
  * Ends a person's part in the team space: later copies are refused, and with `erase` the notes that are there go.
+ * When the person has joined again by now, that applies to the joins before.
  *
  * @returns False when the person never joined.
  */
 async function endPart(c: Caller, accountId: string, erase: boolean): Promise<boolean> {
   const row = await c.env.DB.prepare(
-    "SELECT t.space_generation, m.generation FROM memberships m JOIN team_syncs t ON t.repository_id = m.repository_id WHERE m.repository_id = ? AND m.account_id = ? AND m.status != 'joined'",
+    "SELECT t.space_generation, m.generation FROM memberships m JOIN team_syncs t ON t.repository_id = m.repository_id WHERE m.repository_id = ? AND m.account_id = ?",
   )
     .bind(c.repositoryId, accountId)
     .first<{ space_generation: number; generation: number }>();
@@ -238,7 +239,7 @@ export async function withdrawAll(env: Env, accountId: string, repositoryId: str
 async function eraseFrom(env: Env, repositoryId: string, spaceGeneration: number, accountId: string, generation: number, erase: boolean): Promise<void> {
   const space = teamSpace(env, repositoryId, spaceGeneration);
   await space.closeAuthor(accountId, generation);
-  if (erase) await space.eraseAuthor(accountId);
+  if (erase) await space.eraseAuthor(accountId, generation);
 }
 
 /**

@@ -32,8 +32,9 @@ export async function linkRepoByOrigin(client, { name, origin, create }) {
     err.hint = "Run `mental project link --create` to make one.";
     throw err;
   }
-  const { project } = await client.createProject({ name, kind: "repo", origin });
-  return { id: project.id, how: "created" };
+  // Another computer of this person can have created it since the list was read.
+  const { project, existing } = await client.createProject({ name, kind: "repo", origin, reuse: true });
+  return { id: project.id, how: existing ? "existing" : "created" };
 }
 
 /**

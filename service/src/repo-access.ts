@@ -53,7 +53,8 @@ const PURGE: ReadonlySet<TeamRefusal> = new Set(["off", "not_joined", "removed",
  * space that the answer is for: a copy that carries others is refused later.
  */
 export type TeamAccess =
-  | { allowed: true; permission: "push" | "admin"; generation: number; spaceGeneration: number }
+  /** `paid`: the plan is in force, so new notes can be shared. */
+  | { allowed: true; permission: "push" | "admin"; generation: number; spaceGeneration: number; paid: boolean }
   | { allowed: false; reason: TeamRefusal; purge: boolean; url?: string };
 
 /** Everything Mental knows about one person and one repository, read in one statement. */
@@ -315,7 +316,7 @@ export async function teamAccess(env: Env, platform: CodePlatform, accountId: st
   if (right.permission !== "push" && right.permission !== "admin") return refuse("no_access");
   if (action === "share" && f.archived) return refuse("archived");
   if (action === "share" && !plan.active) return refuse("read_only");
-  return { allowed: true, permission: right.permission, generation: f.generation ?? 0, spaceGeneration: f.space_generation! };
+  return { allowed: true, permission: right.permission, generation: f.generation ?? 0, spaceGeneration: f.space_generation!, paid: plan.active };
 }
 
 /** What a person who can push finds at a repository, whether team sync is on or not. */

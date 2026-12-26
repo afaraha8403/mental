@@ -121,8 +121,9 @@ async function ownedDevice(ctx: Ctx, accountId: string): Promise<void> {
 
 /**
  * POST /v1/dash/account/delete: retires every owned space, then deletes the
- * account and everything that cascades from it. A failure at any step unlocks
- * the account so the person can retry.
+ * account and everything that cascades from it. The account is closed from the
+ * first step on and never opens again, because its notes can be gone by then.
+ * After a failure `finished` is false, and the hourly cleanup deletes the rest.
  */
 export async function dashDeleteAccount(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireSession(ctx);
@@ -130,16 +131,18 @@ export async function dashDeleteAccount(ctx: Ctx): Promise<Response> {
   if (body.confirm !== "DELETE") {
     throw new ApiError(400, "bad_request", 'Send { "confirm": "DELETE" } to delete the account');
   }
+  await closeAccount(ctx.env, accountId);
+  let finished = true;
   try {
     await deleteAccountData(ctx.env, accountId);
   } catch (error) {
-    await ctx.env.DB.prepare("UPDATE accounts SET deleted_at = NULL WHERE id = ?")
-      .bind(accountId)
-      .run();
-    throw error;
+    console.error("account delete broke off, the hourly cleanup finishes it", accountId, error);
+    finished = false;
   }
-  return okWithCookie(clearedSessionCookie());
+  return okWithCookie(clearedSessionCookie(), { finished });
 }
+
+const closeAccount = (env: Env, accountId: string) => env.DB.prepare("UPDATE accounts SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ?").bind(Date.now(), accountId).run();
 
 /**
  * Runs the lock, wipe and remove steps of an account delete. Also used by the
@@ -151,10 +154,10 @@ export async function dashDeleteAccount(ctx: Ctx): Promise<Response> {
  *    before the lock cannot recreate data.
  * 3. Remove: one D1 batch deletes the rows.
  *
- * Never unlocks the account on failure; the caller decides.
+ * Never unlocks the account on failure.
  */
 export async function deleteAccountData(env: Env, accountId: string): Promise<void> {
-  await env.DB.prepare("UPDATE accounts SET deleted_at = COALESCE(deleted_at, ?) WHERE id = ?").bind(Date.now(), accountId).run();
+  await closeAccount(env, accountId);
   const owned = await env.DB.prepare(
     "SELECT id FROM projects WHERE owner_type = 'account' AND owner_id = ?",
   )

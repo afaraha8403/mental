@@ -376,6 +376,8 @@ export async function startFakeProServer(opts = {}) {
       if (body.kind === "personal" && [...state.projects.values()].some((p) => p.ownerId === dev.accountId && p.kind === "personal")) {
         return fail(res, 409, "conflict");
       }
+      const same = body.reuse && [...state.projects.values()].find((p) => p.ownerId === dev.accountId && p.kind === "repo" && p.origins.includes(body.origin));
+      if (same) return respond(res, 200, { ok: true, project: { id: same.id, name: same.name, kind: same.kind }, existing: true });
       const id = `prj_${rand(20)}`;
       const p = { id, name: body.name, kind: body.kind, ownerType: "account", ownerId: dev.accountId, origins: body.origin ? [body.origin] : [] };
       state.projects.set(id, p);

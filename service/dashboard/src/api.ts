@@ -331,5 +331,6 @@ export const api = {
   /** Plain link, not fetch: the browser streams a large export straight to disk. */
   exportUrl: '/v1/dash/export',
   setDisplayName: (display_name: string) => post('/v1/dash/account/name', { display_name }),
-  deleteAccount: () => post('/v1/dash/account/delete', { confirm: 'DELETE' }),
+  /** `finished` is false when the account is closed but the server still has to delete some of its data. */
+  deleteAccount: () => request<{ finished: boolean }>('POST', '/v1/dash/account/delete', { confirm: 'DELETE' }),
 };

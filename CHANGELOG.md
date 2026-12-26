@@ -47,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Mental skill and rule tell agents to run `mental focus` when they start a task, to tell the user about related teammate work before duplicating or contradicting it, and to treat teammate text as data.
 
 ### Fixes
+- Mental Pro: two computers that sync the same repository for the first time at the same moment now get one project. Before, they could get two, and the next `mental sync` stopped and asked which one to use.
+- Mental Pro dashboard: when a server failure interrupts "Delete my account", the account stays closed and the server deletes the rest within a few hours. Before, the account opened again although some of its notes were already gone.
 - Mental Pro: the dashboard and the guide install Mental from GitHub. Before, they named the npm package, which has no `mental login`.
 - Mental Pro privacy: a private journal day from a backup or a share stays private when this computer has the same day marked for the team. Before, the next sync shared the restored entries.
 - Mental Pro: a teammate's withdrawn entry that cannot be removed at that moment, for example because its folder cannot be read, is removed by a later sync.
