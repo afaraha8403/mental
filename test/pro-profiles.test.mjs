@@ -315,7 +315,7 @@ test("grace: pulls still work, pushes are paused (exit 0, data.paused), then pro
     const over = await run(a, ["sync", "--json"]);
     assert.equal(over.status, 1);
     assert.equal(envelope(over).error.code, "pro_required");
-    assert.match(envelope(over).error.message, /Pro is not active for this project's owner/);
+    assert.match(envelope(over).error.message, /Pro is not active for this project/);
   } finally {
     await fake.close();
   }

@@ -17,7 +17,7 @@ mental sync           # link this repo and sync it now
 mental pro status     # show the last result; no network
 ```
 
-During the preview, a new account has no Pro. Sync works only when the owner of the project holds Pro. See [Pro grants (preview)](#pro-grants-preview).
+During the preview, a new account has no Pro. See [Plans](#plans).
 
 You can also start in the dashboard. Sign in at <https://app.getmental.dev> with GitHub. The start page lists your repositories: the ones with the Mental GitHub App, and everything you sync. Until your first sync it also shows a short checklist: install Mental, connect this computer and sync a repository. A new account asks for Pro there with the Request access button.
 
@@ -210,6 +210,17 @@ Mental scans every record before it leaves the machine. It holds back a record w
 | Projects you own | 50 |
 
 The server rejects a change that would pass a limit. `mental pro status` lists it. Shrinking or deleting a record is never refused.
+
+## Plans
+
+Sync needs Pro. During the preview nobody pays. Ask with **Request access** in the dashboard, and we turn it on by hand.
+
+| Pro on | Covers |
+| --- | --- |
+| Your account | Your own sync, in every repository. No team sync. |
+| A GitHub repository | Its team sync, and the own sync of this repository for everyone who can push to it. It needs the Mental GitHub App on the repository. |
+
+**When Pro ends.** For 14 days you still receive notes, but nothing is sent. After that, sync stops. You can always export your data in the dashboard. Your notes on your computers stay as they are.
 
 ## Privacy rules
 

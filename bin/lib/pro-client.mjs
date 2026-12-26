@@ -38,7 +38,7 @@ const HINTS = {
   unauthorized: "Run `mental login` again.",
   device_cloned: "Run `mental login`.",
   token_rotated: "Run the command again.",
-  pro_required: "Pro is not active for this project's owner or team. Ask them to start Mental Pro. Local files are untouched.",
+  pro_required: "Pro is not active for this project. Ask for it at https://app.getmental.dev. Local files are untouched.",
   pro_lapsed: "Pulls still work. Pushes resume when Pro is active again.",
   profile_missing: "Run `mental profile list`, then `mental login --profile <name>` or `mental project link --profile <name>`.",
   forbidden: "This device has no access to that project.",
@@ -287,7 +287,7 @@ export function createProClient({ server, token = null, reloadToken = undefined 
       if (serverCode === "pro_lapsed" && Number.isFinite(graceUntil)) {
         throw new ProError("pro_lapsed", `Pro ended; syncing is read-only until ${formatGraceDate(graceUntil)}; pulls still work.`, { status: 402, graceUntil });
       }
-      throw new ProError("pro_required", "Pro is not active for this project's owner. Nothing was synced.", { status: 402 });
+      throw new ProError("pro_required", "Pro is not active for this project. Nothing was synced.", { status: 402 });
     }
     if (res.status === 401 && serverCode === "device_cloned") {
       throw new ProError("device_cloned", "This device's credentials were copied to another machine, so both were signed out. Run `mental login` to sign in again.", { status: 401 });
