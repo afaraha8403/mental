@@ -71,7 +71,7 @@ const planEnds = (p: Person, daysAgo: number) => run("UPDATE entitlements SET en
 describe("teamAccess", () => {
   it("allows a joined person who can push, without asking GitHub again within 10 minutes", async () => {
     const p = await member();
-    expect(await may(p)).toEqual({ allowed: true, permission: "push", generation: 5, spaceGeneration: 3 });
+    expect(await may(p)).toEqual({ allowed: true, permission: "push", generation: 5, spaceGeneration: 3, writable: true });
     expect(await all(p)).toEqual(YES);
     expect(asked()).toBe(0);
   });
@@ -413,17 +413,17 @@ describe("teamAccess", () => {
   it("what happens while GitHub answers wins over its answer", async () => {
     const p = await member();
     await age(p, 11 * MINUTE);
-    const during = async (sql: string, ...values: unknown[]) => {
+    const during = async (change: () => Promise<unknown>) => {
       const held = gh.holdNext(`/repositories/${p.repo.id}`);
       const answer = may(p);
       await held.reached;
-      await run(sql, ...values);
+      await change();
       held.release();
       return answer;
     };
-    expect(await during("UPDATE repositories SET invalidated_at = ? WHERE id = ?", Date.now() + 5, p.id)).toMatchObject({ allowed: false, reason: "unavailable" });
+    expect(await during(() => run("UPDATE repositories SET invalidated_at = ? WHERE id = ?", Date.now(), p.id))).toMatchObject({ allowed: false, reason: "unavailable" });
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(await during("UPDATE memberships SET status = 'removed' WHERE repository_id = ?", p.id)).toMatchObject({ allowed: false, reason: "removed", purge: true });
+    expect(await during(() => run("UPDATE memberships SET status = 'removed' WHERE repository_id = ?", p.id))).toMatchObject({ allowed: false, reason: "removed", purge: true });
   });
 
   it("an unknown repository is refused", async () => {

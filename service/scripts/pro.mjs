@@ -8,7 +8,7 @@
  *   node scripts/pro.mjs requests [--json] TARGET
  *   node scripts/pro.mjs link   --account <id> --github <login> TARGET
  *
- * OWNER is `--account <id>`, `--github <login>`, `--email <e>`, `--team <slug>` or `--repo <owner/name>`. A GitHub
+ * OWNER is `--account <id>`, `--github <login>`, `--email <e>` or `--repo <owner/name>`. A GitHub
  * login can change hands, so this script asks the public GitHub API for the user's numeric id and matches on that.
  * A repository must have the Mental GitHub App, and a person must have opened the dashboard since: Mental knows it
  * from then on. The grant follows the repository through a new name. `revoke` ends the grant of the repository that
@@ -59,12 +59,6 @@ export function validEmail(value) {
   const email = String(value ?? "").trim().toLowerCase();
   if (email.length > 254 || !/^[a-z0-9._+-]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(email)) return null;
   return email;
-}
-
-/** Team slug: lowercase letters and digits separated by single dashes (what the service generates), 60 chars. */
-export function validSlug(value) {
-  const slug = String(value ?? "");
-  return slug.length <= 60 && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug) ? slug : null;
 }
 
 /** GitHub login: letters, digits, `-` and `_` (managed users), 39 chars. */
@@ -156,9 +150,7 @@ function owner(target, command, now) {
     return { type: "repository", id, all: `(SELECT id ${named})`, exists: `SELECT COUNT(*) AS n, ${id} IS NULL AS unclear ${from}` };
   }
   const address = `FROM account_emails WHERE email_norm = ${lit(target.email)} AND verified_at IS NOT NULL AND ${ALIVE}`;
-  return target.email
-    ? { type: "account", id: `(SELECT account_id ${address})`, exists: `SELECT COUNT(*) AS n ${address}` }
-    : { type: "team", id: `(SELECT id FROM teams WHERE slug = ${lit(target.slug)})`, exists: `SELECT COUNT(*) AS n FROM teams WHERE slug = ${lit(target.slug)}` };
+  return { type: "account", id: `(SELECT account_id ${address})`, exists: `SELECT COUNT(*) AS n ${address}` };
 }
 
 /** SQL condition on a row with an `account_id`: the account is not being deleted. */
@@ -172,8 +164,7 @@ const WHO = (accountId) => `COALESCE((SELECT email_norm FROM account_emails WHER
 const LIST_SQL = (where) => `SELECT e.owner_type AS type, e.owner_id AS id,
   CASE e.owner_type
     WHEN 'account' THEN ${WHO("e.owner_id")}
-    WHEN 'repository' THEN (SELECT full_name FROM repositories WHERE id = e.owner_id)
-    ELSE (SELECT slug FROM teams WHERE id = e.owner_id) END AS who,
+    ELSE (SELECT full_name FROM repositories WHERE id = e.owner_id) END AS who,
   e.source, e.starts_at, e.ends_at, e.note
 FROM entitlements e WHERE e.feature = 'pro' ${where} ORDER BY e.starts_at, e.rowid`;
 
@@ -194,7 +185,7 @@ export function buildSql(command, target, opts, now) {
        SELECT ${account}, 'github', 'github.com', ${user}, ${lit(target.github.login)}, ${now} WHERE ${known} = 1 AND ${linked} = 0 AND ${taken} = 0 RETURNING account_id`,
     ];
   }
-  const o = target && (target.account || target.github || target.email || target.slug || target.repo) ? owner(target, command, now) : null;
+  const o = target && (target.account || target.github || target.email || target.repo) ? owner(target, command, now) : null;
   const listWhere = o ? `AND e.owner_type = ${lit(o.type)} AND e.owner_id IN ${o.all ?? o.id}` : "";
   if (command === "list") return [LIST_SQL(listWhere)];
   if (command === "requests") return [REQUESTS_SQL];
@@ -234,7 +225,6 @@ async function parse(argv) {
       strict: true,
       options: {
         email: { type: "string", multiple: true },
-        team: { type: "string", multiple: true },
         repo: { type: "string", multiple: true },
         github: { type: "string", multiple: true },
         account: { type: "string", multiple: true },
@@ -253,23 +243,22 @@ async function parse(argv) {
   const { positionals } = parsed;
   // A repeated option is refused: parseArgs would otherwise keep only the last one silently.
   const values = { ...parsed.values };
-  for (const name of ["email", "team", "repo", "github", "account", "until", "note"]) {
+  for (const name of ["email", "repo", "github", "account", "until", "note"]) {
     if (values[name] === undefined) continue;
     if (values[name].length !== 1) fail(`--${name} may be given once`);
     values[name] = values[name][0];
   }
   const command = positionals[0];
   if (positionals.length !== 1 || !["grant", "revoke", "list", "requests", "link"].includes(command)) fail("usage: pro.mjs grant|revoke|list|requests|link ... (see the header of this file)");
-  const owners = ["account", "github", "email", "team", "repo"].filter((name) => values[name] !== undefined);
+  const owners = ["account", "github", "email", "repo"].filter((name) => values[name] !== undefined);
   if (command === "link") {
     if (owners.join() !== "account,github") fail("link needs --account and --github");
-  } else if (owners.length > 1) fail("use one of --account, --github, --email, --team and --repo");
+  } else if (owners.length > 1) fail("use one of --account, --github, --email and --repo");
   if (command === "requests" && owners.length) fail("requests takes no owner");
-  if ((command === "grant" || command === "revoke") && !owners.length) fail(`${command} needs --account, --github, --email, --team or --repo`);
+  if ((command === "grant" || command === "revoke") && !owners.length) fail(`${command} needs --account, --github, --email or --repo`);
   if (command !== "grant" && (values.until !== undefined || values.note !== undefined)) fail("--until and --note belong to grant");
   const target = {};
   if (values.email !== undefined) target.email = validEmail(values.email) ?? fail("--email is not a plain email address");
-  if (values.team !== undefined) target.slug = validSlug(values.team) ?? fail("--team must be a team slug (lowercase letters, digits, single dashes)");
   if (values.repo !== undefined) target.repo = validRepo(values.repo) ?? validRepoId(values.repo) ?? fail("--repo must be owner/name of a GitHub repository, or its id from `list`");
   if (values.account !== undefined) target.account = validAccountId(values.account) ?? fail("--account must be an account id (acc_...)");
   if (values.github !== undefined && validLogin(values.github) === null) fail("--github must be a GitHub login");
@@ -344,7 +333,7 @@ async function main() {
     return console.log(`@${target.github.login} now signs in to ${target.account}`);
   }
   if (command === "revoke" && target.repo && results[0].results[0].n === 0) fail("no repository with this name has an active grant; nothing changed");
-  if (results[0].results[0].n === 0) fail(`no such ${target.account ? "account" : target.github ? "account for this GitHub user" : target.email ? "verified account email" : target.repo ? "repository that Mental knows (install the app on it and open the dashboard first)" : "team slug"}; nothing changed`);
+  if (results[0].results[0].n === 0) fail(`no such ${target.account ? "account" : target.github ? "account for this GitHub user" : target.email ? "verified account email" : "repository that Mental knows (install the app on it and open the dashboard first)"}; nothing changed`);
   if (command === "revoke" && results[0].results[0].unclear) fail("more than one repository with this name has an active grant; see their ids with `list --repo` and use `--repo <id>`; nothing changed");
   if (results[0].results[0].unclear) fail("Mental knows more than one repository with this name; open the dashboard on an account that can see it and try again; nothing changed");
   render(results.at(-1).results, now, values.json);

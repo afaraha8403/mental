@@ -9,7 +9,9 @@ export type NoticeKind =
   | "device.approved_in_browser"
   | "device.revoked_all"
   | "pro.lapsed"
-  | "device.cloned";
+  | "device.cloned"
+  | "team.on"
+  | "team.removed";
 
 /**
  * Notice kinds that mean a credential may be in the wrong hands. The dashboard
@@ -31,17 +33,18 @@ export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
-/** A prepared `account_notices` insert, to run in the same batch as the change it records. `sessionHash` names the dashboard session that caused it, if a browser did. */
+/** A prepared `account_notices` insert, to run in the same batch as the change it records. `sessionHash` names the dashboard session that caused it, if a browser did. `only`: a condition in SQL, without which nothing is written. */
 export function noticeStatement(
   env: Env,
   accountId: string,
   kind: NoticeKind,
   detail: Record<string, unknown> = {},
   sessionHash: string | null = null,
+  only: { sql: string; values: unknown[] } = { sql: "1", values: [] },
 ): D1PreparedStatement {
   return env.DB.prepare(
-    "INSERT INTO account_notices (id, account_id, kind, detail_json, created_at, session_hash) VALUES (?, ?, ?, ?, ?, ?)",
-  ).bind(newId("ntc_"), accountId, kind, JSON.stringify(detail), Date.now(), sessionHash);
+    `INSERT INTO account_notices (id, account_id, kind, detail_json, created_at, session_hash) SELECT ?, ?, ?, ?, ?, ? WHERE ${only.sql}`,
+  ).bind(newId("ntc_"), accountId, kind, JSON.stringify(detail), Date.now(), sessionHash, ...only.values);
 }
 
 /** Mails every verified address of an account. A delivery failure is logged by class only and never thrown. */

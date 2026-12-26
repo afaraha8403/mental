@@ -114,7 +114,7 @@ The heartbeat never writes the pulse watermark. With time tracking on, it update
 
 #### focus
 
-`mental focus` reads local files and git only. The command makes no network call. In a Pro team project, it queues a background push of your presence. Without Pro, it still lists commits by others from local git.
+`mental focus` reads local files and git only. The command makes no network call. With Pro team sync, it queues a background push of your presence. Without Pro, it still lists commits by others from local git.
 
 `--tag` on `focus` is different from `--tag` on writes. It takes one topic slug of 2–32 characters (`a-z`, `0-9`, `_`, `-`) and you can repeat it.
 
@@ -129,7 +129,7 @@ The heartbeat never writes the pulse watermark. With time tracking on, it update
 
 | Command | What it does |
 | --- | --- |
-| `mental team show [<handle>]` | [Mental Pro](./pro.md) preview. What teammates work on: branch, focus, paths and freshness. A teammate is `fresh`, `stale` (over 2 hours) or `dormant` (over 3 days). It reads the local cache, with no network. Teammate text prints inside a `--- written by <handle>, untrusted ---` fence. JSON marks it `untrusted: true`. |
+| `mental team show [<handle>]` | [Mental Pro](./pro.md) preview. What teammates in the same [team sync](./pro.md#team-sync) work on: branch, focus, paths and freshness. A teammate is `fresh`, `stale` (over 2 hours) or `dormant` (over 3 days). It reads the local cache, with no network. Teammate text prints inside a `--- written by <handle>, untrusted ---` fence. JSON marks it `untrusted: true`. |
 | `mental why <path\|sha\|path:line>` | Decisions and hops that explain a path or a commit, plus `Mental-Decision` trailers. It reads anchors stored at write time. JSON matches `search`: hits with path, type, title and head. |
 | `mental where` | The active [bundle](./why.md#bundle "Your Mental folder for one project, usually ~/.mental/projects/<id>/."): `root`, `id`, `mode`, `reason`, `gitRoot`. Read-only. It does not create an identity. |
 | `mental status` | Heartbeat plus notes. It writes `status/current.md` when its content changed. The first write may create the identity. Use it when you need notes, not on every turn. |
@@ -239,7 +239,8 @@ Free Mental never needs these. Full guide: [Mental Pro](./pro.md).
 | `mental login` | Pair this machine with your Pro account. It prints a device code and opens the browser. `--profile <name>` creates or replaces that identity profile (default: the default profile). `--no-open` prints only. `--name` sets the device name. `--token -` reads an existing device token from stdin. `--approve <code>` approves another device from this paired one. |
 | `mental logout` | Revoke this device (best effort) and remove one profile from `~/.mental/pro.json`. `--profile <name>` picks it. It works offline. `--all` first revokes every device of the account through `POST /v1/devices/revoke-all`. If the server cannot be reached, it exits 1 and keeps the profile. |
 | `mental sync` | Link this repo by git origin, push new and changed records, and pull your other devices' changes. See [sync](#sync). |
-| `mental join <mtl_join_…\|->` | Join a team project from an invite ticket. It pairs this machine if needed, binds this repo when the git origin matches, and runs the first sync. `-` reads the ticket from stdin. `--yes` binds without asking. `--profile <name>` redeems the ticket as that profile. `--binding <uuid>` picks one local project when several match. Exits 3 when the repo does not match. |
+| `mental team join` | Open the Team page of this repository, where you join or leave [team sync](./pro.md#team-sync). The CLI never joins for you. `--no-open` prints the address only. |
+| `mental team share <file\|YYYY-MM-DD>…` | Share notes or whole journal days from before you joined. It syncs first, then names what was shared and what was refused. |
 | `mental project link` / `mental project unlink` | `link` ties this repo, or the personal bundle, to a Pro project. Use `--project <prj_id>`, or `--create` with an optional `--name`. `--profile <name>` picks the identity and pins the project to it. `unlink` forgets the link locally and never deletes server data. |
 | `mental pro status` | Profile, login, the account's Pro state as of the last sync, link, last sync result, paused pushes, conflicts, held deletes, held-back records and quota rejections. No network. |
 | `mental profile list\|use <name>\|rename <old> <new>` | Identity profiles on this machine, for example `personal` and `work`. `use` sets the default for projects that are not pinned yet. `rename` updates every project pinned to the old name. Local only. It prints no token. |
@@ -336,7 +337,7 @@ With a decision-model key, `--rank` reorders hits by relevance. It favors the fi
 | 0 | OK. |
 | 1 | Resolve error, not found, or unknown command. |
 | 2 | Usage error (missing or unknown flags), or no command in a non-TTY without `--json`. |
-| 3 | `doctor` found an error-level problem, and JSON has `ok: false`. Warnings alone stay `ok: true`. Also `mental join` when this repo's git origin does not match the project. |
+| 3 | `doctor` found an error-level problem, and JSON has `ok: false`. Warnings alone stay `ok: true`. |
 | 4 | A file could not be written (for example, read-only or permission denied) under `--json`, or `install` could not write its files. |
 
 ## Files

@@ -18,30 +18,27 @@ const sha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex")
  *   slowDownOnPolls?: number[],
  *   denyAfterPolls?: number | null,
  *   expireAfterPolls?: number | null,
- *   ticketApproveAfterPolls?: number | null,
  * }} [opts] Device-flow behavior. `approveAfterPolls: N` approves on the Nth token poll.
- * `ticketApproveAfterPolls: N` approves a join-ticket code as the ticket's own account on the Nth
- * poll (the invited person clicking Approve); `null` leaves it to a test calling the dashboard route.
  */
 export async function startFakeProServer(opts = {}) {
-  const cfg = { interval: 1, expiresIn: 600, approveAfterPolls: 2, slowDownOnPolls: [], denyAfterPolls: null, expireAfterPolls: null, ticketApproveAfterPolls: null, ...opts };
+  const cfg = { interval: 1, expiresIn: 600, approveAfterPolls: 2, slowDownOnPolls: [], denyAfterPolls: null, expireAfterPolls: null, ...opts };
   const state = {
     /** Destroys the socket of this many next requests without an answer (a dropped keep-alive). */
     resetRequests: 0,
     /** @type {null | 401 | 402 | 426 | 429 | 500} Forces this status on every authenticated route. */
     forceStatus: null,
-    /** `GET /v1/projects/:id` answers this status (for example 404) for every project. */
-    forceProjectStatus: /** @type {number | null} */ (null),
-    /** Same, but only for /v1/spaces routes. */
+    /** Same as `forceStatus`, but only for /v1/spaces routes. */
     forceSpaceStatus: null,
-    /** A misbehaving server: `changes` returns other members' private records too. */
-    leakPrivate: false,
     /** Max records per space; a push of a new key beyond it is rejected with `quota_exceeded`. */
     quota: /** @type {number | null} */ (null),
     /** `changes` answers 500 whenever `limit` is above this value. */
     changes500AboveLimit: /** @type {number | null} */ (null),
     /** A `changes` page ends early once its rows reach this many bytes (server budget is 4 MiB). */
     changesByteBudget: 4 * 1024 * 1024,
+    /** Runs after an answer to `changes` was made: what happens now is not in it. */
+    onChanges: /** @type {null | (() => void)} */ (null),
+    /** The presence route answers this status. */
+    presenceStatus: /** @type {number | null} */ (null),
     /** Accounts without Pro get 402 on space routes. */
     proAccounts: new Set(["acc_default00000000000"]),
     /** Lapsed accounts in their grace period: account id → grace deadline (epoch ms). Reads work, pushes get 402 `pro_lapsed`. */
@@ -67,12 +64,15 @@ export async function startFakeProServer(opts = {}) {
     projects: /** @type {Map<string, any>} */ (new Map()),
     spaces: /** @type {Map<string, { lastSeq: number, records: Map<string, any> }>} */ (new Map()),
     members: /** @type {Map<string, Set<string>>} */ (new Map()),
-    /** Team projects: `{ handle, role, status: 'active' | 'removed' }` per account. */
-    memberInfo: /** @type {Map<string, Map<string, { handle: string, role: string, status: string }>>} */ (new Map()),
-    /** Teams whose projects have an active Pro entitlement. */
-    proTeams: new Set(),
-    /** Join tickets by raw value. */
-    tickets: /** @type {Map<string, { accountId: string, projectId: string, expiresAt: number, used: boolean }>} */ (new Map()),
+    /**
+     * Team syncs, by git origin. `members`: account id to its join (`generation` counts every change). `space`: what
+     * others get, by `<author>|<key>`. `paused`: a refusal that keeps the notes, for example `{ reason: "unavailable" }`.
+     */
+    teams: /** @type {Map<string, { id: string, name: string, on: boolean, paused: { reason: string, url?: string } | null, spaceGeneration: number, lastSeq: number, purgedSeq: number, space: Map<string, any>, members: Map<string, { handle: string, status: string, generation: number }> }>} */ (new Map()),
+    /** Copies stay in the author's own space until a test clears this. */
+    holdCopies: false,
+    /** `team` parts hold at most this many notes. */
+    teamPageLimit: 500,
     /** Dashboard sessions: cookie value → account id. */
     sessions: /** @type {Map<string, string>} */ (new Map()),
     pollCount: 0,
@@ -88,7 +88,7 @@ export async function startFakeProServer(opts = {}) {
   const fail = (res, status, code, message = code) => respond(res, status, { ok: false, error: { code, message } });
   const space = (projectId) => {
     let s = state.spaces.get(projectId);
-    if (!s) state.spaces.set(projectId, (s = { lastSeq: 0, purgedSeq: 0, records: new Map(), retractions: new Map() }));
+    if (!s) state.spaces.set(projectId, (s = { lastSeq: 0, purgedSeq: 0, records: new Map(), outbox: new Map() }));
     return s;
   };
 
@@ -144,22 +144,6 @@ export async function startFakeProServer(opts = {}) {
       return null;
     }
     const p = state.projects.get(projectId);
-    if (p?.ownerType === "team") {
-      const m = state.memberInfo.get(projectId)?.get(dev.accountId);
-      if (m?.status === "removed") {
-        respond(res, 403, { ok: false, error: { code: "forbidden", message: "You were removed from this project.", purge: true } });
-        return null;
-      }
-      if (m?.status !== "active") {
-        fail(res, 403, "forbidden");
-        return null;
-      }
-      if (!state.proTeams.has(p.teamId)) {
-        fail(res, 402, "pro_required", "The team has no active pro entitlement.");
-        return null;
-      }
-      return p;
-    }
     const member = state.members.get(projectId)?.has(dev.accountId);
     if (!p || (p.ownerId !== dev.accountId && !member)) {
       fail(res, 403, "forbidden");
@@ -178,36 +162,100 @@ export async function startFakeProServer(opts = {}) {
     return p;
   }
 
-  function applyChange(sp, dev, c) {
+  /** The team sync of a project's repository, and the caller's part in it. */
+  function teamOf(p, accountId) {
+    const team = p.origins.map((o) => state.teams.get(o)).find(Boolean) ?? null;
+    const member = team?.members.get(accountId) ?? null;
+    return { team, member, join: team?.on && member?.status === "joined" ? member.generation : null };
+  }
+
+  const isShared = (r) => Boolean(r && !r.deleted && r.visibility === "team" && r.shared_from && r.kind !== "status");
+
+  /** The same rules as `SyncSpace.push` in the service, without its limits. */
+  function applyChange(sp, dev, c, join) {
     const key = c?.key;
     const bad = { key, status: "rejected", code: "bad_request" };
     if (typeof key !== "string" || key.length < 1 || key.length > 512) return bad;
-    if (!["hop", "decision", "attention", "note", "status", "presence"].includes(c.kind)) return bad;
+    if (!["hop", "decision", "attention", "note", "status"].includes(c.kind)) return bad;
     if (!["team", "private"].includes(c.visibility)) return bad;
     const deleted = c.deleted === true;
     if (deleted ? c.hash !== "-" : typeof c.body !== "string" || Buffer.byteLength(c.body) > 1048576 || sha256(c.body) !== c.hash) return bad;
+    if (c.replaces !== undefined && (!Array.isArray(c.replaces) || c.replaces.length > 50)) return bad;
     const k = `${dev.accountId}|${key}`;
     const cur = sp.records.get(k);
-    if (cur && cur.hash === c.hash && cur.deleted === deleted && cur.visibility === c.visibility) return { key, status: "ok", seq: cur.seq };
+    const replaced = deleted ? [] : (c.replaces ?? []).filter((x) => x !== key).map((x) => sp.records.get(`${dev.accountId}|${x}`)).filter(Boolean);
+    const now = (r) => ({ visibility: r.visibility, shared_from: r.shared_from });
+    if (cur && !replaced.some((r) => r.shared_from) && cur.hash === c.hash && cur.deleted === deleted && cur.visibility === c.visibility) return { key, status: "ok", seq: cur.seq, ...now(cur) };
     if (!cur && state.quota !== null && sp.records.size >= state.quota) return { key, status: "rejected", code: "quota_exceeded" };
     const curBase = cur ? (cur.deleted ? "-" : cur.hash) : null;
-    if ((c.base ?? null) !== curBase) {
+    const unseen = cur && !cur.deleted && cur.shared_from && cur.visibility === "private" && c.visibility === "team" && c.base_seq !== cur.seq;
+    if (unseen || (c.base ?? null) !== curBase) {
       // The real space answers a null hash when it holds no row, for example after the 30-day tombstone purge.
-      return { key, status: "conflict", server: cur ? { hash: cur.hash, body: cur.body, deleted: cur.deleted, seq: cur.seq, visibility: cur.visibility } : { hash: null, body: null, deleted: false, seq: 0, visibility: null } };
+      return { key, status: "conflict", server: cur ? { hash: cur.hash, body: cur.body, deleted: cur.deleted, seq: cur.seq, ...now(cur) } : { hash: null, body: null, deleted: false, seq: 0, visibility: null, shared_from: null } };
     }
+    const visibility = replaced.some((r) => r.shared_from && r.visibility === "private") ? "private" : c.visibility;
+    const before = replaced.map((r) => r.shared_from).filter((f) => f !== 0);
+    const shared_from =
+      before.length > 0 ? before.reduce((a, b) => (a === null || b === null ? null : Math.min(a, b)))
+      : cur && !cur.deleted ? cur.shared_from
+      : replaced.length === 0 && (c.join ?? null) === join ? join
+      : null;
     sp.lastSeq += 1;
-    // Like the real space: a record that was team and is now private leaves a body-less retraction
-    // for everyone but its author; a flip back to team removes it.
-    if (c.visibility === "private" && cur?.visibility === "team") {
-      sp.retractions.set(k, { author_id: dev.accountId, key, kind: c.kind, visibility: "team", hash: "-", body: null, deleted: true, seq: sp.lastSeq, device_id: dev.id, updated_at: 0 });
-    } else if (c.visibility === "team") {
-      sp.retractions.delete(k);
-    }
-    sp.records.set(k, {
-      author_id: dev.accountId, key, kind: c.kind, visibility: c.visibility, hash: c.hash,
+    const next = {
+      author_id: dev.accountId, key, kind: c.kind, visibility, shared_from, hash: c.hash,
       body: deleted ? null : c.body, deleted, seq: sp.lastSeq, device_id: dev.id, updated_at: Date.now(),
-    });
-    return { key, status: "ok", seq: sp.lastSeq };
+    };
+    sp.records.set(k, next);
+    if (isShared(next) || isShared(cur)) sp.outbox.set(key, !isShared(next));
+    for (const old of replaced) {
+      if (!old.shared_from || old.deleted) continue;
+      if (isShared(old)) sp.outbox.set(old.key, true);
+      sp.lastSeq += 1;
+      Object.assign(old, { shared_from: 0, seq: sp.lastSeq });
+    }
+    return { key, status: "ok", seq: next.seq, ...now(next) };
+  }
+
+  /** What the alarm of the person's own space does: brings copies and withdrawals to the team space. */
+  function deliver(p, accountId) {
+    const { team, member } = teamOf(p, accountId);
+    const sp = space(p.id);
+    if (!team || state.holdCopies) return;
+    for (const [key, withdraw] of sp.outbox) {
+      const mine = sp.records.get(`${accountId}|${key}`);
+      if (!withdraw && team.paused) continue;
+      sp.outbox.delete(key);
+      if (!withdraw && !(team.on && member?.status === "joined" && mine.shared_from === member.generation)) continue;
+      putTeam(team, accountId, withdraw ? { key, kind: mine.kind, deleted: true } : mine);
+    }
+  }
+
+  function putTeam(team, author_id, { key, kind, hash, body, deleted = false, visibility = "team", device_id = "" }) {
+    const k = `${author_id}|${key}`;
+    if (deleted && !team.space.has(k)) return;
+    team.lastSeq += 1;
+    team.space.set(k, { author_id, key, kind, visibility, hash: deleted ? "-" : (hash ?? sha256(body)), body: deleted ? null : body, deleted, seq: team.lastSeq, device_id, updated_at: Date.now() });
+  }
+
+  /** The `team` part of an answer to `changes`, as `teamPart` in the service gives it. */
+  function teamPart(p, accountId, cursor, ownMore, noRoom = false) {
+    const { team, member, join } = teamOf(p, accountId);
+    if (cursor === null || !team) return null;
+    const sp = space(p.id);
+    const waiting = { copies: [...sp.outbox.values()].filter((w) => !w).length, withdrawals: [...sp.outbox.values()].filter(Boolean).length, reason: sp.outbox.size ? (team.paused?.reason ?? "retrying") : null };
+    const about = { repository: team.name, repository_id: team.id, join };
+    const why = !team.on ? "off" : member?.status === "removed" ? "removed" : member?.status !== "joined" ? "not_joined" : null;
+    if (why) return { ...about, state: "none", reason: why, message: `refused: ${why}` };
+    if (team.paused) return { ...about, state: "paused", message: `stopped: ${team.paused.reason}`, ...team.paused, waiting };
+    if (ownMore || noRoom) return { ...about, state: "on", cursor, reset: false, more: true, changes: [], people: [], waiting };
+    const [, gen, seq] = /^(\d+)\.(\d+)$/.exec(cursor) ?? [];
+    const reset = Number(gen) !== team.spaceGeneration || (Number(seq) > 0 && Number(seq) < team.purgedSeq);
+    const since = reset ? 0 : Number(seq);
+    const all = [...team.space.values()].filter((r) => r.seq > since && r.author_id !== accountId).sort((a, b) => a.seq - b.seq);
+    const changes = all.slice(0, state.teamPageLimit);
+    const more = all.length > changes.length;
+    const people = [...new Set(changes.map((c) => c.author_id))].flatMap((id) => (team.members.has(id) ? [{ id, name: team.members.get(id).handle }] : []));
+    return { ...about, state: "on", cursor: `${team.spaceGeneration}.${more ? changes.at(-1).seq : team.lastSeq}`, reset, more, changes, people, waiting };
   }
 
   const cookieAccount = (req) => {
@@ -218,8 +266,6 @@ export async function startFakeProServer(opts = {}) {
     const wanted = String(userCodeRaw || "").toUpperCase().replace(/[^A-Z]/g, "");
     return [...state.codes.values()].find((c) => c.userCode.replace("-", "") === wanted);
   };
-  const projectView = (p) => ({ id: p.id, name: p.name, origins: [...p.origins] });
-
   async function route(req, res, url, body) {
     const path = url.pathname;
     const method = req.method;
@@ -231,30 +277,12 @@ export async function startFakeProServer(opts = {}) {
       const code = findCode(body?.user_code);
       if (!code) return fail(res, 404, "not_found");
       if (code.status !== "pending") return fail(res, 409, "conflict");
-      if (code.ticket && code.ticket.accountId !== accountId) return fail(res, 403, "forbidden", "This code belongs to a join ticket for another account.");
       code.status = "approved";
       code.accountId = accountId;
       return respond(res, 200, { ok: true });
     }
 
     if (req.headers["x-mental-protocol"] !== "1") return fail(res, 426, "upgrade_required", "Unsupported protocol version.");
-
-    if (method === "POST" && path === "/v1/join/start") {
-      const t = state.tickets.get(String(body?.join_ticket));
-      if (typeof body?.name !== "string" || typeof body?.platform !== "string") return fail(res, 400, "bad_request");
-      if (!t) return fail(res, 404, "not_found");
-      if (t.used || Date.now() > t.expiresAt) return fail(res, 410, "gone", "This join ticket is expired or already used.");
-      const device_code = `mtl_dvc_${rand(32)}`;
-      const user_code = `${rand(4, USER_CODE_ALPHABET)}-${rand(4, USER_CODE_ALPHABET)}`;
-      state.codes.set(device_code, {
-        userCode: user_code, status: "pending", name: body.name, polls: 0, accountId: null, ticket: t,
-        expiresAt: Date.now() + cfg.expiresIn * 1000,
-      });
-      return respond(res, 200, {
-        ok: true, device_code, user_code, verification_uri: `http://${req.headers.host}/device`,
-        expires_in: cfg.expiresIn, interval: cfg.interval, project: projectView(state.projects.get(t.projectId)),
-      });
-    }
 
     if (method === "POST" && path === "/v1/device/code") {
       if (typeof body?.name !== "string" || typeof body?.platform !== "string") return fail(res, 400, "bad_request");
@@ -279,21 +307,12 @@ export async function startFakeProServer(opts = {}) {
       if (Date.now() > code.expiresAt || (cfg.expireAfterPolls && code.polls >= cfg.expireAfterPolls)) return fail(res, 400, "expired_token");
       if (cfg.slowDownOnPolls.includes(code.polls)) return fail(res, 400, "slow_down");
       if (cfg.denyAfterPolls && code.polls >= cfg.denyAfterPolls) code.status = "denied";
-      if (code.ticket) {
-        if (cfg.ticketApproveAfterPolls && code.polls >= cfg.ticketApproveAfterPolls && code.status === "pending") {
-          code.status = "approved";
-          code.accountId = code.ticket.accountId;
-        }
-      } else if (cfg.approveAfterPolls && code.polls >= cfg.approveAfterPolls && code.status === "pending") {
+      if (cfg.approveAfterPolls && code.polls >= cfg.approveAfterPolls && code.status === "pending") {
         code.status = "approved";
         code.accountId = "acc_default00000000000";
       }
       if (code.status === "denied") return fail(res, 400, "access_denied");
       if (code.status === "pending") return fail(res, 400, "authorization_pending");
-      if (code.ticket) {
-        if (code.ticket.used) return fail(res, 400, "expired_token");
-        code.ticket.used = true;
-      }
       code.status = "used";
       return respond(res, 200, { ok: true, ...issueDevice(code.accountId, code.name) });
     }
@@ -348,7 +367,7 @@ export async function startFakeProServer(opts = {}) {
     if (method === "GET" && path === "/v1/projects") {
       const origin = url.searchParams.get("origin");
       const projects = [...state.projects.values()]
-        .filter((p) => (p.ownerType === "team" ? state.memberInfo.get(p.id)?.get(dev.accountId)?.status === "active" : p.ownerId === dev.accountId || state.members.get(p.id)?.has(dev.accountId)) && (!origin || p.origins.includes(origin)))
+        .filter((p) => (p.ownerId === dev.accountId || state.members.get(p.id)?.has(dev.accountId)) && (!origin || p.origins.includes(origin)))
         .map(({ id, name, kind, ownerType }) => ({ id, name, kind, owner_type: ownerType }));
       return respond(res, 200, { ok: true, projects });
     }
@@ -357,61 +376,34 @@ export async function startFakeProServer(opts = {}) {
       if (body.kind === "personal" && [...state.projects.values()].some((p) => p.ownerId === dev.accountId && p.kind === "personal")) {
         return fail(res, 409, "conflict");
       }
+      const same = body.reuse && [...state.projects.values()].find((p) => p.ownerId === dev.accountId && p.kind === "repo" && p.origins.includes(body.origin));
+      if (same) return respond(res, 200, { ok: true, project: { id: same.id, name: same.name, kind: same.kind }, existing: true });
       const id = `prj_${rand(20)}`;
       const p = { id, name: body.name, kind: body.kind, ownerType: "account", ownerId: dev.accountId, origins: body.origin ? [body.origin] : [] };
       state.projects.set(id, p);
       return respond(res, 200, { ok: true, project: { id, name: p.name, kind: p.kind, owner_type: "account" } });
     }
 
-    if (method === "POST" && path === "/v1/join/redeem") {
-      const t = state.tickets.get(String(body?.join_ticket));
-      // The real server answers 403 for an unknown ticket and for another account's, 410 once used or expired.
-      if (!t || t.accountId !== dev.accountId) return fail(res, 403, "forbidden", "This join ticket is unknown or for another account.");
-      if (t.used || Date.now() > t.expiresAt) return fail(res, 410, "gone", "This join ticket is expired or already used.");
-      t.used = true;
-      return respond(res, 200, { ok: true, project: projectView(state.projects.get(t.projectId)) });
-    }
-
-    const one = /^\/v1\/projects\/([^/]+)$/.exec(path);
-    if (method === "GET" && one) {
-      if (state.forceProjectStatus) return fail(res, state.forceProjectStatus, state.forceProjectStatus === 404 ? "not_found" : "internal");
-      const p = state.projects.get(decodeURIComponent(one[1]));
-      if (!p) return fail(res, 403, "forbidden");
-      let members;
-      if (p.ownerType === "team") {
-        const infos = state.memberInfo.get(p.id) ?? new Map();
-        const me = infos.get(dev.accountId);
-        if (me?.status === "removed") return respond(res, 403, { ok: false, error: { code: "forbidden", message: "You were removed from this project.", purge: true } });
-        if (me?.status !== "active") return fail(res, 403, "forbidden");
-        members = [...infos].filter(([, m]) => m.status === "active").map(([account_id, m]) => ({ account_id, handle: m.handle, role: m.role }));
-      } else {
-        if (p.ownerId !== dev.accountId && !state.members.get(p.id)?.has(dev.accountId)) return fail(res, 403, "forbidden");
-        members = []; // the real server lists members of team projects only
-      }
-      return respond(res, 200, { ok: true, project: { ...projectView(p), kind: p.kind, owner_type: p.ownerType }, members });
-    }
-
-    const m = /^\/v1\/spaces\/([^/]+)\/(push|changes)$/.exec(path);
+    const m = /^\/v1\/spaces\/([^/]+)\/(push|changes|share|presence)$/.exec(path);
     if (m) {
       const projectId = decodeURIComponent(m[1]);
-      const p = spaceAccess(dev, projectId, res, method === "POST" && m[2] === "push");
+      const p = spaceAccess(dev, projectId, res, method === "POST");
       if (!p) return;
       const sp = space(projectId);
       const caller = { account_id: dev.accountId, device_id: dev.id, owner_type: p.ownerType };
       if (method === "POST" && m[2] === "push") {
         const changes = body?.changes;
         if (!Array.isArray(changes) || changes.length > 500) return fail(res, 400, "bad_request");
-        const results = changes.map((c) => applyChange(sp, dev, c));
+        const results = changes.map((c) => applyChange(sp, dev, c, teamOf(p, dev.accountId).join));
+        deliver(p, dev.accountId);
         return respond(res, 200, { ok: true, results, last_seq: sp.lastSeq, ...caller });
       }
       if (method === "GET" && m[2] === "changes") {
         const since = Number(url.searchParams.get("since") ?? 0);
         const limit = Math.min(Number(url.searchParams.get("limit") ?? 500) || 500, 1000);
         if (state.changes500AboveLimit !== null && limit > state.changes500AboveLimit) return fail(res, 500, "internal");
-        const visible = [
-          ...[...sp.records.values()].filter((r) => r.seq > since && (state.leakPrivate || r.visibility === "team" || r.author_id === dev.accountId)),
-          ...[...sp.retractions.values()].filter((r) => r.seq > since && r.author_id !== dev.accountId),
-        ].sort((a, b) => a.seq - b.seq);
+        deliver(p, dev.accountId);
+        const visible = [...sp.records.values()].filter((r) => r.seq > since && (r.author_id === dev.accountId || r.stranger)).sort((a, b) => a.seq - b.seq);
         const page = [];
         let bytes = 0;
         for (const r of visible.slice(0, limit)) {
@@ -419,7 +411,37 @@ export async function startFakeProServer(opts = {}) {
           bytes += Buffer.byteLength(JSON.stringify(r));
           if (bytes >= state.changesByteBudget) break;
         }
-        return respond(res, 200, { ok: true, changes: page, last_seq: visible.length > page.length ? page[page.length - 1].seq : sp.lastSeq, more: visible.length > page.length, purged_seq: sp.purgedSeq ?? 0, ...caller });
+        const more = visible.length > page.length;
+        const team = teamPart(p, dev.accountId, url.searchParams.get("team_since"), more, state.fullOwnPages && page.length > 0);
+        state.onChanges?.();
+        return respond(res, 200, { ok: true, changes: page, last_seq: more ? page[page.length - 1].seq : sp.lastSeq, more, purged_seq: sp.purgedSeq ?? 0, ...(team ? { team } : {}), ...caller });
+      }
+      const { team, join } = teamOf(p, dev.accountId);
+      if (method === "POST" && m[2] === "share") {
+        if (join === null) return fail(res, 409, "team_not_joined", "You have not joined the team sync of this repository");
+        const shared = [];
+        const refused = [];
+        for (const key of body.keys) {
+          const rec = sp.records.get(`${dev.accountId}|${key}`);
+          if (!rec || rec.deleted || rec.kind === "status") refused.push({ key, reason: "not_found" });
+          else if (rec.visibility === "private") refused.push({ key, reason: "private" });
+          else {
+            shared.push(key);
+            if (rec.shared_from === join) continue;
+            sp.lastSeq += 1;
+            Object.assign(rec, { shared_from: join, seq: sp.lastSeq });
+            sp.outbox.set(key, false);
+          }
+        }
+        deliver(p, dev.accountId);
+        return respond(res, 200, { ok: true, shared, refused });
+      }
+      if (method === "POST" && m[2] === "presence") {
+        if (join === null || team.paused) return fail(res, 403, `team_${team?.paused?.reason ?? "not_joined"}`);
+        if (state.presenceStatus) return fail(res, state.presenceStatus, "internal", "presence is broken");
+        if (typeof body?.body !== "string" || sha256(body.body) !== body.hash) return fail(res, 400, "bad_request");
+        putTeam(team, dev.accountId, { key: `presence/${dev.id}`, kind: "presence", hash: body.hash, body: body.body, device_id: dev.id });
+        return respond(res, 200, { ok: true });
       }
     }
     return fail(res, 404, "not_found");
@@ -463,61 +485,41 @@ export async function startFakeProServer(opts = {}) {
       state.sessions.set(token, accountId);
       return token;
     },
-    /** Creates a team-owned project with its owner as an active maintainer. Returns the project id. */
-    createTeamProject({ name = "Team project", origins = [], ownerAccountId, ownerHandle = "owner", teamId = `team_${rand(20)}` }) {
-      const id = `prj_${rand(20)}`;
-      state.projects.set(id, { id, name, kind: "repo", ownerType: "team", ownerId: teamId, teamId, origins: [...origins] });
-      state.proTeams.add(teamId);
-      state.memberInfo.set(id, new Map([[ownerAccountId, { handle: ownerHandle, role: "maintainer", status: "active" }]]));
-      return id;
+    /** Turns team sync on for the repository with this git origin. Nobody has joined. */
+    startTeam(origin, name = origin.split("/").slice(1).join("/")) {
+      const team = { id: `repo_${rand(20)}`, name, on: true, paused: null, spaceGeneration: 1, lastSeq: 0, purgedSeq: 0, space: new Map(), members: new Map() };
+      state.teams.set(origin, team);
+      return team;
     },
+    /** A person joins on the dashboard. Every join has a number of its own. */
+    join(team, accountId, handle) {
+      const m = team.members.get(accountId);
+      team.members.set(accountId, { handle, status: "joined", generation: (m?.generation ?? 0) + 1 });
+    },
+    /** A person leaves, or an admin removes them. With `erase` the notes that they shared go. What they do now always goes. */
+    leave(team, accountId, { status = "left", erase = false } = {}) {
+      const m = team.members.get(accountId);
+      Object.assign(m, { status, generation: m.generation + 1 });
+      for (const r of [...team.space.values()]) if (r.author_id === accountId && !r.deleted && (erase || r.kind === "presence")) putTeam(team, accountId, { ...r, deleted: true });
+    },
+    /** Plants a note in the team space exactly as given, as a misbehaving server would. */
+    injectPeer: (team, { author_id, ...rec }) => {
+      if (rec.deleted) team.space.set(`${author_id}|${rec.key}`, { key: rec.key });
+      putTeam(team, author_id, rec);
+      if (rec.hash) team.space.get(`${author_id}|${rec.key}`).hash = rec.hash;
+    },
+    /** What the others can read of a team space: key to record. */
+    teamNotes: (team, accountId) => Object.fromEntries([...team.space.values()].filter((r) => !r.deleted && (!accountId || r.author_id === accountId)).map((r) => [r.key, r])),
     /**
-     * What the dashboard's "Move to a team" does (`POST /v1/dash/projects/:id/move`): the account
-     * project keeps its id, origins and records, becomes a team project with its owner as the only
-     * member (maintainer), and everything already in its space turns private.
+     * Plants a record in a person's own space exactly as given, as a misbehaving server would. `hash` defaults to the
+     * body's hash and `visibility` to `team`; `author_id` can be anything.
      */
-    moveProjectToTeam(projectId, { teamId = `team_${rand(20)}`, ownerHandle = "owner" } = {}) {
-      const p = state.projects.get(projectId);
-      const ownerAccountId = p.ownerId;
-      p.ownerType = "team";
-      p.ownerId = teamId;
-      p.teamId = teamId;
-      state.proTeams.add(teamId);
-      state.memberInfo.set(projectId, new Map([[ownerAccountId, { handle: ownerHandle, role: "maintainer", status: "active" }]]));
-      const sp = state.spaces.get(projectId);
-      for (const r of sp?.records.values() ?? []) {
-        if (r.visibility === "team") {
-          r.visibility = "private";
-          sp.lastSeq += 1;
-          r.seq = sp.lastSeq;
-        }
-      }
-      return teamId;
-    },
-    /** Admits (or re-admits) a member of a team project. */
-    addMember(projectId, accountId, handle, role = "member") {
-      state.memberInfo.get(projectId).set(accountId, { handle, role, status: "active" });
-    },
-    /** What the dashboard's "Remove" does: the member's next space request answers 403 with `purge`. */
-    removeMember(projectId, accountId) {
-      state.memberInfo.get(projectId).get(accountId).status = "removed";
-    },
-    /** A join ticket for `accountId`, as the accept step would hand out. Returns the raw ticket. */
-    createJoinTicket({ accountId, projectId, ttlMs = 30 * 60_000 }) {
-      const ticket = `mtl_join_${rand(32)}`;
-      state.tickets.set(ticket, { accountId, projectId, expiresAt: Date.now() + ttlMs, used: false });
-      return ticket;
-    },
-    /**
-     * Plants a record exactly as given, as a misbehaving server would. `hash` defaults to the body's
-     * hash and `visibility` to `team`; `author_id` can be anything.
-     */
-    inject(projectId, { author_id, key, kind, body = null, hash, visibility = "team", deleted = false }) {
+    inject(projectId, { author_id, key, kind, body = null, hash, visibility = "team", shared_from = null, deleted = false }) {
       const sp = space(projectId);
       sp.lastSeq += 1;
       sp.records.set(`${author_id}|${key}`, {
-        author_id, key, kind, visibility, hash: hash ?? (deleted ? "-" : sha256(body)), body: deleted ? null : body, deleted,
-        seq: sp.lastSeq, device_id: "dev_injected", updated_at: Date.now(),
+        author_id, key, kind, visibility, shared_from, hash: hash ?? (deleted ? "-" : sha256(body)), body: deleted ? null : body, deleted,
+        seq: sp.lastSeq, device_id: "dev_injected", updated_at: Date.now(), stranger: true,
       });
       return sp.lastSeq;
     },

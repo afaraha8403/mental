@@ -4,7 +4,6 @@ import { api } from '../src/api';
 import { ME, fail, mockApi, ok, renderAt, signedIn } from './helpers';
 
 const out = { 'GET /v1/dash/me': fail(401, 'unauthorized') };
-const CODE = 'mtl_inv_' + 'e'.repeat(32);
 
 describe('Continue with GitHub', () => {
   it('the sign-in page links to GitHub and returns to / afterwards', async () => {
@@ -20,18 +19,6 @@ describe('Continue with GitHub', () => {
     renderAt('/device?user_code=ABCD-EFGH');
     const link = await screen.findByRole('link', { name: 'Continue with GitHub' });
     expect(link).toHaveAttribute('href', '/auth/github/start?return_to=%2Fdevice');
-  });
-
-  it('an invite sends the user back to the invite', async () => {
-    mockApi({
-      ...out,
-      [`GET /v1/invites/${CODE}`]: ok({
-        invite: { team_name: 'Acme', inviter_handle: 'ada', email_masked: 'b***@example.com', projects: ['acme-app'], status: 'pending' },
-      }),
-    });
-    renderAt(`/join/${CODE}`);
-    const link = await screen.findByRole('link', { name: 'Continue with GitHub' });
-    expect(link).toHaveAttribute('href', `/auth/github/start?return_to=${encodeURIComponent(`/join/${CODE}`)}`);
   });
 });
 
@@ -55,7 +42,6 @@ describe('GitHub done page', () => {
     expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent(text);
   });
-
 });
 
 describe('Settings: GitHub', () => {

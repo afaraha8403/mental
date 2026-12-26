@@ -4,8 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startFakeProServer } from "./fixtures/fake-pro-server.mjs";
 import { conceptDevice, serverRecords } from "./pro-concept-helpers.mjs";
-import { accountId } from "./pro-team-helpers.mjs";
-import { ageOverlayPresence, m4Team, presenceBody } from "./pro-m4-helpers.mjs";
+import { ageOverlayPresence, m4Team, plantPresence, presenceBody } from "./pro-m4-helpers.mjs";
 import { localDate } from "../bin/lib/okf.mjs";
 
 const SECRET = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
@@ -15,8 +14,6 @@ function writeResumeHop(dev, { title = "Wired the retry", resume }) {
   const dir = join(dev.bundle, "journal");
   mkdirSync(dir, { recursive: true });
   const date = localDate();
-  // Stamp the hop with the current minute: enroll() links the team two minutes
-  // earlier, so the hop is always after the link, whatever the time of day.
   const now = new Date();
   const hm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
   writeFileSync(
@@ -25,7 +22,7 @@ function writeResumeHop(dev, { title = "Wired the retry", resume }) {
   );
 }
 
-test("presence is published by a background sync of a team project, with the planned shape and no decisions field", async () => {
+test("presence is published by a background sync when team sync is on, with the planned shape and no decisions field", async () => {
   const t = await m4Team();
   try {
     await t.paul.decide("Team visible rule", "Why.", ["--status", "decided"]);
@@ -37,7 +34,7 @@ test("presence is published by a background sync of a team project, with the pla
     const body = presenceBody(recs[0]);
     assert.equal(body.v, 1);
     assert.deepEqual(Object.keys(body).sort(), ["ahead", "behind", "branch", "branches", "focus", "head", "last", "paths", "plan", "updatedAt", "v", "via"]);
-    assert.equal("decisions" in body, false, "teammates already get team-visible decisions through the overlay");
+    assert.equal("decisions" in body, false, "teammates already get the shared decisions");
     assert.equal(body.branch, "main");
     assert.match(body.head.sha, /^[0-9a-f]{40}$/);
     assert.equal(body.head.subject, "init");
@@ -70,20 +67,8 @@ test("presence goes out only when it changed, and a foreground sync leaves it al
     await t.ali.publish();
     assert.ok(seq() > second);
     assert.ok(presenceBody(t.ali.presenceOnServer()[0]).paths.includes("dirty.txt"));
-    assert.equal(t.fake.requests("POST", "/v1/spaces/").flatMap((r) => r.body?.changes ?? []).filter((c) => c.kind === "presence" && !c.deleted).length, 3, "exactly three presence pushes in this test");
-  } finally {
-    await t.close();
-  }
-});
-
-test("a presence record only ever carries team visibility and the author's own handle-free key", async () => {
-  const t = await m4Team();
-  try {
-    await t.sam.publish();
-    const [rec] = t.sam.presenceOnServer();
-    assert.equal(rec.visibility, "team");
-    assert.equal(rec.author_id, t.sam.account);
-    assert.equal(t.fake.liveKeys(t.pid, t.sam.account).some((k) => /^presence\/dev_/.test(k)), true);
+    assert.equal(t.fake.requests("POST", `/v1/spaces/${t.ali.pid}/presence`).length, 3, "exactly three in this test");
+    assert.equal(t.fake.liveKeys(t.ali.pid, t.ali.account).some((k) => k.startsWith("presence")), false, "it is no record of the person's own space");
   } finally {
     await t.close();
   }
@@ -106,14 +91,18 @@ test("presence is never published for an account project or a personal bundle", 
   }
 });
 
-test("a resume line with a credential and a home path is redacted: the secret and the path never reach the server", async () => {
+test("a hop that is held back for a credential says nothing in presence; a focus with one and a home path is redacted whole", async () => {
   const t = await m4Team();
   try {
     writeResumeHop(t.ali, { resume: `rotate ${SECRET} then edit /home/ali/secret/notes.txt next` });
     await t.ali.publish();
+    const held = presenceBody(t.ali.presenceOnServer()[0]);
+    assert.deepEqual([held.focus, held.last], [null, null], "the team does not have that hop");
+    await t.ali.focus(`rotate ${SECRET} then edit /home/ali/secret/notes.txt next`);
+    await t.ali.publish();
     const [rec] = t.ali.presenceOnServer();
     const body = presenceBody(rec);
-    assert.equal(body.focus.source, "resume");
+    assert.equal(body.focus.source, "focus");
     assert.match(body.focus.text, /^\[REDACTED:/, "the field that tripped the scan is replaced whole");
     assert.equal(t.fake.sawText(SECRET), false);
     assert.equal(t.fake.sawText("/home/ali/secret"), false);
@@ -125,23 +114,20 @@ test("a resume line with a credential and a home path is redacted: the secret an
   }
 });
 
-test("a credential alone is redacted inline; the .env value, the outcome title and the focus text too", async () => {
+test("a credential alone is redacted inline, and so is a value from .env", async () => {
   const t = await m4Team();
   try {
     writeFileSync(join(t.ali.root, ".env"), "SERVICE_PASSWORD=hunter2-hunter2-9\n");
-    writeResumeHop(t.ali, { title: `Rotated ${SECRET}`, resume: `use ${SECRET} for the retry` });
-    await t.ali.focus("Rotate hunter2-hunter2-9 today", ["--path", "src/a.ts"]);
+    await t.ali.focus(`Rotate hunter2-hunter2-9 and ${SECRET} today`, ["--path", "src/a.ts"]);
     await t.ali.publish();
     const body = presenceBody(t.ali.presenceOnServer()[0]);
-    assert.equal(body.last, "Rotated [REDACTED:github]");
     assert.equal(body.focus.source, "focus");
-    assert.equal(body.focus.text, "Rotate [REDACTED:env] today");
+    assert.equal(body.focus.text, "Rotate [REDACTED:env] and [REDACTED:github] today");
     assert.deepEqual(body.focus.paths, ["src/a.ts"]);
     assert.equal(t.fake.sawText(SECRET), false);
     assert.equal(t.fake.sawText("hunter2-hunter2-9"), false);
-    // The resume line stands in only when no focus is set.
     const stored = JSON.parse(readFileSync(join(t.ali.home, ".cache", "mental", `${t.ali.id}.team.json`), "utf8"));
-    assert.equal(stored.focus.text, "Rotate hunter2-hunter2-9 today", "the local focus keeps the original; only the published copy is redacted");
+    assert.equal(stored.focus.text, `Rotate hunter2-hunter2-9 and ${SECRET} today`, "the local focus keeps the original; only the published copy is redacted");
   } finally {
     await t.close();
   }
@@ -170,10 +156,10 @@ test("a teammate's presence lands in the overlay validated: unknown fields, bad 
       last: null, plan: "/abs/plan.md", branches: [{ name: "feat/x", intent: "intent", firstSeen: "2026-11-25T00:00:00Z", lastSeen: "x" }, { name: 5 }],
       decisions: [{ title: "should be dropped" }], extra: "unknown",
     };
-    t.fake.inject(t.pid, { author_id: t.paul.account, key: "presence", kind: "presence", body: JSON.stringify(evil) });
-    const got = await t.ali.pull();
+    plantPresence(t, t.paul, evil);
+    const got = await t.ali.ok();
     assert.equal(got.rejected, 0);
-    const stored = JSON.parse(readFileSync(join(t.ali.overlay(t.paul), "presence.json"), "utf8")).presence;
+    const stored = JSON.parse(readFileSync(join(t.ali.overlay(t.paul), "presence", "dev_planted.json"), "utf8")).presence;
     assert.equal("decisions" in stored, false);
     assert.equal("extra" in stored, false);
     assert.deepEqual(stored.paths, ["src/ok.ts"]);
@@ -194,17 +180,15 @@ test("a teammate's presence lands in the overlay validated: unknown fields, bad 
 test("presence that is not valid presence is rejected and not stored; a private presence never lands", async () => {
   const t = await m4Team();
   try {
-    t.fake.inject(t.pid, { author_id: t.paul.account, key: "presence", kind: "presence", body: "{not json" });
-    t.fake.inject(t.pid, { author_id: t.sam.account, key: "presence", kind: "presence", body: JSON.stringify({ v: 2 }) });
-    const big = JSON.stringify({ v: 1, branch: "b", last: "y".repeat(40_000) });
-    t.fake.inject(t.pid, { author_id: t.paul.account, key: "presence-2", kind: "presence", body: big });
-    const got = await t.ali.pull();
+    plantPresence(t, t.paul, "{not json");
+    plantPresence(t, t.sam, { v: 2 });
+    plantPresence(t, t.paul, { v: 1, branch: "b", last: "y".repeat(40_000) }, "dev_big");
+    const got = await t.ali.ok();
     assert.equal(got.rejected, 3);
     assert.deepEqual(t.ali.overlayFiles(t.paul), []);
     assert.deepEqual(t.ali.overlayFiles(t.sam), []);
-    t.fake.state.leakPrivate = true;
-    t.fake.inject(t.pid, { author_id: t.paul.account, key: "presence", kind: "presence", body: JSON.stringify({ v: 1, branch: "p" }), visibility: "private" });
-    const again = await t.ali.pull();
+    t.fake.injectPeer(t.sync, { author_id: t.paul.account, key: "presence/dev_planted", kind: "presence", body: JSON.stringify({ v: 1, branch: "p" }), visibility: "private" });
+    const again = await t.ali.ok();
     assert.equal(again.rejected, 1);
     assert.deepEqual(t.ali.overlayFiles(t.paul), []);
   } finally {
@@ -218,12 +202,12 @@ test("a viewer's pull of presence never changes the viewer's own bundle and a se
     await t.paul.focus("Rework restore", ["--path", "bin/lib/restore.mjs"]);
     await t.paul.publish();
     const before = JSON.stringify(t.ali.tree());
-    const one = await t.ali.pull();
+    const one = await t.ali.ok();
     assert.equal(one.peers.presence, 1);
     assert.equal(t.ali.overlayFiles(t.paul).length, 1);
     assert.match(t.ali.overlayFiles(t.paul)[0], /^presence\/dev_[A-Za-z0-9]+\.json$/);
     assert.equal(JSON.stringify(t.ali.tree()), before);
-    const two = await t.ali.pull();
+    const two = await t.ali.ok();
     assert.equal(two.peers.presence, 0);
     assert.equal(two.peers.written, 0);
   } finally {
@@ -235,11 +219,11 @@ test("a teammate's tombstoned presence is removed from the overlay", async () =>
   const t = await m4Team();
   try {
     await t.paul.publish();
-    await t.ali.pull();
+    await t.ali.ok();
     const [file] = t.ali.overlayFiles(t.paul);
     assert.match(file, /^presence\/dev_[A-Za-z0-9]+\.json$/);
-    t.fake.inject(t.pid, { author_id: t.paul.account, key: file.replace(/\.json$/, ""), kind: "presence", deleted: true });
-    await t.ali.pull();
+    t.fake.injectPeer(t.sync, { author_id: t.paul.account, key: file.replace(/\.json$/, ""), kind: "presence", deleted: true });
+    await t.ali.ok();
     assert.deepEqual(t.ali.overlayFiles(t.paul), []);
   } finally {
     await t.close();
@@ -252,7 +236,7 @@ test("another device of the same person has its own presence key: neither overwr
     await t.ali.publish();
     const [mine] = t.ali.presenceOnServer();
     // A second device of Ali's publishes under its own key.
-    t.fake.inject(t.pid, { author_id: t.ali.account, key: "presence/dev_otherdevice", kind: "presence", body: JSON.stringify({ v: 1, branch: "other-device" }) });
+    plantPresence(t, t.ali, { v: 1, branch: "other-device" }, "dev_otherdevice");
     await t.ali.focus("Local change", ["--path", "z.ts"]);
     await t.ali.publish();
     const recs = t.ali.presenceOnServer();
@@ -311,7 +295,7 @@ test("stale and dormant labels: fresh under 2 hours, stale over 2 hours, dormant
   try {
     await t.paul.focus("Working", ["--path", "src/p.ts"]);
     await t.paul.publish();
-    await t.ali.pull();
+    await t.ali.ok();
     const label = async () => (await t.ali.json(["heartbeat"])).data.team.peers[0];
     assert.equal((await label()).stale, "fresh");
     ageOverlayPresence(t.ali, t.paul, 3 * 3600_000);
@@ -327,16 +311,13 @@ test("stale and dormant labels: fresh under 2 hours, stale over 2 hours, dormant
   }
 });
 
-test("a person who is no longer a project member is not shown, even if their presence is still in the cache", async () => {
+test("a person whose name the server never gave is not shown, even if their presence is in the cache", async () => {
   const t = await m4Team();
   try {
     await t.paul.publish();
-    await t.ali.pull();
+    await t.ali.ok();
     assert.equal((await t.ali.json(["heartbeat"])).data.team.peers.length, 1);
-    const file = join(t.ali.projectDir, "project.json");
-    const info = JSON.parse(readFileSync(file, "utf8"));
-    info.members = info.members.filter((m) => m.accountId !== t.paul.account);
-    writeFileSync(file, JSON.stringify(info));
+    writeFileSync(join(t.ali.projectDir, "team.json"), JSON.stringify({ ...t.ali.teamInfo(), people: [] }));
     assert.equal((await t.ali.json(["heartbeat"])).data.team.peers.length, 0);
   } finally {
     await t.close();

@@ -133,8 +133,6 @@ export function writeSyncState(home, id, env, state) {
  *   origin: string | null,
  *   serverProjectId: string | null,
  *   personal: boolean,
- *   teamLinkedAt?: string | null,
- *   purgedFrom?: string | null,
  *   proProfile?: string | null,
  *   restoredAt?: string | null,
  * }} ProTarget
@@ -155,7 +153,7 @@ export function resolveProTarget({ cwd, home, env, dir = null, write = false }) 
   if (where.id) {
     const binding = loadBindings(home).bindings.find((b) => b.id === where.id);
     if (binding) {
-      return { ok: true, data: { where, localId: where.id, name: binding.name, origin: binding.origins?.[0] ?? null, serverProjectId: binding.serverProjectId ?? null, personal: false, teamLinkedAt: binding.teamLinkedAt ?? null, purgedFrom: binding.purgedFrom ?? null, proProfile: binding.proProfile ?? null, restoredAt: binding.restoredAt ?? null } };
+      return { ok: true, data: { where, localId: where.id, name: binding.name, origin: binding.origins?.[0] ?? null, serverProjectId: binding.serverProjectId ?? null, personal: false, proProfile: binding.proProfile ?? null, restoredAt: binding.restoredAt ?? null } };
     }
   } else if (where.mode === "personal") {
     return { ok: true, data: { where, localId: PERSONAL_LOCAL_ID, name: "personal", origin: null, serverProjectId: getPersonalServerProject(home), personal: true, proProfile: loadBindings(home).personal?.proProfile ?? null, restoredAt: getPersonalRestoredAt(home) } };
@@ -166,12 +164,12 @@ export function resolveProTarget({ cwd, home, env, dir = null, write = false }) 
 /**
  * Stores or clears the link from a target to a Pro project.
  * @param {string} home @param {ProTarget} target @param {string | null} serverProjectId
- * @returns {ProTarget} The target as it is now. The team cut-off belongs to the old link, so it is gone.
+ * @returns {ProTarget} The target as it is now.
  */
 export function setTargetLink(home, target, serverProjectId) {
   if (target.personal) setPersonalServerProject(home, serverProjectId);
   else setBindingServerProject(home, target.localId, serverProjectId);
-  return { ...target, serverProjectId, teamLinkedAt: null };
+  return { ...target, serverProjectId };
 }
 
 /** Removes the last-run state file of a project. @param {string} home @param {string} id @param {NodeJS.ProcessEnv} env */

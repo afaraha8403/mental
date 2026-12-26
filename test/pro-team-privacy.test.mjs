@@ -1,139 +1,291 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { visibilityOf } from "../bin/lib/pro-concepts.mjs";
-import { hopIsHistory } from "../bin/lib/pro-hops.mjs";
-import { conceptText, serverRecords, visibilityByKey } from "./pro-concept-helpers.mjs";
-import { enroll, startTeam } from "./pro-team-helpers.mjs";
+import { localDate } from "../bin/lib/okf.mjs";
+import { conceptText, pushedChanges, serverRecords } from "./pro-concept-helpers.mjs";
+import { enroll, enrolled, startTeam } from "./pro-team-helpers.mjs";
 
-const local = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const DAY = "2026-03-01";
+const day = (...hops) => `---\ntype: Journal\n---\n# ${DAY}\n\n${hops.map(([t, h, text = h]) => `## ${t} — ${h}\n\nResume: ${text}\n`).join("\n")}`;
+const JOURNAL = `journal/${DAY}.md`;
 
-/** Writes a journal day file by hand, so a hop can be dated in the past. */
-function writeHopDay(dev, date, time, title) {
-  const dir = join(dev.bundle, "journal");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, `${date}.md`), `---\ntype: Journal\ntitle: Journal ${date}\ntimestamp: ${date}T09:00:00.000Z\n---\n## ${time} — ${title}\n\nWhat happened.\n`);
-}
+/** Everything of this person that the team can read, as one text. */
+const teamReads = (t, dev) => Object.values(t.shared(dev)).filter((r) => r.kind !== "presence").map((r) => `${r.key}\n${r.body}`).join("\n");
+/** Every note and hop that the person's own space holds, as one text. */
+const spaceHas = (t, dev) => serverRecords(t.fake, dev.pid).filter((r) => !r.deleted).map((r) => r.body).join("\n");
 
-test("history stays private: records and hops older than the team link never reach the team (addendum 1)", async () => {
+/** Runs `fn` for a person who has notes from before they joined. */
+const withOld = (fn) => async () => {
   const t = await startTeam(["ali", "paul"]);
   try {
     const { ali, paul } = t.devices;
-    const yesterday = local(new Date(Date.now() - 86_400_000));
-    writeHopDay(paul, yesterday, "10:15", "Old private hop");
-    paul.put("decisions/old-decision.md", conceptText({ type: "Decision", title: "Old decision" }));
-    paul.put("notes/old-shared.md", conceptText({ title: "Old shared note", extra: "visibility: team\n" }));
-    const joined = await enroll(t, paul);
-    assert.equal(joined.data.bound, true);
-    assert.ok(paul.binding().teamLinkedAt, "the join stamps the binding");
-    await paul.decide("New decision after linking");
-    await paul.hop("New hop after linking");
-    assert.equal((await paul.sync()).ok, true);
-
-    const vis = visibilityByKey(t.fake, t.pid);
-    assert.equal(vis["decisions/old-decision.md"], "private");
-    assert.equal(vis["notes/old-shared.md"], "team", "explicit visibility: team opts an old record in");
-    const newKey = Object.keys(vis).find((k) => k.startsWith("decisions/") && k !== "decisions/old-decision.md");
-    assert.equal(vis[newKey], "team", "a record written after linking follows the normal rules");
-    const hops = serverRecords(t.fake, t.pid).filter((r) => r.kind === "hop");
-    assert.equal(hops.find((h) => h.body.includes("Old private hop")).visibility, "private");
-    assert.equal(hops.find((h) => h.body.includes("New hop after linking")).visibility, "team");
-
+    ali.put(JOURNAL, day(["09:00", "Old hop"]));
+    ali.put("notes/old.md", conceptText({ title: "Old note" }));
+    ali.put("notes/asked.md", conceptText({ title: "Old note marked team", extra: "visibility: team\n" }));
     await enroll(t, ali);
-    const got = await ali.sync();
-    assert.equal(got.ok, true);
-    const seen = JSON.stringify(Object.fromEntries(ali.overlayFiles(paul).map((f) => [f, readOverlay(ali, paul, f)])));
-    assert.match(seen, /New decision after linking/);
-    assert.match(seen, /New hop after linking/);
-    assert.match(seen, /Old shared note/);
-    assert.doesNotMatch(seen, /Old decision/);
-    assert.doesNotMatch(seen, /Old private hop/);
+    await fn({ ...t, ali, paul });
+  } finally {
+    await t.close();
+  }
+};
+
+test("joining shares nothing that was there, whatever its text asks for; what is written after is shared", withOld(async (t) => {
+  const { ali, paul } = t;
+  assert.deepEqual(t.sharedKeys(ali), []);
+  const rel = await ali.decide("New decision");
+  await ali.hop("New hop");
+  await ali.ok();
+  assert.equal(t.sharedKeys(ali).length, 2);
+  assert.ok(t.sharedKeys(ali).includes(rel));
+  assert.match(spaceHas(t, ali), /Old note marked team/, "the person's own space has everything");
+  await enroll(t, paul);
+  const seen = paul.overlayFiles(ali).map((f) => readFileSync(join(paul.overlay(ali), f), "utf8")).join("\n");
+  assert.match(seen, /New decision/);
+  assert.match(seen, /New hop/);
+  assert.doesNotMatch(seen, /Old/);
+}));
+
+test("old notes that this computer never sent are not shared either", async () => {
+  const t = await startTeam(["ali"]);
+  try {
+    const { ali } = t.devices;
+    await ali.ok();
+    // Written without a connection, before the join.
+    ali.put(JOURNAL, day(["09:00", "Old hop"]));
+    ali.put("notes/old.md", conceptText({ title: "Old note" }));
+    t.fake.join(t.sync, ali.account, "ali");
+    await ali.ok();
+    assert.deepEqual(t.sharedKeys(ali), []);
+    assert.match(spaceHas(t, ali), /Old hop/);
   } finally {
     await t.close();
   }
 });
 
-import { readFileSync } from "node:fs";
-const readOverlay = (viewer, author, rel) => readFileSync(join(viewer.overlay(author), rel), "utf8");
-
-test("a record with no readable timestamp is history; the cut-off compares exact times", () => {
-  const at = "2026-06-01T12:00:00.000Z";
-  const doc = (stamp) => `---\ntype: Note\ntitle: N\n${stamp}---\n# N\n`;
-  assert.equal(visibilityOf("notes/a.md", doc("timestamp: 2026-06-01T12:00:01.000Z\n"), { teamLinkedAt: at }), "team");
-  assert.equal(visibilityOf("notes/a.md", doc("timestamp: 2026-06-01T11:59:59.000Z\n"), { teamLinkedAt: at }), "private");
-  assert.equal(visibilityOf("notes/a.md", doc(""), { teamLinkedAt: at }), "private");
-  assert.equal(visibilityOf("notes/a.md", doc("timestamp: soon\n"), { teamLinkedAt: at }), "private");
-  assert.equal(visibilityOf("notes/a.md", doc("timestamp: 2020-01-01T00:00:00.000Z\nvisibility: Team\n"), { teamLinkedAt: at }), "team");
-  assert.equal(visibilityOf("notes/a.md", doc(""), {}), "team", "without a team link nothing changes");
-});
-
-test("hop cut-off: an earlier minute or day is history, the same minute fails closed, a later minute is new", () => {
-  const linked = new Date(2026, 5, 10, 14, 30, 20).toISOString();
-  const hop = (date, heading, extra = {}) => ({ date, heading, ...extra });
-  assert.equal(hopIsHistory(hop("2026-06-09", "23:59 — x"), linked), true);
-  assert.equal(hopIsHistory(hop("2026-06-10", "14:29 — x"), linked), true);
-  assert.equal(hopIsHistory(hop("2026-06-10", "14:30 — x"), linked), true, "same minute is treated as before the link");
-  assert.equal(hopIsHistory(hop("2026-06-10", "14:31 — x"), linked), false);
-  assert.equal(hopIsHistory(hop("2026-06-11", "00:01 — x"), linked), false);
-  assert.equal(hopIsHistory(hop("2026-06-10", "no time"), linked), true, "no time on the day of linking");
-  assert.equal(hopIsHistory(hop("2026-06-11", "no time"), linked), false);
-  assert.equal(hopIsHistory(hop("2026-06-09", "10:00 — x", { explicitTeam: true }), linked), false, "journal frontmatter visibility: team opts in");
-  assert.equal(hopIsHistory(hop("2026-06-09", "10:00 — x"), null), false, "no team link, no cut-off");
-});
-
-test("no re-upload after a purge: sync will not link or create a project until project link or join (addendum 2)", async () => {
-  const t = await startTeam(["ali", "paul"]);
+test("a computer that was off during the join shares nothing that it had, also when the notes changed since", async () => {
+  const t = await startTeam(["ali"]);
   try {
-    const { paul } = t.devices;
-    await enroll(t, paul);
-    await paul.decide("Paul's own work");
-    assert.equal((await paul.sync()).ok, true);
-    t.fake.removeMember(t.pid, paul.account);
-    const purged = await paul.sync();
-    assert.equal(purged.ok, true);
-    assert.equal(purged.data.purged, true);
-    assert.equal(paul.binding().purgedFrom, t.pid, "the purge marks the binding");
-    assert.equal(paul.binding().teamLinkedAt, undefined, "and drops the history cut-off");
+    const { ali } = t.devices;
+    await ali.ok();
+    const laptop = t.secondComputer(ali);
+    await laptop.ok();
+    laptop.put("notes/laptop.md", conceptText({ title: "On the laptop" }));
+    laptop.put(JOURNAL, day(["10:00", "Laptop hop"]));
+    t.fake.join(t.sync, ali.account, "ali");
+    await ali.ok();
+    await laptop.ok();
+    assert.deepEqual(t.sharedKeys(ali), []);
+    laptop.put("notes/laptop.md", conceptText({ title: "On the laptop", body: "Edited." }));
+    laptop.put(JOURNAL, day(["10:00", "Laptop hop", "Edited."]));
+    await laptop.ok();
+    assert.deepEqual(t.sharedKeys(ali), []);
+    laptop.put("notes/after.md", conceptText({ title: "After" }));
+    await laptop.ok();
+    assert.deepEqual(t.sharedKeys(ali), ["notes/after.md"]);
+  } finally {
+    await t.close();
+  }
+});
 
-    const before = t.fake.state.log.length;
-    for (const flags of [[], ["--background"]]) {
-      const again = await paul.sync(flags);
-      if (flags.length === 0) {
-        assert.equal(again.ok, false);
-        assert.equal(again.status, 2);
-        assert.equal(again.error.code, "purged");
-        assert.match(again.error.hint, /project link --create|mental join/);
+test("editing or renaming an old note or hop does not share it", withOld(async (t) => {
+  const { ali } = t;
+  ali.put(JOURNAL, day(["09:00", "Old hop", "with an edit"]));
+  ali.put("notes/old.md", conceptText({ title: "Old note", body: "Edited." }));
+  await ali.ok();
+  assert.deepEqual(t.sharedKeys(ali), []);
+  // The heading, the time and the name change too.
+  ali.put(JOURNAL, day(["09:05", "Old hop with another title", "with an edit"]));
+  ali.rm("notes/old.md");
+  ali.put("notes/renamed.md", conceptText({ title: "Old note", body: "Edited again." }));
+  await ali.ok();
+  assert.deepEqual(t.sharedKeys(ali), []);
+  assert.match(spaceHas(t, ali), /Old hop with another title/);
+  assert.match(spaceHas(t, ali), /Edited again/);
+}));
+
+test("an old note that was edited or renamed before it was ever sent stays with the person", async () => {
+  const t = await startTeam(["ali"]);
+  try {
+    const { ali } = t.devices;
+    await ali.ok();
+    const text = conceptText({ title: "Has a secret", body: `${["pass", "word"].join("")} = "${"hunter2".repeat(4)}"` });
+    ali.put("notes/held.md", text);
+    t.fake.join(t.sync, ali.account, "ali");
+    assert.equal((await ali.ok()).heldRecords.length, 1);
+    ali.rm("notes/held.md");
+    ali.put("notes/clean.md", conceptText({ title: "Has a secret", body: "Not any more." }));
+    await ali.ok();
+    assert.ok(t.fake.liveKeys(ali.pid, ali.account).includes("notes/clean.md"));
+    assert.deepEqual(t.sharedKeys(ali), []);
+  } finally {
+    await t.close();
+  }
+});
+
+test("a shared note and a shared hop stay shared through edits, renames and an undo", async () => {
+  const t = await enrolled(["ali"]);
+  try {
+    const { ali } = t;
+    ali.put(JOURNAL, day(["09:00", "Hop", "first"]));
+    ali.put("notes/a.md", conceptText({ title: "Note", body: "first" }));
+    await ali.ok();
+    ali.put(JOURNAL, day(["09:00", "Hop", "second"]));
+    ali.put("notes/a.md", conceptText({ title: "Note", body: "second" }));
+    await ali.ok();
+    assert.equal(t.sharedKeys(ali).length, 2, "the first version of the hop is gone");
+    assert.doesNotMatch(teamReads(t, ali), /first/);
+    ali.put(JOURNAL, day(["09:07", "Hop", "third"]));
+    ali.rm("notes/a.md");
+    ali.put("notes/b.md", conceptText({ title: "Note", body: "third" }));
+    await ali.ok();
+    assert.equal(t.sharedKeys(ali).length, 2);
+    assert.doesNotMatch(teamReads(t, ali), /first|second/);
+    ali.put(JOURNAL, day(["09:00", "Hop", "second"]));
+    await ali.ok();
+    assert.match(teamReads(t, ali), /second/);
+    assert.equal(t.sharedKeys(ali).length, 2, "the undone version is gone");
+    // The versions that were replaced do not come back into the file.
+    await ali.ok();
+    const other = t.secondComputer(ali);
+    await other.ok();
+    for (const d of [ali, other]) assert.equal(d.read(JOURNAL).split("## ").length, 2, d.read(JOURNAL));
+  } finally {
+    await t.close();
+  }
+});
+
+test("leaving and joining again: what was written in between is not shared", async () => {
+  const t = await enrolled(["ali"]);
+  try {
+    const { ali } = t;
+    ali.put("notes/first.md", conceptText({ title: "First" }));
+    await ali.ok();
+    t.fake.leave(t.sync, ali.account, { erase: true });
+    await ali.ok();
+    ali.put("notes/between.md", conceptText({ title: "Between" }));
+    ali.put(JOURNAL, day(["09:00", "Between"]));
+    // Joined again before this computer synced once.
+    t.fake.join(t.sync, ali.account, "ali");
+    await ali.ok();
+    assert.deepEqual(t.sharedKeys(ali), []);
+    ali.put("notes/first.md", conceptText({ title: "First", body: "Edited." }));
+    ali.put("notes/after.md", conceptText({ title: "After" }));
+    await ali.ok();
+    assert.deepEqual(t.sharedKeys(ali), ["notes/after.md"], "an edit of a note from the first time does not share it again");
+  } finally {
+    await t.close();
+  }
+});
+
+test("a computer that lost its cache shares nothing by guessing, and what is shared stays shared", async () => {
+  const t = await enrolled(["ali"]);
+  try {
+    const { ali } = t;
+    ali.put("notes/shared.md", conceptText({ title: "Shared" }));
+    await ali.ok();
+    ali.put("notes/unsent.md", conceptText({ title: "Unsent" }));
+    ali.dropCache();
+    await ali.ok();
+    assert.deepEqual(t.sharedKeys(ali), ["notes/shared.md"]);
+    ali.put("notes/shared.md", conceptText({ title: "Shared", body: "Edited." }));
+    ali.put("notes/after.md", conceptText({ title: "After" }));
+    await ali.ok();
+    assert.deepEqual(t.sharedKeys(ali), ["notes/after.md", "notes/shared.md"]);
+    assert.match(teamReads(t, ali), /Edited/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("another folder with old notes in the place of an empty one shares nothing", async () => {
+  const t = await enrolled(["ali"]);
+  try {
+    const { ali } = t;
+    const other = join(ali.home, "other-bundle");
+    mkdirSync(join(other, "notes"), { recursive: true });
+    rmSync(ali.bundle, { recursive: true, force: true });
+    renameSync(other, ali.bundle);
+    ali.put("notes/old.md", conceptText({ title: "Old" }));
+    await ali.ok();
+    assert.ok(t.fake.liveKeys(ali.pid, ali.account).includes("notes/old.md"));
+    assert.deepEqual(t.sharedKeys(ali), []);
+  } finally {
+    await t.close();
+  }
+});
+
+test("notes that a restore brings back are not shared", async () => {
+  const t = await enrolled(["ali"]);
+  try {
+    const { ali } = t;
+    ali.put("notes/unsent.md", conceptText({ title: "From the backup" }));
+    ali.put(JOURNAL, day(["09:00", "From the backup"]));
+    const pack = join(ali.home, "pack.zip");
+    for (const args of [["backup", "--out", pack], ["restore", "--from", pack]]) {
+      if (args[0] === "restore") {
+        ali.rm("notes/unsent.md");
+        ali.rm(JOURNAL);
       }
+      const r = await ali.run([...args, "--json"]);
+      assert.equal(r.status, 0, r.stderr + r.stdout);
     }
-    assert.equal(t.fake.state.log.length, before, "no request at all: nothing is created, found or uploaded");
-    assert.equal(t.fake.state.projects.size, 1, "no project was created");
-
-    const linked = await paul.json(["project", "link", "--create"]);
-    assert.equal(linked.ok, true, JSON.stringify(linked));
-    assert.equal(paul.binding().purgedFrom, undefined, "project link clears the mark");
-    t.fake.state.proAccounts.add(paul.account);
-    const next = await paul.sync();
-    assert.equal(next.ok, true, JSON.stringify(next));
-    assert.notEqual(next.data.project.serverProjectId, t.pid);
-    assert.equal(existsSync(paul.projectDir), false);
+    assert.notEqual(ali.read("notes/unsent.md"), null);
+    await ali.ok();
+    assert.match(spaceHas(t, ali), /From the backup/);
+    assert.deepEqual(t.sharedKeys(ali), []);
   } finally {
     await t.close();
   }
 });
 
-test("a new invite after a purge clears the mark: mental join binds and syncs again", async () => {
-  const t = await startTeam(["paul"]);
+test("taking a private mark away shares the note again only when it was shared before", withOld(async (t) => {
+  const { ali } = t;
+  const note = (title, mark) => conceptText({ title, extra: mark ? "visibility: private\n" : "" });
+  ali.put("notes/new.md", note("New", false));
+  await ali.ok();
+  assert.deepEqual(t.sharedKeys(ali), ["notes/new.md"]);
+  ali.put("notes/new.md", note("New", true));
+  ali.put("notes/old.md", note("Old note", true));
+  await ali.ok();
+  assert.deepEqual(t.sharedKeys(ali), []);
+  ali.put("notes/new.md", note("New", false));
+  ali.put("notes/old.md", note("Old note", false));
+  await ali.ok();
+  assert.deepEqual(t.sharedKeys(ali), ["notes/new.md"]);
+}));
+
+test("today's journal: hops before the join stay, hops after it are shared, in one file", async () => {
+  const t = await startTeam(["ali"]);
   try {
-    const { paul } = t.devices;
-    await enroll(t, paul);
-    t.fake.removeMember(t.pid, paul.account);
-    assert.equal((await paul.sync()).data.purged, true);
-    assert.equal(paul.binding().purgedFrom, t.pid);
-    const back = await enroll(t, paul);
-    assert.equal(back.data.bound, true);
-    assert.equal(paul.binding().purgedFrom, undefined);
-    assert.equal(paul.binding().serverProjectId, t.pid);
+    const { ali } = t.devices;
+    await ali.hop("Before the join");
+    await enroll(t, ali);
+    await ali.hop("After the join");
+    await ali.ok();
+    assert.match(teamReads(t, ali), /After the join/);
+    assert.doesNotMatch(teamReads(t, ali), /Before the join/);
+    assert.deepEqual(readdirSync(join(ali.bundle, "journal")), [`${localDate(new Date())}.md`]);
+  } finally {
+    await t.close();
+  }
+});
+
+test("a note says that it is new only under the join that this computer knows", async () => {
+  const t = await enrolled(["ali"]);
+  try {
+    const { ali } = t;
+    ali.put("notes/a.md", conceptText({ title: "A" }));
+    // The person leaves and joins again while this sync runs: its answer still named the first join.
+    const push = pushedChanges(t.fake).length;
+    t.fake.state.onChanges = () => {
+      t.fake.state.onChanges = null;
+      t.fake.leave(t.sync, ali.account);
+      t.fake.join(t.sync, ali.account, "ali");
+    };
+    await ali.ok();
+    assert.equal(pushedChanges(t.fake)[push].join, 1);
+    assert.deepEqual(t.sharedKeys(ali), []);
   } finally {
     await t.close();
   }

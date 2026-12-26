@@ -88,19 +88,6 @@ describe('devices', () => {
   });
 });
 
-describe('projects', () => {
-  it('lists name, origins, owner, members and role as rows', async () => {
-    mockApi(signedIn);
-    renderAt('/projects');
-    const row = (await screen.findByRole('link', { name: /^mental/ })).closest('li')!;
-    expect(row).toHaveTextContent('github.com/balacode/mental');
-    expect(row).toHaveTextContent('Personal');
-    expect(row).toHaveTextContent('1 member');
-    expect(row).toHaveTextContent('Owner');
-    expect(screen.getByText('No repository linked')).toBeInTheDocument();
-  });
-});
-
 describe('account', () => {
   it('shows the notice address', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': ok({ ...ME, pro: { active: true, source: 'account', ends_at: null, grace_until: null } }) });
@@ -129,7 +116,7 @@ describe('account', () => {
   });
 
   it('deletes only after the exact word DELETE, then returns to sign in', async () => {
-    const api = mockApi({ ...signedIn, 'POST /v1/dash/account/delete': ok() });
+    const api = mockApi({ ...signedIn, 'POST /v1/dash/account/delete': ok({ finished: true }) });
     renderAt('/settings/data');
     const button = await screen.findByRole('button', { name: 'Delete my account' });
     const input = screen.getByLabelText('Type DELETE to confirm');
@@ -148,11 +135,30 @@ describe('account', () => {
     expect(api.calls.find((c) => c.path === '/v1/dash/account/delete')!.body).toEqual({ confirm: 'DELETE' });
   });
 
-  it('keeps the account screen and says nothing was deleted when the call fails', async () => {
+  it('says that the account is closed when some data is still to be deleted', async () => {
+    mockApi({ ...signedIn, 'POST /v1/dash/account/delete': ok({ finished: false }) });
+    renderAt('/settings/data');
+    await userEvent.type(await screen.findByLabelText('Type DELETE to confirm'), 'DELETE');
+    await userEvent.click(screen.getByRole('button', { name: 'Delete my account' }));
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(/account is closed.*within a few hours/);
+  });
+
+  it('keeps the account screen and promises nothing when the call fails', async () => {
     mockApi({ ...signedIn, 'POST /v1/dash/account/delete': fail(500, 'internal') });
     renderAt('/settings/data');
     await userEvent.type(await screen.findByLabelText('Type DELETE to confirm'), 'DELETE');
     await userEvent.click(screen.getByRole('button', { name: 'Delete my account' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Nothing was deleted');
+    expect(await screen.findByRole('alert')).toHaveTextContent('We could not confirm that your account is deleted');
+  });
+});
+
+describe('export my data', () => {
+  it('is a plain download link to the export route on the account page', async () => {
+    mockApi(signedIn);
+    renderAt('/settings/data');
+    const link = await screen.findByRole('link', { name: 'Export my data' });
+    expect(link).toHaveAttribute('href', '/v1/dash/export');
+    expect(link).toHaveAttribute('download');
   });
 });

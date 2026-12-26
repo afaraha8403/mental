@@ -1,32 +1,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
-const TABLES = [
-  "accounts",
-  "account_emails",
-  "sessions",
-  "devices",
-  "device_codes",
-  "teams",
-  "team_members",
-  "projects",
-  "project_origins",
-  "project_members",
-  "invites",
-  "join_tickets",
-  "entitlements",
-  "audit_log",
-];
-
 describe("D1 control plane", () => {
-  it("creates every control-plane table", async () => {
-    const { results } = await env.DB.prepare(
-      "SELECT name FROM sqlite_master WHERE type = 'table'",
-    ).all<{ name: string }>();
-    const names = results.map((r) => r.name);
-    for (const table of TABLES) expect(names, table).toContain(table);
-  });
-
   it("rejects a duplicate normalized email", async () => {
     await env.DB.batch([
       env.DB.prepare("INSERT INTO accounts (id, created_at) VALUES ('a1', 1), ('a2', 1)"),
@@ -49,12 +24,9 @@ describe("D1 control plane", () => {
     ).rejects.toThrow(/CHECK/i);
   });
 
-  it("enforces foreign keys on team_members", async () => {
-    await env.DB.prepare("INSERT INTO accounts (id, created_at) VALUES ('a3', 1)").run();
+  it("enforces foreign keys", async () => {
     await expect(
-      env.DB.prepare(
-        "INSERT INTO team_members (team_id, account_id, role, status, joined_at) VALUES ('missing-team', 'a3', 'member', 'active', 1)",
-      ).run(),
+      env.DB.prepare("INSERT INTO project_origins (project_id, origin_norm) VALUES ('missing', 'a.b/c')").run(),
     ).rejects.toThrow(/FOREIGN KEY/i);
   });
 });

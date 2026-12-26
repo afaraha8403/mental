@@ -28,8 +28,8 @@ describe('Repositories page', () => {
       'GET /v1/dash/repositories': repositoryList([
         { ...REPO, id: 'repo_1', name: 'a/frozen', frozen: 'new_owner', archived: true },
         { ...REPO, id: 'repo_2', name: 'b/suspended', app: 'suspended' },
-        { id: null, name: 'c/none', app: 'not_installed', permission: null, archived: false, frozen: null, project: { id: 'prj_1', name: 'c' } },
-        { id: null, name: 'folder', app: null, permission: null, archived: false, frozen: null, project: { id: 'prj_2', name: 'folder' } },
+        { id: null, name: 'c/none', app: 'not_installed', permission: null, archived: false, frozen: null, team: null, project: { id: 'prj_1', name: 'c' } },
+        { id: null, name: 'folder', app: null, permission: null, archived: false, frozen: null, team: null, project: { id: 'prj_2', name: 'folder' } },
       ]),
     });
     renderAt('/');
@@ -209,18 +209,18 @@ describe('Repository page', () => {
     await userEvent.type(dialog.getByRole('textbox'), 'mental');
     await userEvent.click(dialog.getByRole('button', { name: 'Delete synced notes' }));
     await waitFor(() => expect(window.location.pathname).toBe('/'));
-    expect(api.calls.find((c) => c.method === 'POST')!.body).toEqual({ confirm: 'mental', personal: true });
+    expect(api.calls.find((c) => c.method === 'POST')!.body).toEqual({ confirm: 'mental' });
   });
 
   it('keeps the tab in the address and shows the plan once, with its end date', async () => {
     const pro = { active: false, source: 'account', ends_at: Date.UTC(2026, 4, 1, 12), grace_until: Date.UTC(2026, 4, 15, 12) };
-    mockApi({ ...withRepo({}), 'GET /v1/dash/me': ok({ ...ME, pro }) });
+    mockApi({ ...withRepo({}), 'GET /v1/dash/me': ok({ ...ME, pro }), [`GET /v1/dash/repositories/${REPO.id}/team`]: fail(403, 'team_no_access') });
     renderAt(`/repositories/${REPO.id}`);
     expect(await screen.findByText(/syncing is read-only until/)).toBeInTheDocument();
     await userEvent.click(await screen.findByRole('tab', { name: 'Plan' }));
     expect(window.location.pathname).toBe(`/repositories/${REPO.id}/plan`);
+    expect(await screen.findAllByRole('button', { name: 'Request access' })).toHaveLength(1);
     expect(screen.getAllByText(/syncing is read-only until/)).toHaveLength(1);
-    expect(screen.getAllByRole('button', { name: 'Request access' })).toHaveLength(1);
   });
 
   it('explains a repository that is not in the list, and does not know other addresses', async () => {

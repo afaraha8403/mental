@@ -9,9 +9,9 @@ import { syncHops } from "../bin/lib/pro-sync.mjs";
 import { saveProCredentials } from "../bin/lib/pro.mjs";
 import { buildPresence } from "../bin/lib/team-presence.mjs";
 import { tempDir } from "./helpers.mjs";
-import { conceptDevice, conceptText, serverRecords } from "./pro-concept-helpers.mjs";
+import { conceptText, serverRecords } from "./pro-concept-helpers.mjs";
 import { sleep } from "./pro-helpers.mjs";
-import { accountId, enrollAll, startTeam } from "./pro-team-helpers.mjs";
+import { enrolled } from "./pro-team-helpers.mjs";
 
 const HEADS = {
   indented: "---\ntype: Journal\n  visibility: private\n---\n",
@@ -63,16 +63,18 @@ test("a journal file without frontmatter does not become shareable when a hop is
   assert.equal(journalAsks(read()), "private");
 });
 
-/** Two devices of ali and one of paul in one team. */
+/** Two computers of ali and one of paul in one team. */
 const withTwoDevices = (fn) => async () => {
-  const team = await startTeam(["ali", "paul"]);
+  const team = await enrolled(["ali", "paul"]);
   try {
-    const second = conceptDevice(team.fake, {}, accountId("ali"));
-    Object.assign(second, { name: "ali", account: accountId("ali"), projectDir: join(second.home, ".cache", "mental", "pro", team.pid), binding: () => JSON.parse(readFileSync(join(second.home, ".mental", "bindings.json"), "utf8")).bindings.find((b) => b.id === second.id) });
-    await enrollAll(team, [team.devices.ali, team.devices.paul, second]);
-    const hops = () => Object.fromEntries(serverRecords(team.fake, team.pid).filter((r) => r.kind === "hop").map((r) => [r.body.match(/— (\w+)/)[1], r.visibility]));
-    const seq = () => team.fake.state.spaces.get(team.pid).lastSeq;
-    await fn({ a: team.devices.ali, b: second, paul: team.devices.paul, fake: team.fake, pid: team.pid, hops, seq });
+    const { ali, paul, fake } = team;
+    const second = team.secondComputer(ali);
+    await second.ok();
+    /** What the person's own space says about each hop that no newer version replaced, by title. */
+    const hops = () => Object.fromEntries(serverRecords(fake, ali.pid).filter((r) => r.kind === "hop" && r.shared_from !== 0).map((r) => [r.body.match(/— (\w+)/)[1], r.visibility]));
+    /** The titles of the hops that the team can read. */
+    const shared = () => Object.values(team.shared(ali)).filter((r) => r.kind === "hop").map((r) => r.body.match(/— (\w+)/)[1]).sort();
+    await fn({ team, a: ali, b: second, paul, fake, hops, shared, seq: () => fake.state.spaces.get(ali.pid).lastSeq });
   } finally {
     await team.close();
   }
@@ -81,15 +83,16 @@ const soon = new Date(Date.now() + 24 * 3600_000);
 const DAY = localDate(soon);
 const journal = (mark, ...hops) => `---\ntype: Journal\n${mark}---\n# ${DAY}\n\n${hops.map(([t, h]) => `## ${t} — ${h}\n\nResume: ${h}\n`).join("\n")}`;
 
-test("a pulled hop does not make this device's private day public", withTwoDevices(async ({ a, b, hops }) => {
+test("a pulled hop does not make this device's private day public", withTwoDevices(async ({ a, b, hops, shared }) => {
   a.put(`journal/${DAY}.md`, journal("", ["08:00", "Open"]));
   await a.sync();
   b.put(`journal/${DAY}.md`, journal("  visibility: private\n", ["09:00", "Secret"]));
   await b.sync();
   assert.equal(hops().Secret, "private");
+  assert.deepEqual(shared(), [], "the mark is about the whole day");
 }));
 
-test("one day marked private here and team there: private wins, and it ends", withTwoDevices(async ({ a, b, paul, hops, seq }) => {
+test("one day marked private here and team there: private wins, and it ends", withTwoDevices(async ({ a, b, paul, hops, shared, seq }) => {
   a.put(`journal/${DAY}.md`, journal("visibility: private\n", ["08:00", "Secret"]));
   b.put(`journal/${DAY}.md`, journal("visibility: team\n", ["09:00", "Open"]));
   await a.sync();
@@ -103,51 +106,55 @@ test("one day marked private here and team there: private wins, and it ends", wi
     assert.deepEqual(hops(), { Secret: "private", Open: "private" });
   }
   assert.equal(seq(), settled, "nothing is sent again");
+  assert.deepEqual(shared(), []);
   await paul.sync();
   assert.deepEqual(paul.overlayFiles(a).filter((f) => f.startsWith("journal/")), []);
 }));
 
-test("marking a day for the team shares the hops this device already had as private", withTwoDevices(async ({ a, b, hops }) => {
-  const old = "2026-03-01";
-  const text = (mark) => journal(mark, ["08:00", "Early"]).replaceAll(DAY, old);
-  a.put(`journal/${old}.md`, text(""));
+test("the mark of a day takes shared hops back and gives them back, and an older mark elsewhere does not undo it", withTwoDevices(async ({ a, b, hops, shared }) => {
+  const text = (mark) => journal(mark, ["08:00", "Early"]);
+  a.put(`journal/${DAY}.md`, text(""));
   await a.sync();
   await b.sync();
-  assert.equal(hops().Early, "private", "older than the link");
-  a.put(`journal/${old}.md`, text("visibility: team\n"));
-  await a.sync();
-  assert.equal(hops().Early, "team");
-  b.put(`journal/${old}.md`, text("visibility: private\n"));
+  assert.deepEqual(shared(), ["Early"]);
+  b.put(`journal/${DAY}.md`, text("visibility: private\n"));
   await b.sync();
-  assert.equal(hops().Early, "private");
+  assert.deepEqual(shared(), []);
   await a.sync();
   await a.sync();
-  assert.equal(hops().Early, "private", "a's older mark does not undo it");
-  a.put(`journal/${old}.md`, text(""));
+  assert.equal(hops().Early, "private", "a file that says nothing does not undo it");
+  b.put(`journal/${DAY}.md`, text(""));
+  a.put(`journal/${DAY}.md`, text("visibility: team\n"));
+  await b.sync();
   await a.sync();
-  a.put(`journal/${old}.md`, text("visibility: team\n"));
+  assert.deepEqual(shared(), ["Early"], "the mark asks for the team");
+  b.put(`journal/${DAY}.md`, text("visibility: private\n"));
+  await b.sync();
   await a.sync();
-  assert.equal(hops().Early, "team", "a new mark is a new wish");
+  await a.sync();
+  assert.deepEqual(shared(), [], "a's older mark does not undo it");
+  a.put(`journal/${DAY}.md`, text(""));
+  await a.sync();
+  b.put(`journal/${DAY}.md`, text(""));
+  a.put(`journal/${DAY}.md`, text("visibility: team\n"));
+  await a.sync();
+  assert.deepEqual(shared(), ["Early"], "a new mark is a new wish");
 }));
 
-test("the same project under another profile starts with that person's own view", withTwoDevices(async ({ a, paul, fake, pid }) => {
-  const now = Date.now();
-  const note = (title, body, at) => conceptText({ title, body }).replace(/timestamp: .*/, `timestamp: ${new Date(at).toISOString()}`);
-  a.put("notes/old.md", note("Old", "First.", Date.parse("2026-01-01")));
-  await a.sync();
-  a.put("notes/old.md", note("Old", "Edited.", now));
-  await a.sync();
+test("the same repository under another profile shares nothing old in that person's name", withTwoDevices(async ({ team, a, paul, fake }) => {
+  a.put("notes/old.md", conceptText({ title: "Old", body: "First." }));
+  await a.ok();
   const token = fake.issueDevice(paul.account, "second profile");
   saveProCredentials(a.home, { server: fake.url, deviceId: token.device_id, token: token.token }, { profile: "paul" });
-  const linked = await a.json(["project", "link", "--project", pid, "--profile", "paul"]);
+  const linked = await a.json(["project", "link", "--project", paul.pid, "--profile", "paul"]);
   assert.equal(linked.ok, true, JSON.stringify(linked));
-  await a.sync();
-  const own = serverRecords(fake, pid).filter((r) => r.key === "notes/old.md");
-  assert.ok(own.length > 1, "both accounts hold it");
-  assert.deepEqual([...new Set(own.map((r) => r.visibility))], ["private"]);
+  a.put("notes/old.md", conceptText({ title: "Old", body: "Edited." }));
+  await a.ok();
+  assert.ok(fake.liveKeys(paul.pid, paul.account).includes("notes/old.md"));
+  assert.deepEqual(team.sharedKeys(paul), []);
 }));
 
-test("a private hop from another device stays private here: in presence during a broken pull, and when it is edited", withTwoDevices(async ({ a, b, fake, pid, hops }) => {
+test("a private hop from another device stays private here: in presence during a broken pull, and when it is edited", withTwoDevices(async ({ a, b, fake, hops }) => {
   const now = new Date();
   const two = (n) => String(n).padStart(2, "0");
   const today = localDate(now);
@@ -158,15 +165,14 @@ test("a private hop from another device stays private here: in presence during a
   await a.sync();
   await b.sync();
   assert.match(b.read(`journal/${today}.md`), /quiet resume/);
-  const shared = { projectDir: b.projectDir, linkedAt: b.binding().teamLinkedAt };
   b.dropCache();
   const client = createProClient({ server: fake.url, token: b.deviceInfo.token });
   const r = await syncHops({
-    home: b.home, env: { XDG_CACHE_HOME: join(b.home, ".cache") }, localId: b.id, root: b.bundle, gitRoot: b.root, serverProjectId: pid, concepts: {}, team: shared,
+    home: b.home, env: { XDG_CACHE_HOME: join(b.home, ".cache") }, localId: b.id, root: b.bundle, gitRoot: b.root, serverProjectId: b.pid, concepts: {}, projectDir: b.projectDir,
     client: { ...client, changes: async () => ({ ok: true, changes: [], last_seq: 999, more: true }) },
   });
   assert.equal(r.partial, "stalled");
-  const built = buildPresence({ home: b.home, env: { XDG_CACHE_HOME: join(b.home, ".cache") }, localId: b.id, root: b.bundle, gitRoot: b.root, teamLinkedAt: r.linkedAt, storedVisibility: r.storedVisibility });
+  const built = buildPresence({ home: b.home, env: { XDG_CACHE_HOME: join(b.home, ".cache") }, localId: b.id, root: b.bundle, gitRoot: b.root, shared: r.shared, scope: r.scope });
   assert.doesNotMatch(built.wire, /quiet/i);
 
   await b.sync();
@@ -175,7 +181,7 @@ test("a private hop from another device stays private here: in presence during a
   await b.sync(["--background"]);
   b.put(`journal/${today}.md`, b.read(`journal/${today}.md`).replace("quiet resume", "quiet and edited"));
   await b.sync();
-  const edited = serverRecords(fake, pid).filter((x) => x.kind === "hop" && /edited/.test(x.body));
+  const edited = serverRecords(fake, b.pid).filter((x) => x.kind === "hop" && /edited/.test(x.body));
   assert.deepEqual(edited.map((x) => x.visibility), ["private"]);
   assert.equal(hops().Quiet, "private");
 }));

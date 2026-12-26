@@ -49,7 +49,7 @@ describe("POST /v1/dash/account/delete", () => {
 
     const del = await call("/v1/dash/account/delete", { json: { confirm: "DELETE" }, cookie: session.cookie });
     expect(del.status).toBe(200);
-    expect(del.body).toEqual({ ok: true });
+    expect(del.body).toEqual({ ok: true, finished: true });
     expect(del.headers.get("Set-Cookie")).toMatch(/^__Host-mtl_ses=;.*Max-Age=0/);
 
     const id = session.accountId;
@@ -63,7 +63,7 @@ describe("POST /v1/dash/account/delete", () => {
     expect(await count("SELECT COUNT(*) AS n FROM entitlements WHERE owner_id = ?", id)).toBe(0);
 
     // Durable Object storage holds only the empty retired schema: no record bodies survive.
-    expect(await userTables(repo)).toEqual(["meta", "records", "retractions"]);
+    expect(await userTables(repo)).toEqual(["meta", "records", "retractions", "authors", "outbox"]);
     expect(await recordCount(repo)).toBe(0);
     expect(await recordCount(personal)).toBe(0);
 
@@ -121,7 +121,7 @@ describe("POST /v1/dash/account/delete", () => {
         }
       });
     const who = { accountId: session.accountId, deviceId: device.deviceId };
-    expect(await attempt((i) => i.push(who, [late]))).toContain("space_retired");
+    expect(await attempt((i) => i.push(who, [late], { projectId: project, join: null }))).toContain("space_retired");
     expect(await attempt(async (i) => i.changes(who, 0, 10))).toContain("space_retired");
     expect(await recordCount(project)).toBe(0);
   });

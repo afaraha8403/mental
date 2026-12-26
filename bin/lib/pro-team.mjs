@@ -1,23 +1,21 @@
 /**
- * Mental Pro team projects (M3): the PeerOverlay and the project info cache. Local files only.
- * The one network call here goes through the client that the caller passes in.
+ * What this computer keeps of a team sync: the notes of the others and what the server said about it.
+ * Local files only.
  *
  * Data shapes:
  * - PeerOverlay: `${XDG_CACHE_HOME:-~/.cache}/mental/pro/<projectId>/peers/<author_id>/<key>`.
  *   Records that other members wrote, laid out like a bundle (`decisions/…`, `journal/<date>.md`).
  *   Mental only reads it. It is never pushed, never indexed and never merged into the OKF bundle.
- * - ProjectInfo: `<cache>/pro/<projectId>/project.json`, the last answer of `GET /v1/projects/:id`.
+ * - TeamInfo: `<cache>/pro/<projectId>/team.json`, the team part of the last sync, without the notes.
  */
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, rmdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { writeAtomic } from "./atomic.mjs";
 import { journalHops, parseFrontmatter } from "./okf.mjs";
-import { ProError, cleanServerText } from "./pro-client.mjs";
+import { cleanServerText } from "./pro-client.mjs";
 import { hasEntry, isAbsent, safeConceptPath } from "./pro-concepts.mjs";
 import { cacheMentalDir } from "./watermark.mjs";
 
-/** A cached team project is asked about again after this long, so a new member gets a handle. */
-export const INFO_MAX_AGE_MS = 5 * 60_000;
 // Server ids become directory names, so only plain id characters are accepted: no dot, no slash.
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const CONCEPT_DIRS = ["decisions", "attention", "notes"];
@@ -121,77 +119,60 @@ export function listPeerKeys(dir) {
 }
 
 /**
- * @typedef {{ accountId: string, handle: string, role: string }} Member
- * @typedef {{ fetchedAt: number, id: string, name: string, kind: string, ownerType: string, origins: string[], members: Member[] }} ProjectInfo
+ * @typedef {{ copies: number, withdrawals: number, reason: string | null }} Waiting
+ * @typedef {{
+ *   repository: string, repositoryId: string, state: "on" | "paused" | "none", reason: string | null, message: string | null, url: string | null,
+ *   join: number | null, waiting: Waiting, people: Array<{ accountId: string, handle: string }>,
+ * }} TeamInfo
+ * `none`: this person does not get the notes of the others, and `reason` says why. `paused`: the notes that are
+ * here stay, and no new ones come. `join`: the join that is in force. `waiting`: the person's own notes that
+ * the team has not got yet, or still has.
  */
 
+/** Most people whose names are kept. */
+const MAX_PEOPLE = 1000;
+const count = (v) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
+
 /**
- * Cached answer of `GET /v1/projects/:id`, or null when there is none or it is unreadable.
- * @param {string} home @param {NodeJS.ProcessEnv} env @param {string} projectId
- * @returns {ProjectInfo | null}
+ * The team part of an answer without its notes, checked and cleaned. Null when the repository has no team sync.
+ * @param {any} part @param {TeamInfo["people"]} known The people whose names are known.
+ * @returns {TeamInfo | null}
  */
-export function readProjectInfo(home, env, projectId) {
-  const dir = projectCacheDir(home, env, projectId);
-  if (!dir) return null;
+export function teamInfoOf(part, known) {
+  if (!part || !["on", "paused", "none"].includes(part.state)) return null;
+  const text = (v, max) => (typeof v === "string" ? cleanServerText(v, max) : null);
+  const people = new Map(known.map((p) => [p.accountId, p.handle]));
+  for (const p of Array.isArray(part.people) ? part.people : []) if (isSafeId(p?.id) && typeof p.name === "string") people.set(p.id, cleanServerText(p.name, 64));
+  return {
+    repository: text(part.repository, 200) ?? "",
+    repositoryId: isSafeId(part.repository_id) ? part.repository_id : "",
+    state: part.state,
+    reason: text(part.reason, 64),
+    message: text(part.message, 300),
+    url: typeof part.url === "string" && /^https:\/\/[^\s"'<>]{1,2000}$/.test(part.url) ? part.url : null,
+    join: count(part.join) || null,
+    waiting: { copies: count(part.waiting?.copies), withdrawals: count(part.waiting?.withdrawals), reason: text(part.waiting?.reason, 64) },
+    people: part.state === "none" ? [] : [...people].slice(-MAX_PEOPLE).map(([accountId, handle]) => ({ accountId, handle })),
+  };
+}
+
+/** What the last sync said about the team sync, or null when it said nothing. @param {string} projectDir `<cache>/pro/<projectId>` @returns {TeamInfo | null} */
+export function readTeamInfo(projectDir) {
   try {
-    const j = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
-    if (!j || typeof j.name !== "string" || !Array.isArray(j.members)) return null;
-    return j;
+    const j = JSON.parse(readFileSync(join(projectDir, "team.json"), "utf8"));
+    return j && typeof j.repository === "string" && Array.isArray(j.people) ? j : null;
   } catch {
     return null;
   }
 }
 
-/** Keeps server text printable and short before it is stored or shown. */
-const clean = (v, max = 100) => cleanServerText(v, max);
-
-/**
- * Returns what is known about a project, asking the server when the cache is missing or older than
- * `INFO_MAX_AGE_MS`. An account project's cache expires too: the owner can move the project to a
- * team, and until the cache is read again this computer would sync it without the team cut-off. A 404 means the server cannot say what the project is, so this
- * fails closed: treating it as an account project would drop the team cut-off on a team project.
- * @param {ReturnType<import("./pro-client.mjs").createProClient>} client
- * @param {{ home: string, env: NodeJS.ProcessEnv, projectId: string, force?: boolean }} opts
- * @returns {Promise<ProjectInfo | null>}
- * @throws {ProError} `project_unknown` on a 404, or any other server error, including a 403 with `purge`.
- */
-export async function ensureProjectInfo(client, { home, env, projectId, force = false }) {
-  const cached = readProjectInfo(home, env, projectId);
-  const age = cached ? Date.now() - cached.fetchedAt : -1;
-  if (cached && !force && age >= 0 && age < INFO_MAX_AGE_MS) return cached;
-  let res;
-  try {
-    res = await client.getProject(projectId);
-  } catch (err) {
-    if (err instanceof ProError && err.code === "not_found") {
-      throw new ProError("project_unknown", `The server does not know the project ${clean(projectId, 64)}, so Mental cannot tell whether it is a team project. Nothing was synced.`, { status: 404 });
-    }
-    throw err;
-  }
-  const p = res?.project ?? {};
-  /** @type {ProjectInfo} */
-  const info = {
-    fetchedAt: Date.now(),
-    id: clean(p.id ?? projectId, 64),
-    name: clean(p.name ?? projectId),
-    kind: clean(p.kind ?? "repo", 16),
-    ownerType: p.owner_type === "team" ? "team" : "account",
-    origins: (Array.isArray(p.origins) ? p.origins : []).filter((o) => typeof o === "string").slice(0, 20).map((o) => clean(o, 512)),
-    members: (Array.isArray(res?.members) ? res.members : [])
-      .filter((m) => isSafeId(m?.account_id))
-      .slice(0, 1000)
-      .map((m) => ({ accountId: m.account_id, handle: clean(m.handle ?? m.account_id, 64), role: clean(m.role ?? "member", 32) })),
-  };
-  const dir = projectCacheDir(home, env, projectId);
-  if (dir) {
-    try {
-      mkdirSync(dir, { recursive: true });
-      writeAtomic(join(dir, "project.json"), `${JSON.stringify(info)}\n`);
-    } catch {
-      // a cache; the sync still works without it
-    }
-  }
-  return info;
+/** Stores it when it changed. @param {string} projectDir @param {TeamInfo | null} info */
+export function writeTeamInfo(projectDir, info) {
+  if (JSON.stringify(info) === JSON.stringify(readTeamInfo(projectDir))) return;
+  const file = join(projectDir, "team.json");
+  if (info === null) return rmSync(file, { force: true });
+  mkdirSync(projectDir, { recursive: true });
+  writeAtomic(file, `${JSON.stringify(info)}\n`);
 }
 
 /**
@@ -205,6 +186,9 @@ export function purgeProjectCache(home, env, projectId) {
   rmSync(dir, { recursive: true, force: true });
   return true;
 }
+
+/** Whether any note of a teammate is here. @param {string} projectDir */
+export const hasPeers = (projectDir) => existsSync(join(projectDir, "peers"));
 
 /**
  * Deletes every teammate record cached for a project, so the next full pull stores them afresh.

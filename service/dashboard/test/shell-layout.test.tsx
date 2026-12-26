@@ -1,7 +1,7 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { ME, NOW, PROJECTS, mockApi, ok, renderAt, signedIn } from './helpers';
+import { ME, NOW, mockApi, ok, renderAt, REPOSITORIES, signedIn } from './helpers';
 
 const proNone = { active: false, source: null, ends_at: null, grace_until: null };
 const meWith = (extra: object = {}) => ok({ ...ME, pro: { active: true, source: 'account', ends_at: null, grace_until: null }, notices: [], ...extra });
@@ -41,49 +41,22 @@ describe('mobile menu', () => {
   });
 });
 
-describe('New project dialog', () => {
-  it('opens from the header button, creates, closes, returns focus and shows the new project in the list', async () => {
-    let projects = [...PROJECTS];
-    const api = mockApi({
-      ...signedIn,
-      'GET /v1/dash/projects': () => ok({ projects }),
-      'POST /v1/dash/projects': () => {
-        projects = [...projects, { id: 'prj_cccccccccccccccccccc', name: 'fresh', kind: 'repo', owner_type: 'account', origins: [], created_at: NOW }];
-        return ok({ project: projects[2]! });
-      },
-    });
-    renderAt('/projects');
-    expect(await screen.findByRole('link', { name: /^mental/ })).toBeInTheDocument();
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Project name')).not.toBeInTheDocument();
-
-    const open = screen.getByRole('button', { name: 'New project' });
-    await userEvent.click(open);
-    const dialog = screen.getByRole('dialog', { name: 'New project' });
-    await userEvent.type(within(dialog).getByLabelText('Project name'), 'fresh');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Create project' }));
-
-    expect(await screen.findByRole('link', { name: /fresh/ })).toBeInTheDocument();
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByText('Created fresh.')).toBeInTheDocument();
-    expect(api.calls.find((c) => c.method === 'POST')!.body).toEqual({ name: 'fresh', kind: 'repo' });
-    expect(open).toHaveFocus();
-  });
-
-  it('closes on Escape and on Cancel without calling the server', async () => {
+describe('a dialog', () => {
+  it('closes on Escape and on its cancel button without calling the server, and gives the focus back', async () => {
     const api = mockApi(signedIn);
-    renderAt('/projects');
-    const open = await screen.findByRole('button', { name: 'New project' });
+    renderAt(`/repositories/${REPOSITORIES[0]!.id}/settings`);
+    const open = await screen.findByRole('button', { name: 'Delete synced notes' });
     await userEvent.click(open);
-    expect(screen.getByRole('dialog', { name: 'New project' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Delete synced notes' })).toBeInTheDocument();
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(open).toHaveFocus();
 
     await userEvent.click(open);
-    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Keep it' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    await waitFor(() => expect(api.calls.some((c) => c.method === 'POST')).toBe(false));
+    expect(open).toHaveFocus();
+    expect(api.calls.some((c) => c.method === 'POST')).toBe(false);
   });
 });
 
@@ -91,7 +64,7 @@ describe('status area', () => {
   it('renders one status area holding both the Pro line and the security notice', async () => {
     const notices = [{ id: 'n1', kind: 'device.cloned', at: NOW - 60_000, detail: {} }];
     mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ pro: proNone, notices }) });
-    renderAt('/projects');
+    renderAt('/devices');
     const area = await screen.findByRole('group', { name: 'Account status' });
     expect(screen.getAllByRole('group', { name: 'Account status' })).toHaveLength(1);
     expect(within(area).getByRole('complementary', { name: 'Pro status' })).toHaveAttribute('data-pro', 'none');

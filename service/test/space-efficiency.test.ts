@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { projectPro } from "../src/entitlements";
 import { TOMBSTONE_TTL_MS, type SyncSpace } from "../src/sync-space";
-import { account, admit, change, createTeam, createTeamProject, newProject, pull, push } from "./helpers";
+import { account, change, newProject, pull, push } from "./helpers";
 
 const namespace = env.SYNC_SPACE as DurableObjectNamespace<SyncSpace>;
 const spaceOf = (id: string) => namespace.get(namespace.idFromName(id));
@@ -79,7 +79,7 @@ describe("what a sync costs the space", () => {
     const project = await newProject(device.token);
     await pull(device.token, project);
     const changes = await Promise.all(Array.from({ length: 100 }, (_, i) => change({ key: `notes/${i}.md`, kind: "note", body: `n${i}` })));
-    const r = await billed(project, (s) => s.push({ accountId: session.accountId, deviceId: device.deviceId }, changes));
+    const r = await billed(project, (s) => s.push({ accountId: session.accountId, deviceId: device.deviceId }, changes, { projectId: project, join: null }));
     expect(r.value.results.every((x) => x.status === "ok")).toBe(true);
     expect(r.value.last_seq).toBe(100);
     expect(r.statements).toBeLessThan(230);
@@ -97,14 +97,12 @@ describe("what a sync costs the space", () => {
 });
 
 describe("answers of a space", () => {
-  it("push and changes name the caller and the kind of project", async () => {
+  it("push and changes name the caller", async () => {
     const owner = await account();
     const mine = await newProject(owner.device.token);
     const caller = { account_id: owner.session.accountId, device_id: owner.device.deviceId };
-    expect((await push(owner.device.token, mine, [])).body).toMatchObject({ ...caller, owner_type: "account" });
-    expect((await pull(owner.device.token, mine)).body).toMatchObject({ ...caller, owner_type: "account", purged_seq: 0 });
-    const team = await createTeamProject(owner.session, await createTeam(owner.session));
-    expect((await pull(owner.device.token, team)).body).toMatchObject({ ...caller, owner_type: "team" });
+    expect((await push(owner.device.token, mine, [])).body).toMatchObject(caller);
+    expect((await pull(owner.device.token, mine)).body).toMatchObject({ ...caller, purged_seq: 0 });
   });
 
   it("a page of bodies that JSON makes six times larger stays under the client's 8 MiB limit", async () => {
@@ -137,28 +135,6 @@ describe("answers of a space", () => {
     expect(bodies).toBeLessThan(6);
   });
 
-  it("a member sees withdrawn records in order between the others, across pages", async () => {
-    const owner = await account();
-    const peer = await account();
-    const teamId = await createTeam(owner.session);
-    const project = await createTeamProject(owner.session, teamId);
-    await admit(teamId, project, peer.session.accountId);
-    const c = (key: string, visibility: "team" | "private", base?: string) => change({ key, kind: "note", body: key, visibility, base });
-    const first = await Promise.all(["a", "b", "c", "d"].map((k) => c(k, "team")));
-    await push(owner.device.token, project, first);
-    await push(owner.device.token, project, [await c("b", "private", first[1].hash), await c("e", "team"), await c("d", "private", first[3].hash), await c("f", "private")]);
-    const seen: [string, boolean][] = [];
-    let since = 0;
-    for (;;) {
-      const res = await pull(peer.device.token, project, `?since=${since}&limit=2`);
-      seen.push(...res.body.changes.map((x: any) => [x.key, x.deleted]));
-      since = res.body.last_seq;
-      if (!res.body.more) break;
-    }
-    expect(seen).toEqual([["a", false], ["c", false], ["b", true], ["e", false], ["d", true]]);
-    expect(since).toBe(8);
-  });
-
   it("tells devices which deletes it has forgotten", async () => {
     const { device, session } = await account();
     const project = await newProject(device.token);
@@ -177,14 +153,14 @@ describe("answers of a space", () => {
 });
 
 describe("the Pro check of a request", () => {
-  it("reads only the entitlements of the project's own owners", async () => {
+  it("reads only the entitlements of the project's owner", async () => {
     const real = env.DB.prepare.bind(env.DB);
     const asked: string[] = [];
     const db = { prepare: (sql: string) => (asked.push(sql), real(sql)) };
     projectPro({ ...env, DB: db } as unknown as Env, "prj_x");
     const { results } = await env.DB.prepare(`EXPLAIN QUERY PLAN ${asked[0]}`).bind("prj_x", Date.now()).all<{ detail: string }>();
     const plan = results.map((r) => r.detail).filter((d) => /entitlements| e /.test(d));
-    expect(plan).toHaveLength(2);
+    expect(plan).toHaveLength(1);
     for (const step of plan) expect(step).toMatch(/owner_type=\? AND owner_id=\?/);
     expect(results.map((r) => r.detail).join("\n")).not.toMatch(/SCAN/);
   });

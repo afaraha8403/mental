@@ -1,11 +1,11 @@
-// Regression tests for the final identity audit (frozen at 600a5cd): items 2, 4, 5, 6, 7, 8 and 11.
+// Regression tests for the final identity audit (frozen at 600a5cd): items 2, 4, 5, 6, 8 and 11.
 // Item 3 (operator script) is in pro-script.node-test.mjs.
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { purgeExpired } from "../src/cleanup";
 import { deleteAccountData } from "../src/dash";
 import { RETIRED_GRACE_MS } from "../src/rotation";
-import { account, addToTeam, call, createTeam, db, grantPro, pairDevice, signIn, unique, type Session } from "./helpers";
+import { account, call, db, pairDevice, signIn, unique, type Session } from "./helpers";
 
 type Mail = { subject: string; text: string; html: string };
 const outbox = async (to: string): Promise<Mail[]> =>
@@ -109,88 +109,6 @@ describe("item 6: a locked account issues no new device", () => {
 
 });
 
-describe("item 7: a team keeps a 14-day grace when its Pro owner stops being an owner", () => {
-  const teamPro = async (viewer: Session, teamId: string) => (await call(`/v1/dash/teams/${teamId}`, { cookie: viewer.cookie })).body.team.pro;
-  const teamRows = (teamId: string) =>
-    db().prepare("SELECT source, starts_at, ends_at, note FROM entitlements WHERE owner_type = 'team' AND owner_id = ?").bind(teamId).all<{ source: string; starts_at: number; ends_at: number; note: string }>();
-
-  /** A team whose only Pro comes from owner `pro`; `other` is a second owner without Pro. */
-  async function world() {
-    const pro = await signIn();
-    const other = await signIn();
-    const teamId = await createTeam(pro);
-    await addToTeam(teamId, other.accountId, "owner");
-    expect((await teamPro(other, teamId)).active).toBe(true);
-    return { pro, other, teamId };
-  }
-
-  const expectGrace = async (viewer: Session, teamId: string) => {
-    const pro = await teamPro(viewer, teamId);
-    expect(pro.active).toBe(false);
-    expect(pro.grace_until).toBeGreaterThan(Date.now() + 13 * DAY);
-    const rows = (await teamRows(teamId)).results;
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ source: "grant", note: "owner lapse" });
-  };
-
-  it("demote", async () => {
-    const { pro, other, teamId } = await world();
-    const res = await call(`/v1/dash/teams/${teamId}/members/${pro.accountId}/role`, { json: { role: "member" }, cookie: other.cookie });
-    expect(res.status).toBe(200);
-    await expectGrace(other, teamId);
-  });
-
-  it("remove", async () => {
-    const { pro, other, teamId } = await world();
-    expect((await call(`/v1/dash/teams/${teamId}/members/${pro.accountId}/remove`, { json: {}, cookie: other.cookie })).status).toBe(200);
-    await expectGrace(other, teamId);
-  });
-
-  it("leave", async () => {
-    const { pro, other, teamId } = await world();
-    expect((await call(`/v1/dash/teams/${teamId}/leave`, { json: {}, cookie: pro.cookie })).status).toBe(200);
-    await expectGrace(other, teamId);
-  });
-
-  it("account delete", async () => {
-    const { pro, other, teamId } = await world();
-    expect((await call("/v1/dash/account/delete", { json: { confirm: "DELETE" }, cookie: pro.cookie })).status).toBe(200);
-    await expectGrace(other, teamId);
-  });
-
-  it("another owner with Pro remaining: no grace row is written and the team stays active", async () => {
-    const { pro, other, teamId } = await world();
-    await grantPro("account", other.accountId);
-    expect((await call(`/v1/dash/teams/${teamId}/members/${pro.accountId}/role`, { json: { role: "member" }, cookie: other.cookie })).status).toBe(200);
-    expect((await teamRows(teamId)).results).toHaveLength(0);
-    expect((await teamPro(other, teamId)).active).toBe(true);
-  });
-
-  it("a team with its own open Pro row writes no grace row", async () => {
-    const { pro, other, teamId } = await world();
-    await grantPro("team", teamId);
-    await call(`/v1/dash/teams/${teamId}/members/${pro.accountId}/remove`, { json: {}, cookie: other.cookie });
-    expect((await teamRows(teamId)).results).toHaveLength(1);
-    expect((await teamPro(other, teamId)).active).toBe(true);
-  });
-
-  it("a refused change (sole owner) writes no grace row", async () => {
-    const pro = await signIn();
-    const teamId = await createTeam(pro);
-    await addToTeam(teamId, (await signIn()).accountId, "member");
-    const res = await call(`/v1/dash/teams/${teamId}/members/${pro.accountId}/role`, { json: { role: "member" }, cookie: pro.cookie });
-    expect(res.status).toBe(409);
-    expect((await teamRows(teamId)).results).toHaveLength(0);
-    expect((await teamPro(pro, teamId)).active).toBe(true);
-  });
-
-  it("an owner without Pro leaving writes no grace row", async () => {
-    const { other, teamId } = await world();
-    expect((await call(`/v1/dash/teams/${teamId}/leave`, { json: {}, cookie: other.cookie })).status).toBe(200);
-    expect((await teamRows(teamId)).results).toHaveLength(0);
-  });
-});
-
 describe("item 8: notice flooding", () => {
   const insertNotice = (accountId: string, kind: string, createdAt: number, readAt: number | null = null) =>
     db().prepare("INSERT INTO account_notices (id, account_id, kind, detail_json, created_at, read_at) VALUES (?, ?, ?, '{}', ?, ?)").bind(`ntc_${unique()}`, accountId, kind, createdAt, readAt).run();
@@ -229,7 +147,7 @@ describe("item 11: a stuck delete", () => {
   it("the hourly retry of a delete that already holds its lock still passes", async () => {
     const s = await signIn();
     await db().prepare("UPDATE accounts SET deleted_at = ? WHERE id = ?").bind(Date.now() - 2 * HOUR, s.accountId).run();
-    await deleteAccountData(env, s.accountId, { unlockOnFailure: false });
+    await deleteAccountData(env, s.accountId);
     expect(await count("SELECT COUNT(*) AS n FROM accounts WHERE id = ?", s.accountId)).toBe(0);
   });
 

@@ -9,9 +9,9 @@ import { syncHops } from "../bin/lib/pro-sync.mjs";
 import { buildPresence } from "../bin/lib/team-presence.mjs";
 import { cacheMentalDir } from "../bin/lib/watermark.mjs";
 import { startFakeProServer } from "./fixtures/fake-pro-server.mjs";
-import { conceptDevice, conceptText, pushedChanges, serverRecords, visibilityByKey } from "./pro-concept-helpers.mjs";
+import { conceptDevice, conceptText, pushedChanges, serverRecords } from "./pro-concept-helpers.mjs";
 import { envelope, loginHome, waitFor, writeHopFile } from "./pro-helpers.mjs";
-import { accountId, enroll, startTeam } from "./pro-team-helpers.mjs";
+import { accountId, enrolled } from "./pro-team-helpers.mjs";
 
 const withServer = (fn) => async () => {
   const fake = await startFakeProServer();
@@ -22,10 +22,9 @@ const withServer = (fn) => async () => {
   }
 };
 const withTeam = (fn) => async () => {
-  const team = await startTeam(["ali"]);
+  const team = await enrolled(["ali"]);
   try {
-    await enroll(team, team.devices.ali);
-    await fn(team, team.devices.ali);
+    await fn(team, team.ali);
   } finally {
     await team.close();
   }
@@ -123,20 +122,6 @@ test("a rename that only changes case reaches the other device as one file", wit
   assert.deepEqual(live(fake), ["notes/other.md", "notes/plan.md"]);
 }));
 
-test("editing a record from before the team link keeps it private and says so; asking for the team shares it", withTeam(async (team, ali) => {
-  ali.put("notes/old.md", conceptText({ title: "Old" }));
-  await ali.sync();
-  assert.equal(visibilityByKey(team.fake, team.pid)["notes/old.md"], "private");
-  const today = new Date().toISOString();
-  ali.put("notes/old.md", conceptText({ title: "Old", body: "Edited." }).replace(/timestamp: .*/, `timestamp: ${today}`));
-  const r = await ali.sync();
-  assert.equal(visibilityByKey(team.fake, team.pid)["notes/old.md"], "private");
-  assert.equal(r.data.keptPrivate, 1);
-  ali.put("notes/old.md", conceptText({ title: "Old", body: "Shared.", extra: "visibility: team\n" }));
-  await ali.sync();
-  assert.equal(visibilityByKey(team.fake, team.pid)["notes/old.md"], "team");
-}));
-
 test("a day marked private in its journal file is not shared, also when it is marked later", withTeam(async (team, ali) => {
   const { date, time } = (() => {
     const d = new Date();
@@ -145,13 +130,12 @@ test("a day marked private in its journal file is not shared, also when it is ma
   })();
   writeHopFile(ali.bundle, date, [{ time, title: "Client call" }]);
   await ali.sync();
-  const hop = () => serverRecords(team.fake, team.pid).find((r) => r.kind === "hop" && r.body?.includes("Client call"));
-  assert.equal(hop().visibility, "team");
+  assert.equal(team.sharedKeys(ali).length, 1);
   const file = join(ali.bundle, "journal", `${date}.md`);
   const text = readFileSync(file, "utf8");
   writeFileSync(file, text.startsWith("---\n") ? text.replace("---\n", "---\nvisibility: private\n") : `---\nvisibility: private\n---\n${text}`);
   await ali.sync();
-  assert.equal(hop().visibility, "private");
+  assert.deepEqual(team.sharedKeys(ali), []);
 }));
 
 test("two syncs started together finish one after the other and send each record once", withServer(async (fake) => {

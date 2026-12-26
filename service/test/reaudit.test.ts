@@ -160,6 +160,9 @@ describe("N1: tombstones and key bytes count toward the space quota", () => {
     await push(device.token, project, [await change({ key: "kk", body: "12345" }), await change({ key: "gone", deleted: true })]);
     await runInDurableObject(spaceOf(project), (inst, s) => {
       s.storage.sql.exec("DELETE FROM meta WHERE k = 'total_rows'");
+      for (const table of ["authors", "outbox"]) s.storage.sql.exec(`DROP TABLE ${table}`);
+      for (const column of ["source_generation", "source_seq", "shared_from"]) s.storage.sql.exec(`ALTER TABLE records DROP COLUMN ${column}`);
+      s.storage.sql.exec("DELETE FROM meta WHERE k = 'marks_from'");
       s.storage.sql.exec("DROP INDEX records_shared");
       for (const table of ["records", "retractions"]) s.storage.sql.exec(`ALTER TABLE ${table} DROP COLUMN shared_hash`);
       s.storage.sql.exec("UPDATE meta SET v = '5' WHERE k = 'stored_bytes'");
@@ -168,7 +171,7 @@ describe("N1: tombstones and key bytes count toward the space quota", () => {
     });
     expect(await meta(project, "total_rows")).toBe("2");
     expect(await meta(project, "stored_bytes")).toBe(String(5 + 2 + 64 + 4 + 64));
-    expect(await meta(project, "schema_version")).toBe("6");
+    expect(await meta(project, "schema_version")).toBe("7");
   });
 });
 
@@ -205,16 +208,14 @@ describe("N4: account deletion", () => {
     return envWith({ DB: db });
   }
 
-  it("unlocks the account when the final D1 batch fails, so the delete can be retried", async () => {
+  it("never gives a wiped account back when the final D1 batch fails", async () => {
     const { session, device } = await account();
     const project = await newProject(device.token);
     await push(device.token, project, [await change({ key: "a", body: "x" })]);
-    const fail = await call("/v1/dash/account/delete", { json: { confirm: "DELETE" }, cookie: session.cookie, env: failingFinalBatch() });
-    expect(fail.status).toBe(500);
-    expect(await count("SELECT COUNT(*) AS n FROM accounts WHERE id = ? AND deleted_at IS NULL", session.accountId)).toBe(1);
-    expect((await call("/v1/dash/me", { cookie: session.cookie })).status).toBe(200);
-    const retry = await call("/v1/dash/account/delete", { json: { confirm: "DELETE" }, cookie: session.cookie });
-    expect(retry.status).toBe(200);
+    const res = await call("/v1/dash/account/delete", { json: { confirm: "DELETE" }, cookie: session.cookie, env: failingFinalBatch() });
+    expect(res.body.finished).toBe(false);
+    expect((await call("/v1/dash/me", { cookie: session.cookie })).status).toBe(401);
+    await finishStuckAccountDeletes(env as Env, Date.now() + 2 * 3600 * 1000);
     expect(await count("SELECT COUNT(*) AS n FROM accounts WHERE id = ?", session.accountId)).toBe(0);
   });
 

@@ -1,5 +1,5 @@
 /**
- * End-to-end suite for Mental Pro M1 (plus the M2 project scenario, 13): the real CLI, the real Worker (`wrangler dev`, local D1 and
+ * End-to-end suite for Mental Pro: the real CLI, the real Worker (`wrangler dev`, local D1 and
  * Durable Objects) and the real dashboard in Chromium. Run with `npm run e2e`.
  *
  * Tests run in order and share state (accounts, devices, the project). Scenario numbers follow the
@@ -8,9 +8,9 @@
  */
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium } from "playwright";
@@ -18,7 +18,6 @@ import { loadProCredentials, proCredentialsPath } from "../../bin/lib/pro.mjs";
 import { git, initRepo, tempDir, tempHome } from "../../test/helpers.mjs";
 import { projectSliceDir, resolveOrCreateBinding } from "../../bin/lib/bindings.mjs";
 import { envelope, makeHome, mentalAsync, readJournalBytes, sleep, startMental, waitFor, writeHopFile } from "../../test/pro-helpers.mjs";
-import { conceptText } from "../../test/pro-concept-helpers.mjs";
 import { startServer } from "./harness.mjs";
 
 const rid = randomBytes(4).toString("hex");
@@ -57,6 +56,12 @@ async function dash(ctx, method, path, body) {
     // non-JSON (SPA html)
   }
   return { status: r.status(), json, headers: r.headers() };
+}
+
+/** The own projects of the signed-in person: `{ id, name, repository }`. */
+async function ownProjects(ctx) {
+  const { repositories } = (await dash(ctx, "GET", "/v1/dash/repositories")).json;
+  return repositories.filter((r) => r.project).map((r) => ({ ...r.project, repository: r.name }));
 }
 
 /** HTTP against the device API with a bearer token. */
@@ -211,7 +216,7 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
     assert.equal(me.json.pro.active, false, "a new account has no Pro");
     server.grantPro(EMAIL1);
     assert.equal((await dash(ctx, "GET", "/v1/dash/me")).json.pro.active, true, "an explicit grant gives Pro");
-    for (const [path, heading] of [["/projects", "Projects"], ["/settings", "Settings"]]) {
+    for (const [path, heading] of [["/devices", "Devices"], ["/settings", "Settings"]]) {
       await page.goto(base() + path);
       await page.reload();
       await page.getByRole("heading", { name: heading, level: 1 }).waitFor();
@@ -398,8 +403,8 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
     s.devC = await pair(s.C, two.page, "e2e-device-C");
     const devs = (await dash(two.ctx, "GET", "/v1/dash/devices")).json.devices;
     assert.deepEqual(devs.map((d) => d.name), ["e2e-device-C"]);
-    assert.deepEqual((await dash(two.ctx, "GET", "/v1/dash/projects")).json.projects, []);
-    const one = (await dash(s.ctx1, "GET", "/v1/dash/projects")).json.projects;
+    assert.deepEqual(await ownProjects(two.ctx), []);
+    const one = await ownProjects(s.ctx1);
     assert.ok(one.some((p) => p.id === s.projectId), "account 1 owns the project");
     assert.ok(!(await dash(s.ctx1, "GET", "/v1/dash/devices")).json.devices.some((d) => d.name === "e2e-device-C"));
     await two.page.goto(`${base()}/devices`);
@@ -512,43 +517,25 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
     await page.getByRole("button", { name: "Rename e2e-device-C" }).click();
     await labelled(page, "devices (rename form)");
     await noOverflow(page, "devices (rename form)");
+    for (const section of ["", "/security", "/plan", "/data"]) {
+      await page.goto(`${base()}/settings${section}`);
+      await page.getByRole("tabpanel").getByRole("heading").first().waitFor();
+      await labelled(page, `settings${section}`);
+      await noOverflow(page, `settings${section}`);
+      await axe(page, `settings${section}`);
+    }
     await ctx.close();
   });
 
-  test("13. (M2) projects: create, rename, export download, delete, in the browser", async () => {
+  test("13. a synced repository in the browser: export download, then delete of the synced notes", async () => {
     const page = s.page1;
     const h = makeHome({ origin: origin() });
     s.M2 = h;
     const creds = await pair(h, page, "e2e-device-M2");
-    await page.goto(`${base()}/projects`);
-    await page.getByRole("heading", { name: "Projects", level: 1 }).waitFor();
-
-    await page.getByRole("button", { name: "New project" }).click();
-    await page.getByLabel("Project name").first().fill("e2e-made");
-    await page.getByRole("button", { name: "Create project" }).click();
-    const made = page.getByRole("link", { name: /e2e-made/ });
-    await made.waitFor();
-    const list = (await dash(s.ctx1, "GET", "/v1/dash/projects")).json.projects;
-    const project = list.find((p) => p.name === "e2e-made");
-    assert.ok(project, "created project is listed by the API");
-    assert.equal(project.kind, "repo");
-
-    await made.click();
-    await page.getByRole("heading", { name: "e2e-made", level: 1 }).waitFor();
-    await page.getByRole("tab", { name: "Settings" }).click();
-    await page.getByLabel("Project name").fill("e2e-renamed");
-    await page.getByRole("button", { name: "Save name" }).click();
-    await page.getByText("Renamed to e2e-renamed.").waitFor();
-    await page.getByRole("heading", { name: "e2e-renamed", level: 1 }).waitFor();
-    assert.ok((await dash(s.ctx1, "GET", "/v1/dash/projects")).json.projects.some((p) => p.name === "e2e-renamed"));
-
-    // A device pushes a record, so the export has something to prove.
-    const body = "m2 export body é";
-    const hash = createHash("sha256").update(body).digest("hex");
-    const pushed = await deviceApi(creds.token, "POST", `/v1/spaces/${project.id}/push`, {
-      body: { changes: [{ key: "notes/m2.md", kind: "note", visibility: "private", base: null, hash, body }] },
-    });
-    assert.equal(pushed.status, 200, JSON.stringify(pushed.json));
+    const { env } = await cliJson(h, ["decide", "--title", "Export me é", "--body", "Exported body.", "--tag", "t1", "--json"]);
+    const { serverProjectId: id } = (await sync(h)).project;
+    const project = (await ownProjects(s.ctx1)).find((p) => p.id === id);
+    assert.ok(project, "the synced repository is in the list");
 
     await page.goto(`${base()}/settings/data`);
     const [download] = await Promise.all([
@@ -558,29 +545,27 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
     assert.match(download.suggestedFilename(), /^mental-export-\d{4}-\d{2}-\d{2}\.json$/);
     const exported = JSON.parse(readFileSync(await download.path(), "utf8"));
     assert.equal(exported.account.emails[0].email, EMAIL1);
-    const mine = exported.projects.find((p) => p.project.id === project.id);
-    assert.ok(mine, "export lists the project");
-    assert.equal(mine.project.name, "e2e-renamed");
-    assert.deepEqual(mine.records.map((r) => [r.key, r.body, r.deleted]), [["notes/m2.md", body, false]]);
+    const mine = exported.projects.find((p) => p.project.id === id);
+    assert.equal(mine.project.name, project.name);
+    assert.equal(mine.records.find((r) => r.key === env.data.path).body, readFileSync(join(h.bundle, env.data.path), "utf8"));
 
-    await page.goto(`${base()}/projects/${project.id}`);
-    await page.getByRole("tab", { name: "Settings" }).click();
-    await page.getByRole("button", { name: "Delete project" }).click();
-    const confirmButton = page.getByRole("dialog").getByRole("button", { name: "Delete project" });
+    await page.goto(`${base()}/repositories/${id}/settings`);
+    await page.getByRole("button", { name: "Delete synced notes" }).click();
+    const confirmButton = page.getByRole("dialog").getByRole("button", { name: "Delete synced notes" });
     assert.equal(await confirmButton.isDisabled(), true, "delete needs the typed name");
-    await page.getByLabel(/Type e2e-renamed to confirm/).fill("e2e-renamed");
+    await page.getByLabel(`Type ${project.name} to confirm`).fill(project.name);
     await confirmButton.click();
-    await page.getByRole("heading", { name: "Projects", level: 1 }).waitFor();
-    await page.getByRole("link", { name: /e2e-renamed/ }).waitFor({ state: "detached" });
-    assert.ok(!(await dash(s.ctx1, "GET", "/v1/dash/projects")).json.projects.some((p) => p.id === project.id));
-    assert.equal((await deviceApi(creds.token, "GET", `/v1/spaces/${project.id}/changes`)).status, 403, "the space is gone");
+    await page.getByRole("heading", { name: "Repositories", level: 1 }).waitFor();
+    assert.ok(!(await ownProjects(s.ctx1)).some((p) => p.id === id));
+    assert.equal((await deviceApi(creds.token, "GET", `/v1/spaces/${id}/changes`)).status, 403, "the space is gone");
+    assert.ok(existsSync(join(h.bundle, env.data.path)), "the notes on the computer stay");
   });
 
   test("14. static assets served without the Worker carry the security headers", async () => {
     const html = await (await fetch(`${base()}/`)).text();
     const asset = /\/assets\/[^"]+\.js/.exec(html)?.[0];
     assert.ok(asset, "index.html references a hashed asset");
-    for (const path of ["/", "/projects", "/settings", asset]) {
+    for (const path of ["/", "/devices", "/settings", asset]) {
       const res = await fetch(base() + path);
       assert.equal(res.status, 200, path);
       assert.match(res.headers.get("content-security-policy") ?? "", /default-src 'self'.*frame-ancestors 'none'/, `${path} CSP`);
@@ -596,7 +581,7 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
     assert.equal(one.account.created, false, "second sign-in finds the same account");
     const devD = await pair(s.D, one.page, "e2e-device-D");
     const d = await sync(s.D);
-    const projects = (await dash(one.ctx, "GET", "/v1/dash/projects")).json.projects;
+    const projects = await ownProjects(one.ctx);
     assert.ok(projects.some((p) => p.id === d.project.serverProjectId));
     assert.ok(projects.some((p) => p.id === s.projectId));
     assert.equal((await deviceApi(devD.token, "GET", "/v1/me")).status, 200);
@@ -616,7 +601,7 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
     const again = await signIn(EMAIL1, undefined);
     assert.equal(again.account.created, true, "the same GitHub user gets a new account");
     assert.notEqual(again.account.id, one.account.id);
-    assert.deepEqual((await dash(again.ctx, "GET", "/v1/dash/projects")).json.projects, []);
+    assert.deepEqual(await ownProjects(again.ctx), []);
     assert.deepEqual((await dash(again.ctx, "GET", "/v1/dash/devices")).json.devices, []);
     // Account 2 is untouched by account 1's deletion.
     assert.equal((await deviceApi(s.devC.token, "GET", "/v1/me")).status, 200);
@@ -624,14 +609,6 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
     await one.ctx.close();
   });
 });
-
-const ALI_EMAIL = `ali-${rid}@e2e.test`;
-const PAUL_EMAIL = `paul-${rid}@e2e.test`;
-const SAM_EMAIL = `sam-${rid}@e2e.test`;
-const TEAM_ORIGIN = `github.com/e2e/team-${rid}`;
-const MOBILE = { width: 390, height: 844 };
-const INVITE_LINK_RE = /http:\/\/localhost:\d+\/join\/mtl_inv_[A-Za-z0-9]{32}/;
-const JOIN_TICKET_RE = /mtl_join_[A-Za-z0-9]{32}/;
 
 /** Records of one project as one device sees them over the real device API. */
 async function deviceChanges(token, projectId) {
@@ -668,8 +645,6 @@ function bundleBytes(h) {
   return out;
 }
 
-const overlayDir = (h, projectId, authorId) => join(h.home, ".cache", "mental", "pro", projectId, "peers", authorId);
-
 /** axe at wcag2a/2aa: fails on serious or critical violations. */
 async function axeCheck(page, what) {
   const res = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).analyze();
@@ -680,507 +655,6 @@ async function noOverflow(page, what) {
   const { sw, iw } = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
   assert.ok(sw <= iw, `${what}: horizontal scroll (${sw} > ${iw})`);
 }
-
-/** Creates an invite for `email` through the dashboard API of a signed-in context. Returns `{ id, link, code }`. */
-async function inviteVia(ctx, teamId, email, projectIds = [], role = "member") {
-  const r = await dash(ctx, "POST", `/v1/dash/teams/${teamId}/invites`, { email, role, project_ids: projectIds });
-  assert.equal(r.status, 200, JSON.stringify(r.json));
-  const link = r.json.invite.link;
-  return { id: r.json.invite.id, link, code: link.split("/join/")[1] };
-}
-
-describe("Mental Pro M3 end to end", { concurrency: false }, () => {
-  test("15. team setup in the browser: display name, team, team project with origin, role controls", async () => {
-    const ali = await signIn(ALI_EMAIL, undefined);
-    s.ali = ali;
-    const page = ali.page;
-    await page.goto(`${base()}/settings`);
-    await page.getByLabel("Display name").fill("Ali");
-    await page.getByRole("button", { name: "Save name" }).click();
-    await page.getByText("Name saved.").waitFor();
-    assert.equal((await dash(ali.ctx, "GET", "/v1/dash/me")).json.account.display_name, "Ali");
-
-    await page.goto(`${base()}/teams`);
-    await page.getByRole("button", { name: "New team" }).click();
-    await page.getByLabel("Team name").fill("E2E Team");
-    await page.getByRole("button", { name: "Create team" }).click();
-    await page.getByText("Created E2E Team.").waitFor();
-    await page.getByRole("link", { name: "E2E Team" }).click();
-    await page.getByRole("heading", { name: "E2E Team", level: 1 }).waitFor();
-    s.teamId = /\/teams\/(team_[A-Za-z0-9]+)/.exec(page.url())[1];
-    const teams = (await dash(ali.ctx, "GET", "/v1/dash/teams")).json.teams;
-    assert.deepEqual(teams.map((t) => [t.id, t.name, t.role]), [[s.teamId, "E2E Team", "owner"]]);
-
-    // The owner sees every admin tab.
-    for (const name of ["Members", "Projects", "Settings"]) await page.getByRole("tab", { name }).waitFor();
-    assert.equal(await page.getByRole("tab", { name: "Invites" }).count(), 0, "invites live on the Members tab now");
-    await page.getByRole("tab", { name: "Projects" }).click();
-    await page.getByLabel("Project name").fill("Team App");
-    await page.getByLabel("Repository origin (optional)").fill(TEAM_ORIGIN);
-    await page.getByRole("button", { name: "Create project" }).click();
-    await page.getByText("Created Team App.").waitFor();
-    await page.getByText(TEAM_ORIGIN, { exact: true }).waitFor();
-
-    const detail = (await dash(ali.ctx, "GET", `/v1/dash/teams/${s.teamId}`)).json;
-    assert.equal(detail.team.role, "owner");
-    assert.equal(detail.team.pro.active, true);
-    assert.equal(detail.team.pro.source, "owner", "the team holds Pro through its owner");
-    assert.equal(detail.projects.length, 1);
-    const project = detail.projects[0];
-    assert.equal(project.name, "Team App");
-    assert.deepEqual(project.origins, [TEAM_ORIGIN]);
-    assert.equal(project.join_policy, "admin");
-    assert.equal(project.my_role, "maintainer");
-    assert.equal(project.can_manage, true);
-    s.projectId = project.id;
-
-    // Role controls: the invite form offers roles, and the project page offers join policy and admitting.
-    await page.getByRole("tab", { name: "Members" }).click();
-    await page.getByRole("button", { name: "Invite", exact: true }).click();
-    await page.getByLabel("Role on the team").selectOption("admin");
-    await page.getByLabel("Role on the team").selectOption("member");
-    await page.keyboard.press("Escape");
-    await page.goto(`${base()}/projects/${s.projectId}/members`);
-    await page.getByRole("heading", { name: "Team App", level: 1 }).waitFor();
-    assert.ok(await page.getByRole("heading", { name: "Add someone from the team" }).isVisible());
-    await page.getByRole("tab", { name: "Settings" }).click();
-    assert.equal(await page.getByLabel("How team members join this project").inputValue(), "admin");
-
-    s.AH = makeHome({ origin: `git@github.com:e2e/team-${rid}.git` });
-    s.aliCreds = await pair(s.AH, page, "ali-laptop");
-    s.aliAccount = s.aliCreds && (await dash(ali.ctx, "GET", "/v1/dash/me")).json.account.id;
-  });
-
-  test("16. invite someone with no account: mail and dashboard show the same link; Paul signs in, accepts, copies the join command", async () => {
-    const ali = s.ali;
-    await ali.page.goto(`${base()}/teams/${s.teamId}`);
-    await ali.page.getByRole("button", { name: "Invite", exact: true }).click();
-    await ali.page.getByLabel("Email address").fill(PAUL_EMAIL);
-    await ali.page.getByLabel("Team App").check();
-    await ali.page.getByRole("button", { name: "Create invite" }).click();
-    await ali.page.getByText("This link is shown once.").waitFor();
-    const shown = (await ali.page.locator(".copyblock code").first().textContent()).trim();
-    assert.match(shown, INVITE_LINK_RE);
-
-    const mails = await waitFor(async () => {
-      const m = (await server.outbox(PAUL_EMAIL)).filter((x) => INVITE_LINK_RE.test(x.text));
-      return m.length ? m : null;
-    }, { what: "invite mail" });
-    assert.equal(INVITE_LINK_RE.exec(mails[0].text)[0], shown, "the mail carries the link the dashboard showed");
-    // The mail names neither the team nor the inviter (sender-chosen text); the join page shows them.
-    assert.equal(mails[0].subject, "You've been invited to a team on Mental");
-    assert.doesNotMatch(mails[0].text, /E2E Team/);
-    // The code is stored hashed and the link appears once: a reload no longer shows it.
-    await ali.page.reload();
-    await ali.page.getByRole("list", { name: "Team members and invites" }).getByText(PAUL_EMAIL, { exact: true }).waitFor();
-    assert.equal(await ali.page.getByText(shown).count(), 0, "the link is shown once");
-    const list = (await dash(ali.ctx, "GET", `/v1/dash/teams/${s.teamId}/invites`)).json.invites;
-    assert.equal(JSON.stringify(list).includes("mtl_inv_"), false, "no code in the invite list");
-    assert.equal(list.find((i) => i.email === PAUL_EMAIL).status, "pending");
-    s.paulInviteLink = shown;
-
-    // Paul, in a fresh browser context.
-    const ctx = await browser.newContext();
-    await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base() });
-    const page = await ctx.newPage();
-    s.paul = { ctx, page };
-    await page.goto(shown);
-    await page.getByRole("heading", { level: 1 }).first().waitFor();
-    await page.getByText("E2E Team").first().waitFor();
-    await page.getByText("Team App").first().waitFor();
-    await page.getByText(`p***@e2e.test`).first().waitFor();
-    assert.equal(await page.getByText(PAUL_EMAIL).count(), 0, "the full address is never shown");
-    await continueWithGitHub(page, gitHubUser(PAUL_EMAIL).login);
-    assert.equal(page.url(), shown, "GitHub sign-in returns to the invite");
-    await page.getByRole("button", { name: "Accept invite" }).waitFor();
-    assert.ok(await page.getByText(PAUL_EMAIL).first().isVisible(), "signed in as the invited address");
-    await page.getByRole("button", { name: "Accept invite" }).click();
-    await page.getByRole("heading", { name: "Connect your computer" }).waitFor();
-    for (const name of ["I have Mental", "I don't have Mental yet", "Let my agent do it"]) await page.getByRole("tab", { name }).waitFor();
-    await page.getByRole("tab", { name: "I don't have Mental yet" }).click();
-    await page.getByRole("button", { name: "Copy npx command" }).click();
-    await page.getByText("Copied").first().waitFor();
-    const copied = await page.evaluate(() => navigator.clipboard.readText());
-    assert.match(copied, /^npx -y github:afaraha8403\/mental join mtl_join_[A-Za-z0-9]{32}$/);
-    s.ticket = JOIN_TICKET_RE.exec(copied)[0];
-    assert.ok(await page.getByText(s.ticket).first().isVisible(), "the ticket is on the page too");
-    s.paulAccount = (await dash(ctx, "GET", "/v1/dash/me")).json.account.id;
-    const detail = (await dash(s.ali.ctx, "GET", `/v1/dash/teams/${s.teamId}`)).json;
-    assert.ok(detail.members.some((m) => m.account_id === s.paulAccount && m.status === "active" && m.role === "member"));
-  });
-
-  test("17. Paul runs the real `mental join <ticket> --yes` with no Mental installed; approves the code in his browser; the CLI binds and syncs", async () => {
-    s.PH = makeHome({ origin: `git@github.com:e2e/team-${rid}.git` });
-    assert.equal(existsSync(proCredentialsPath(s.PH.home)), false, "a clean home: no pro.json");
-    const run = startMental(s.PH.home, s.PH.root, ["join", s.ticket, "--yes", "--json", "--name", "paul-laptop"], cliEnv());
-    spawned.push(run.child);
-    const code = await waitFor(() => USER_CODE_RE.exec(run.stderr())?.[1], { what: "user code from mental join" });
-    assert.match(run.stderr(), /Joining Team App/);
-
-    const page = s.paul.page;
-    await page.goto(`${base()}/device`);
-    const input = page.getByLabel("Code from your terminal");
-    await input.click();
-    await input.pressSequentially(code);
-    await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByText(/joining the project/).waitFor();
-    assert.ok(await page.getByText("Team App", { exact: true }).first().isVisible(), "the target project is shown");
-    await page.getByRole("button", { name: "Approve", exact: true }).click();
-    await page.getByRole("heading", { name: "Device approved" }).waitFor();
-
-    const done = await run.done;
-    assert.equal(done.status, 0, done.stderr);
-    const out = JSON.parse(done.stdout);
-    assert.equal(out.ok, true);
-    assert.equal(out.data.bound, true);
-    assert.equal(out.data.paired, true);
-    assert.equal(out.data.project.id, s.projectId);
-    assert.equal(out.data.binding, s.PH.id);
-    assert.ok(existsSync(proCredentialsPath(s.PH.home)), "the join paired this computer");
-    s.paulCreds = loadProCredentials(s.PH.home);
-    const bindings = JSON.parse(readFileSync(join(s.PH.home, ".mental", "bindings.json"), "utf8")).bindings.find((b) => b.id === s.PH.id);
-    assert.equal(bindings.serverProjectId, s.projectId);
-    assert.ok(bindings.teamLinkedAt, "the binding records when it was linked to the team project");
-    // The ticket was spent by the grant: neither start nor redeem works again.
-    const redeem = await deviceApi(s.paulCreds.token, "POST", "/v1/join/redeem", { body: { join_ticket: s.ticket } });
-    assert.equal(redeem.status, 410);
-    const replay = await deviceApi("", "POST", "/v1/join/start", { body: { join_ticket: s.ticket, name: "again", platform: "linux" } });
-    assert.equal(replay.status, 410);
-    assert.equal(replay.json.error.code, "gone");
-    const devices = (await dash(s.paul.ctx, "GET", "/v1/dash/devices")).json.devices.map((d) => d.name);
-    assert.deepEqual(devices, ["paul-laptop"]);
-  });
-
-  test("18. a forwarded invite shows email_mismatch to another account, and another account cannot approve Paul's join code", async () => {
-    const sam = await signIn(SAM_EMAIL, undefined);
-    s.sam = sam;
-    // An invite addressed to someone else, opened by Sam.
-    const eve = await inviteVia(s.ali.ctx, s.teamId, `eve-${rid}@e2e.test`, [s.projectId]);
-    await sam.page.goto(eve.link);
-    await sam.page.getByRole("button", { name: "Accept invite" }).click();
-    await sam.page.getByRole("heading", { name: "This invite is for another address" }).waitFor();
-    assert.ok(await sam.page.getByText("e***@e2e.test").first().isVisible());
-    assert.ok(await sam.page.getByText(SAM_EMAIL).first().isVisible(), "says who Sam is signed in as");
-    const summary = await fetch(`${base()}/v1/invites/${eve.code}`).then((r) => r.json());
-    assert.equal(summary.invite.status, "pending", "the wrong account did not use the invite up");
-    const direct = await dash(sam.ctx, "POST", `/v1/dash/invites/${eve.code}/accept`);
-    assert.equal(direct.status, 403);
-    assert.equal(direct.json.error.code, "email_mismatch");
-
-    // A fresh ticket for Paul (a repeat accept hands out new tickets) and a code started from it.
-    const again = await dash(s.paul.ctx, "POST", `/v1/dash/invites/${s.paulInviteLink.split("/join/")[1]}/accept`);
-    assert.equal(again.status, 200, JSON.stringify(again.json));
-    const fresh = again.json.projects[0].join_ticket;
-    assert.notEqual(fresh, s.ticket);
-    const started = await deviceApi("", "POST", "/v1/join/start", { body: { join_ticket: fresh, name: "forwarded", platform: "linux" } });
-    assert.equal(started.status, 200, JSON.stringify(started.json));
-    const userCode = started.json.user_code;
-
-    await sam.page.goto(`${base()}/device`);
-    const input = sam.page.getByLabel("Code from your terminal");
-    await input.click();
-    await input.pressSequentially(userCode);
-    await sam.page.getByRole("button", { name: "Continue" }).click();
-    await sam.page.getByRole("alert").waitFor();
-    assert.equal(await sam.page.getByRole("button", { name: "Approve", exact: true }).count(), 0, "Sam gets no Approve button");
-    assert.equal((await dash(sam.ctx, "GET", `/v1/dash/device?user_code=${userCode}`)).status, 403);
-    for (const path of ["approve", "deny"]) {
-      assert.equal((await dash(sam.ctx, "POST", `/v1/dash/device/${path}`, { user_code: userCode })).status, 403, path);
-    }
-    const seen = await dash(s.paul.ctx, "GET", `/v1/dash/device?user_code=${userCode}`);
-    assert.equal(seen.json.request.status, "pending", "still pending after Sam's attempts");
-    assert.equal(seen.json.request.project.name, "Team App");
-    assert.equal((await dash(s.paul.ctx, "POST", "/v1/dash/device/deny", { user_code: userCode })).status, 200);
-    // The unused ticket stays available to Paul's account but nobody else's device can redeem it.
-    const samPair = await deviceApi(s.paulCreds.token, "POST", "/v1/join/redeem", { body: { join_ticket: fresh } });
-    assert.equal(samPair.status, 200, "Paul's own device may still redeem his fresh ticket");
-  });
-
-  test("19. team sync: a team decision reaches Paul's overlay, a private note and pre-link history never reach the server's team view", async () => {
-    // Ali writes history BEFORE linking: a hop and a decision.
-    await journal(s.AH, "Ali hop before linking");
-    const oldDecision = await cliJson(s.AH, ["decide", "--title", "Ali old decision", "--body", "Before linking.", "--tag", "t1", "--json"]);
-    assert.equal(oldDecision.r.status, 0, oldDecision.r.stderr);
-    const linked = await cliJson(s.AH, ["project", "link", "--json"]);
-    assert.equal(linked.r.status, 0, linked.r.stderr + linked.r.stdout);
-    assert.equal(linked.env.data.project.serverProjectId, s.projectId, "Ali's repo links to the team project by origin");
-    const binding = JSON.parse(readFileSync(join(s.AH.home, ".mental", "bindings.json"), "utf8")).bindings.find((b) => b.id === s.AH.id);
-    assert.ok(binding.teamLinkedAt, "linking a team project stamps the binding");
-
-    // After linking: a team decision and a private note.
-    const team = await cliJson(s.AH, ["decide", "--title", "Ali team decision", "--body", "Everyone should see this.", "--tag", "t1", "--json"]);
-    assert.equal(team.r.status, 0, team.r.stderr);
-    const privateNote = await cliJson(s.AH, ["note", "--title", "Ali private note", "--body", "Only for Ali.", "--tag", "t1", "--private", "--json"]);
-    assert.equal(privateNote.r.status, 0, privateNote.r.stderr);
-    const teamKey = team.env.data.path;
-    const privateKey = privateNote.env.data.path;
-    const oldKey = oldDecision.env.data.path;
-    const aliSync = await sync(s.AH);
-    assert.equal(aliSync.project.serverProjectId, s.projectId);
-
-    // Paul's own work, then his sync.
-    const paulDecision = await cliJson(s.PH, ["decide", "--title", "Paul team decision", "--body", "From Paul.", "--tag", "t1", "--json"]);
-    assert.equal(paulDecision.r.status, 0, paulDecision.r.stderr);
-    s.paulKey = paulDecision.env.data.path;
-    const paulSync = await sync(s.PH);
-    assert.ok(paulSync.peers.written >= 1, JSON.stringify(paulSync));
-
-    const overlay = overlayDir(s.PH, s.projectId, s.aliAccount);
-    assert.ok(filesUnder(overlay).includes(teamKey), `the team decision is in Paul's PeerOverlay: ${filesUnder(overlay)}`);
-    assert.match(readFileSync(join(overlay, teamKey), "utf8"), /Ali team decision/);
-    assert.equal(existsSync(join(s.PH.bundle, teamKey)), false, "and not in Paul's own OKF bundle");
-    assert.deepEqual(filesUnder(overlay).filter((f) => f === privateKey || f === oldKey), [], "no private note or old decision in the overlay");
-
-    // What the server shows Paul over the real device API.
-    const seen = await deviceChanges(s.paulCreds.token, s.projectId);
-    assert.equal(seen.status, 200);
-    const keys = seen.json.changes.map((c) => `${c.author_id}|${c.key}`);
-    assert.ok(keys.includes(`${s.aliAccount}|${teamKey}`));
-    assert.equal(keys.includes(`${s.aliAccount}|${privateKey}`), false, "the private note is not in Paul's changes");
-    assert.equal(keys.includes(`${s.aliAccount}|${oldKey}`), false, "pre-link history is not in Paul's changes");
-    assert.equal(seen.json.changes.some((c) => c.author_id === s.aliAccount && /Ali hop before linking/.test(c.body ?? "")), false, "the hop Ali wrote before linking is private");
-    assert.ok(seen.json.changes.every((c) => typeof c.author_id === "string" && c.author_id.startsWith("acc_")), "every record carries author_id");
-    // Control: Ali sees his own private records, with the right visibility.
-    const mine = await deviceChanges(s.aliCreds.token, s.projectId);
-    const byKey = Object.fromEntries(mine.json.changes.filter((c) => c.author_id === s.aliAccount).map((c) => [c.key, c.visibility]));
-    assert.equal(byKey[teamKey], "team");
-    assert.equal(byKey[privateKey], "private");
-    assert.equal(byKey[oldKey], "private", "an old record syncs, but privately");
-    const oldHop = mine.json.changes.find((c) => c.kind === "hop" && /Ali hop before linking/.test(c.body ?? ""));
-    assert.equal(oldHop?.visibility, "private");
-    // Ali pulls Paul's decision into his own overlay.
-    await sync(s.AH);
-    assert.ok(filesUnder(overlayDir(s.AH, s.projectId, s.paulAccount)).includes(s.paulKey));
-  });
-
-  test("19b. a T3 thread link stays with Ali: Paul gets the entry without it, and loses the entry when Ali makes that day private", async () => {
-    const t3 = join(s.AH.home, "t3");
-    mkdirSync(join(t3, "userdata"), { recursive: true });
-    writeFileSync(join(t3, "userdata", "environment-id"), "11111111-2222-3333-4444-555555555555\n");
-    await journal(s.AH, "Ali hop in a thread", { T3CODE_HOME: t3, T3CODE_THREAD_ID: "ali-thread" });
-    const dir = join(s.AH.bundle, "journal");
-    const file = filesUnder(dir).map((f) => join(dir, f)).find((f) => /Ali hop in a thread/.test(readFileSync(f, "utf8")));
-    const link = /^Ref: https:\/\/app\.t3\.codes\/threads\/.*ali-thread\n/m;
-    assert.match(readFileSync(file, "utf8"), link, "Ali's own journal has the link");
-    // An entry of the minute in which the project was linked counts as history, so this one gets a later time.
-    writeFileSync(file, readFileSync(file, "utf8").replace(/^## \d\d:\d\d(?= — Ali hop in a thread)/m, "## 23:59"));
-    const overlay = overlayDir(s.PH, s.projectId, s.aliAccount);
-    const paulHas = async () => {
-      await sync(s.AH);
-      await sync(s.PH);
-      return filesUnder(overlay).filter((f) => f.startsWith("journal/")).map((f) => readFileSync(join(overlay, f), "utf8")).join("\n");
-    };
-
-    const paul = await paulHas();
-    assert.match(paul, /Ali hop in a thread[\s\S]*Resume: next after Ali hop in a thread/);
-    assert.doesNotMatch(paul, /t3\.codes|ali-thread/);
-    assert.doesNotMatch(JSON.stringify((await deviceChanges(s.paulCreds.token, s.projectId)).json), /t3\.codes|ali-thread/);
-    assert.match(JSON.stringify((await deviceChanges(s.aliCreds.token, s.projectId)).json), /ali-thread/, "Ali's other computers still get it");
-
-    // Paul holds it under another key than Ali does, and the withdrawal must still find it.
-    writeFileSync(file, readFileSync(file, "utf8").replace("---\n", "---\nvisibility: private\n"));
-    assert.doesNotMatch(await paulHas(), /Ali hop in a thread/);
-  });
-
-  test("20. removal: Ali removes Paul in the dashboard; Paul's next sync purges and unlinks, a further sync creates nothing, the audit log shows it", async () => {
-    const page = s.ali.page;
-    await page.goto(`${base()}/teams/${s.teamId}`);
-    await page.getByRole("tab", { name: "Members" }).click();
-    const handle = (await dash(s.ali.ctx, "GET", `/v1/dash/teams/${s.teamId}`)).json.members.find((m) => m.account_id === s.paulAccount).handle;
-    await page.getByLabel(`Role for ${handle}`).waitFor();
-    await page.getByRole("button", { name: `Remove ${handle}` }).first().click();
-    await page.getByRole("button", { name: `Remove ${handle}`, exact: true }).last().click();
-    await page.getByText(`Removed ${handle}.`).waitFor();
-
-    const before = bundleBytes(s.PH);
-    assert.ok(Object.keys(before).includes(s.paulKey));
-    const overlay = overlayDir(s.PH, s.projectId, s.aliAccount);
-    assert.ok(existsSync(overlay), "Paul has an overlay before the purge");
-    const purged = await cliJson(s.PH, ["sync", "--json"]);
-    assert.equal(purged.r.status, 0, purged.r.stderr + purged.r.stdout);
-    assert.equal(purged.env.data.purged, true);
-    assert.equal(existsSync(join(s.PH.home, ".cache", "mental", "pro", s.projectId)), false, "overlay and project cache are gone");
-    assert.deepEqual(bundleBytes(s.PH), before, "Paul's own OKF records are untouched");
-    const binding = JSON.parse(readFileSync(join(s.PH.home, ".mental", "bindings.json"), "utf8")).bindings.find((b) => b.id === s.PH.id);
-    assert.equal(binding.serverProjectId, undefined, "unlinked");
-    assert.equal(binding.purgedFrom, s.projectId);
-
-    const projectsBefore = (await dash(s.paul.ctx, "GET", "/v1/dash/projects")).json.projects.length;
-    const again = await cliJson(s.PH, ["sync", "--json"]);
-    assert.equal(again.r.status, 2, again.r.stdout);
-    assert.equal(again.env.error.code, "purged");
-    assert.equal((await dash(s.paul.ctx, "GET", "/v1/dash/projects")).json.projects.length, projectsBefore, "no new project was created");
-    assert.equal((await deviceApi(s.paulCreds.token, "GET", "/v1/projects")).json.projects.length, 0);
-    const space = await deviceApi(s.paulCreds.token, "GET", `/v1/spaces/${s.projectId}/changes?since=0`);
-    assert.equal(space.status, 403);
-    assert.equal(space.json.error.purge, true);
-    assert.equal((await deviceApi(s.paulCreds.token, "GET", `/v1/projects/${s.projectId}`)).json.error.purge, true);
-
-    await page.getByRole("tab", { name: "Settings" }).click();
-    await page.getByRole("table").getByText("team.member.remove").waitFor();
-    const entries = (await dash(s.ali.ctx, "GET", `/v1/dash/audit?team=${s.teamId}`)).json.entries;
-    const removal = entries.find((e) => e.action === "team.member.remove");
-    assert.equal(removal.target, `account:${s.paulAccount}`);
-    assert.equal(removal.actor_account_id, s.aliAccount);
-    assert.equal(entries.filter((e) => e.action === "team.member.remove").length, 1, "one audit row, not one per repeated sync");
-  });
-
-  test("21. request to join: a member asks, an admin approves, the member's device then gets 200", async () => {
-    const sam = s.sam;
-    const invite = await inviteVia(s.ali.ctx, s.teamId, SAM_EMAIL, []);
-    await sam.page.goto(invite.link);
-    await sam.page.getByRole("button", { name: "Accept invite" }).click();
-    await sam.page.getByRole("heading", { name: "Connect your computer" }).waitFor().catch(() => {});
-    await sam.page.getByText(/You joined/).waitFor();
-    s.SH = makeHome({ origin: `git@github.com:e2e/team-${rid}.git` });
-    s.samCreds = await pair(s.SH, sam.page, "sam-laptop");
-    s.samAccount = (await dash(sam.ctx, "GET", "/v1/dash/me")).json.account.id;
-    const noAccess = await deviceApi(s.samCreds.token, "GET", `/v1/projects/${s.projectId}`);
-    assert.equal(noAccess.status, 403);
-    assert.equal(noAccess.json.error.purge, undefined, "a stranger gets a plain 403");
-
-    // Ali switches the project to "request".
-    const aliPage = s.ali.page;
-    await aliPage.goto(`${base()}/projects/${s.projectId}`);
-    await aliPage.getByRole("tab", { name: "Settings" }).click();
-    await aliPage.getByLabel("How team members join this project").selectOption("request");
-    await aliPage.getByText("Team members can now ask to join.").waitFor();
-
-    // Sam clicks Request.
-    await sam.page.goto(`${base()}/projects/${s.projectId}/members`);
-    await sam.page.getByRole("button", { name: "Request to join" }).click({ timeout: 8000 }).catch(async (e) => {
-      throw new Error(`${e.message}\n--- page text ---\n${await sam.page.locator("body").innerText()}`);
-    });
-    await sam.page.getByText(/Request sent\./).waitFor();
-    assert.equal((await deviceApi(s.samCreds.token, "GET", `/v1/projects/${s.projectId}`)).status, 403, "a pending request opens nothing");
-
-    // Ali approves.
-    await aliPage.goto(`${base()}/projects/${s.projectId}/members`);
-    await aliPage.getByRole("heading", { name: "Requests to join" }).waitFor();
-    await aliPage.getByRole("button", { name: /^Approve/ }).click();
-    await aliPage.getByText(/Approved/).waitFor();
-    const got = await deviceApi(s.samCreds.token, "GET", `/v1/projects/${s.projectId}`);
-    assert.equal(got.status, 200, JSON.stringify(got.json));
-    assert.ok(got.json.members.some((m) => m.account_id === s.samAccount && m.role === "member"));
-    assert.equal((await deviceChanges(s.samCreds.token, s.projectId)).status, 200);
-    const entries = (await dash(s.ali.ctx, "GET", `/v1/dash/audit?team=${s.teamId}`)).json.entries.map((e) => e.action);
-    for (const a of ["project.join_policy", "project.member.request", "project.member.approve", "invite.accept"]) assert.ok(entries.includes(a), `audit has ${a}`);
-  });
-
-  test("22. accessibility smoke at 390 px on the team, invite, members and join pages", async () => {
-    // Team pages as Ali.
-    const ctx = await browser.newContext({ viewport: MOBILE, storageState: await s.ali.ctx.storageState() });
-    const page = await ctx.newPage();
-    await page.goto(`${base()}/teams`);
-    await page.getByRole("heading", { name: "Teams", level: 1 }).waitFor();
-    await noOverflow(page, "teams");
-    await axeCheck(page, "teams");
-    await page.getByRole("link", { name: "E2E Team" }).click();
-    await page.getByRole("heading", { name: "E2E Team", level: 1 }).waitFor();
-    for (const tab of ["Members", "Projects", "Settings"]) {
-      await page.getByRole("tab", { name: tab }).click();
-      await noOverflow(page, `team ${tab}`);
-      await axeCheck(page, `team ${tab}`);
-    }
-    await page.goto(`${base()}/projects/${s.projectId}`);
-    await page.getByRole("heading", { name: "Team App", level: 1 }).waitFor();
-    for (const tab of ["Overview", "Members", "Settings"]) {
-      await page.getByRole("tab", { name: tab }).click();
-      await noOverflow(page, `project ${tab}`);
-      await axeCheck(page, `project ${tab}`);
-    }
-    await page.goto(`${base()}/projects`);
-    await page.getByRole("list", { name: "Projects" }).waitFor();
-    await noOverflow(page, "projects list");
-    await axeCheck(page, "projects list");
-    for (const [section, path] of [["profile", "/settings"], ["security", "/settings/security"], ["plan", "/settings/plan"], ["data", "/settings/data"]]) {
-      await page.goto(`${base()}${path}`);
-      await page.getByRole("heading", { name: "Settings", level: 1 }).waitFor();
-      await noOverflow(page, `settings ${section}`);
-      await axeCheck(page, `settings ${section}`);
-    }
-    // The old address still works and lands on Profile.
-    await page.goto(`${base()}/account`);
-    await page.getByRole("heading", { name: "Settings", level: 1 }).waitFor();
-    assert.equal(new URL(page.url()).pathname, "/settings");
-    await ctx.close();
-
-    // Join page: signed out summary, mismatch, and the connect page.
-    const conn = `conn-${rid}@e2e.test`;
-    const invite = await inviteVia(s.ali.ctx, s.teamId, conn, [s.projectId]);
-    const out = await browser.newContext({ viewport: MOBILE });
-    const outPage = await out.newPage();
-    await outPage.goto(invite.link);
-    await outPage.getByRole("link", { name: "Continue with GitHub" }).waitFor();
-    await noOverflow(outPage, "join (signed out)");
-    await axeCheck(outPage, "join (signed out)");
-    await out.close();
-
-    const mismatch = await browser.newContext({ viewport: MOBILE, storageState: await s.sam.ctx.storageState() });
-    const mmPage = await mismatch.newPage();
-    await mmPage.goto(invite.link);
-    await mmPage.getByRole("button", { name: "Accept invite" }).click();
-    await mmPage.getByRole("heading", { name: "This invite is for another address" }).waitFor();
-    await noOverflow(mmPage, "join (mismatch)");
-    await axeCheck(mmPage, "join (mismatch)");
-    await mismatch.close();
-
-    const acct = await signIn(conn, MOBILE);
-    await acct.page.goto(invite.link);
-    await acct.page.getByRole("button", { name: "Accept invite" }).waitFor();
-    await noOverflow(acct.page, "join (signed in)");
-    await axeCheck(acct.page, "join (signed in)");
-    await acct.page.getByRole("button", { name: "Accept invite" }).click();
-    await acct.page.getByRole("heading", { name: "Connect your computer" }).waitFor();
-    for (const tab of ["I have Mental", "I don't have Mental yet", "Let my agent do it"]) {
-      await acct.page.getByRole("tab", { name: tab }).click();
-      await noOverflow(acct.page, `connect ${tab}`);
-      await axeCheck(acct.page, `connect ${tab}`);
-    }
-    await acct.ctx.close();
-  });
-
-  test("23. team admin: Sam, promoted to admin, renames a team project, manages its origin from the device, and deletes it in the browser", async () => {
-    const made = await dash(s.ali.ctx, "POST", `/v1/dash/teams/${s.teamId}/projects`, { name: "Disposable" });
-    assert.equal(made.status, 200, JSON.stringify(made.json));
-    const id = made.json.project.id;
-    const page = s.sam.page;
-    const gate = await deviceApi(s.samCreds.token, "POST", `/v1/projects/${id}/origins`, { body: { origin: "github.com/e2e/nope" } });
-    assert.equal(gate.status, 403, "a plain team member cannot manage origins");
-
-    const promoted = await dash(s.ali.ctx, "POST", `/v1/dash/teams/${s.teamId}/members/${s.samAccount}/role`, { role: "admin" });
-    assert.equal(promoted.status, 200, JSON.stringify(promoted.json));
-
-    await page.goto(`${base()}/teams/${s.teamId}`);
-    await page.getByRole("tab", { name: "Projects" }).click();
-    await page.getByRole("link", { name: "Disposable", exact: true }).click();
-    await page.getByRole("heading", { name: "Disposable", level: 1 }).waitFor();
-    await page.getByRole("tab", { name: "Settings" }).click();
-    await page.getByLabel("Project name").fill("Disposable Renamed");
-    await page.getByRole("button", { name: "Save name" }).click();
-    await page.getByText("Renamed to Disposable Renamed.").waitFor();
-    const listed = (await dash(s.ali.ctx, "GET", `/v1/dash/teams/${s.teamId}`)).json.projects;
-    assert.ok(listed.some((p) => p.id === id && p.name === "Disposable Renamed"));
-
-    const origin = `github.com/e2e/disposable-${rid}`;
-    assert.equal((await deviceApi(s.samCreds.token, "POST", `/v1/projects/${id}/origins`, { body: { origin } })).status, 200);
-    assert.equal((await deviceApi(s.samCreds.token, "GET", `/v1/projects/${id}`)).status, 403, "the admin is not a project member, so the space view stays closed");
-    const withOrigin = (await dash(s.ali.ctx, "GET", `/v1/dash/teams/${s.teamId}`)).json.projects.find((p) => p.id === id);
-    assert.deepEqual(withOrigin.origins, [origin]);
-    assert.equal((await deviceApi(s.samCreds.token, "DELETE", `/v1/projects/${id}/origins?origin=${encodeURIComponent(origin)}`)).status, 200);
-
-    await page.getByRole("button", { name: "Delete project" }).click();
-    const confirmButton = page.getByRole("dialog").getByRole("button", { name: "Delete project" });
-    assert.equal(await confirmButton.isDisabled(), true, "delete needs the typed name");
-    await page.getByLabel(/Type Disposable Renamed to confirm/).fill("Disposable Renamed");
-    await confirmButton.click();
-    await page.getByRole("heading", { name: "Projects", level: 1 }).waitFor();
-    const after = (await dash(s.ali.ctx, "GET", `/v1/dash/teams/${s.teamId}`)).json.projects;
-    assert.ok(!after.some((p) => p.id === id), "the project is gone");
-    const actions = (await dash(s.ali.ctx, "GET", `/v1/dash/audit?team=${s.teamId}`)).json.entries.map((e) => e.action);
-    for (const a of ["team.project.rename", "team.project.delete"]) assert.ok(actions.includes(a), `audit has ${a}`);
-  });
-});
 
 // --- Identity build (plan Appendix F): no free Pro, grace, lineage, profiles, restore, presence ---
 
@@ -1215,7 +689,7 @@ describe("Mental Pro identity end to end", { concurrency: false }, () => {
     const me = (await dash(acct.ctx, "GET", "/v1/dash/me")).json;
     assert.deepEqual(me.entitlements, []);
     assert.deepEqual(me.pro, { active: false, source: null, ends_at: null, grace_until: null });
-    await acct.page.goto(`${base()}/projects`);
+    await acct.page.goto(`${base()}/devices`);
     const before = await proBanner(acct.page);
     assert.equal(before.state, "none");
     assert.match(before.text, /Pro is not active on this account/);
@@ -1276,7 +750,7 @@ describe("Mental Pro identity end to end", { concurrency: false }, () => {
     assert.equal(push.json.error.code, "pro_lapsed");
     assert.equal(push.json.error.grace_until, state.grace_until);
 
-    await page.goto(`${base()}/projects`);
+    await page.goto(`${base()}/devices`);
     const banner = await proBanner(page);
     assert.equal(banner.state, "grace");
     assert.match(banner.text, new RegExp(`read-only until ${(await dayFormat(page, state.grace_until)).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
@@ -1412,7 +886,7 @@ describe("Mental Pro identity end to end", { concurrency: false }, () => {
     assert.equal(pinned.find((b) => b.id === B.id).proProfile, "work");
 
     // Each account holds exactly its own repo's project.
-    const origins = async (acct) => (await dash(acct.ctx, "GET", "/v1/dash/projects")).json.projects.flatMap((p) => p.origins);
+    const origins = async (acct) => (await ownProjects(acct.ctx)).map((p) => `github.com/${p.repository}`);
     assert.deepEqual(await origins(personal), [norm(oA)]);
     assert.deepEqual(await origins(work), [norm(oB)]);
     const pa = sa.project.serverProjectId;
@@ -1496,71 +970,6 @@ describe("Mental Pro identity end to end", { concurrency: false }, () => {
     assert.equal((await sync(s.RB)).pulled, 0);
     assert.equal(existsSync(join(s.RB.bundle, path)), false);
   });
-
-  test("31. per-device presence: two devices of one account publish two presence keys; a teammate sees one person with both branches", async () => {
-    const owner = await signIn(uniq("ola"), undefined);
-    await dash(owner.ctx, "POST", "/v1/dash/account/name", { display_name: "Ola" });
-    const created = await dash(owner.ctx, "POST", "/v1/dash/teams", { name: "Presence Team" });
-    assert.equal(created.status, 200, JSON.stringify(created.json));
-    const teamId = created.json.team.id;
-    const o = origin();
-    const projectOrigin = o.replace(/^git@/, "").replace(":", "/").replace(/\.git$/, "");
-    const proj = await dash(owner.ctx, "POST", `/v1/dash/teams/${teamId}/projects`, { name: "Presence App", origin: projectOrigin });
-    assert.equal(proj.status, 200, JSON.stringify(proj.json));
-    const projectId = proj.json.project.id;
-
-    const tess = await signIn(uniq("tess"), undefined, { pro: false });
-    await dash(tess.ctx, "POST", "/v1/dash/account/name", { display_name: "Tess" });
-    const invite = await inviteVia(owner.ctx, teamId, tess.account.email, [projectId]);
-    const accepted = await dash(tess.ctx, "POST", `/v1/dash/invites/${invite.code}/accept`);
-    assert.equal(accepted.status, 200, JSON.stringify(accepted.json));
-    const tessAccount = (await dash(tess.ctx, "GET", "/v1/dash/me")).json.account.id;
-    const ownerAccount = (await dash(owner.ctx, "GET", "/v1/dash/me")).json.account.id;
-    const admit = await dash(owner.ctx, "POST", `/v1/dash/projects/${projectId}/members`, { account_id: tessAccount, role: "member" });
-    assert.equal(admit.status, 200, JSON.stringify(admit.json));
-
-    s.OA = makeHome({ origin: o });
-    s.OB = makeHome({ origin: o });
-    s.TE = makeHome({ origin: o });
-    await pair(s.OA, owner.page, "e2e-ola-1");
-    const ob = await approveFrom(s.OA, s.OB, "e2e-ola-2");
-    const te = await pair(s.TE, tess.page, "e2e-tess-1");
-    for (const h of [s.OA, s.OB, s.TE]) {
-      const link = await cliJson(h, ["project", "link", "--json"]);
-      assert.equal(link.r.status, 0, link.r.stderr + link.r.stdout);
-      assert.equal(link.env.data.project.serverProjectId, projectId);
-    }
-    git(s.OB.root, ["checkout", "-b", "feature-b"], s.OB.home);
-    writeFileSync(join(s.OA.root, "a.ts"), "x\n");
-    writeFileSync(join(s.OB.root, "b.ts"), "x\n");
-    const publish = async (h, task, file) => {
-      const f = await cliJson(h, ["focus", task, "--path", file, "--json"]);
-      assert.equal(f.r.status, 0, f.r.stderr + f.r.stdout);
-      const r = await cli(h, ["sync", "--background", "--json"]);
-      assert.equal(r.status, 0, r.stderr + r.stdout);
-    };
-    await publish(s.OA, "Alpha work", "a.ts");
-    await sleep(40);
-    await publish(s.OB, "Beta work", "b.ts");
-
-    const live = (await deviceChanges(te.token, projectId)).json.changes.filter((c) => c.kind === "presence" && c.author_id === ownerAccount && !c.deleted);
-    assert.equal(live.length, 2, `two presence records: ${JSON.stringify(live.map((c) => c.key))}`);
-    for (const c of live) assert.match(c.key, /^presence\/dev_[A-Za-z0-9]+$/);
-    assert.equal(new Set(live.map((c) => c.key)).size, 2);
-    assert.deepEqual(live.map((c) => c.key).sort(), [`presence/${(await loadProCredentials(s.OA.home)).deviceId}`, `presence/${ob.deviceId}`].sort());
-
-    await sync(s.TE);
-    const shown = (await cliJson(s.TE, ["team", "show", "--json"])).env.data;
-    const rows = shown.peers.filter((p) => p.handle.toLowerCase() === "ola");
-    assert.equal(rows.length, 1, "one entry per person");
-    assert.equal(rows[0].devices.length, 2);
-    assert.deepEqual(rows[0].devices.map((d) => d.branch).sort(), ["feature-b", "main"]);
-    assert.equal(rows[0].focus.text, "Beta work", "the newest focus wins");
-    assert.deepEqual([...rows[0].paths].sort(), ["a.ts", "b.ts"]);
-    const text = (await cli(s.TE, ["team", "show"])).stdout;
-    assert.match(text, /device [^ ]+ — .*branch feature-b/);
-    assert.match(text, /device [^ ]+ — .*branch main/);
-  });
 });
 
 describe("Mental Pro onboarding end to end", { concurrency: false }, () => {
@@ -1634,7 +1043,7 @@ describe("Mental Pro onboarding end to end", { concurrency: false }, () => {
     await sync(h);
     const gh = server.github.fake;
     const { login } = (await dash(acct.ctx, "GET", "/v1/dash/me")).json.github;
-    const name = (await dash(acct.ctx, "GET", "/v1/dash/projects")).json.projects[0].origins[0].replace("github.com/", "");
+    const name = (await ownProjects(acct.ctx))[0].repository;
     await page.reload();
     await page.getByRole("link", { name: new RegExp(`^${name}.*App not installed`) }).waitFor();
     assert.equal(await page.getByRole("heading", { name: "Get started" }).count(), 0, "the checklist is done");
@@ -1652,74 +1061,6 @@ describe("Mental Pro onboarding end to end", { concurrency: false }, () => {
     await notes.getByText(/First hop/).waitFor();
     await acct.ctx.close();
     rmSync(h.home, { recursive: true, force: true });
-  });
-});
-
-describe("Mental Pro move to a team end to end", { concurrency: false }, () => {
-  test("35. a repo synced alone moves to a new team in the browser, keeps syncing, and a teammate invited from the project Members tab joins it", async () => {
-    const ali = await signIn(uniq("mover"), undefined);
-    const page = ali.page;
-    const H = makeHome({ origin: `git@github.com:e2e/moved-${rid}.git` });
-    s.mover = H;
-    await pair(H, page, "mover-laptop");
-    await journal(H, "Before the move");
-    await sync(H);
-    const mine = (await dash(ali.ctx, "GET", "/v1/dash/projects")).json.projects;
-    assert.equal(mine.length, 1, "the first sync created one personal project");
-    const project = mine[0];
-    assert.equal(project.team, null);
-    const teamResp = await dash(ali.ctx, "POST", "/v1/dash/teams", { name: "Mover Team" });
-    assert.equal(teamResp.status, 200, JSON.stringify(teamResp.json));
-
-    // Alone: the Members tab says so and offers the move.
-    await page.goto(`${base()}/projects/${project.id}`);
-    await page.getByRole("tab", { name: "Members" }).click();
-    await page.getByText("Only you").first().waitFor();
-    await page.getByRole("tab", { name: "Settings" }).click();
-    await page.getByRole("tabpanel", { name: "Settings" }).getByRole("button", { name: "Move to a team" }).click();
-    await page.getByRole("dialog").getByLabel("Team", { exact: true }).selectOption({ label: "Mover Team" });
-    await page.getByRole("button", { name: "Move project" }).click();
-    await page.getByText(/now belongs to Mover Team/).waitFor();
-    const moved = (await dash(ali.ctx, "GET", `/v1/dash/projects/${project.id}`)).json;
-    assert.equal(moved.project.team.name, "Mover Team");
-    assert.equal(moved.project.id, project.id, "same project id");
-    assert.deepEqual(moved.members.filter((m) => m.status === "active").map((m) => m.role), ["maintainer"]);
-
-    // The computer that was already syncing keeps syncing, and still holds its history.
-    await journal(H, "After the move");
-    const after = await sync(H);
-    assert.equal(after.pushed >= 0, true);
-    assert.ok(titles(H).includes("Before the move"), "local history is untouched");
-
-    // Invite a teammate from the project Members tab.
-    const mateEmail = uniq("mate");
-    await page.getByRole("tab", { name: "Members" }).click();
-    await page.getByRole("button", { name: "Invite by email" }).click();
-    await page.getByLabel("Email address").fill(mateEmail);
-    await page.getByRole("button", { name: "Create invite" }).click();
-    await page.getByText("This link is shown once.").waitFor();
-    const link = (await page.locator(".copyblock code").first().textContent()).trim();
-    assert.match(link, INVITE_LINK_RE);
-    await page.getByRole("button", { name: "Done" }).click();
-
-    const mate = await signIn(mateEmail, undefined);
-    await mate.page.goto(link);
-    await mate.page.getByRole("button", { name: "Accept invite" }).click();
-    await mate.page.getByRole("heading", { name: "Connect your computer" }).waitFor();
-
-    // Both people see the project with two members.
-    for (const who of [ali, mate]) {
-      const detail = (await dash(who.ctx, "GET", `/v1/dash/projects/${project.id}`)).json;
-      assert.equal(detail.members.filter((m) => m.status === "active").length, 2);
-    }
-    await mate.page.goto(`${base()}/projects`);
-    const row = mate.page.getByRole("link", { name: /Mover Team/ });
-    await row.waitFor();
-    assert.match(await row.innerText(), /2 members/);
-    await page.goto(`${base()}/projects/${project.id}/members`);
-    await page.getByRole("list", { name: "Project members and invites" }).getByRole("listitem").nth(1).waitFor();
-    await mate.ctx.close();
-    await ali.ctx.close();
   });
 });
 
@@ -1752,7 +1093,7 @@ describe("Mental Pro GitHub sign-in end to end", { concurrency: false }, () => {
     assert.equal(done.status, 0, done.stderr);
     await journal(H, "Signed in through GitHub");
     await sync(H);
-    assert.equal((await dash(ctx, "GET", "/v1/dash/projects")).json.projects.length, 1, "the sync created the project");
+    assert.equal((await ownProjects(ctx)).length, 1, "the sync created the project");
 
     // The tokens stay encrypted in D1 and never reach the browser, the CLI or the logs.
     assert.ok(server.github.fake.tokens().length >= 2, "the fake issued an access and a refresh token");
@@ -1813,5 +1154,218 @@ describe("Mental Pro GitHub sign-in end to end", { concurrency: false }, () => {
     await owner.page.goto(`${base()}/`);
     await owner.page.getByText(`@${ownerMe.github.login}`).first().waitFor();
     for (const c of [ctx1, ctx2, ctx3, owner.ctx]) await c.close();
+  });
+});
+
+describe("Mental Pro team sync end to end", { concurrency: false }, () => {
+  const org = `org-${rid}`;
+  /** One person with a browser and a computer that has the repository `name`. */
+  async function person(name, tag, level) {
+    const email = uniq(tag);
+    const { login } = gitHubUser(email);
+    server.github.fake.setPermission(name, login, level);
+    const { ctx, page, account } = await signIn(email, undefined, { pro: false });
+    const h = makeHome({ origin: `git@github.com:${name}.git` });
+    const p = { ctx, page, account, login, h };
+    s[`team-${tag}`] = h;
+    return p;
+  }
+  const write = async (p, kind, title, ...extra) => {
+    const { r, env } = await cliJson(p.h, [kind, "--title", title, "--body", `Body of ${title}.`, "--tag", "e2e", ...extra, "--json"]);
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    return env.data.path;
+  };
+  /** Whether the computer of a person holds a teammate's note with this text. */
+  const finds = (p, text) => {
+    const cache = join(p.h.home, ".cache", "mental", "pro");
+    return filesUnder(cache).some((f) => f.includes("/peers/") && readFileSync(join(cache, f), "utf8").includes(text));
+  };
+  const tab = (p) => p.page.getByRole("tabpanel");
+  const click = (p, button) => p.page.getByRole("button", { name: button, exact: true }).click();
+
+  test("38. two people of one repository: turn on, join, share, pick older notes, remove, let back, leave and take back", async () => {
+    const name = `${org}/app`;
+    server.github.fake.addRepo({ owner: org, name: "app" });
+    server.github.fake.install(org);
+    const ali = await person(name, "tsali", "admin");
+    const paul = await person(name, "tspaul", "write");
+    s.tsAli = ali;
+    s.tsPaul = paul;
+
+    // The plan of the repository pays for both, also for their own sync.
+    await ali.page.goto(`${base()}/`);
+    await ali.page.getByRole("link", { name: new RegExp(name) }).click();
+    await ali.page.getByRole("tab", { name: "Team" }).click();
+    await tab(ali).getByText(/needs a plan for this repository/).waitFor();
+    server.grantRepo(name);
+    for (const p of [ali, paul]) {
+      await pair(p.h, p.page, `${p.login}-laptop`);
+      await write(p, "decide", `Old decision of ${p.login}`);
+      await sync(p.h);
+    }
+
+    // `mental team join` leads to the page. Ali turns it on and joins.
+    const lead = await cliJson(ali.h, ["team", "join", "--no-open", "--json"]);
+    assert.equal(lead.r.status, 0, lead.r.stderr);
+    await ali.page.goto(lead.env.data.url.includes("/team") ? lead.env.data.url : ali.page.url().replace(/\/device.*/, "/"));
+    if (!lead.env.data.url.includes("/team")) {
+      await ali.page.getByRole("link", { name: new RegExp(name) }).click();
+      await ali.page.getByRole("tab", { name: "Team" }).click();
+    }
+    await click(ali, "Turn on team sync");
+    await tab(ali).getByText(/Nobody has joined yet/).waitFor();
+    await axeCheck(ali.page, "team tab before joining");
+    await click(ali, "Join team sync");
+    await tab(ali).getByText(/You joined/).first().waitFor();
+
+    // Paul hears about it from his own sync, and joins from the address that the CLI gives.
+    await sync(paul.h);
+    const url = (await cliJson(paul.h, ["team", "join", "--no-open", "--json"])).env.data.url;
+    assert.match(new URL(url).pathname, /^\/repositories\/repo_\w+\/team$/);
+    await paul.page.goto(url);
+    await click(paul, "Join team sync");
+    await tab(paul).getByText(/You joined/).first().waitFor();
+    for (const p of [ali, paul]) await sync(p.h);
+
+    // Only what is new is shared, and never what is private.
+    const fresh = await write(ali, "decide", "Fresh decision of Ali");
+    await write(ali, "note", "Secret thought of Ali", "--private");
+    await journal(ali.h, "Hop of Ali after joining");
+    await sync(ali.h);
+    await waitFor(async () => (await sync(paul.h), finds(paul, "Fresh decision of Ali")), { what: "Ali's new decision at Paul's computer" });
+    assert.equal(finds(paul, `Old decision of ${ali.login}`), false, "nothing from before joining");
+    assert.equal(finds(paul, "Secret thought of Ali"), false, "nothing private");
+    assert.equal(existsSync(join(paul.h.bundle, fresh)), false, "not in Paul's own notes");
+
+    // The web shows the same to Paul, with the author.
+    const id = new URL(url).pathname.split("/")[2];
+    await paul.page.goto(`${base()}/repositories/${id}`);
+    await click(paul, "Team");
+    const list = paul.page.getByRole("list", { name: "Notes" });
+    await list.getByText("Fresh decision of Ali").waitFor();
+    assert.match(await list.innerText(), new RegExp(`${ali.login} · Decision`));
+    assert.doesNotMatch(await list.innerText(), /Old decision|Secret thought/);
+
+    // Ali picks the older decision on the page.
+    await ali.page.goto(url);
+    await click(ali, "Show my older notes");
+    const older = ali.page.getByRole("list", { name: "Older notes" });
+    await older.getByText(`Old decision of ${ali.login}`).waitFor();
+    assert.doesNotMatch(await older.innerText(), /Secret thought|Fresh decision/);
+    await ali.page.getByRole("checkbox", { name: new RegExp(`Old decision of ${ali.login}`) }).check();
+    await axeCheck(ali.page, "team tab with older notes");
+    await click(ali, "Share 1 note with the team");
+    await tab(ali).getByText("1 note is shared with the team now.").waitFor();
+    await waitFor(async () => (await sync(paul.h), finds(paul, `Old decision of ${ali.login}`)), { what: "the older decision at Paul's computer" });
+
+    // Ali removes Paul and keeps his notes. Paul's computer loses the notes of Ali and keeps his own.
+    await write(paul, "decide", "Decision of Paul");
+    await sync(paul.h);
+    await waitFor(async () => (await sync(ali.h), finds(ali, "Decision of Paul")), { what: "Paul's decision at Ali's computer" });
+    const own = bundleBytes(paul.h);
+    await click(ali, `Remove ${paul.login}`);
+    await ali.page.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).click();
+    await tab(ali).getByText(`${paul.login} is removed from this team sync.`).waitFor();
+    await sync(paul.h);
+    assert.equal(finds(paul, "Fresh decision of Ali"), false, "Ali's notes left Paul's computer");
+    assert.deepEqual(bundleBytes(paul.h), own, "Paul's own notes are untouched");
+    await paul.page.goto(url);
+    await paul.page.getByRole("heading", { name: "An admin removed you" }).waitFor();
+    await sync(ali.h);
+    assert.equal(finds(ali, "Decision of Paul"), true, "Paul's notes stay with the team");
+
+    // Let back is not a join. Paul joins again, then leaves and takes his notes back.
+    await click(ali, `Let ${paul.login} join again`);
+    await tab(ali).getByText(`${paul.login} can join again.`).waitFor();
+    await paul.page.reload();
+    await click(paul, "Join team sync");
+    await tab(paul).getByText(/You joined/).first().waitFor();
+    await sync(paul.h);
+    assert.equal(finds(paul, "Fresh decision of Ali"), true);
+    await click(paul, "Leave team sync");
+    await paul.page.getByRole("radio", { name: /Take them back/ }).check();
+    await axeCheck(paul.page, "leave dialog");
+    await paul.page.getByRole("dialog").getByRole("button", { name: "Leave", exact: true }).click();
+    await tab(paul).getByText(/your notes are removed from the team/).waitFor();
+    await sync(ali.h);
+    assert.equal(finds(ali, "Decision of Paul"), false, "Paul took his notes back");
+
+    // On a phone nothing is wider than the screen.
+    for (const p of [ali, paul]) {
+      await p.page.setViewportSize({ width: 390, height: 844 });
+      await p.page.goto(url);
+      await tab(p).getByRole("heading").first().waitFor();
+      await noOverflow(p.page, `team tab of ${p.login}`);
+      for (const part of ["", "/plan", "/settings"]) {
+        await p.page.goto(url.replace(/\/team$/, part));
+        await p.page.getByRole("tabpanel").filter({ hasNotText: /Loading/, hasText: /\w/ }).waitFor();
+        await noOverflow(p.page, `repository page${part} of ${p.login}`);
+        await axeCheck(p.page, `repository page${part} of ${p.login}`);
+      }
+      await p.ctx.close();
+    }
+  });
+
+  test("39. a teammate sees one person with the branch of each computer, and never a T3 thread link", async () => {
+    const owner = `duo-${rid}`;
+    const name = `${owner}/app`;
+    server.github.fake.addRepo({ owner, name: "app" });
+    server.github.fake.install(owner);
+    const ola = await person(name, "tsola", "admin");
+    const tess = await person(name, "tstess", "write");
+    server.grantRepo(name);
+    const second = makeHome({ origin: `git@github.com:${name}.git` });
+    s["team-tsola2"] = second;
+    await pair(ola.h, ola.page, "ola-1");
+    await approveFrom(ola.h, second, "ola-2");
+    await pair(tess.h, tess.page, "tess-1");
+    const { id } = (await dash(ola.ctx, "GET", "/v1/dash/repositories")).json.repositories.find((r) => r.name === name);
+    for (const [p, action] of [[ola, "on"], [ola, "join"], [tess, "join"]]) {
+      const r = await dash(p.ctx, "POST", `/v1/dash/repositories/${id}/team/${action}`, {});
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+    }
+    for (const h of [ola.h, second, tess.h]) await sync(h);
+
+    git(second.root, ["checkout", "-b", "feature-b"], second.home);
+    for (const [h, task, file] of [[ola.h, "Alpha work", "a.ts"], [second, "Beta work", "b.ts"]]) {
+      writeFileSync(join(h.root, file), "x\n");
+      const focus = await cliJson(h, ["focus", task, "--path", file, "--json"]);
+      assert.equal(focus.r.status, 0, focus.r.stderr + focus.r.stdout);
+      // Only a background sync tells the team what you work on.
+      const told = await cli(h, ["sync", "--background", "--json"]);
+      assert.equal(told.status, 0, told.stderr + told.stdout);
+      await sleep(40);
+    }
+    const peers = async () => (await sync(tess.h), (await cliJson(tess.h, ["team", "show", "--json"])).env.data.peers);
+    const [row, ...others] = await waitFor(async () => {
+      const all = await peers();
+      return all[0]?.devices.length === 2 && all;
+    }, { what: "both computers of Ola" });
+    assert.deepEqual(others, [], "one entry per person");
+    assert.equal(row.handle, ola.login);
+    assert.deepEqual(row.devices.map((d) => d.branch).sort(), ["feature-b", "main"]);
+    assert.equal(row.focus.text, "Beta work", "the newest focus wins");
+    assert.deepEqual([...row.paths].sort(), ["a.ts", "b.ts"]);
+    const text = (await cli(tess.h, ["team", "show"])).stdout;
+    assert.match(text, /device [^ ]+ — .*branch feature-b/);
+    assert.match(text, /device [^ ]+ — .*branch main/);
+
+    // Ola's own journal keeps the link to the thread. Tess gets the entry without it, and loses the entry when it turns private.
+    const t3 = join(ola.h.home, "t3");
+    mkdirSync(join(t3, "userdata"), { recursive: true });
+    writeFileSync(join(t3, "userdata", "environment-id"), "11111111-2222-3333-4444-555555555555\n");
+    await journal(ola.h, "Hop in a thread", { T3CODE_HOME: t3, T3CODE_THREAD_ID: "ola-thread" });
+    const dir = join(ola.h.bundle, "journal");
+    const file = filesUnder(dir).map((f) => join(dir, f)).find((f) => /Hop in a thread/.test(readFileSync(f, "utf8")));
+    assert.match(readFileSync(file, "utf8"), /ola-thread/);
+    await sync(ola.h);
+    await waitFor(async () => (await sync(tess.h), finds(tess, "Hop in a thread")), { what: "Ola's entry at Tess's computer" });
+    for (const trace of ["t3.codes", "ola-thread"]) assert.equal(finds(tess, trace), false, `${trace} stays with Ola`);
+    await sync(second);
+    assert.match(Object.values(readJournalBytes(second.bundle)).join("\n"), /ola-thread/, "Ola's other computer has the link");
+    writeFileSync(file, readFileSync(file, "utf8").replace("---\n", "---\nvisibility: private\n"));
+    await sync(ola.h);
+    await waitFor(async () => (await sync(tess.h), !finds(tess, "Hop in a thread")), { what: "the private entry to leave Tess's computer" });
+    for (const p of [ola, tess]) await p.ctx.close();
   });
 });

@@ -29,7 +29,7 @@ export function freePort() {
 /**
  * Builds the dashboard, applies migrations to a fresh state dir and starts wrangler.
  * Also starts a fake GitHub on 127.0.0.1 and points the Worker's GitHub App settings at it.
- * @returns {Promise<{ base: string, port: number, github: Awaited<ReturnType<typeof startFakeGitHub>>, outbox: (email: string) => Promise<any[]>, grantPro: (email: string) => void, revokePro: (email: string) => void, d1: (sql: string) => any[], stop: () => void, log: () => string }>}
+ * @returns {Promise<{ base: string, port: number, github: Awaited<ReturnType<typeof startFakeGitHub>>, outbox: (email: string) => Promise<any[]>, grantPro: (email: string) => void, grantRepo: (name: string) => void, revokePro: (email: string) => void, d1: (sql: string) => any[], stop: () => void, log: () => string }>}
  */
 export async function startServer() {
   const cleanups = [];
@@ -137,6 +137,8 @@ export async function startServer() {
     const proScript = (args) =>
       execFileSync(process.execPath, [join(SERVICE, "scripts", "pro.mjs"), ...args, "--local", "--persist-to", state], { cwd: SERVICE, env, stdio: "pipe", encoding: "utf8" });
     const grantPro = (email) => proScript(["grant", "--email", email, "--note", "e2e"]);
+    /** Gives a repository (`owner/name`) a plan. */
+    const grantRepo = (name) => proScript(["grant", "--repo", name, "--note", "e2e"]);
     const revokePro = (email) => proScript(["revoke", "--email", email]);
     // Direct SQL on this run's local D1, for states the operator script cannot make (a grant that ended weeks ago).
     const d1 = (sql) => {
@@ -144,7 +146,7 @@ export async function startServer() {
       const out = execFileSync(WRANGLER, ["d1", "execute", "mental-pro", "--local", "--persist-to", state, "--command", sql, "--json"], { cwd: SERVICE, env: { ...env, WRANGLER_LOG: "log" }, stdio: "pipe", encoding: "utf8" });
       return JSON.parse(out.slice(out.indexOf("[")))[0].results;
     };
-    return { base, port, github, outbox, grantPro, revokePro, d1, stop, log: () => out };
+    return { base, port, github, outbox, grantPro, grantRepo, revokePro, d1, stop, log: () => out };
   } catch (err) {
     stop();
     throw err;

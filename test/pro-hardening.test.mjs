@@ -244,7 +244,7 @@ test("C6: pulled hostile hops are counted as rejected and never written (control
 test("C6: a 500 from changes is retried with smaller pages down to 50, then fails cleanly", async () => {
   const h = makeHome();
   const limits = [];
-  const mk = (failures) => ({ push: async () => ({ ok: true, results: [] }), changes: async (_p, _s, limit) => { limits.push(limit); if (limits.length <= failures) throw new ProError("internal", "boom", { status: 500 }); return { ok: true, changes: [], last_seq: 0, more: false }; } });
+  const mk = (failures) => ({ push: async () => ({ ok: true, results: [] }), changes: async (_p, _s, { limit }) => { limits.push(limit); if (limits.length <= failures) throw new ProError("internal", "boom", { status: 500 }); return { ok: true, changes: [], last_seq: 0, more: false }; } });
   await syncHops(syncArgs(h, mk(1)));
   assert.deepEqual(limits, [500, 125]);
   limits.length = 0;

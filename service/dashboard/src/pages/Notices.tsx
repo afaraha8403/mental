@@ -36,6 +36,10 @@ export function noticeText(n: Notice): string {
       return 'Every device on your account was revoked. Each machine must run mental login again.';
     case 'device.cloned':
       return `${device ? `“${device}”: ` : ''}This device's credentials were copied to another machine; both were signed out. Run mental login on your devices.`;
+    case 'team.on':
+      return `Team sync was turned on for ${str(d.repository) || 'a repository'} that you administer. Nobody shares notes there before they join.`;
+    case 'team.removed':
+      return `An admin removed you from the team sync of ${str(d.repository) || 'a repository'}. Your own notes stay yours.`;
     case 'pro.lapsed':
       return 'Pro ended on your account. Syncing is read-only for a limited time.';
     default:

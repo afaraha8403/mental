@@ -1,6 +1,6 @@
 /**
- * Mental Pro team presence (M4): what this person is doing right now, published as one `presence`
- * record in a team project's space, and the strict reader for what teammates published.
+ * Mental Pro team presence: what this person is doing right now, which goes to the team only, and the
+ * strict reader for what teammates published.
  *
  * Data shapes:
  * - Presence: `{ v: 1, updatedAt, via, branch, head: { sha, subject }, ahead, behind, paths, focus,
@@ -14,36 +14,24 @@ import { join } from "node:path";
 import { withFileLock, writeAtomic } from "./atomic.mjs";
 import { gitAvailable, runGit } from "./git.mjs";
 import { latestJournalHandoff } from "./okf.mjs";
-import { hopVisibility, readJournalFile } from "./pro-hops.mjs";
+import { readJournalFile } from "./pro-hops.mjs";
 import { ProError } from "./pro-client.mjs";
-import { openLedger } from "./pro-ledger.mjs";
 import { sha256 } from "./pro-concepts.mjs";
 import { loadEnvSecretValues, redactText, scanForUpload } from "./redact.mjs";
 import { sanitizeVia } from "./via.mjs";
 import { cacheMentalDir } from "./watermark.mjs";
 
-/** The key one device of an older CLI published presence under: one record per account. */
-export const PRESENCE_KEY = "presence";
 const DEVICE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
- * Record key of one device's presence (Appendix F6). One key per device, so two devices of one
- * person never overwrite each other.
- * @param {string} deviceId
- */
-export const presenceKey = (deviceId) => `presence/${deviceId}`;
-
-/**
- * Splits a presence record key. Server data is untrusted, so only the legacy key and
- * `presence/<safe device id>` pass.
+ * The device in a presence record key. Server data is untrusted, so only `presence/<safe device id>` passes.
  * @param {unknown} key
- * @returns {{ deviceId: string | null } | null} `deviceId` is null for the legacy key.
+ * @returns {string | null}
  */
-export function parsePresenceKey(key) {
-  if (key === PRESENCE_KEY) return { deviceId: null };
+export function presenceDevice(key) {
   if (typeof key !== "string" || !key.startsWith("presence/")) return null;
   const id = key.slice("presence/".length);
-  return DEVICE_ID_RE.test(id) ? { deviceId: id } : null;
+  return DEVICE_ID_RE.test(id) ? id : null;
 }
 /** Presence that did not change is sent again after this long, so teammates see a live person. */
 export const PRESENCE_REFRESH_MS = 15 * 60_000;
@@ -287,14 +275,12 @@ function branchChangedPaths(gitRoot, branch, env) {
  * field, never the whole snapshot. Nothing absolute, no hours, no config and no private record
  * text is ever included.
  * The journal's latest hop stands in for a missing focus (`resume`) and supplies `last` and `plan`
- * only when that hop is itself team-visible: dated after `teamLinkedAt`, or opted in. Without a
- * `teamLinkedAt` nothing from the journal is published.
- * @param {{ home: string, env: NodeJS.ProcessEnv, localId: string, root: string | null, gitRoot: string | null, teamLinkedAt?: string | null, storedVisibility?: (key: string) => "team" | "private" | null, now?: Date }} opts
- * `storedVisibility` is what the server holds for a hop. A private hop that came from another device
- * has no mark in this device's journal file.
+ * only when that hop is itself shared.
+ * @param {{ home: string, env: NodeJS.ProcessEnv, localId: string, root: string | null, gitRoot: string | null, shared?: (key: string) => boolean, scope?: string, now?: Date }} opts
+ * `shared` says whether teammates may read a journal entry. `scope` names the team space: a new one has not heard this yet.
  * @returns {{ body: object, contentHash: string, wire: string, hash: string } | null} Null without git.
  */
-export function buildPresence({ home, env, localId, root, gitRoot, teamLinkedAt = null, storedVisibility = () => null, now = now0() }) {
+export function buildPresence({ home, env, localId, root, gitRoot, shared = () => false, scope = "", now = now0() }) {
   if (!gitRoot) return null;
   const { branch, porcelain, ahead, behind } = workTree(gitRoot, env);
   if (!gitAvailable()) return null;
@@ -303,9 +289,9 @@ export function buildPresence({ home, env, localId, root, gitRoot, teamLinkedAt 
   const latest = root ? latestJournalHandoff(root) : null;
   const hop = latest?.when?.date && latest.heading ? { date: latest.when.date, heading: latest.heading } : null;
   const days = new Map();
-  /** Whether a journal hop may be told to the team: its file allows it now, and it is not stored as private. */
+  /** Whether a journal hop may be told to the team: the team has it, and its file does not ask for privacy since. */
   const isShared = (h) => {
-    if (!teamLinkedAt || !root) return false;
+    if (!root) return false;
     try {
       if (!days.has(h.date)) days.set(h.date, readJournalFile(root, `${h.date}.md`));
     } catch {
@@ -313,7 +299,7 @@ export function buildPresence({ home, env, localId, root, gitRoot, teamLinkedAt 
     }
     const day = days.get(h.date);
     const same = day.hops.filter((x) => x.heading === h.heading);
-    return same.length > 0 && hopVisibility(h, day.asks, teamLinkedAt) === "team" && same.every((x) => storedVisibility(x.key) !== "private");
+    return same.length > 0 && day.asks !== "private" && same.every((x) => shared(x.key));
   };
   const hopIsTeam = hop !== null && isShared(hop);
   const handoff = latest && hopIsTeam ? { ...latest, resume: latest.resumeInLast ? latest.resume : null } : { resume: null, outcome: null, when: null, against: null };
@@ -390,7 +376,7 @@ export function buildPresence({ home, env, localId, root, gitRoot, teamLinkedAt 
   // `updatedAt` and each branch's `lastSeen` change on every build; they do not count as a change.
   const { updatedAt: _omit, ...rest } = body;
   const stable = { ...rest, branches: branchRows.map(({ lastSeen: _seen, ...b }) => b) };
-  const contentHash = createHash("sha256").update(JSON.stringify(stable)).digest("hex");
+  const contentHash = createHash("sha256").update(JSON.stringify([scope, stable])).digest("hex");
   const wire = JSON.stringify(body);
   return { body, contentHash, wire, hash: sha256(wire) };
 }
@@ -408,86 +394,40 @@ function handoffTime(handoff, now) {
 
 /**
  * Sends this person's presence when it changed (or after `PRESENCE_REFRESH_MS`), and records the
- * outcome in the team state. A server error other than a purge is recorded, never thrown, so a
+ * outcome in the team state. A server error is recorded, never thrown, so a
  * failed presence cannot fail the sync that carried it.
  * @param {{
- *   home: string, env: NodeJS.ProcessEnv, localId: string, root: string | null, gitRoot: string | null, teamLinkedAt?: string | null,
- *   storedVisibility?: (key: string) => "team" | "private" | null,
+ *   home: string, env: NodeJS.ProcessEnv, localId: string, root: string | null, gitRoot: string | null, shared: (key: string) => boolean, scope: string,
  *   serverProjectId: string, client: ReturnType<import("./pro-client.mjs").createProClient>,
- *   lock?: import("./pro-run.mjs").SyncLock | null, deviceId?: string | null, force?: boolean, now?: Date,
- * }} opts `deviceId` as the server named it earlier in this run; without one the server is asked.
+ *   lock?: import("./pro-run.mjs").SyncLock | null, now?: Date,
+ * }} opts
  * @returns {Promise<{ sent: boolean, reason?: string }>}
- * @throws {ProError} A purge (403 with `purge`), `sync_busy` when the lock is lost, or `cache_error`.
+ * @throws {ProError} `sync_busy` when the lock is lost.
  */
-export async function publishPresence({ home, env, localId, root, gitRoot, teamLinkedAt = null, storedVisibility, serverProjectId, client, lock = null, deviceId: knownDevice = null, force = false, now = now0() }) {
-  const built = buildPresence({ home, env, localId, root, gitRoot, teamLinkedAt, storedVisibility, now });
+export async function publishPresence({ home, env, localId, root, gitRoot, shared, scope, serverProjectId, client, lock = null, now = now0() }) {
+  const built = buildPresence({ home, env, localId, root, gitRoot, shared, scope, now });
   if (!built) return { sent: false, reason: "no-git" };
   const self = readTeamState(home, localId, env).self;
   const lastAt = self.lastPushAt ? Date.parse(self.lastPushAt) : 0;
   const unchanged = self.lastHash === built.contentHash && self.lastPushOk === true;
   const age = now.getTime() - lastAt;
-  if (!force && unchanged && age >= 0 && age < PRESENCE_REFRESH_MS) return { sent: false, reason: "unchanged" };
+  if (unchanged && age >= 0 && age < PRESENCE_REFRESH_MS) return { sent: false, reason: "unchanged" };
   // Fields were redacted one by one; this is the backstop. The head sha is hex that the scan would misread.
   const { head, ...rest } = built.body;
   if (scanForUpload(JSON.stringify({ ...rest, head: head ? { subject: head.subject } : null }), { envValues: loadEnvSecretValues(gitRoot) }).hit) {
     record(home, localId, env, now, false, "held: presence tripped the upload scan", null);
     return { sent: false, reason: "held" };
   }
-  const ledger = openLedger(home, localId, serverProjectId, env, lock);
   try {
-    const deviceId = knownDevice ?? (await client.me())?.device?.id;
-    if (typeof deviceId !== "string" || !DEVICE_ID_RE.test(deviceId)) {
-      record(home, localId, env, now, false, "rejected: the server did not name this device", null);
-      return { sent: false, reason: "rejected" };
-    }
-    const key = presenceKey(deviceId);
-    // Older CLIs published one record per account under the legacy key. The pull notes it in the
-    // ledger when the server still has one, and the next publish removes it.
-    const legacy = ledger.get(PRESENCE_KEY);
-    const targets = [
-      { key, base: ledger.get(key)?.baseHash ?? null, done: false },
-      { key: PRESENCE_KEY, base: legacy?.baseHash ?? null, done: legacy === null || legacy.baseHash === "-", legacy: true },
-    ];
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const todo = targets.filter((t) => !t.done);
-      if (todo.length === 0) break;
-      lock?.check();
-      const res = await client.push(
-        serverProjectId,
-        todo.map((t) => (t.legacy ? { key: t.key, kind: "presence", visibility: "team", base: t.base, hash: "-", deleted: true } : { key: t.key, kind: "presence", visibility: "team", base: t.base, hash: built.hash, body: built.wire })),
-      );
-      const results = Array.isArray(res.results) ? res.results : [];
-      for (const t of todo) {
-        const r = results.find((x) => x?.key === t.key);
-        if (r?.status === "ok" && Number.isSafeInteger(r.seq)) {
-          ledger.set(t.key, t.legacy ? "-" : built.hash, r.seq, "team");
-          // Nobody wrote in between, so there is nothing to download but this very record.
-          if (r.seq === ledger.lastSeq() + 1) ledger.setLastSeq(r.seq);
-          t.done = true;
-        } else if (r?.status === "conflict" && r.server?.hash && Number.isSafeInteger(r.server.seq)) {
-          // Another device of this person wrote since; the newer write wins, and a tombstone is already what the legacy key wants.
-          if (t.legacy && r.server.deleted === true) {
-            ledger.set(t.key, "-", r.server.seq, "team");
-            t.done = true;
-          } else t.base = r.server.deleted === true ? "-" : String(r.server.hash);
-        } else if (!t.legacy) {
-          record(home, localId, env, now, false, `rejected: ${r?.code ?? r?.status ?? "no result"}`, null);
-          return { sent: false, reason: "rejected" };
-        } else t.done = true;
-      }
-    }
-    if (targets[0].done) {
-      record(home, localId, env, now, true, null, built.contentHash);
-      return { sent: true };
-    }
-    return { sent: false, reason: "conflict" };
+    lock?.check();
+    await client.presence(serverProjectId, { hash: built.hash, body: built.wire });
+    record(home, localId, env, now, true, null, built.contentHash);
+    return { sent: true };
   } catch (err) {
     if (!(err instanceof ProError)) throw err;
-    if (err.purge || err.code === "sync_busy") throw err;
+    if (err.code === "sync_busy") throw err;
     record(home, localId, env, now, false, `${err.code}: ${err.message}`.slice(0, 200), null);
     return { sent: false, reason: "error" };
-  } finally {
-    ledger.close();
   }
 }
 

@@ -6,7 +6,9 @@ import { syncDbPath } from "../bin/lib/index.mjs";
 import { loadBindings, resolveOrCreateBinding } from "../bin/lib/bindings.mjs";
 import { listLocalHops } from "../bin/lib/pro-hops.mjs";
 import { syncHops } from "../bin/lib/pro-sync.mjs";
-import { ProError } from "../bin/lib/pro-client.mjs";
+import { ProError, createProClient } from "../bin/lib/pro-client.mjs";
+import { loadProCredentials } from "../bin/lib/pro.mjs";
+import { linkRepoByOrigin } from "../bin/lib/pro-link.mjs";
 import { startFakeProServer } from "./fixtures/fake-pro-server.mjs";
 import { NO_BG, envelope, loginHome, makeHome, mentalAsync, readJournalBytes, writeHopFile } from "./pro-helpers.mjs";
 
@@ -84,11 +86,11 @@ test("two homes on one account converge over three rounds with no duplicates", a
     }
     assert.deepEqual([readJournalBytes(a.bundle), readJournalBytes(b.bundle)], before);
 
-    // Every pushed change is a private hop (M1).
+    // The text asks for the team, and no team sync is on: that shares nothing.
     for (const req of fake.requests("POST", "/v1/spaces/")) {
       for (const c of req.body.changes) {
         assert.equal(c.kind, "hop");
-        assert.equal(c.visibility, "private");
+        assert.deepEqual([c.visibility, c.join], ["team", undefined]);
         assert.equal(c.base, null);
       }
     }
@@ -286,6 +288,11 @@ test("linking: an existing project for the origin is reused, none creates one, t
     assert.equal(fake.requests("POST", "/v1/projects")[0].body.kind, "repo");
     assert.equal(fake.requests("POST", "/v1/projects")[0].body.origin, "github.com/acme/brand-new");
     assert.equal(fake.state.projects.get(r.data.project.serverProjectId).origins[0], "github.com/acme/brand-new");
+
+    // Another computer creates the project between this one's question and its request.
+    const client = createProClient({ server: fake.url, token: loadProCredentials(fresh.home).token });
+    const raced = await linkRepoByOrigin({ ...client, listProjects: async () => ({ projects: [] }) }, { name: "fresh", origin: "github.com/acme/brand-new", create: true });
+    assert.deepEqual(raced, { id: r.data.project.serverProjectId, how: "existing" });
 
     seed(PRJ(2), "dup one", "github.com/acme/twice");
     seed(PRJ(3), "dup two", "github.com/acme/twice");

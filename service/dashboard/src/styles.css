@@ -547,8 +547,7 @@ main {
   border-color: var(--color-error);
   background: var(--error-wash);
 }
-.list,
-.plain {
+.list {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -677,6 +676,14 @@ input[type='radio'] {
   height: 1.25rem;
   flex: none;
 }
+.radio.detailed {
+  align-items: flex-start;
+  padding: var(--space-2) 0;
+}
+.radio.detailed strong,
+.radio.detailed .row-sub {
+  display: block;
+}
 .check {
   display: flex;
   align-items: center;
@@ -686,13 +693,6 @@ input[type='radio'] {
 .check label {
   margin: 0;
 }
-.inline-form {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  align-items: flex-end;
-}
-
 .btn {
   display: inline-flex;
   align-items: center;
@@ -730,15 +730,6 @@ input[type='radio'] {
 .btn:disabled {
   opacity: 0.55;
   cursor: not-allowed;
-}
-.linklike {
-  background: none;
-  border: 0;
-  font: inherit;
-  cursor: pointer;
-  color: var(--accent-ink);
-  text-decoration: underline;
-  padding: 0;
 }
 .actions,
 .btn-group {
@@ -892,38 +883,6 @@ input[type='radio'] {
   .item {
     padding: var(--space-4);
   }
-  .inline-form .field {
-    flex: 1 1 100%;
-  }
-}
-
-.tablewrap {
-  /* Containing block for .sr-only labels inside cells, so they scroll with the table instead of widening the page. */
-  position: relative;
-  overflow-x: auto;
-  margin-bottom: var(--space-4);
-}
-table {
-  width: 100%;
-  min-width: 32rem;
-  border-collapse: collapse;
-}
-th,
-td {
-  text-align: left;
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--border-default);
-  vertical-align: middle;
-  overflow-wrap: anywhere;
-}
-thead th {
-  font: 500 var(--text-xs) / 1.5 var(--font-code);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--ink-muted);
-}
-tbody th {
-  font-weight: 500;
 }
 
 /* Rows: a bordered list whose items stack on narrow screens instead of scrolling sideways. */
@@ -965,14 +924,6 @@ tbody th {
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
-.row-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-4);
-  color: var(--ink-secondary);
-  font-size: var(--text-sm);
-}
 .row-badges {
   display: flex;
   flex-wrap: wrap;
@@ -1005,17 +956,56 @@ tbody th {
 .row-link:hover .row-title {
   text-decoration: underline;
 }
-@media (min-width: 40rem) {
-  .row-link .row-meta {
-    flex-wrap: nowrap;
-  }
-  .row-link .row-meta > span {
-    flex: 0 0 auto;
-    min-width: 5.5rem;
-  }
-  .row-link .row-meta > span:first-child {
-    min-width: 8rem;
-  }
+.row-pick {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  font-size: inherit;
+  font-weight: 400;
+  cursor: pointer;
+}
+.row-pick:hover {
+  background: var(--hover-wash);
+}
+.row-pick input,
+.check input {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+}
+.columns {
+  display: grid;
+  gap: var(--space-2) var(--space-6);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+}
+.columns h3 {
+  margin: 0 0 var(--space-2);
+}
+.segment {
+  display: inline-flex;
+  justify-self: start;
+  padding: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+.segment button {
+  min-width: 5rem;
+  min-height: 2.75rem;
+  padding: var(--space-1) var(--space-4);
+  font: 500 var(--text-sm) / 1.4 var(--font-body);
+  color: var(--ink-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.segment button[aria-pressed='true'] {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
 }
 .field.inline {
   display: flex;
@@ -1159,10 +1149,6 @@ dialog.dialog::backdrop {
 .section > .sr-only + .notice {
   margin-bottom: var(--space-4);
 }
-.plain {
-  display: grid;
-  gap: var(--space-3);
-}
 .section > .stack,
 .section > [role='alert'] {
   margin-bottom: 0;
@@ -1207,23 +1193,6 @@ dialog.dialog::backdrop {
   display: flex;
 }
 
-/* Numbered progress row (join page). */
-.steps {
-  list-style: none;
-  margin: 0 0 var(--space-4);
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
-  font-size: var(--text-sm);
-  color: var(--ink-secondary);
-}
-.steps li {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-}
-.step-mark,
 .check-mark {
   flex: none;
   display: inline-grid;
@@ -1237,16 +1206,6 @@ dialog.dialog::backdrop {
   color: var(--ink-secondary);
   background: var(--bg-surface);
 }
-.steps li.current {
-  color: var(--ink-primary);
-  font-weight: 600;
-}
-.steps li.current .step-mark {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
-}
-.steps li.done .step-mark,
 .checklist li.done .check-mark {
   color: var(--color-success);
   border-color: var(--color-success);

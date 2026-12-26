@@ -11,12 +11,18 @@
  * 4. Pull again, only when the push showed that someone else wrote in between.
  * A run with nothing to do is one request and no file reads.
  *
+ * Team sync. The person's records always go to their own space. With each one goes what its text asks for
+ * (`visibility`), which shares nothing by itself. Only a record that is new since this computer knew of
+ * the join also names that join, and the server shares it with the team. Older ones are in the
+ * baseline: only `mental team share` or the dashboard shares those. The server decides, and its answer is
+ * what the ledger keeps. The notes of the others come with the same pull and go to the overlay.
+ *
  * A re-read (`info.reconcile`) starts the pull at zero. It happens on the first sync, after a restore,
  * when this device was away for longer than the server keeps deletes, and when the server's own
  * history went backwards. It is stored, so a re-read that breaks off is still one on the next run.
  */
+import { mkdirSync } from "node:fs";
 import { reindexBundle } from "./index.mjs";
-import { classifyText } from "./okf.mjs";
 import { ProError } from "./pro-client.mjs";
 import {
   STATUS_KEY,
@@ -26,7 +32,6 @@ import {
   hasEntry,
   isConceptKey,
   isGone,
-  isHistory,
   isSyncConflictItem,
   kindForKey,
   listLocalConcepts,
@@ -42,15 +47,18 @@ import {
   walkConcepts,
   writeConceptFile,
 } from "./pro-concepts.mjs";
-import { MAX_HOP_BYTES, headingTime, hasJournal, hopVisibility, hopsToSend, insertHop, journalFiles } from "./pro-hops.mjs";
+import { MAX_HOP_BYTES, headingTime, hasJournal, hopsToSend, insertHop, journalFiles } from "./pro-hops.mjs";
 import { isSeq, malformedSeq, openLedger } from "./pro-ledger.mjs";
 import { createOverlay } from "./pro-overlay.mjs";
 import { loadEnvSecretValues, scanForUpload } from "./redact.mjs";
-import { dropPeerIndex } from "./pro-team.mjs";
-import { PRESENCE_KEY } from "./team-presence.mjs";
+import { dropPeerIndex, hasPeers, readTeamInfo, teamInfoOf, writeTeamInfo } from "./pro-team.mjs";
 import { clearTeamIndex } from "./team-related.mjs";
 
 const PUSH_BATCH = 500;
+/** The server takes this many earlier versions of one record. */
+const MAX_REPLACES = 50;
+/** The server says this about a record whose place a newer version took. */
+const REPLACED = 0;
 /** Aim for small requests: each one that arrives is progress that a broken connection cannot undo. */
 const PUSH_BATCH_BYTES = 1024 * 1024;
 const PUSH_BATCH_BYTES_FLOOR = 128 * 1024;
@@ -88,20 +96,17 @@ const CONCEPT_KINDS = new Set(["decision", "attention", "note", "status"]);
  *   pushed: number, pulled: number, deletedLocal: number, deletedRemote: number,
  *   conflicts: number, restored: number,
  * }} ConceptCounts
- * @typedef {{ key: string, kind: string, visibility: "team" | "private", base: string | null, hash: string, body?: string, deleted?: true, history?: boolean }} Change
+ * @typedef {{ key: string, kind: string, visibility: "team" | "private", base: string | null, hash: string, body?: string, deleted?: true, join?: number, base_seq?: number, replaces?: string[], teamAsked?: boolean }} Change
+ * `join`: a new record is shared under it. `base_seq`: the version that a private record had when it is meant to be
+ * shared again. `replaces`: the earlier versions of an edited journal entry or a renamed file. `teamAsked`
+ * stays here: see the ledger.
  * @typedef {import("./pro-run.mjs").HeldHop} HeldHop
  * @typedef {import("./pro-run.mjs").HeldRecord} HeldRecord
  * @typedef {import("./pro-run.mjs").RejectedRecord} RejectedRecord
  */
 
-/**
- * The server says the project belongs to a team (or no longer does), and this run was started with
- * the other idea. Nothing of the answer was applied; the caller looks the project up and starts over.
- */
-export class OwnerChanged extends Error {}
-
 /** @param {Change} c What goes over the wire. */
-const wireChange = ({ history: _history, ...c }) => c;
+const wireChange = ({ teamAsked: _teamAsked, ...c }) => c;
 
 /**
  * Splits changes into requests. Sizes are counted as JSON, because that is what the server limits:
@@ -143,6 +148,9 @@ export function deletesNeedConfirmation(deletes, liveConcepts) {
 // eslint-disable-next-line no-control-regex
 const printable = (key) => String(key).replace(/[\u0000-\u001f\u007f-\u009f]/g, "?").slice(0, 512);
 
+/** The join under which the server shares a record, or null. */
+const sharedFrom = (r) => (isSeq(r?.shared_from) ? r.shared_from : null);
+
 const isTimeout = (err) => err instanceof ProError && err.code === "network" && err.timedOut;
 
 /**
@@ -153,33 +161,31 @@ const isTimeout = (err) => err instanceof ProError && err.code === "network" && 
  *   serverProjectId: string, client: ReturnType<import("./pro-client.mjs").createProClient>, pageLimit?: number,
  *   concepts?: ConceptOptions | null,
  *   restoredAt?: string | null,
- *   team?: { projectDir: string, linkedAt?: string | null, relink?: () => string | null } | null,
+ *   projectDir?: string | null,
  *   full?: boolean,
  *   lock?: import("./pro-run.mjs").SyncLock | null,
  * }} opts
  * `pageLimit` is the first `changes` page size (default 500); tests lower it.
- * `team` marks a team project: records go out as `team` unless something keeps them private, and
- * records that other members wrote are written to the PeerOverlay under `team.projectDir` instead of
- * the bundle. Without it every record goes out `private`. `relink` moves the stored link time to now.
+ * `projectDir` is where the notes of the others go (see `pro-team.mjs`). Without it the run asks for none and
+ * shares nothing.
  * `concepts` turns on decision, attention, note and status sync; without it only hops sync.
  * `full` reads every file instead of trusting the stamps of unchanged ones.
- * @returns {Promise<{ pushed: number, pulled: number, rejected: number, rejectedRecords: RejectedRecord[], held: HeldHop[], heldRecords: HeldRecord[], deletesHeld: number, pullDeletesHeld: number, reconcile: boolean, records: ConceptCounts, lastSeq: number, quotaExceeded: { count: number, keys: string[] }, partial: "stalled" | "limit" | null, paused: { reason: string, graceUntil: number | null, count: number } | null, keptPrivate: number, accountId: string | null, deviceId: string | null, linkedAt: string | null, storedVisibility: (key: string) => "team" | "private" | null, peers: { written: number, removed: number, presence: number, authors: string[] } }>}
+ * @returns {Promise<{ pushed: number, pulled: number, rejected: number, rejectedRecords: RejectedRecord[], held: HeldHop[], heldRecords: HeldRecord[], deletesHeld: number, pullDeletesHeld: number, reconcile: boolean, records: ConceptCounts, lastSeq: number, quotaExceeded: { count: number, keys: string[] }, partial: "stalled" | "limit" | null, paused: { reason: string, graceUntil: number | null, count: number } | null, team: import("./pro-team.mjs").TeamInfo | null, shared: (key: string) => boolean, scope: string, peers: { written: number, removed: number, presence: number } }>}
  * `pushed` and `pulled` count hops and concept files together. `quotaExceeded.count` is every
  * record the server refused with `quota_exceeded`; `keys` lists the first 100.
  * `partial` says why the pull stopped before the server had nothing more.
  * `reconcile` says this run re-read the project, or still holds restored files the server deleted.
- * `keptPrivate` counts edited records that stay private because they are older than the team link.
+ * `team` is what the server said about the team sync, `shared` whether teammates may read a record of this
+ * person now, and `scope` names the team space and the join.
  * @throws {import("./pro-client.mjs").ProError}
- * @throws {OwnerChanged}
  */
-export async function syncHops({ home, env, localId, root, gitRoot, serverProjectId, client, pageLimit = PULL_PAGE_LIMIT, concepts = null, team = null, restoredAt = null, full = false, lock = null }) {
+export async function syncHops({ home, env, localId, root, gitRoot, serverProjectId, client, pageLimit = PULL_PAGE_LIMIT, concepts = null, projectDir = null, restoredAt = null, full = false, lock = null }) {
   const ledger = openLedger(home, localId, serverProjectId, env, lock);
-  const overlay = team ? createOverlay(team.projectDir) : null;
+  const overlay = projectDir ? createOverlay(projectDir) : null;
   try {
     let envValues = null;
     const scan = (text) => scanForUpload(text, { envValues: (envValues ??= loadEnvSecretValues(gitRoot)) });
     const conceptsOn = Boolean(concepts) && ledger.persistent;
-    let linkedAt = team?.linkedAt ?? null;
     const acceptDeletes = concepts?.acceptDeletes === true;
     const keepRestored = concepts?.keepRestored === true && !acceptDeletes;
     /** @type {ConceptCounts} */
@@ -192,9 +198,6 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
     let pulledHops = 0;
     let deletesHeld = 0;
     let pullDeletesHeld = 0;
-    let keptPrivate = 0;
-    /** Hops this run decided to keep private, sent or not. */
-    const keptHops = new Set();
     let touchedLocal = false;
     let rejected = 0;
     /** @type {RejectedRecord[]} */
@@ -209,29 +212,20 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
 
     /** @type {string | null} */
     let accountId = null;
-    /** @type {string | null} */
-    let deviceId = null;
     /**
      * Learns the account from an answer, or asks once when the server does not say. A ledger
      * written for another account (or by a CLI that did not note the account) describes another set
-     * of records, so it is dropped. With it goes the memory of what was private only because it was
-     * old, so the team link starts again now: nothing written before is shared by itself.
+     * of records, so it is dropped. With it goes the baseline, so nothing written before is shared by itself.
      * @returns {Promise<boolean>} False when the ledger was dropped: the answer in hand was for an old cursor.
      */
     const meet = async (res) => {
-      if (typeof res?.owner_type === "string" && (res.owner_type === "team") !== (team !== null)) throw new OwnerChanged();
       if (accountId !== null) return true;
       if (typeof res?.account_id === "string") {
         accountId = res.account_id;
-        deviceId = typeof res.device_id === "string" ? res.device_id : null;
-      } else if (conceptsOn || team) {
-        const me = await client.me();
-        accountId = String(me?.account?.id ?? "");
-        deviceId = typeof me?.device?.id === "string" ? me.device.id : null;
-      } else return true;
+      } else if (conceptsOn) accountId = String((await client.me())?.account?.id ?? "");
+      else return true;
       const known = ledger.info("account");
       if (known !== accountId && (known !== null || ledger.lastSeq() > 0 || ledger.all().size > 0)) {
-        if (team) linkedAt = team.relink?.() ?? new Date().toISOString();
         ledger.reset();
         ledger.setInfo("account", accountId);
         ledger.setInfo("root", folder);
@@ -242,8 +236,98 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
       return true;
     };
     const isMine = (c) => typeof c.author_id === "string" && accountId !== "" && c.author_id === accountId;
-    /** In an account project a stranger's record can only be a mistake. Older servers name no account. */
-    const isStranger = (c) => accountId !== null && typeof c.author_id === "string" && !isMine(c);
+    /** Another person's record among the own ones can only be a mistake. A hop carries its own proof, so it may lack the author. */
+    const isStranger = (c) => !isMine(c) && (c.kind !== "hop" || (accountId !== null && typeof c.author_id === "string"));
+
+    // ------------------------------------------------------------------ the team
+
+    /** What this run learned about the team sync. @type {import("./pro-team.mjs").TeamInfo | null} */
+    let team = null;
+    /** The join that is in force, or null: then nothing new is shared. */
+    const joinNow = () => (overlay ? (team?.join ?? null) : null);
+
+    /** Empties the teammates' folder. The cursor goes first, so a run that ends here is repeated. @returns {boolean} */
+    const dropPeers = () => {
+      ledger.setInfo("team", null);
+      for (const item of ledger.inboxAll()) if (item.author !== "") ledger.inboxDrop(item.author, item.key);
+      ledger.flush();
+      return /** @type {NonNullable<typeof overlay>} */ (overlay).clear();
+    };
+
+    /**
+     * Stores the team part of one answer. Notes that are here without a cursor belong to an earlier account or
+     * an earlier read, so they go first.
+     * @param {any} part @param {boolean} ownMore Whether more own records come first.
+     * @returns {boolean} Whether the next page has more of it.
+     */
+    const takeTeam = (part, ownMore) => {
+      if (!overlay) return false;
+      const on = part?.state === "on" && typeof part.cursor === "string" && Array.isArray(part.changes);
+      const known = ledger.info("team") !== null;
+      const fresh = part?.state === "on" ? part.reset === true || !known : part?.state !== "paused" || !known;
+      // This page says nothing about the others yet.
+      const later = on && ownMore && part.changes.length === 0;
+      if (fresh && !later && (known || hasPeers(/** @type {string} */ (projectDir))) && !dropPeers()) {
+        // The folder refused. What is in it may be old, so nothing is shown and the next sync tries again.
+        team = teamInfoOf(part && { ...part, state: "none", reason: "folder" }, []);
+        writeTeamInfo(/** @type {string} */ (projectDir), team);
+        return false;
+      }
+      const before = fresh ? [] : (team ?? readTeamInfo(/** @type {string} */ (projectDir)))?.people ?? [];
+      team = teamInfoOf(part, before);
+      // Before the notes: one without a name would not be shown.
+      writeTeamInfo(/** @type {string} */ (projectDir), team);
+      if (!on || later) return later;
+      for (const c of part.changes) {
+        if (typeof c?.key !== "string") reject("", "key");
+        else if (!isMine(c)) apply(c, { peer: true });
+      }
+      const moved = ledger.info("team") !== part.cursor;
+      ledger.setInfo("team", part.cursor);
+      return part.more === true && moved;
+    };
+
+    /**
+     * Before the first push under a join: notes everything that is here and that the server does not have. It
+     * was written before this computer knew of the join, so it is not shared by itself.
+     * @param {ReturnType<typeof listLocalConcepts> | null} local
+     * @returns {number | null} The join for new records, or null when not everything could be read.
+     */
+    const joinForNew = (local) => {
+      const join = joinNow();
+      if (join === null) return null;
+      if (local && !local.walked.complete) {
+        // Nothing was written yet, so everything is new from here on. The folder is made now, so that a folder
+        // with old notes that takes its place is known for what it is.
+        if (folder !== null || [...ledger.all().keys()].some((key) => ledger.isLive(key))) return null;
+        mkdirSync(root, { recursive: true });
+      }
+      const id = `${team?.repositoryId}:${join}`;
+      if (ledger.info("join") === id) return join;
+      const old = (key) => {
+        if (!ledger.isLive(key)) ledger.addBaseline(key);
+      };
+      hopsToSend(root, cache, (key) => {
+        old(key);
+        return false;
+      });
+      for (const f of [...(local?.files ?? []), ...(local?.unsendable ?? [])]) old(f.key);
+      ledger.setInfo("join", id);
+      ledger.flush();
+      return join;
+    };
+    /** Whether a record is new since the join. An unsent new version of an old record is as old as that. */
+    const isNew = (key, replaces) => {
+      if (ledger.isLive(key) || ledger.inBaseline(key)) return false;
+      if (!replaces.some((k) => ledger.inBaseline(k))) return true;
+      ledger.addBaseline(key);
+      return false;
+    };
+    /** Forgets a record that the server no longer has. When it is sent again, that is no reason to share it. */
+    const forget = (key) => {
+      ledger.drop(key);
+      ledger.addBaseline(key);
+    };
 
     // ------------------------------------------------------------------ re-reads
 
@@ -251,16 +335,13 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
     const startReread = (why) => {
       ledger.clearSeen();
       // Everything the server still has is about to be delivered again. What it no longer has must
-      // not come back from here, neither to the bundle nor to a teammate's folder.
-      ledger.inboxClear();
+      // not come back from here.
+      for (const item of ledger.inboxAll()) if (item.author === "") ledger.inboxDrop("", item.key);
+      // Files can be here now that are older than the join.
+      if (why !== "away" && why !== "reset") ledger.setInfo("join", null);
       ledger.setInfo("reconcile", why);
       ledger.setInfo("purged", null);
       ledger.setLastSeq(0);
-      if (!overlay) return;
-      // Noted before it happens: when the folder refuses or the run ends here, a later run does it.
-      ledger.setInfo("overlay", "stale");
-      ledger.flush();
-      if (overlay.clear()) ledger.setInfo("overlay", null);
     };
     /** The unfinished re-read. After a restore or a lost cache, a file can be older than a delete. */
     const reread = () => ledger.info("reconcile");
@@ -293,9 +374,10 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
         ledger.setInfo("restored", restored);
         startReread("first");
       } else if (done === null && reread() === null) startReread("first");
+      // Another folder can hold notes that are older than the join.
+      if (folder !== null && ledger.info("root") !== null && !sameFolder(ledger.info("root"), folder)) ledger.setInfo("join", null);
       ledger.setInfo("root", folder);
     }
-    if (overlay && ledger.info("overlay") !== null && overlay.clear()) startReread(reread() ?? "away");
 
     /**
      * Settles a restored file that meets a server tombstone. `--accept-deletes` moves it to
@@ -348,13 +430,7 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
       touchedLocal = true;
     };
     /** Records in the ledger that this device and the server hold the same version. */
-    const agree = (key, server, text) => {
-      const facts = team ? classifyText(key, text) : null;
-      const old = facts !== null && isHistory(facts, linkedAt, ledger.get(key));
-      // Older servers do not say how a record in a conflict is stored.
-      const vis = server.visibility === "team" || (server.visibility === undefined && facts?.own === "team" && !old) ? "team" : "private";
-      ledger.set(key, server.hash, server.seq, vis, vis === "team" ? false : facts === null ? null : old || facts.own === "team");
-    };
+    const agree = (key, server) => ledger.set(key, server.hash, server.seq, server.visibility === "team" ? "team" : "private", { sharedFrom: sharedFrom(server) });
 
     /** Settles a record the server holds differently from this device. Neither side is lost. */
     const settleConflict = (key, server) => {
@@ -373,7 +449,7 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
           raiseConflictItem(root, key, copy);
         }
       }
-      agree(key, server, server.body);
+      agree(key, server);
     };
 
     /**
@@ -423,12 +499,12 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
       const curHash = cur.text !== null ? sha256(cur.text) : null;
       // Unchanged on the server since this device saw it. A file that is missing here was deleted by
       // the person and that delete is still to be sent, except after a restore, which removes files too.
-      if (base === c.hash && (exists || !reread()?.startsWith("restore "))) agree(c.key, c, c.body);
-      else if (curHash === c.hash) agree(c.key, c, c.body);
+      if (base === c.hash && (exists || !reread()?.startsWith("restore "))) agree(c.key, c);
+      else if (curHash === c.hash) agree(c.key, c);
       else if (!exists || (base !== null && curHash === base)) {
         if (!exists && base !== null && base !== c.hash) records.restored += 1;
         write(c.key, c.body);
-        agree(c.key, c, c.body);
+        agree(c.key, c);
         records.pulled += 1;
       } else settleConflict(c.key, c);
       return null;
@@ -437,42 +513,48 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
     const applyHop = (c) => {
       if (c.deleted === true || typeof c.body !== "string") return null;
       if (c.key !== c.hash || sha256(c.body) !== c.hash || Buffer.byteLength(c.body) > MAX_HOP_BYTES) return "invalid";
+      const from = sharedFrom(c);
+      const was = ledger.get(c.key);
+      // A newer version took its place. Writing it into the journal would undo that edit.
+      if (from === REPLACED) {
+        ledger.set(c.key, c.hash, c.seq, c.visibility === "team" ? "team" : "private", { sharedFrom: from });
+        return null;
+      }
       const r = insertHop(root, c.body);
       if (r.invalid) return "invalid";
       if (r.added) {
         pulledHops += 1;
         touchedLocal = true;
       }
-      const was = ledger.get(c.key);
-      if (c.visibility === "team") ledger.set(c.key, c.hash, c.seq, "team");
-      else ledger.set(c.key, c.hash, c.seq, "private", was?.visibility === "private" ? was.history : r.asks !== "team");
+      if (c.visibility === "team") ledger.set(c.key, c.hash, c.seq, "team", { sharedFrom: from });
+      else ledger.set(c.key, c.hash, c.seq, "private", { sharedFrom: from, teamAsked: was?.visibility === "private" ? was.teamAsked : r.asks === "team" });
       return null;
     };
 
     /**
      * Applies one record, new or from the inbox. One record that cannot be applied is named and never
      * stops the others: letting it throw would leave the cursor behind it for good.
-     * @param {any} c @param {{ settling?: boolean, mine?: boolean }} [opts] `settling`: the deletes of this pull
+     * @param {any} c @param {{ settling?: boolean, peer?: boolean }} [opts] `settling`: the deletes of this pull
      * were applied already. Before that a name clash only waits: a rename that changes case is a
-     * delete and a create of what one disk may hold as a single file.
+     * delete and a create of what one disk may hold as a single file. `peer`: a teammate's note.
      */
-    const apply = (c, { settling = false, mine = overlay ? isMine(c) : !isStranger(c) } = {}) => {
-      const author = mine ? "" : String(c.author_id);
+    const apply = (c, { settling = false, peer = false } = {}) => {
+      if (!peer && isStranger(c)) return;
+      const author = peer ? String(c.author_id) : "";
       ledger.inboxDrop(author, c.key);
-      if (mine && reread()) ledger.markSeen(c.key);
+      if (!peer && reread()) ledger.markSeen(c.key);
       let reason = null;
       try {
-        if (!mine) reason = overlay ? overlay.apply(c) : null;
+        if (peer) reason = overlay ? overlay.apply(c) : null;
         else if (c.kind === "hop") reason = applyHop(c);
-        else if (c.key === PRESENCE_KEY) ledger.set(c.key, c.deleted === true ? "-" : String(c.hash), c.seq, "team");
-        else if (conceptsOn && CONCEPT_KINDS.has(c.kind) && (accountId === null || isMine(c))) reason = applyConcept(c);
+        else if (conceptsOn && CONCEPT_KINDS.has(c.kind)) reason = applyConcept(c);
       } catch (err) {
         // A broken cache is not this record's fault: stop, so the cursor stays put.
         if (err instanceof ProError) throw err;
         reason = "error";
       }
       if (reason === null) return;
-      if (reason === "collision" && mine && !settling) reason = "wait";
+      if (reason === "collision" && !peer && !settling) reason = "wait";
       if (reason === "wait") ledger.inboxPut(author, c, reason);
       else {
         reject(c.key, reason);
@@ -485,8 +567,13 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
     const fetchPage = async (since) => {
       for (;;) {
         try {
-          return await client.changes(serverProjectId, since, limit);
+          return await client.changes(serverProjectId, since, { limit, teamSince: overlay ? (ledger.info("team") ?? "") : null });
         } catch (err) {
+          // This person may not sync the project any more, so what the others wrote does not stay here either.
+          if (overlay && err instanceof ProError && (err.code === "forbidden" || err.code === "pro_required")) {
+            dropPeers();
+            writeTeamInfo(/** @type {string} */ (projectDir), null);
+          }
           const tooMuch = err instanceof ProError && (err.status === 500 || err.code === "response_too_large" || isTimeout(err));
           if (!tooMuch || limit <= PULL_LIMIT_FLOOR) throw err;
           // A timeout costs many seconds, so the next try is the last one.
@@ -508,7 +595,7 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
         const changes = Array.isArray(res.changes) ? res.changes : [];
         // Checked before anything is applied, so one bad page changes neither the cursor nor the ledger.
         if (!isSeq(res.last_seq)) throw malformedSeq("last_seq");
-        for (const c of changes) if (!isSeq(c?.seq)) throw malformedSeq("change seq");
+        for (const c of [...changes, ...(Array.isArray(res.team?.changes) ? res.team.changes : [])]) if (!isSeq(c?.seq)) throw malformedSeq("change seq");
         if (!(await meet(res))) continue;
         if (conceptsOn && since === 0 && isSeq(res.purged_seq)) ledger.setInfo("purged", String(res.purged_seq));
         if (conceptsOn && since > 0) {
@@ -533,9 +620,12 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
         }
         const at = changes.reduce((max, c) => Math.max(max, c.seq), since);
         ledger.setLastSeq(res.more ? at : Math.max(at, res.last_seq));
+        for (const c of Array.isArray(res.team?.changes) ? res.team.changes : []) if (typeof c.body === "string") bytes += Buffer.byteLength(c.body);
+        const moreTeam = takeTeam(res.team, res.more === true);
         ledger.checkpoint();
-        if (!res.more) return null;
-        if (at <= since) return "stalled";
+        // The own records can fill the answer, so that nothing of the team fits. The next page has room for it.
+        if (!res.more && !moreTeam && !(res.team?.more === true && ledger.lastSeq() > since)) return res.team?.more === true && overlay ? "stalled" : null;
+        if (res.more && at <= since) return "stalled";
       }
     };
 
@@ -571,7 +661,7 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
           reject(c.key, "error");
         }
       }
-      for (const item of writes) if (pullDeletesHeld === 0 || item.reason !== "wait") apply(item.change, { settling: true, mine: item.author === "" });
+      for (const item of writes) if (pullDeletesHeld === 0 || item.reason !== "wait") apply(item.change, { settling: true, peer: item.author !== "" });
     };
 
     /**
@@ -587,8 +677,8 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
         if (met.has(key) || ledger.inboxHas("", key) || ledger.isHeld(key)) continue;
         const abs = isConceptKey(key) ? safeConceptPath(root, key) : null;
         if (!abs) {
-          // A hop: sent again. Presence and unknown kinds: nothing depends on the row.
-          ledger.drop(key);
+          // A hop is sent again. Nothing depends on the row of an unknown kind.
+          forget(key);
           continue;
         }
         const cur = hasEntry(root, key) ? readConceptFile(abs) : { text: null };
@@ -596,7 +686,7 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
         if (cur.text === null && isGone(walked, root, key)) ledger.drop(key);
         else if (why.startsWith("restore ") && cur.text !== null) settleRestored(key, row.seq, row.visibility);
         else if (why === "away" && unchanged) ledger.inboxPut("", { key, kind: kindForKey(key), visibility: row.visibility, hash: "-", body: null, deleted: true, seq: row.seq }, "wait");
-        else if (cur.text !== null) ledger.drop(key);
+        else if (cur.text !== null) forget(key);
       }
       if (why.startsWith("restore ")) ledger.setInfo("restored", why.slice("restore ".length));
       ledger.setInfo("reconcile", null);
@@ -606,18 +696,35 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
 
     // ------------------------------------------------------------------ push
 
+    const cache = full ? { fileFacts: () => null, lastFacts: ledger.lastFacts, setFileFacts: ledger.setFileFacts } : ledger;
+
     /** Whether a hop's record must be sent. */
-    const hopNeedsPush = (hop, asks) => {
-      const row = ledger.get(hop.key);
+    const hopNeedsPush = (key, asks, replaces) => {
+      const row = ledger.get(key);
       if (!row) return true;
-      if (team === null) return false;
-      // Only what the file says outright changes a hop that is already stored: another device of
-      // this person may have joined the team at another time and classify the same hop differently.
-      // Two devices can say opposite things, so private always wins and team is asked for once.
+      // The person undid an edit: this entry takes its place back.
+      if (row.sharedFrom === REPLACED && replaces.some((k) => ledger.get(k)?.sharedFrom)) return true;
+      // Only what the file says outright changes a hop that is already stored. Two devices can say
+      // opposite things, so private always wins and team is asked for once.
       if (row.visibility === "team") return asks === "private";
-      if (asks === "team") return row.history !== false;
-      if (row.history === false) ledger.set(hop.key, row.baseHash, row.seq, "private");
+      if (asks === "team") return !row.teamAsked;
+      if (row.teamAsked) ledger.set(key, row.baseHash, row.seq, "private", { sharedFrom: row.sharedFrom });
       return false;
+    };
+
+    /**
+     * What a change says besides its content: the join of a new record, the versions it replaces, and the version
+     * of a private record that is meant to be shared again.
+     * @param {string} key @param {"team" | "private"} visibility @param {string[]} replaces @param {number | null} join
+     */
+    const consent = (key, visibility, replaces, join) => {
+      const row = ledger.get(key);
+      const stored = replaces.filter((k) => k !== key && ledger.get(k)).slice(0, MAX_REPLACES);
+      return {
+        ...(isNew(key, replaces) && join !== null ? { join } : {}),
+        ...(row?.visibility === "private" && visibility === "team" ? { base_seq: row.seq } : {}),
+        ...(stored.length > 0 ? { replaces: stored } : {}),
+      };
     };
 
     /** @returns {Change[]} Everything that must be sent. Deletes come first, so a full space cannot starve them. */
@@ -627,25 +734,32 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
       }
       /** @type {Change[]} */
       const out = [];
-      const cache = full ? { fileFacts: () => null, lastFacts: ledger.lastFacts, setFileFacts: ledger.setFileFacts } : ledger;
+      const local = conceptsOn ? listLocalConcepts(root, cache) : null;
+      const join = joinForNew(local);
       const { hops, bad } = hopsToSend(root, cache, hopNeedsPush);
       for (const hop of hops) {
-        const edited = hop.asks !== "team" && hop.replaces.some((key) => ledger.get(key)?.visibility === "private");
-        const visibility = !team || edited ? "private" : hopVisibility(hop, hop.asks, linkedAt);
-        if (visibility === "private") keptHops.add(hop.key);
+        const hidden = hop.replaces.map((key) => ledger.get(key)).filter((row) => row?.visibility === "private");
+        const teamAsked = hidden.some((row) => row?.teamAsked);
+        const visibility = hop.asks === "private" || teamAsked || (hop.asks === null && hidden.length > 0) ? "private" : "team";
+        const more = consent(hop.key, visibility, hop.replaces, join);
         const found = scan(hop.text);
         // The title can carry the secret, so a held hop is named by date and time only.
         if (found.hit) held.push({ date: hop.date, time: headingTime(hop.heading), kinds: found.kinds });
-        else out.push({ key: hop.key, kind: "hop", visibility, base: ledger.get(hop.key)?.baseHash ?? null, hash: hop.key, body: hop.wire });
+        else out.push({ key: hop.key, kind: "hop", visibility, base: ledger.get(hop.key)?.baseHash ?? null, hash: hop.key, body: hop.wire, ...more, teamAsked });
       }
       held.push(...bad);
-      if (!conceptsOn) return out;
+      if (!local) return out;
 
-      const local = listLocalConcepts(root, cache);
       const skip = new Set(ledger.heldAll().map((h) => h.key));
+      /** Records whose file is gone, with what their last version said. */
+      const gone = [...new Set([...ledger.all().keys(), ...ledger.baseline()])]
+        .filter((key) => isConceptKey(key) && (ledger.isLive(key) || ledger.inBaseline(key)) && isGone(local.walked, root, key))
+        .map((key) => ({ key, kind: kindForKey(key), last: ledger.lastFacts(key) }));
+      const renamedFrom = (f) => gone.filter((g) => g.kind === f.kind && g.last && (g.last.hash === f.hash || (f.title !== "" && g.last.title === f.title))).map((g) => g.key);
       for (const f of local.files) {
         const row = ledger.get(f.key);
         if ((row && row.baseHash === f.hash) || skip.has(f.key) || ledger.inboxHas("", f.key)) continue;
+        const more = consent(f.key, f.own, ledger.isLive(f.key) ? [] : renamedFrom(f), join);
         const got = readConceptFile(/** @type {string} */ (safeConceptPath(root, f.key)));
         // Edited since it was listed: the next sync takes the whole edit.
         if (got.text === null || sha256(got.text) !== f.hash) continue;
@@ -655,13 +769,7 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
           heldRecords.push({ path: f.key, kinds: found.kinds });
           continue;
         }
-        const history = team !== null && isHistory(f, linkedAt, row);
-        if (history && f.own === "team" && row && row.baseHash !== "-") keptPrivate += 1;
-        out.push({
-          key: f.key, kind: f.kind, visibility: !team || history ? "private" : f.own, base: row ? row.baseHash : null, hash: f.hash, body: got.text,
-          // An account project keeps everything private; if it moves to a team later, that is history.
-          history: team ? history : true,
-        });
+        out.push({ key: f.key, kind: f.kind, visibility: f.own, base: row ? row.baseHash : null, hash: f.hash, body: got.text, ...more });
       }
       for (const u of local.unsendable) heldRecords.push({ path: u.key, kinds: [u.reason] });
       /** @type {Change[]} */
@@ -674,7 +782,7 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
       else out.unshift(...deletes);
       if (local.walked.complete) {
         const days = new Set(journalFiles(root));
-        ledger.pruneFiles((path) => (path.startsWith("journal/") ? days.has(path.slice("journal/".length)) : local.walked.keys.has(path)));
+        ledger.pruneFiles((path) => (path.startsWith("journal/") ? days.has(path.slice("journal/".length)) : local.walked.keys.has(path) || (deletesHeld > 0 && ledger.isLive(path))));
       }
       return out;
     };
@@ -683,23 +791,30 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
     const resolveConflict = (change, server) => {
       if (!server.hash) {
         // The server has no such record: its tombstone was purged, or it never had one.
-        ledger.drop(change.key);
-        return change.deleted || change.base === null ? null : { ...change, base: null };
+        if (change.deleted || change.base === null) {
+          ledger.drop(change.key);
+          return null;
+        }
+        forget(change.key);
+        return { ...change, base: null };
       }
       if (change.kind === "hop") {
         // A hop key is its own content hash, so the server already holds this hop.
-        ledger.set(change.key, server.hash, server.seq, server.visibility === "team" ? "team" : "private", server.visibility !== "team" && change.visibility === "team" ? false : null);
+        const team = server.visibility === "team";
+        ledger.set(change.key, server.hash, server.seq, team ? "team" : "private", { sharedFrom: sharedFrom(server), teamAsked: !team && change.visibility === "team" });
         return null;
       }
       if (server.deleted === true) {
         ledger.set(change.key, "-", server.seq, change.visibility);
         return change.deleted ? null : { ...change, base: "-" };
       }
+      // Only its state changed since. The text in it is the one that this edit began with.
+      if (!change.deleted && change.base_seq !== undefined && server.hash === change.base) return { ...change, base_seq: server.seq };
       // Too many conflicts for one answer: the body comes with the pull that follows.
       if (typeof server.body !== "string") return null;
       // The same as when it had come with a pull. An edit elsewhere wins over a delete here.
-      const { hash, seq, visibility, body } = server;
-      apply({ key: change.key, kind: change.kind, author_id: accountId, hash, seq, visibility, body }, { settling: true, mine: true });
+      const { hash, seq, visibility, body, shared_from } = server;
+      apply({ key: change.key, kind: change.kind, author_id: accountId, hash, seq, visibility, body, shared_from }, { settling: true });
       return null;
     };
 
@@ -715,7 +830,9 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
       if (r.status === "ok") {
         if (!isSeq(r.seq)) throw malformedSeq("push result");
         ownSeqs.add(r.seq);
-        ledger.set(change.key, change.hash, r.seq, change.visibility, change.kind === "hop" || change.deleted ? null : change.history);
+        const visibility = r.visibility === "team" || r.visibility === "private" ? r.visibility : change.visibility;
+        ledger.set(change.key, change.hash, r.seq, visibility, { sharedFrom: sharedFrom(r), teamAsked: visibility === "private" && change.teamAsked === true });
+        ledger.dropBaseline(change.key);
         if (change.deleted) records.deletedRemote += 1;
         else {
           pushed += 1;
@@ -823,17 +940,20 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
     if (touchedLocal && !concepts?.personal) reindexBundle({ root, id: localId, home, env });
     return {
       pushed, pulled: pulledHops + records.pulled, rejected, rejectedRecords, held, heldRecords, deletesHeld, pullDeletesHeld,
-      reconcile: Boolean(reconciled) || ledger.heldAll().length > 0, records, lastSeq: ledger.lastSeq(), quotaExceeded, partial, paused, keptPrivate, accountId, deviceId, linkedAt,
-      // After a run that did not see everything, a hop without a row may be one that is private elsewhere.
-      storedVisibility: (key) => ledger.get(key)?.visibility ?? (keptHops.has(key) || partial !== null || reread() ? "private" : null),
-      peers: overlay ? { ...overlay.counts, authors: [...overlay.counts.authors] } : { written: 0, removed: 0, presence: 0, authors: [] },
+      reconcile: Boolean(reconciled) || ledger.heldAll().length > 0, records, lastSeq: ledger.lastSeq(), quotaExceeded, partial, paused, team,
+      shared: (key) => {
+        const row = ledger.get(key);
+        return row !== null && row.visibility === "team" && row.sharedFrom !== null && row.sharedFrom === joinNow();
+      },
+      scope: `${ledger.info("team")?.split(".")[0] ?? ""}:${ledger.info("join") ?? ""}`,
+      peers: overlay ? { written: overlay.counts.written, removed: overlay.counts.removed, presence: overlay.counts.presence } : { written: 0, removed: 0, presence: 0 },
     };
   } finally {
     ledger.close();
     // What a teammate took back must not stay readable in the search index either.
     if (overlay && (overlay.counts.cleared || overlay.counts.removed > 0)) {
       clearTeamIndex(home, localId, env);
-      dropPeerIndex(team.projectDir);
+      dropPeerIndex(/** @type {string} */ (projectDir));
     }
   }
 }

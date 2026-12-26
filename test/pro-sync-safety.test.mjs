@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { startFakeProServer } from "./fixtures/fake-pro-server.mjs";
 import { tempDir } from "./helpers.mjs";
-import { conceptDevice, conceptText, pushedChanges, serverRecords, visibilityByKey } from "./pro-concept-helpers.mjs";
-import { ORIGIN_NORM, accountId } from "./pro-team-helpers.mjs";
+import { conceptDevice, conceptText, pushedChanges, serverRecords } from "./pro-concept-helpers.mjs";
 
 const withServer = (fn, opts) => async () => {
   const fake = await startFakeProServer(opts);
@@ -64,41 +63,6 @@ test("a file replaced by a folder of the same name is not sent as a delete", wit
   a.put("notes/a.md/inner.txt", "x");
   await a.sync();
   assert.equal(record(fake, "notes/a.md").deleted, false);
-}));
-
-test("moving a repo from one team project to another keeps earlier records private", withServer(async (fake) => {
-  const ali = accountId("ali");
-  const one = fake.createTeamProject({ name: "One", origins: [ORIGIN_NORM], ownerAccountId: ali, ownerHandle: "ali" });
-  const two = fake.createTeamProject({ name: "Two", origins: [], ownerAccountId: ali, ownerHandle: "ali" });
-  const dev = conceptDevice(fake, {}, ali);
-  assert.equal((await dev.sync(["--project", one])).ok, true);
-  const file = join(dev.home, ".mental", "bindings.json");
-  const data = JSON.parse(readFileSync(file, "utf8"));
-  data.bindings.find((b) => b.id === dev.id).teamLinkedAt = "2024-01-01T00:00:00.000Z";
-  writeFileSync(file, JSON.stringify(data));
-  dev.put("notes/between.md", conceptText({ title: "Between" })); // timestamp 2026-03-01
-  const r = await dev.sync(["--project", two]);
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.equal(visibilityByKey(fake, two)["notes/between.md"], "private");
-}, { ticketApproveAfterPolls: 2 }));
-
-test("a project moved to a team while its cached type is fresh shares no history and mixes in no teammate hop", withServer(async (fake) => {
-  const ali = accountId("ali");
-  fake.state.proAccounts.add(ali);
-  const dev = conceptDevice(fake, {}, ali);
-  dev.put("notes/first.md", conceptText({ title: "First" }));
-  await dev.sync();
-  const pid = projectId(fake);
-  fake.moveProjectToTeam(pid, { ownerHandle: "ali" });
-  const body = "2026-02-02\n09:00 — Paul's work\nResume: next";
-  const { createHash } = await import("node:crypto");
-  const hash = createHash("sha256").update(body).digest("hex");
-  fake.addMember(pid, accountId("paul"), "paul");
-  fake.inject(pid, { author_id: accountId("paul"), key: hash, kind: "hop", body });
-  dev.put("notes/history.md", conceptText({ title: "History" }));
-  await dev.sync();
-  assert.equal(visibilityByKey(fake, pid)["notes/history.md"], "private");
-  assert.equal(dev.read("journal/2026-02-02.md"), null);
 }));
 
 test("a first sync that breaks off still treats restored files as restored", withServer(async (fake) => {

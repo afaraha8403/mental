@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { DEVICE_REQUEST, DEVICES, ME, NOW, PROJECTS, TEAM_ID, fail, mockApi, ok, renderAt, signedIn, stubClipboard, teamDetail, teamsList, repositoryList } from './helpers';
+import { DEVICE_REQUEST, DEVICES, ME, NOW, fail, mockApi, ok, renderAt, signedIn, stubClipboard, repositoryList } from './helpers';
 
 const pro = (active: boolean) => ({ active, source: active ? 'account' : null, ends_at: null, grace_until: null });
 const me = (extra: object = {}) => ok({ ...ME, pro: pro(true), notices: [], access_request: null, ...extra });
@@ -147,14 +147,14 @@ describe('Request access', () => {
 
   it('shows the same button in the status area on other pages', async () => {
     mockApi({ ...signedIn, ...noPro });
-    renderAt('/projects');
+    renderAt('/devices');
     const banner = await screen.findByRole('complementary', { name: 'Pro status' });
     expect(within(banner).getByRole('button', { name: 'Request access' })).toBeInTheDocument();
   });
 
   it('starts as Access requested when a request is already open', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': () => me({ pro: pro(false), access_request: { created_at: NOW - 86_400_000, message: null } }) });
-    renderAt('/projects');
+    renderAt('/devices');
     const banner = await screen.findByRole('complementary', { name: 'Pro status' });
     expect(within(banner).getByRole('button', { name: 'Access requested' })).toBeDisabled();
     expect(within(banner).queryByRole('button', { name: 'Request access' })).not.toBeInTheDocument();
@@ -162,7 +162,7 @@ describe('Request access', () => {
 
   it('shows an error and keeps the button when the request fails', async () => {
     mockApi({ ...signedIn, ...noPro, 'POST /v1/pro/access-request': fail(500, 'internal') });
-    renderAt('/projects');
+    renderAt('/devices');
     await userEvent.click(await screen.findByRole('button', { name: 'Request access' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('We could not send your request');
     expect(screen.getByRole('button', { name: 'Request access' })).toBeEnabled();
@@ -182,7 +182,7 @@ describe('security notice tone', () => {
 
   it('shows a calm line, not the alarm, for a device this browser approved', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': () => me({ notices: [approval({ by_this_session: true })] }) });
-    renderAt('/projects');
+    renderAt('/devices');
     const area = await status();
     expect(within(area).getByText(/New computer ada-laptop connected/)).toBeInTheDocument();
     expect(within(area).getByRole('link', { name: 'Review' })).toHaveAttribute('href', '/settings/security#notices');
@@ -191,7 +191,7 @@ describe('security notice tone', () => {
 
   it('keeps the red alarm for a device approved by another session', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': () => me({ notices: [approval({ by_this_session: false })] }) });
-    renderAt('/projects');
+    renderAt('/devices');
     expect(await screen.findByText('A security notice needs your attention.')).toBeInTheDocument();
     expect(screen.queryByText(/New computer ada-laptop/)).not.toBeInTheDocument();
   });
@@ -202,50 +202,13 @@ describe('security notice tone', () => {
       'GET /v1/dash/me': () =>
         me({ notices: [approval({ by_this_session: true }), { id: 'ntc_2', kind: 'device.cloned', at: NOW, detail: {}, by_this_session: false }] }),
     });
-    renderAt('/projects');
+    renderAt('/devices');
     expect(await screen.findByText('2 security notices need your attention.')).toBeInTheDocument();
   });
 
   it('keeps the alarm when the server does not say which session did it', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': () => me({ notices: [approval()] }) });
-    renderAt('/projects');
+    renderAt('/devices');
     expect(await screen.findByText('A security notice needs your attention.')).toBeInTheDocument();
-  });
-});
-
-describe('join steps', () => {
-  const CODE = 'mtl_inv_' + 'e'.repeat(32);
-  const summary = ok({ invite: { team_name: 'Acme', inviter_handle: 'ada', email_masked: 'b***@example.com', projects: ['acme-app'], status: 'pending' } });
-  const accepted = ok({ join_ticket: 'mtl_join_' + 'd'.repeat(32), team: { id: TEAM_ID, name: 'Acme' }, projects: [{ id: 'prj_t', name: 'acme-app', origins: [] }] });
-  const labels = () => within(screen.getByRole('list', { name: 'Joining steps' })).getAllByRole('listitem');
-
-  it('signed out: Sign in is the current step of four', async () => {
-    mockApi({ 'GET /v1/dash/me': fail(401, 'unauthorized'), [`GET /v1/invites/${CODE}`]: summary });
-    renderAt(`/join/${CODE}`);
-    await screen.findByRole('heading', { name: 'Join Acme' });
-    expect(labels().map((li) => li.textContent?.replace(/\s+/g, ' ').replace(/^\d/, ''))).toEqual([
-      'Sign in',
-      'Accept',
-      'Install Mental',
-      'Run mental join in the repository',
-    ]);
-    expect(labels().map((li) => li.getAttribute('aria-current'))).toEqual(['step', null, null, null]);
-  });
-
-  it('signed in: Accept is current with Sign in done; after accepting, Install Mental is current', async () => {
-    mockApi({ ...signedIn, [`GET /v1/invites/${CODE}`]: summary, [`POST /v1/dash/invites/${CODE}/accept`]: accepted });
-    renderAt(`/join/${CODE}`);
-    await userEvent.click(await screen.findByRole('button', { name: 'Accept invite' }));
-    await screen.findByRole('heading', { name: 'Connect your computer' });
-    expect(labels().map((li) => li.getAttribute('aria-current'))).toEqual([null, null, 'step', null]);
-    expect(within(labels()[0]!).getByText('(done)')).toBeInTheDocument();
-    expect(screen.getByText(/mental join mtl_join_/)).toBeInTheDocument();
-  });
-
-  it('signed in, before accepting: Accept is the current step', async () => {
-    mockApi({ ...signedIn, [`GET /v1/invites/${CODE}`]: summary });
-    renderAt(`/join/${CODE}`);
-    await screen.findByRole('button', { name: 'Accept invite' });
-    expect(labels().map((li) => li.getAttribute('aria-current'))).toEqual([null, 'step', null, null]);
   });
 });

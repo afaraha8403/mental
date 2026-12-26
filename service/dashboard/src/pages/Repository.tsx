@@ -1,22 +1,23 @@
-import { useEffect, useRef, useState } from 'react';
-import { api, type Me, type NoteRow, type Repository } from '../api';
-import { formatDate, formatTime, useAction, useLoad } from '../hooks';
+import { useState } from 'react';
+import { api, ApiError, type Me, type Repository } from '../api';
+import { formatDate, useLoad } from '../hooks';
 import { Link, useRouter } from '../router';
-import { Badge, CopyBlock, EmptyState, LoadError, Notice, PageHeader, Section } from '../ui';
+import { CopyBlock, LoadError, Notice, PageHeader, Section } from '../ui';
 import { proMessage, RequestAccess, Tabs } from '../widgets';
 import { DeleteProject } from './DeleteProject';
+import { OwnNotes, TeamNotes } from './NoteList';
 import { ListProblems, RepositoryBadges } from './Repositories';
+import { TeamTab } from './RepositoryTeam';
 
 /** The tabs of the repository page, with the last part of the address of each. */
 export const REPOSITORY_TABS = [
   { id: 'notes', label: 'Notes', path: '' },
+  { id: 'team', label: 'Team', path: 'team' },
   { id: 'plan', label: 'Plan', path: 'plan' },
   { id: 'settings', label: 'Settings', path: 'settings' },
 ] as const;
 
 type TabId = (typeof REPOSITORY_TABS)[number]['id'];
-
-const KIND: Record<NoteRow['kind'], string> = { hop: 'Journal', decision: 'Decision', attention: 'Attention', note: 'Note' };
 
 const FROZEN: Record<NonNullable<Repository['frozen']>, string> = {
   new_owner: 'This repository has a new owner, so team sync stopped.',
@@ -26,78 +27,70 @@ const FROZEN: Record<NonNullable<Repository['frozen']>, string> = {
 
 const RIGHTS: Record<NonNullable<Repository['permission']>, string> = { read: 'Read', push: 'Write', admin: 'Admin' };
 
-/** A journal entry has only its day, which must not move with the time zone. */
-const when = (at: string) => (at.length === 10 ? formatDate(new Date(`${at}T00:00`).getTime()) : formatTime(Date.parse(at)));
-
-function NoteList({ project }: { project: string }) {
-  const [load, reload] = useLoad(() => api.notes(project), 'We could not load your notes.');
-  const [older, setOlder] = useState<{ notes: NoteRow[]; next: number | null } | null>(null);
-  const more = useAction();
-  const items = useRef<HTMLUListElement>(null);
-  const [firstNew, setFirstNew] = useState<number | null>(null);
-  // The button goes away with the last page, so the focus moves to the notes that came.
-  useEffect(() => {
-    if (firstNew !== null) (items.current?.children[firstNew] as HTMLElement | undefined)?.focus();
-  }, [firstNew]);
-  if (load.status === 'loading') return <p role="status">Loading notes…</p>;
-  if (load.status === 'error') return <LoadError message={load.message} onRetry={reload} />;
-  const notes = [...load.data.notes, ...(older?.notes ?? [])];
-  const next = older ? older.next : load.data.next;
-  if (notes.length === 0)
-    return (
-      <EmptyState title="No notes here yet">
-        Notes that you write with Mental in this repository show up here after the next sync.
-      </EmptyState>
-    );
-
-  async function showMore() {
-    await more.run(async () => {
-      const page = await api.notes(project, next!);
-      setOlder({ notes: [...(older?.notes ?? []), ...page.notes], next: page.next });
-      setFirstNew(notes.length);
-    }, 'We could not load more notes. Try again.');
-  }
-
+/** The own notes. Someone in the team sync can switch to those of the team. */
+function NotesTab({ repository: r }: { repository: Repository }) {
+  const [whose, setWhose] = useState<'me' | 'team'>('me');
+  const joined = r.team === 'joined' && !r.frozen;
+  const own = r.project ? (
+    <OwnNotes project={r.project.id} joined={joined} />
+  ) : (
+    <Section title="No notes yet" description="Run this in the repository on your computer. Your notes then show up here and on your other computers.">
+      <CopyBlock text="mental sync" label="Copy sync command" />
+    </Section>
+  );
+  if (!joined) return own;
   return (
     <div className="stack">
-      <p className="muted">
-        These notes are not shared with anyone. The last synced come first. To read one, run <code>mental dashboard</code> on your computer.
-      </p>
-      <ul className="rows" aria-label="Notes" ref={items}>
-        {notes.map((n) => (
-          <li key={n.key} tabIndex={-1}>
-            <span className="row-main">
-              <span className="row-title">{n.title}</span>
-              <span className="row-sub">
-                {KIND[n.kind]} · <time dateTime={n.at}>{when(n.at)}</time>
-              </span>
-            </span>
-            {n.status && <Badge>{n.status}</Badge>}
-          </li>
-        ))}
-      </ul>
-      {more.error && (
-        <p role="alert" className="error">
-          {more.error}
-        </p>
-      )}
-      {next !== null && (
-        <div className="actions">
-          <button type="button" className="btn secondary" disabled={more.busy} onClick={() => void showMore()}>
-            {more.busy ? 'Loading…' : 'Show more'}
+      <div className="segment" role="group" aria-label="Whose notes">
+        {(['me', 'team'] as const).map((w) => (
+          <button key={w} type="button" aria-pressed={whose === w} onClick={() => setWhose(w)}>
+            {w === 'me' ? 'Mine' : 'Team'}
           </button>
-        </div>
-      )}
+        ))}
+      </div>
+      {whose === 'me' ? own : <TeamNotes repository={r.id!} />}
     </div>
   );
 }
 
-function PlanTab({ me }: { me: Me }) {
+/** The plan of the repository. `unconfirmed`: nobody can say now that the person can push, so it may have one. Null when it can have none. */
+const repositoryPlan = async (r: Repository) => {
+  if (r.id === null) return null;
+  if (r.permission !== 'push' && r.permission !== 'admin') return 'unconfirmed' as const;
+  try {
+    return (await api.teamSync(r.id)).plan;
+  } catch (e) {
+    if (e instanceof ApiError && e.code.startsWith('team_')) return 'unconfirmed' as const;
+    throw e;
+  }
+};
+
+function PlanTab({ repository, me }: { repository: Repository; me: Me }) {
+  const [load, reload] = useLoad(() => repositoryPlan(repository), 'We could not load the plan of this repository.');
+  const unconfirmed = load.status === 'ready' && load.data === 'unconfirmed';
+  const plan = load.status === 'ready' && load.data !== 'unconfirmed' ? load.data : null;
   return (
-    <Section title="Plan">
-      <p>{proMessage(me.pro)}</p>
-      {me.pro.state !== 'active' && <RequestAccess request={me.access_request} />}
-    </Section>
+    <div className="stack">
+      <Section title="This repository">
+        {load.status === 'loading' ? (
+          <p role="status">Loading plan…</p>
+        ) : load.status === 'error' ? (
+          <LoadError message={load.message} onRetry={reload} />
+        ) : unconfirmed ? (
+          <p>A plan of a repository covers the people who can push to it. GitHub does not confirm now that you can, so we cannot say more about it here.</p>
+        ) : plan?.active ? (
+          <p>This repository has a plan. It pays for its team sync, and for the sync of this repository of everyone who can push to it.</p>
+        ) : plan?.grace_until ? (
+          <p>The plan of this repository ended. It is read-only until {formatDate(plan.grace_until)}.</p>
+        ) : (
+          <p>This repository has no plan of its own. Your own sync here uses your plan. Team sync needs a plan for the repository.</p>
+        )}
+      </Section>
+      <Section title="Your account">
+        <p>{proMessage(me.pro)}</p>
+        {me.pro.state !== 'active' && load.status !== 'loading' && !plan?.active && <RequestAccess request={me.access_request} />}
+      </Section>
+    </div>
   );
 }
 
@@ -137,10 +130,9 @@ function SettingsTab({ repository: r }: { repository: Repository }) {
         <DeleteProject
           project={r.project}
           title="Delete synced notes"
-          description="Deletes your notes of this repository from Mental Pro. The notes on your computers stay. It cannot be undone."
+          description={`Deletes your notes of this repository from Mental Pro.${r.app === null ? '' : ' The copies that you share with a team go too, and you leave its team sync.'} The notes on your computers stay. It cannot be undone.`}
           scope="from Mental Pro"
           after="/"
-          personal
         />
       ) : (
         r.app === null && <p>There is nothing to set here.</p>
@@ -149,12 +141,12 @@ function SettingsTab({ repository: r }: { repository: Repository }) {
   );
 }
 
-/** One repository: the person's own notes, the plan, and settings. `id` is that of the own project or of the repository. */
+/** One repository: the notes, the team sync, the plan, and settings. `id` is that of the own project or of the repository. */
 export function RepositoryPage({ id, tab, me }: { id: string; tab: TabId; me: Me }) {
   const { path, navigate } = useRouter();
   const [load, reload] = useLoad(api.repositories, 'We could not load this repository.');
   const crumb = <Link to="/">Repositories</Link>;
-  const repository = load.status === 'ready' ? load.data.repositories.find((r) => r.project?.id === id || r.id === id) : undefined;
+  const repository = load.status === 'ready' ? load.data.repositories.find((r) => r.project?.id === id || r.id === id || r.take_back === id) : undefined;
 
   if (load.status !== 'ready')
     return (
@@ -173,14 +165,9 @@ export function RepositoryPage({ id, tab, me }: { id: string; tab: TabId; me: Me
     );
 
   const panel = {
-    notes: repository.project ? (
-      <NoteList project={repository.project.id} />
-    ) : (
-      <Section title="No notes yet" description="Run this in the repository on your computer. Your notes then show up here and on your other computers.">
-        <CopyBlock text="mental sync" label="Copy sync command" />
-      </Section>
-    ),
-    plan: <PlanTab me={me} />,
+    notes: <NotesTab repository={repository} />,
+    team: <TeamTab repository={repository} install={<AppState repository={repository} />} onChange={reload} />,
+    plan: <PlanTab repository={repository} me={me} />,
     settings: <SettingsTab repository={repository} />,
   };
   return (

@@ -271,17 +271,6 @@ describe("S9 account deletion ordering", () => {
     }
   });
 
-  it("restores the account when a wipe fails so the request can be retried", async () => {
-    const { session, device } = await account();
-    await newProject(device.token);
-    const testEnv = spying(async () => {
-      throw new Error("wipe failed");
-    });
-    const res = await call("/v1/dash/account/delete", { json: { confirm: "DELETE" }, cookie: session.cookie, env: testEnv });
-    expect(res.status).toBe(500);
-    expect((await call("/v1/dash/me", { cookie: session.cookie })).status).toBe(200);
-    expect((await call("/v1/dash/account/delete", { json: { confirm: "DELETE" }, cookie: session.cookie })).status).toBe(200);
-  });
 });
 
 describe("S10 security headers", () => {

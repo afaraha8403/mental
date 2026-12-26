@@ -84,36 +84,6 @@ export function isSyncConflictItem(key, text) {
 }
 
 /**
- * Whether a record that could be shared stays private because it is older than the team link
- * (Appendix C addendum 1). `row` is what the ledger knows: a record that was history once stays
- * history when it is edited, because an edit renews its timestamp but not the person's intent.
- * Only `visibility: team` in its own text shares it. A record that asks for privacy itself can be
- * history too: it stays private when that mark is taken out later.
- * @param {ReturnType<typeof classifyText>} facts
- * @param {string | null} teamLinkedAt ISO time.
- * @param {{ baseHash: string, visibility: string, history: boolean | null } | null} [row]
- */
-export function isHistory(facts, teamLinkedAt, row = null) {
-  if (!teamLinkedAt || facts.explicit) return false;
-  const cutoff = Date.parse(teamLinkedAt);
-  if (!Number.isFinite(cutoff) || facts.at === null || facts.at < cutoff) return true;
-  return row !== null && row.baseHash !== "-" && row.visibility === "private" && row.history !== false;
-}
-
-/**
- * `team` or `private` for one record (Appendix B). A personal project is always private.
- * `teamLinkedAt` (ISO time, team projects only) keeps records older than the link private.
- * @param {string} key @param {string} text
- * @param {{ personal?: boolean, teamLinkedAt?: string | null }} [opts]
- * @returns {"team" | "private"}
- */
-export function visibilityOf(key, text, { personal = false, teamLinkedAt = null } = {}) {
-  if (personal) return "private";
-  const facts = classifyText(key, text);
-  return isHistory(facts, teamLinkedAt) ? "private" : facts.own;
-}
-
-/**
  * Whether a file is a sync notice that must stay on this device: its text points at a copy under
  * `conflicts/` that other devices do not have. Marked by `sync: local`; notices written before the
  * marker existed are recognised by their title.
@@ -345,14 +315,15 @@ export function isGone(walked, root, key) {
 /**
  * What a sync needs to know about one file, read from its text.
  * @param {string} key @param {ReturnType<typeof readConceptFile>} got
- * @returns {{ skip?: true, reason?: string, hash?: string } & Partial<ReturnType<typeof classifyText>>}
+ * @returns {{ skip?: true, reason?: string, hash?: string, own?: "team" | "private", title?: string }}
  * `skip`: never synced. `reason`: cannot be sent, and why.
  */
 function conceptFacts(key, got) {
   if (got.text === null) return got.invalid ? { reason: got.invalid } : { skip: true };
   if ((key === STATUS_KEY && isUnderivedStatus(got.text)) || isLocalOnly(key, got.text)) return { skip: true };
   if (BAD_CONTROL.test(got.text)) return { reason: "control" };
-  return { hash: sha256(got.text), ...classifyText(key, got.text) };
+  // The title tells a renamed file from a new one.
+  return { hash: sha256(got.text), own: classifyText(key, got.text).own, title: String(parseFrontmatter(got.text).data.title ?? "") };
 }
 
 /**
@@ -368,7 +339,7 @@ function conceptFacts(key, got) {
  * knows is not read. Which files exist always comes from the walk, never from the cache.
  * @param {string} root
  * @param {FileCache | null} [cache] Without one, every file is read.
- * @returns {{ files: Array<{ key: string, kind: string, hash: string } & ReturnType<typeof classifyText>>, unsendable: Array<{ key: string, reason: string }>, walked: ReturnType<typeof walkConcepts> }}
+ * @returns {{ files: Array<{ key: string, kind: string, hash: string, own: "team" | "private", title: string }>, unsendable: Array<{ key: string, reason: string }>, walked: ReturnType<typeof walkConcepts> }}
  */
 export function listLocalConcepts(root, cache = null) {
   const walked = walkConcepts(root);
@@ -388,7 +359,7 @@ export function listLocalConcepts(root, cache = null) {
       if (stamp && got.invalid !== "unreadable") cache?.setFileFacts(key, stamp, facts);
     }
     if (facts.reason) unsendable.push({ key, reason: facts.reason });
-    else if (!facts.skip) files.push({ key, kind: kindForKey(key), hash: facts.hash, own: facts.own, explicit: facts.explicit, at: facts.at });
+    else if (!facts.skip) files.push({ key, kind: kindForKey(key), hash: facts.hash, own: facts.own, title: facts.title });
   }
   return { files, unsendable, walked };
 }

@@ -8,7 +8,7 @@ import { listLocalHops } from "../bin/lib/pro-hops.mjs";
 import { startFakeProServer } from "./fixtures/fake-pro-server.mjs";
 import { NO_BG, envelope, mentalAsync } from "./pro-helpers.mjs";
 import { conceptDevice, conceptText, pushedChanges, serverRecords, visibilityByKey } from "./pro-concept-helpers.mjs";
-import { enroll, startTeam } from "./pro-team-helpers.mjs";
+import { enrolled } from "./pro-team-helpers.mjs";
 
 const prjOf = (r) => r.data.project.serverProjectId;
 const POSTS_AFTER = (fake, mark) => fake.state.log.slice(mark).filter((r) => r.method === "POST");
@@ -370,10 +370,9 @@ test("a whole directory removed by hand is held, never silently tombstoned", asy
 });
 
 test("visibility on the wire follows Appendix B", async () => {
-  const team = await startTeam(["ali"]);
-  const { fake, devices: { ali: a } } = team;
+  const team = await enrolled(["ali"]);
+  const { fake, ali: a } = team;
   try {
-    await enroll(team, a);
     await a.decide("Team decision");
     await a.decide("Private decision", "Because.", ["--private"]);
     await a.attention("Thread item", "thread");

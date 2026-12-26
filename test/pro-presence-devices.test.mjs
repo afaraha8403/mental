@@ -1,52 +1,28 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { git } from "./helpers.mjs";
-import { conceptDevice, pushedChanges, serverRecords } from "./pro-concept-helpers.mjs";
 import { envelope } from "./pro-helpers.mjs";
-import { accountId, enroll, startTeam, walkFiles } from "./pro-team-helpers.mjs";
-import { m4Team, presenceBody } from "./pro-m4-helpers.mjs";
+import { m4Team, readyForPresence } from "./pro-m4-helpers.mjs";
 import { mergeDevices } from "../bin/lib/team-related.mjs";
 
-/** A second device of Ali's account on its own home and repo, enrolled in the team. */
+/** A second computer of Ali. */
 async function secondDevice(t) {
-  const d = conceptDevice(t.fake, {}, accountId("ali"));
-  d.name = "ali2";
-  d.account = accountId("ali");
-  d.gitRun = (args) => git(d.root, args, d.home);
-  d.publish = async () => {
-    const r = await d.run(["sync", "--background", "--json"]);
-    assert.equal(r.status, 0, r.stderr + r.stdout);
-  };
-  d.focus = async (task, flags = []) => {
-    const r = await d.run(["focus", task, ...flags, "--json"]);
-    assert.equal(r.status, 0, r.stderr + r.stdout);
-  };
-  await enroll(t, d, "ali");
+  const d = readyForPresence(t, t.secondComputer(t.ali));
+  await d.ok();
   return d;
 }
 
-const livePresence = (t, account) => serverRecords(t.fake, t.pid).filter((r) => r.kind === "presence" && r.author_id === account && !r.deleted);
-const presenceFiles = (viewer, who) => walkFiles(viewer.overlay(who)).filter((f) => f.startsWith("presence"));
+const presenceFiles = (viewer, who) => viewer.overlayFiles(who).filter((f) => f.startsWith("presence"));
 
-test("two devices of one account publish distinct presence keys; a legacy record is tombstoned once", async () => {
+test("two computers of one person each tell what happens there", async () => {
   const t = await m4Team();
   try {
     const ali2 = await secondDevice(t);
-    t.fake.inject(t.pid, { author_id: t.ali.account, key: "presence", kind: "presence", body: JSON.stringify({ v: 1, branch: "from-old-cli" }) });
     await t.ali.publish();
     await ali2.publish();
-    const live = livePresence(t, t.ali.account);
-    assert.equal(live.length, 2);
-    assert.equal(new Set(live.map((r) => r.key)).size, 2);
-    for (const r of live) assert.match(r.key, /^presence\/dev_[A-Za-z0-9]+$/);
-    assert.equal(serverRecords(t.fake, t.pid).find((r) => r.key === "presence" && r.author_id === t.ali.account)?.deleted, true, "the legacy key is a tombstone");
-    const tombstones = () => pushedChanges(t.fake).filter((c) => c.key === "presence" && c.deleted).length;
-    assert.equal(tombstones(), 1);
-    await t.ali.focus("Another task", ["--path", "x.ts"]);
-    await t.ali.publish();
-    assert.equal(tombstones(), 1, "a later publish never tombstones the legacy key again");
+    const keys = t.ali.presenceOnServer().map((r) => r.key).sort();
+    assert.deepEqual(keys, [t.ali, ali2].map((d) => `presence/${d.deviceInfo.device_id}`).sort());
   } finally {
     await t.close();
   }
@@ -64,7 +40,7 @@ test("a peer sees one merged view of a teammate's devices, with each device's br
     await new Promise((r) => setTimeout(r, 30));
     await ali2.focus("Beta work", ["--path", "b.ts"]);
     await ali2.publish();
-    await t.paul.pull();
+    await t.paul.ok();
     assert.equal(presenceFiles(t.paul, t.ali).length, 2);
     const shown = envelope(await t.paul.run(["team", "show", "--json"]));
     const rows = shown.data.peers.filter((p) => p.handle === "ali");
@@ -83,30 +59,13 @@ test("a peer sees one merged view of a teammate's devices, with each device's br
   }
 });
 
-test("the first per-device publish tombstones a legacy presence record, and peers drop the legacy file", async () => {
-  const t = await m4Team();
-  try {
-    t.fake.inject(t.pid, { author_id: t.ali.account, key: "presence", kind: "presence", body: JSON.stringify({ v: 1, branch: "from-old-cli" }) });
-    await t.paul.pull();
-    assert.ok(existsSync(join(t.paul.overlay(t.ali), "presence.json")), "an old CLI's presence is still shown");
-    assert.equal(envelope(await t.paul.run(["team", "show", "--json"])).data.peers.find((p) => p.handle === "ali").branch, "from-old-cli");
-    await t.ali.publish();
-    assert.equal(serverRecords(t.fake, t.pid).find((r) => r.key === "presence").deleted, true);
-    await t.paul.pull();
-    assert.equal(existsSync(join(t.paul.overlay(t.ali), "presence.json")), false);
-    assert.equal(envelope(await t.paul.run(["team", "show", "--json"])).data.peers.find((p) => p.handle === "ali").branch, "main");
-  } finally {
-    await t.close();
-  }
-});
-
 test("staleness follows the newest device", async () => {
   const t = await m4Team();
   try {
     const ali2 = await secondDevice(t);
     await t.ali.publish();
     await ali2.publish();
-    await t.paul.pull();
+    await t.paul.ok();
     const dir = join(t.paul.overlay(t.ali), "presence");
     const files = readdirSync(dir).sort();
     assert.equal(files.length, 2);
@@ -126,14 +85,14 @@ test("staleness follows the newest device", async () => {
   }
 });
 
-test("a presence key that is not the legacy key or presence/<safe device id> is rejected", async () => {
+test("a presence key that is not presence/<safe device id> is rejected", async () => {
   const t = await m4Team();
   try {
-    for (const key of ["presence/../evil", "presence/a/b", "presence/", "presence/dev id", "presence2"]) {
-      t.fake.inject(t.pid, { author_id: t.paul.account, key, kind: "presence", body: JSON.stringify({ v: 1, branch: "x" }) });
+    for (const key of ["presence", "presence/../evil", "presence/a/b", "presence/", "presence/dev id", "presence2"]) {
+      t.fake.injectPeer(t.sync, { author_id: t.paul.account, key, kind: "presence", body: JSON.stringify({ v: 1, branch: "x" }) });
     }
-    const r = await t.ali.pull();
-    assert.equal(r.rejected, 5);
+    const r = await t.ali.ok();
+    assert.equal(r.rejected, 6);
     assert.deepEqual(readdirSync(join(t.ali.projectDir, "peers", t.paul.account)).filter((n) => n.startsWith("presence")), []);
   } finally {
     await t.close();

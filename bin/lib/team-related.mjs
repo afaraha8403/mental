@@ -19,7 +19,7 @@ import { loadBindings } from "./bindings.mjs";
 import { runGit, gitAvailable } from "./git.mjs";
 import { syncDbPath, loadDatabaseSync } from "./index.mjs";
 import { parseFrontmatter } from "./okf.mjs";
-import { isSafeId, listPeerKeys, projectCacheDir, readProjectInfo } from "./pro-team.mjs";
+import { isSafeId, listPeerKeys, projectCacheDir, readTeamInfo } from "./pro-team.mjs";
 import { readSyncState } from "./pro-run.mjs";
 import { isDefaultBranch, plain, readTeamState, safeRepoPath, updateTeamState, validatePresence, porcelainPaths } from "./team-presence.mjs";
 import { pathCovers } from "./why.mjs";
@@ -44,7 +44,7 @@ const STOP = new Set(["the", "and", "for", "with", "that", "this", "from", "into
  * @typedef {{ type: "path" | "tag" | "branch" | "text", value: string }} Reason
  * @typedef {{ handle: string, kind: "working-on" | "decision" | "commit", title: string, ref: string, at: string, ageMin: number, reasons: Reason[], score: number, trust: "claimed", untrusted: true }} Related
  * @typedef {{ text?: string | null, paths?: string[], tags?: string[], branch?: string | null }} RelatedContext
- * @typedef {{ home: string, env: NodeJS.ProcessEnv, localId: string, projectId: string, projectDir: string, info: import("./pro-team.mjs").ProjectInfo }} TeamContext
+ * @typedef {{ home: string, env: NodeJS.ProcessEnv, localId: string, projectId: string, projectDir: string, info: import("./pro-team.mjs").TeamInfo }} TeamContext
  */
 
 const iso = (ms) => new Date(ms).toISOString();
@@ -52,7 +52,7 @@ const ageMinutes = (atMs, now) => Math.max(0, Math.floor((now - atMs) / 60000));
 const sha1 = (text) => createHash("sha1").update(text).digest("hex");
 
 /**
- * The team project of a bound directory, from local files only, or null when it is not one.
+ * The team sync of a bound directory, from local files only, or null when this person has none.
  * @param {{ where: { id?: string | null }, home: string | null | undefined, env: NodeJS.ProcessEnv }} opts
  * @returns {TeamContext | null}
  */
@@ -66,9 +66,9 @@ export function teamContext({ where, home, env }) {
   }
   const projectId = binding?.serverProjectId;
   if (!projectId) return null;
-  const info = readProjectInfo(home, env, projectId);
   const projectDir = projectCacheDir(home, env, projectId);
-  if (!info || info.ownerType !== "team" || !projectDir) return null;
+  const info = projectDir && readTeamInfo(projectDir);
+  if (!projectDir || !info || info.state === "none") return null;
   return { home, env, localId: where.id, projectId, projectDir, info };
 }
 
@@ -76,20 +76,20 @@ export function teamContext({ where, home, env }) {
 // Overlay
 
 /**
- * @typedef {{ accountId: string, handle: string, hash: string, at: number, presence: NonNullable<ReturnType<typeof validatePresence>>, devices: Array<{ deviceId: string | null, hash: string, at: number, presence: NonNullable<ReturnType<typeof validatePresence>> }> }} Peer
+ * @typedef {{ accountId: string, handle: string, hash: string, at: number, presence: NonNullable<ReturnType<typeof validatePresence>>, devices: Array<{ deviceId: string, hash: string, at: number, presence: NonNullable<ReturnType<typeof validatePresence>> }> }} Peer
  * @typedef {{ accountId: string, handle: string, ref: string, title: string, status: string, tags: string[], paths: string[], at: number, text: string, hash: string }} PeerDecision
  */
 
 /** @param {TeamContext} tc */
 const peersDir = (tc) => join(tc.projectDir, "peers");
 
-const handleOf = (tc, accountId) => tc.info.members.find((m) => m.accountId === accountId)?.handle ?? null;
+const handleOf = (tc, accountId) => tc.info.people.find((m) => m.accountId === accountId)?.handle ?? null;
 
 /**
  * Merges one person's per-device presence into one view (Appendix F6). The newest device sets the
  * staleness and the branch, head and sync state. The newest focus wins. Paths are unioned, newest
  * device first, and capped. Branch intents are unioned by name, the most recently seen winning.
- * @param {Array<{ deviceId: string | null, hash: string, at: number, presence: NonNullable<ReturnType<typeof validatePresence>> }>} devices
+ * @param {Array<{ deviceId: string, hash: string, at: number, presence: NonNullable<ReturnType<typeof validatePresence>> }>} devices
  * @returns {{ hash: string, at: number, presence: NonNullable<ReturnType<typeof validatePresence>> }}
  */
 export function mergeDevices(devices) {
@@ -123,7 +123,7 @@ export function mergeDevices(devices) {
 
 /**
  * Teammates' presence from the overlay, one entry per person with their devices merged. A person
- * who is no longer a project member is left out (the member list is cached for at most five minutes).
+ * whose name is not known is left out.
  * @param {TeamContext} tc
  * @returns {Peer[]}
  */
@@ -140,7 +140,8 @@ export function readPeers(tc) {
     const handle = handleOf(tc, d.name);
     if (!handle) continue;
     const base = join(peersDir(tc), d.name);
-    const files = [{ deviceId: null, file: join(base, "presence.json") }];
+    /** @type {Array<{ deviceId: string, file: string }>} */
+    const files = [];
     try {
       for (const e of readdirSync(join(base, "presence"), { withFileTypes: true })) {
         if (e.isFile() && e.name.endsWith(".json") && isSafeId(e.name.slice(0, -5))) files.push({ deviceId: e.name.slice(0, -5), file: join(base, "presence", e.name) });
@@ -587,7 +588,7 @@ export function selfHealth(tc) {
 }
 
 /**
- * The `data.team` block of heartbeat, brief and status, or null when this is not a team project.
+ * The `data.team` block of heartbeat, brief and status, or null without team sync.
  * No network and no git spawn: the caller passes its own porcelain text.
  * @param {{
  *   where: { id?: string | null, gitRoot?: string | null }, home: string | null | undefined, env: NodeJS.ProcessEnv,

@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { DEVICES, ME, NOW, TEAM_ID, fail, mockApi, ok, renderAt, signedIn, teamDetail, teamsList } from './helpers';
+import { DEVICES, ME, NOW, fail, mockApi, ok, renderAt, signedIn } from './helpers';
 
 // Appendix F envelopes. `pro` and `notices` ride on GET /v1/dash/me.
 const DAY = 86_400_000;
@@ -11,7 +11,7 @@ const meWith = (extra: object = {}) => ok({ ...ME, pro: { active: true, source: 
 describe('Pro state', () => {
   it('says what Pro unlocks and offers Request access, with no purchase flow', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ pro: proNone }) });
-    renderAt('/projects');
+    renderAt('/devices');
     const banner = await screen.findByRole('complementary', { name: 'Pro status' });
     expect(banner).toHaveTextContent('Pro is not active on this account. Pro syncs your Mental notes between your computers and your team.');
     expect(within(banner).getByRole('button', { name: 'Request access' })).toBeInTheDocument();
@@ -20,73 +20,22 @@ describe('Pro state', () => {
 
   it('shows the source and end date when Pro is active', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ pro: { active: true, source: 'account', ends_at: NOW + 30 * DAY, grace_until: null } }) });
-    renderAt('/projects');
+    renderAt('/devices');
     const banner = await screen.findByRole('complementary', { name: 'Pro status' });
     expect(banner).toHaveTextContent(/Pro is active \(preview grant, until .+\)\./);
   });
 
   it('says syncing is read-only until the grace date', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ pro: { active: false, source: 'account', ends_at: NOW - 2 * DAY, grace_until: NOW + 12 * DAY } }) });
-    renderAt('/projects');
+    renderAt('/devices');
     const banner = await screen.findByRole('complementary', { name: 'Pro status' });
     expect(banner).toHaveTextContent(/Pro ended on .+; syncing is read-only until .+\./);
   });
 
   it('derives the state from entitlements when the server sends no pro field', async () => {
     mockApi(signedIn);
-    renderAt('/projects');
+    renderAt('/devices');
     expect(await screen.findByRole('complementary', { name: 'Pro status' })).toHaveTextContent('Pro is active (preview grant).');
-  });
-
-  it('disables Create team without Pro and explains why', async () => {
-    const api = mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ pro: proNone }), 'GET /v1/dash/teams': teamsList });
-    renderAt('/teams');
-    await userEvent.click(await screen.findByRole('button', { name: 'New team' }));
-    const button = await screen.findByRole('button', { name: 'Create team' });
-    expect(button).toBeDisabled();
-    expect(button).toHaveAccessibleDescription(/needs Mental Pro/);
-    expect(api.count('POST', '/v1/dash/teams')).toBe(0);
-  });
-
-  it('shows a 402 pro_required from create team clearly', async () => {
-    mockApi({ ...signedIn, 'GET /v1/dash/me': meWith(), 'GET /v1/dash/teams': teamsList, 'POST /v1/dash/teams': fail(402, 'pro_required') });
-    renderAt('/teams');
-    await userEvent.click(await screen.findByRole('button', { name: 'New team' }));
-    await userEvent.type(await screen.findByLabelText('Team name'), 'Acme 2');
-    await userEvent.click(screen.getByRole('button', { name: 'Create team' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Mental Pro is required to do this. Ask the maintainer for a preview grant.');
-  });
-
-  it('shows team Pro state and disables Invite when the team has no Pro', async () => {
-    const detail = teamDetail('owner');
-    const body = detail.body as unknown as { team: object };
-    body.team = { ...body.team, pro: false };
-    const api = mockApi({ ...signedIn, 'GET /v1/dash/me': meWith(), [`GET /v1/dash/teams/${TEAM_ID}`]: detail });
-    renderAt(`/teams/${TEAM_ID}`);
-    expect(await screen.findByText('No team Pro')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Invite' }));
-    const button = await screen.findByRole('button', { name: 'Create invite' });
-    expect(button).toBeDisabled();
-    expect(button).toHaveAccessibleDescription(/Invites need Pro on this team/);
-    expect(api.count('POST', `/v1/dash/teams/${TEAM_ID}/invites`)).toBe(0);
-  });
-
-  it('shows a 402 pro_required from an invite', async () => {
-    const detail = teamDetail('owner');
-    const body = detail.body as unknown as { team: object };
-    body.team = { ...body.team, pro: true };
-    mockApi({
-      ...signedIn,
-      'GET /v1/dash/me': meWith(),
-      [`GET /v1/dash/teams/${TEAM_ID}`]: detail,
-      [`POST /v1/dash/teams/${TEAM_ID}/invites`]: fail(402, 'pro_required'),
-    });
-    renderAt(`/teams/${TEAM_ID}`);
-    expect(await screen.findByText('Team Pro')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Invite' }));
-    await userEvent.type(await screen.findByLabelText('Email address'), 'new@example.com');
-    await userEvent.click(screen.getByRole('button', { name: 'Create invite' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Mental Pro is required');
   });
 });
 
@@ -99,7 +48,7 @@ describe('notices', () => {
 
   it('lists notices, makes the two security kinds prominent, and flags them on every page', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ notices }) });
-    renderAt('/projects');
+    renderAt('/devices');
     const banner = await screen.findByRole('region', { name: 'Security notices' });
     expect(banner).toHaveTextContent('2 security notices need your attention.');
     expect(within(banner).getByRole('link')).toHaveAttribute('href', '/settings/security#notices');

@@ -4,7 +4,7 @@ import { describeError, useAction } from '../hooks';
 import { useRouter } from '../router';
 import { useSession } from '../session';
 import { LiveNotice, PageHeader, Section } from '../ui';
-import { proMessage, RequestAccess, Tabs, teamNames } from '../widgets';
+import { proMessage, repositoryProMessage, RequestAccess, Tabs } from '../widgets';
 import { NoticeList } from './Notices';
 
 const NAME_PATTERN = /^[A-Za-z0-9 ._-]{1,40}$/;
@@ -43,7 +43,7 @@ function DisplayName({ current }: { current: string | null }) {
   return (
     <Section
       title="Your name"
-      description="Teammates see this name as your handle. Without one, your handle is the first part of your email address."
+      description="The Team page shows this name next to your GitHub name. Everywhere else your team sees your GitHub name."
       form={{ onSubmit: save }}
     >
       <div className="field">
@@ -140,12 +140,12 @@ function DeleteAccount() {
     setBusy(true);
     setError('');
     try {
-      await api.deleteAccount();
+      const { finished } = await api.deleteAccount();
       expire();
-      navigate('/?deleted=1', { replace: true });
+      navigate(finished ? '/?deleted=1' : '/?deleted=soon', { replace: true });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) expire();
-      else setError(describeError(err, 'We could not delete your account. Nothing was deleted. Try again.'));
+      else setError(describeError(err, 'We could not confirm that your account is deleted. Try again.'));
       setBusy(false);
     }
   }
@@ -182,16 +182,12 @@ function DeleteAccount() {
 }
 
 function PlanSection({ me }: { me: Me }) {
-  const teams = me.team_pro;
+  const lent = me.pro.state !== 'active' && me.repository_pro.length > 0;
   return (
     <Section title="Plan">
       <p>{proMessage(me.pro)}</p>
-      {me.pro.state !== 'active' && teams.length > 0 && (
-        <p>
-          Pro through {teamNames(teams)}. Projects of {teams.length === 1 ? 'that team' : 'those teams'} sync. Your own projects need Pro on your account.
-        </p>
-      )}
-      {me.pro.state !== 'active' && teams.length === 0 && <RequestAccess request={me.access_request} />}
+      {lent && <p>{repositoryProMessage(me.repository_pro)}</p>}
+      {me.pro.state !== 'active' && !lent && <RequestAccess request={me.access_request} />}
     </Section>
   );
 }

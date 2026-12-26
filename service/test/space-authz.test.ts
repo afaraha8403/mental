@@ -86,24 +86,6 @@ describe("space authorization", () => {
     expect(res.status).toBe(403);
   });
 
-  it("serves a team-owned project only to active members", async () => {
-    const owner = await account();
-    const member = await account();
-    const outsider = await account();
-    await db().prepare("INSERT INTO teams (id, name, slug, created_by, created_at) VALUES ('team_t1','T','t-slug-" + owner.session.accountId + "',?,1)").bind(owner.session.accountId).run();
-    await db().prepare("INSERT INTO projects (id, owner_type, owner_id, name, kind, created_at) VALUES ('prj_teamproj0000000001','team','team_t1','tp','repo',1)").run();
-    await db().prepare("INSERT INTO team_members (team_id, account_id, role, status, joined_at) VALUES ('team_t1',?,'member','active',1)").bind(member.session.accountId).run();
-    await db().prepare("INSERT INTO project_members (project_id, account_id, role, status) VALUES ('prj_teamproj0000000001',?,'member','active')").bind(member.session.accountId).run();
-    await db().prepare("INSERT INTO entitlements (owner_type, owner_id, feature, source, starts_at) VALUES ('team','team_t1','pro','grant',1)").run();
-    expect((await pull(member.device.token, "prj_teamproj0000000001")).status).toBe(200);
-    expect((await pull(outsider.device.token, "prj_teamproj0000000001")).status).toBe(403);
-    await db().prepare("UPDATE project_members SET status = 'removed' WHERE account_id = ?").bind(member.session.accountId).run();
-    expect((await pull(member.device.token, "prj_teamproj0000000001")).status).toBe(403);
-    await db().prepare("DELETE FROM entitlements WHERE owner_id = 'team_t1'").run();
-    await db().prepare("UPDATE project_members SET status = 'active' WHERE account_id = ?").bind(member.session.accountId).run();
-    expect((await pull(member.device.token, "prj_teamproj0000000001")).status).toBe(402);
-  });
-
   it("is not reachable without going through the Worker's checks (push needs Bearer, not a session)", async () => {
     const { session, device } = await account();
     const prj = await newProject(device.token);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { noteRow } from "../src/notes";
-import { account, addToTeam, call, change, createTeam, createTeamProject, newProject, push } from "./helpers";
+import { account, call, change, newProject, push } from "./helpers";
 
 const note = (title: string, extra = "") => `---\ntype: Note\ntitle: ${title}\n${extra}timestamp: 2026-03-02T10:00:00.000Z\n---\n\n# ${title}\n`;
 
@@ -24,8 +24,8 @@ describe("GET /v1/dash/projects/:id/notes", () => {
       ok: true,
       next: null,
       notes: [
-        { key: "decisions/x.md", kind: "decision", title: 'Use "x": yes', status: "accepted", at: "2026-03-02T10:00:00.000Z" },
-        { key: "a".repeat(64), kind: "hop", title: "09:00 — First hop", status: null, at: "2026-03-01" },
+        { key: "decisions/x.md", kind: "decision", title: 'Use "x": yes', status: "accepted", at: "2026-03-02T10:00:00.000Z", sharing: "private" },
+        { key: "a".repeat(64), kind: "hop", title: "09:00 — First hop", status: null, at: "2026-03-01", sharing: null },
       ],
     });
   });
@@ -47,23 +47,19 @@ describe("GET /v1/dash/projects/:id/notes", () => {
     expect(new Set(titles).size).toBe(120);
   });
 
-  it("answers only the owner of a personal project", async () => {
+  it("answers only the owner of the project", async () => {
     const { session, device } = await account();
     const id = await newProject(device.token);
     const other = await account();
     expect((await call(`/v1/dash/projects/${id}/notes`)).status).toBe(401);
     expect((await call(`/v1/dash/projects/${id}/notes`, { cookie: other.session.cookie })).status).toBe(403);
     expect((await call(`/v1/dash/projects/${id}/notes?before=x`, { cookie: session.cookie })).status).toBe(400);
-    const team = await createTeam(session);
-    await addToTeam(team, other.session.accountId);
-    const shared = await createTeamProject(session, team);
-    expect((await call(`/v1/dash/projects/${shared}/notes`, { cookie: other.session.cookie })).status).toBe(403);
   });
 });
 
 describe("noteRow", () => {
   const at = Date.UTC(2026, 0, 5);
-  const row = (head: string, key = "notes/my-file.md", kind = "note") => noteRow({ key, kind, seq: 1, updated_at: at, head });
+  const row = (head: string, key = "notes/my-file.md", kind = "note") => noteRow({ key, kind, updated_at: at, head });
 
   it("falls back to the file name and the time of the sync when a person removed the frontmatter", () => {
     expect(row("# Just text\ntitle: not frontmatter")).toEqual({ key: "notes/my-file.md", kind: "note", title: "my-file", status: null, at: "2026-01-05T00:00:00.000Z" });

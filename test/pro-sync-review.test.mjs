@@ -7,9 +7,9 @@ import { openLedger } from "../bin/lib/pro-ledger.mjs";
 import { buildPresence } from "../bin/lib/team-presence.mjs";
 import { cacheMentalDir } from "../bin/lib/watermark.mjs";
 import { startFakeProServer } from "./fixtures/fake-pro-server.mjs";
-import { conceptDevice, conceptText, serverRecords, visibilityByKey } from "./pro-concept-helpers.mjs";
+import { conceptDevice, conceptText, serverRecords } from "./pro-concept-helpers.mjs";
 import { loginHome, writeHopFile } from "./pro-helpers.mjs";
-import { accountId, enrollAll, startTeam } from "./pro-team-helpers.mjs";
+import { enrolled } from "./pro-team-helpers.mjs";
 
 const withServer = (fn) => async () => {
   const fake = await startFakeProServer();
@@ -20,13 +20,17 @@ const withServer = (fn) => async () => {
   }
 };
 const withTeam = (names, fn) => async () => {
-  const team = await startTeam(names);
+  const team = await enrolled(names);
   try {
-    await enrollAll(team, names.map((n) => team.devices[n]));
     await fn(team, team.devices);
   } finally {
     await team.close();
   }
+};
+/** `dev` is signed in as `who` from now on, and the project goes with it. */
+const handOver = (team, dev, who) => {
+  team.fake.state.projects.get(dev.pid).ownerId = who.account;
+  loginHome(dev.home, team.fake, who.account);
 };
 const projectId = (fake) => [...fake.state.projects.keys()][0];
 const envOf = (dev) => ({ XDG_CACHE_HOME: join(dev.home, ".cache") });
@@ -89,7 +93,8 @@ test("deleting the only note is still sent as a delete", withServer(async (fake)
   assert.deepEqual(deletedKeys(fake), ["notes/a.md"]);
 }));
 
-test("presence says nothing about a journal day that is marked private", withTeam(["ali"], async (_team, { ali }) => {
+test("presence says nothing about a journal day that is marked private", withServer(async (fake) => {
+  const ali = conceptDevice(fake);
   const day = new Date();
   const date = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
   const time = `${String(day.getHours()).padStart(2, "0")}:${String(day.getMinutes()).padStart(2, "0")}`;
@@ -98,9 +103,9 @@ test("presence says nothing about a journal day that is marked private", withTea
     mkdirSync(join(ali.bundle, "journal"), { recursive: true });
     writeFileSync(file, `---\ntype: Journal\ntitle: ${date}\n${visibility}---\n# ${date}\n\n## ${time} — Secret outcome\n\nResume: secret resume\n`);
   };
-  const build = () => buildPresence({ home: ali.home, env: { ...process.env, ...envOf(ali) }, localId: ali.id, root: ali.bundle, gitRoot: ali.root, teamLinkedAt: ali.binding().teamLinkedAt }).wire;
+  const build = () => buildPresence({ home: ali.home, env: { ...process.env, ...envOf(ali) }, localId: ali.id, root: ali.bundle, gitRoot: ali.root, shared: () => true }).wire;
   write("");
-  assert.match(build(), /secret resume/, "an ordinary day is shared");
+  assert.match(build(), /secret resume/, "what the team has is told");
   write("visibility: private\n");
   assert.doesNotMatch(build(), /secret/i, "neither the hop nor the branch intent taken from it");
 }));
@@ -126,19 +131,16 @@ test("a long re-read below the purge mark ends, and still knows why it started",
   assert.deepEqual(serverRecords(fake, projectId(fake)).filter((x) => !x.deleted).map((x) => x.key), ["notes/b.md", "notes/c.md", "notes/d.md"]);
 }));
 
-test("signing in as someone else in the same team project shares nothing that was written before", withTeam(["ali", "paul"], async ({ fake, pid }, { ali }) => {
+test("signing in as someone else shares nothing that was written before in that person's name", withTeam(["ali", "paul"], async (team, { ali, paul }) => {
   ali.put("notes/old.md", conceptText({ title: "Old" }));
-  await ali.sync();
-  assert.equal(visibilityByKey(fake, pid)["notes/old.md"], "private");
-  loginHome(ali.home, fake, accountId("paul"));
-  const now = new Date(Date.now() - 1000).toISOString();
-  ali.put("notes/old.md", conceptText({ title: "Old", body: "Edited later." }).replace(/timestamp: .*/, `timestamp: ${now}`));
-  const r = await ali.sync();
-  assert.equal(r.ok, true, JSON.stringify(r));
-  assert.deepEqual(serverRecords(fake, pid).filter((x) => x.key === "notes/old.md").map((x) => x.visibility), ["private", "private"]);
-  ali.put("notes/fresh.md", conceptText({ title: "Fresh" }).replace(/timestamp: .*/, `timestamp: ${new Date(Date.now() + 60_000).toISOString()}`));
-  await ali.sync();
-  assert.equal(visibilityByKey(fake, pid)["notes/fresh.md"], "team", "work after the switch is shared as usual");
+  await ali.ok();
+  handOver(team, ali, paul);
+  ali.put("notes/old.md", conceptText({ title: "Old", body: "Edited later." }));
+  await ali.ok();
+  assert.deepEqual(team.sharedKeys(paul), []);
+  ali.put("notes/fresh.md", conceptText({ title: "Fresh" }));
+  await ali.ok();
+  assert.deepEqual(team.sharedKeys(paul), ["notes/fresh.md"], "work after the switch is shared as usual");
 }));
 
 test("a run that lost its lock writes nothing over the run that took over", withServer(async (fake) => {
@@ -228,13 +230,12 @@ test("a folder whose name only changes case is renamed on the other device, and 
 }));
 
 test("a teammate's withdrawn note that could not be removed is removed by a later sync", { skip: process.getuid?.() === 0 || process.platform === "win32" }, withTeam(["ali", "paul"], async (_team, { ali, paul }) => {
-  const fresh = (extra) => conceptText({ title: "Plan", extra }).replace(/timestamp: .*/, `timestamp: ${new Date().toISOString()}`);
-  paul.put("notes/plan.md", fresh("visibility: team\n"));
+  paul.put("notes/plan.md", conceptText({ title: "Plan" }));
   await paul.sync();
   await ali.sync();
   const copy = join(ali.overlay(paul), "notes", "plan.md");
   assert.ok(existsSync(copy));
-  paul.put("notes/plan.md", fresh("visibility: private\n"));
+  paul.put("notes/plan.md", conceptText({ title: "Plan", extra: "visibility: private\n" }));
   await paul.sync();
   chmodSync(join(ali.overlay(paul), "notes"), 0o555);
   try {
@@ -247,16 +248,16 @@ test("a teammate's withdrawn note that could not be removed is removed by a late
   assert.equal(existsSync(copy), false);
 }));
 
-test("a ledger from before accounts were remembered is read again, not trusted", withTeam(["ali", "paul"], async ({ fake, pid }, { ali }) => {
+test("a ledger from before accounts were remembered is read again, not trusted", withTeam(["ali", "paul"], async (team, { ali, paul }) => {
   ali.put("notes/old.md", conceptText({ title: "Old" }));
-  await ali.sync();
-  const ledger = openLedger(ali.home, ali.id, pid, envOf(ali));
+  await ali.ok();
+  const ledger = openLedger(ali.home, ali.id, ali.pid, envOf(ali));
   ledger.setInfo("account", null);
   ledger.close();
-  loginHome(ali.home, fake, accountId("paul"));
-  ali.put("notes/old.md", conceptText({ title: "Old", body: "Edited." }).replace(/timestamp: .*/, `timestamp: ${new Date(Date.now() - 1000).toISOString()}`));
-  await ali.sync();
-  assert.deepEqual(serverRecords(fake, pid).filter((x) => x.key === "notes/old.md").map((x) => x.visibility), ["private", "private"]);
+  handOver(team, ali, paul);
+  ali.put("notes/old.md", conceptText({ title: "Old", body: "Edited." }));
+  await ali.ok();
+  assert.deepEqual(team.sharedKeys(paul), []);
 }));
 
 test("the last hop of a session is in the journal after a lost folder too", withServer(async (fake) => {
@@ -269,6 +270,10 @@ test("the last hop of a session is in the journal after a lost folder too", with
 }));
 
 test("background syncs of a project without a folder do not read the server again each time", withTeam(["ali"], async ({ fake }, { ali }) => {
+  ali.put("notes/a.md", conceptText({ title: "a" }));
+  await ali.ok();
+  ali.rm("notes/a.md");
+  await ali.ok();
   rmSync(ali.bundle, { recursive: true, force: true });
   await ali.sync(["--background"]);
   fake.state.log.length = 0;

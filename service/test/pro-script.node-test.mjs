@@ -39,8 +39,7 @@ before(async () => {
   assert.equal(mig.status, 0, mig.stderr + mig.stdout);
   sql(
     "INSERT INTO accounts (id, created_at) VALUES ('acc_a', 1), ('acc_b', 1); " +
-      "INSERT INTO account_emails (email_norm, account_id, verified_at, is_primary) VALUES ('a@example.com', 'acc_a', 1, 1), ('b@example.com', 'acc_b', 1, 1); " +
-      "INSERT INTO teams (id, name, slug, created_by, created_at) VALUES ('team_x', 'X', 'acme-robotics', 'acc_a', 1)",
+      "INSERT INTO account_emails (email_norm, account_id, verified_at, is_primary) VALUES ('a@example.com', 'acc_a', 1, 1), ('b@example.com', 'acc_b', 1, 1)",
   );
 });
 after(async () => {
@@ -116,17 +115,6 @@ describe("scripts/pro.mjs", () => {
     assert.equal(all[0].note, null);
   });
 
-  it("grants team Pro by slug, separate from the account row", () => {
-    const r = pro("grant", "--team", "acme-robotics", "--until", "2099-06-30", "--note", "pilot", ...local());
-    assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(sql("SELECT owner_type, owner_id FROM entitlements ORDER BY owner_type"), [
-      { owner_type: "account", owner_id: "acc_a" },
-      { owner_type: "team", owner_id: "team_x" },
-    ]);
-    assert.equal(rows("--team", "acme-robotics").length, 1);
-    assert.equal(rows().length, 2);
-  });
-
   it("revoke ends the grant now; the row stays, status becomes grace", () => {
     const before = Date.now();
     const r = pro("revoke", "--email", "a@example.com", ...local());
@@ -134,7 +122,6 @@ describe("scripts/pro.mjs", () => {
     const [row] = rows("--email", "a@example.com");
     assert.ok(row.ends_at >= before && row.ends_at <= Date.now());
     assert.match(row.status, /^grace until /);
-    assert.equal(rows("--team", "acme-robotics")[0].status, "active");
   });
 
   it("a grant after a revoke adds a new row (history is kept)", () => {
@@ -142,13 +129,10 @@ describe("scripts/pro.mjs", () => {
     assert.deepEqual(rows("--email", "a@example.com").map((r) => r.status.startsWith("grace") ? "grace" : r.status), ["grace", "active"]);
   });
 
-  it("refuses an unknown email or team and changes nothing", () => {
+  it("refuses an unknown email and changes nothing", () => {
     const count = () => sql("SELECT COUNT(*) AS n FROM entitlements")[0].n;
     const n = count();
-    for (const args of [["grant", "--email", "nobody@example.com"], ["grant", "--team", "no-such-team"]]) {
-      const r = pro(...args, ...local());
-      assert.notEqual(r.status, 0, args.join(" "));
-    }
+    assert.notEqual(pro("grant", "--email", "nobody@example.com", ...local()).status, 0);
     assert.equal(count(), n);
     // An existing account with no grant: revoke is a harmless no-op.
     assert.equal(pro("revoke", "--email", "b@example.com", ...local()).status, 0);
@@ -161,11 +145,9 @@ describe("scripts/pro.mjs", () => {
       ["grant", "--email", "a@example.com'; DROP TABLE entitlements; --"],
       ["grant", "--email", "a@example.com\" OR 1=1"],
       ["grant", "--email", "x@example.com,a@example.com"],
-      ["grant", "--team", "acme'; DELETE FROM teams; --"],
-      ["grant", "--team", "Acme Robotics"],
-      ["grant", "--team", "acme-robotics", "--note", "x'); DROP TABLE entitlements; --"],
-      ["grant", "--team", "acme-robotics", "--note", "back\\slash"],
-      ["grant", "--team", "acme-robotics", "--note", "line\nbreak"],
+      ["grant", "--email", "a@example.com", "--note", "x'); DROP TABLE entitlements; --"],
+      ["grant", "--email", "a@example.com", "--note", "back\\slash"],
+      ["grant", "--email", "a@example.com", "--note", "line\nbreak"],
       ["grant", "--email", "a@example.com", "--until", "2099-01-01'; --"],
       ["grant", "--email", "a@example.com", "--until", "2099-02-30"],
       ["grant", "--email", "a@example.com", "--until", "2001-01-01"],
@@ -179,7 +161,6 @@ describe("scripts/pro.mjs", () => {
       assert.match(r.stderr, /^pro: /, args.join(" "));
     }
     assert.equal(sql("SELECT COUNT(*) AS n FROM entitlements")[0].n, n);
-    assert.equal(sql("SELECT COUNT(*) AS n FROM teams")[0].n, 1);
   });
 
   it("requires exactly one target and --persist-to with --local", () => {

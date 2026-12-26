@@ -5,19 +5,20 @@
 import { readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { writeAtomic } from "./atomic.mjs";
-import { foldKey, isAbsent, kindForKey, parentBlocked, pathProblem, pulledConceptProblem, readConceptFile, safeConceptPath, sha256, visibilityOf, writeConceptFile } from "./pro-concepts.mjs";
+import { classifyText } from "./okf.mjs";
+import { foldKey, isAbsent, kindForKey, parentBlocked, pathProblem, pulledConceptProblem, readConceptFile, safeConceptPath, sha256, writeConceptFile } from "./pro-concepts.mjs";
 import { MAX_HOP_BYTES, insertHop, removeHop } from "./pro-hops.mjs";
 import { clearPeers, ensurePeerDir, isSafeId, listPeerKeys, removePeerFile, safeMkdirs } from "./pro-team.mjs";
-import { parsePresenceKey, validatePresence } from "./team-presence.mjs";
+import { presenceDevice, validatePresence } from "./team-presence.mjs";
 
 /**
  * @param {string} projectDir `<cache>/pro/<projectId>`
- * @returns {{ counts: { written: number, removed: number, presence: number, cleared: boolean, authors: Set<string> }, apply: (c: any) => string | null, clear: () => boolean }}
+ * @returns {{ counts: { written: number, removed: number, presence: number, cleared: boolean }, apply: (c: any) => string | null, clear: () => boolean }}
  * `apply` stores one pulled record of another member and returns why it was refused, or null.
  * `clear` empties the overlay before a re-read fills it again; false when something could not be removed.
  */
 export function createOverlay(projectDir) {
-  const counts = { written: 0, removed: 0, presence: 0, cleared: false, authors: /** @type {Set<string>} */ (new Set()) };
+  const counts = { written: 0, removed: 0, presence: 0, cleared: false };
   /** What each peer folder already holds, by folded key; built on first use. */
   const folds = new Map();
   const foldsOf = (dir, author) => {
@@ -47,10 +48,9 @@ export function createOverlay(projectDir) {
 
   /** The validated body plus the server's own timestamp and hash: the author's `updatedAt` is only a claim. */
   const applyPresence = (dir, c) => {
-    // One file per device (`presence/<deviceId>.json`); the legacy account-wide key keeps `presence.json`.
-    const pk = parsePresenceKey(c.key);
-    if (!pk) return "key";
-    const file = pk.deviceId ? join(dir, "presence", `${pk.deviceId}.json`) : join(dir, "presence.json");
+    const deviceId = presenceDevice(c.key);
+    if (!deviceId) return "key";
+    const file = join(dir, "presence", `${deviceId}.json`);
     if (c.deleted === true) {
       try {
         unlinkSync(file);
@@ -63,12 +63,10 @@ export function createOverlay(projectDir) {
     if (typeof c.body !== "string" || sha256(c.body) !== c.hash) return "invalid";
     const presence = validatePresence(c.body);
     if (!presence) return "invalid";
-    if (pk.deviceId) {
-      try {
-        safeMkdirs(dir, ["presence"]);
-      } catch {
-        return "overlay";
-      }
+    try {
+      safeMkdirs(dir, ["presence"]);
+    } catch {
+      return "overlay";
     }
     try {
       if (JSON.parse(readFileSync(file, "utf8"))?.hash === c.hash) return null;
@@ -97,7 +95,7 @@ export function createOverlay(projectDir) {
     if (other !== undefined && other !== c.key) return "collision";
     if (parentBlocked(dir, c.key)) return "blocked";
     // A record that asks for privacy in its own text never lands here, whatever the server labelled it.
-    if (visibilityOf(c.key, c.body) !== "team") return "private";
+    if (classifyText(c.key, c.body).own !== "team") return "private";
     const cur = readConceptFile(/** @type {string} */ (safeConceptPath(dir, c.key)));
     if (cur.invalid === "type") return "type";
     known.set(foldKey(c.key), c.key);
@@ -121,7 +119,6 @@ export function createOverlay(projectDir) {
     },
     apply(c) {
       if (!isSafeId(c.author_id)) return "author";
-      counts.authors.add(c.author_id);
       // Another member's status is private by definition.
       if (c.kind === "status") return null;
       if (c.visibility !== "team") return "visibility";

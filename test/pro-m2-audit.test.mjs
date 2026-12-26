@@ -7,15 +7,17 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { KIND_BY_DIR, sha256, visibilityOf } from "../bin/lib/pro-concepts.mjs";
+import { classifyText } from "../bin/lib/okf.mjs";
+import { KIND_BY_DIR, sha256 } from "../bin/lib/pro-concepts.mjs";
 import { listLocalHops } from "../bin/lib/pro-hops.mjs";
 import { loadBindings } from "../bin/lib/bindings.mjs";
 import { startFakeProServer } from "./fixtures/fake-pro-server.mjs";
 import { envelope } from "./pro-helpers.mjs";
 import { conceptDevice, conceptText, pushedChanges, serverRecords, visibilityByKey } from "./pro-concept-helpers.mjs";
-import { enroll, startTeam } from "./pro-team-helpers.mjs";
+import { enrolled } from "./pro-team-helpers.mjs";
 
 const ACC = "acc_default00000000000";
+const visibilityOf = (key, text) => classifyText(key, text).own;
 const prjOf = (r) => r.data.project.serverProjectId;
 
 /** Plants a record on the fake server as if another device of the same account had pushed it. */
@@ -33,10 +35,9 @@ const note = (title, extra = "") => conceptText({ title, extra });
 // ---------------------------------------------------------------- 1. status never syncs as team
 
 test("status/current.md always syncs as private, even when it lists private records", async () => {
-  const team = await startTeam(["ali"]);
-  const { fake, devices: { ali: a } } = team;
+  const team = await enrolled(["ali"]);
+  const { fake, ali: a } = team;
   try {
-    await enroll(team, a);
     await a.note("PRIVATE-NOTE-ZEBRA", "body", ["--private"]);
     await a.attention("CONCERN-ZEBRA", "concern");
     await a.decide("PRIVATE-DECISION-ZEBRA", "why", ["--private"]);
@@ -47,6 +48,7 @@ test("status/current.md always syncs as private, even when it lists private reco
     assert.equal(vis["status/current.md"], "private");
     assert.match(serverRecords(fake, prjOf(r)).find((x) => x.key === "status/current.md").body, /ZEBRA/);
     assert.ok(Object.entries(vis).some(([k, v]) => k.startsWith("notes/") && v === "team"), "a plain note is still team");
+    assert.ok(team.sharedKeys(a).length === 1, "and it is the only one the team gets");
     for (const c of pushedChanges(fake).filter((x) => x.key === "status/current.md")) assert.equal(c.visibility, "private");
   } finally {
     await team.close();
@@ -103,7 +105,6 @@ test("visibility: a well-formed team record is still team", () => {
   assert.equal(visibilityOf("notes/x.md", `﻿${plain}`), "team");
   assert.equal(visibilityOf("notes/x.md", plain.replace(/\n/g, "\r\n")), "team");
   assert.equal(visibilityOf("attention/x.md", conceptText({ type: "Attention", title: "t", extra: "kind: thread\n" })), "team");
-  assert.equal(visibilityOf("notes/x.md", plain, { personal: true }), "private");
 });
 
 test("a BOM-prefixed private note goes out private, and its bytes are stored unchanged", async () => {

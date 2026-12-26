@@ -16,7 +16,7 @@ const WAIT_MS = 15 * 1000;
 const POLL_MS = 150;
 
 /** What a person wants to do with the team notes of a repository. Withdrawing one's own notes is always allowed and never asks here. */
-export type TeamAction = "read" | "share" | "export";
+export type TeamAction = "read" | "share" | "export" | "join";
 
 /** Why a person may not do it. */
 export type TeamRefusal =
@@ -53,12 +53,15 @@ const PURGE: ReadonlySet<TeamRefusal> = new Set(["off", "not_joined", "removed",
  * space that the answer is for: a copy that carries others is refused later.
  */
 export type TeamAccess =
-  | { allowed: true; permission: "push" | "admin"; generation: number; spaceGeneration: number }
+  /** `writable`: new notes can be shared, because the plan is in force and the repository is not archived. */
+  | { allowed: true; permission: "push" | "admin"; generation: number; spaceGeneration: number; writable: boolean }
   | { allowed: false; reason: TeamRefusal; purge: boolean; url?: string };
 
 /** Everything Mental knows about one person and one repository, read in one statement. */
 interface Facts {
   platform_id: string;
+  full_name: string;
+  owner_id: string;
   installation_id: string | null;
   invalidated_at: number | null;
   frozen_reason: string | null;
@@ -73,6 +76,7 @@ interface Facts {
   tried_at: number | null;
   problem: string | null;
   sync_on: number;
+  admin_lock: number | null;
   space_generation: number | null;
   status: "joined" | "left" | "removed" | null;
   generation: number | null;
@@ -85,16 +89,16 @@ type Right =
   | { state: "suspended" | "sign_in_again" | "unavailable" }
   | { state: "sign_in"; url: string };
 
-/** Reads the {@link Right} from the stored facts alone. */
-function rightOf(f: Facts, now: number): Right {
+/** Reads the {@link Right} from the stored facts alone. An answer from before `after` does not count. */
+function rightOf(f: Facts, now: number, after: number): Right {
   if (!f.connected) return { state: "sign_in_again" };
   if (f.suspended_at !== null) {
-    const known = (f.installation_at ?? 0) > now - ANSWER_MS && (f.installation_at ?? 0) > (f.installation_void_at ?? 0);
+    const known = (f.installation_at ?? 0) > Math.max(now - ANSWER_MS, after) && (f.installation_at ?? 0) > (f.installation_void_at ?? 0);
     if (known) return { state: "suspended" };
   }
   // An event that came after the answer makes it void. So does a new sign-in: the one before it can have
   // ended because the person lost the right.
-  const since = f.signed_in_at ?? 0;
+  const since = Math.max(f.signed_in_at ?? 0, after);
   const checkedAt = f.checked_at !== null && f.checked_at > (f.invalidated_at ?? 0) && f.checked_at > since ? f.checked_at : 0;
   const answer: Right = { state: "known", permission: f.permission ?? "none" };
   // A newer "no" also ends an old pause: the app came back without this repository, or it is gone.
@@ -107,10 +111,10 @@ function rightOf(f: Facts, now: number): Right {
 
 function readFacts(env: Env, platform: CodePlatform, accountId: string, repositoryId: string): D1PreparedStatement {
   return env.DB.prepare(
-    `SELECT r.provider_repo_id AS platform_id, r.installation_id, r.invalidated_at, r.frozen_reason, r.archived,
+    `SELECT r.provider_repo_id AS platform_id, r.full_name, r.owner_id, r.installation_id, r.invalidated_at, r.frozen_reason, r.archived,
        i.suspended_at, i.updated_at AS installation_at, i.void_at AS installation_void_at,
        c.access_enc IS NOT NULL AS connected, c.signed_in_at, a.permission, a.checked_at, a.tried_at, a.problem,
-       t.repository_id IS NOT NULL AND t.disabled_at IS NULL AS sync_on, t.space_generation, m.status, m.generation
+       t.repository_id IS NOT NULL AND t.disabled_at IS NULL AS sync_on, t.admin_lock, t.space_generation, m.status, m.generation
      FROM repositories r
        LEFT JOIN installations i ON i.provider = r.provider AND i.installation_id = r.installation_id
        LEFT JOIN connections c ON c.account_id = ?1 AND c.provider = r.provider AND c.host = r.host
@@ -237,13 +241,17 @@ export function linkProjects(env: Env, platform: CodePlatform, accountId: string
   ).bind(accountId, platform.provider, platform.host);
 }
 
-/** The facts and the plan of the repository, after asking the platform when `needed` says so. Null for an unknown repository. */
-async function settle(env: Env, platform: CodePlatform, accountId: string, repositoryId: string, needed: (f: Facts, plan: ProState) => boolean) {
+/**
+ * The facts and the plan of the repository, after asking the platform when `needed` says so. With `live`,
+ * only an answer to a question asked from now on counts. Null for an unknown repository.
+ */
+async function settle(env: Env, platform: CodePlatform, accountId: string, repositoryId: string, needed: (f: Facts, plan: ProState) => boolean, live = false) {
+  const after = live ? Date.now() - 1 : 0;
   const read = async () => {
     const plan = repositoryPro(env, repositoryId);
     const [facts, rows] = await env.DB.batch([readFacts(env, platform, accountId, repositoryId), plan.statement]);
     const f = facts.results[0] as Facts | undefined;
-    return f ? { f, plan: plan.state(rows.results), right: rightOf(f, Date.now()) } : null;
+    return f ? { f, plan: plan.state(rows.results), right: rightOf(f, Date.now(), after) } : null;
   };
   const deadline = Date.now() + WAIT_MS;
   for (;;) {
@@ -281,7 +289,8 @@ async function claim(env: Env, accountId: string, repositoryId: string): Promise
 /** The refusals that need no answer from the platform. */
 function refusedHere(f: Facts, plan: ProState, action: TeamAction): TeamRefusal | null {
   if (!f.sync_on) return "off";
-  if (f.status !== "joined") return f.status === "removed" ? "removed" : "not_joined";
+  if (f.status === "removed") return "removed";
+  if (f.status !== "joined" && action !== "join") return "not_joined";
   const paid = plan.active || plan.grace_until !== null || (action === "export" && canExport(plan));
   return paid ? null : "no_plan";
 }
@@ -307,7 +316,70 @@ export async function teamAccess(env: Env, platform: CodePlatform, accountId: st
   if (right.permission !== "push" && right.permission !== "admin") return refuse("no_access");
   if (action === "share" && f.archived) return refuse("archived");
   if (action === "share" && !plan.active) return refuse("read_only");
-  return { allowed: true, permission: right.permission, generation: f.generation!, spaceGeneration: f.space_generation! };
+  return { allowed: true, permission: right.permission, generation: f.generation ?? 0, spaceGeneration: f.space_generation!, writable: plan.active && !f.archived };
+}
+
+/** What a person who can push finds at a repository, whether team sync is on or not. */
+export interface RepositoryStanding {
+  permission: "push" | "admin";
+  name: string;
+  ownerId: string;
+  archived: boolean;
+  frozen: string | null;
+  syncOn: boolean;
+  /** Only an admin turns team sync on again. */
+  adminLock: boolean;
+  status: Facts["status"];
+  plan: ProState;
+}
+
+/**
+ * The standing of a person at a repository. With `live` the platform is asked now, for an action that
+ * deletes or unlocks something.
+ *
+ * @throws ApiError `team_<reason>` when the person cannot push, or nobody can say it now. A repository that Mental does not know reads the same.
+ */
+export async function repositoryStanding(env: Env, platform: CodePlatform, accountId: string, repositoryId: string, live = false): Promise<RepositoryStanding> {
+  const now = await settle(env, platform, accountId, repositoryId, () => true, live);
+  if (!now) throw refused("no_access");
+  const { f, plan, right } = now;
+  if (right.state === "sign_in") throw refused("sign_in", right.url);
+  if (right.state === "ask") throw refused("unavailable");
+  if (right.state !== "known") throw refused(right.state);
+  if (right.permission !== "push" && right.permission !== "admin") throw refused("no_access");
+  return {
+    permission: right.permission,
+    name: f.full_name,
+    ownerId: f.owner_id,
+    archived: f.archived === 1,
+    frozen: f.frozen_reason,
+    syncOn: f.sync_on === 1,
+    adminLock: f.admin_lock === 1,
+    status: f.status,
+    plan,
+  };
+}
+
+/** What a person reads about a {@link TeamRefusal}. */
+export const REFUSED: Record<TeamRefusal, string> = {
+  off: "Team sync is not on for this repository",
+  not_joined: "You have not joined the team sync of this repository",
+  removed: "An admin of the repository removed you from its team sync",
+  no_plan: "This repository has no plan",
+  no_access: "You cannot push to this repository, or the Mental app is not on it",
+  sign_in_again: "Your GitHub sign-in ended. Sign in again",
+  frozen: "Team sync is stopped, because the repository has a new owner or lost the Mental app",
+  suspended: "The owner of the repository suspended the Mental app",
+  sign_in: "The organization asks for a new single sign-on",
+  unavailable: "Your access to this repository cannot be confirmed now. Try again later",
+  archived: "The repository is archived",
+  read_only: "The plan of this repository ended. Its team notes are read-only",
+};
+
+/** The error an API call answers with for a {@link TeamRefusal}. */
+export function refused(reason: TeamRefusal, url?: string): ApiError {
+  const status = reason === "no_plan" || reason === "read_only" ? 402 : reason === "unavailable" ? 503 : 403;
+  return new ApiError(status, `team_${reason}`, REFUSED[reason], url ? { url } : {});
 }
 
 /**

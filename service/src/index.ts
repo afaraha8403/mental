@@ -5,13 +5,12 @@ import * as dash from "./dash";
 import { dashExport } from "./export";
 import * as device from "./device";
 import { githubWebhook } from "./github-webhook";
-import * as invites from "./invites";
-import * as teams from "./teams";
+import * as teamSync from "./team-sync";
 import { ApiError, failure, ok } from "./http";
 import { dashRevokeAllDevices, deviceRevokeAll, markNoticeRead } from "./identity";
 import { isDevMode, readOutbox } from "./mail";
 import { github } from "./platform-github";
-import { dashNotes } from "./notes";
+import { dashNotes, dashShare, teamNotes } from "./notes";
 import * as projects from "./projects";
 import { dashRepositories, installApp, refreshRepositories } from "./repositories";
 import { rotate } from "./rotation";
@@ -48,42 +47,23 @@ const ROUTES: Route[] = [
   { method: "GET", pattern: "/v1/dash/repositories", handler: (ctx) => dashRepositories(ctx, github(ctx.env)) },
   { method: "POST", pattern: "/v1/dash/repositories/refresh", handler: (ctx) => refreshRepositories(ctx, github(ctx.env)) },
   { method: "GET", pattern: "/v1/dash/repositories/install", handler: (ctx) => installApp(ctx, github(ctx.env)) },
-  { method: "GET", pattern: "/v1/dash/projects", handler: projects.dashProjects },
-  { method: "POST", pattern: "/v1/dash/projects", handler: projects.dashCreateProject },
-  { method: "GET", pattern: "/v1/dash/projects/:id", handler: teams.dashProject },
+  { method: "GET", pattern: "/v1/dash/repositories/:id/team", handler: (ctx) => teamSync.teamState(ctx, github(ctx.env)) },
+  { method: "GET", pattern: "/v1/dash/repositories/:id/team/notes", handler: (ctx) => teamNotes(ctx, github(ctx.env)) },
+  { method: "POST", pattern: "/v1/dash/repositories/:id/team/share", handler: (ctx) => dashShare(ctx, github(ctx.env)) },
+  { method: "POST", pattern: "/v1/dash/repositories/:id/team/on", handler: (ctx) => teamSync.turnOn(ctx, github(ctx.env)) },
+  { method: "POST", pattern: "/v1/dash/repositories/:id/team/off", handler: (ctx) => teamSync.turnOff(ctx, github(ctx.env)) },
+  { method: "POST", pattern: "/v1/dash/repositories/:id/team/join", handler: (ctx) => teamSync.join(ctx, github(ctx.env)) },
+  { method: "POST", pattern: "/v1/dash/repositories/:id/team/leave", handler: (ctx) => teamSync.leave(ctx, github(ctx.env)) },
+  { method: "POST", pattern: "/v1/dash/repositories/:id/team/confirm", handler: (ctx) => teamSync.confirmOwner(ctx, github(ctx.env)) },
+  { method: "POST", pattern: "/v1/dash/repositories/:id/team/people/:acc/remove", handler: (ctx) => teamSync.removePerson(ctx, github(ctx.env)) },
+  { method: "POST", pattern: "/v1/dash/repositories/:id/team/people/:acc/let-back", handler: (ctx) => teamSync.letBack(ctx, github(ctx.env)) },
   { method: "GET", pattern: "/v1/dash/projects/:id/notes", handler: dashNotes },
-  { method: "POST", pattern: "/v1/dash/projects/:id/rename", handler: projects.dashRenameProject },
-  { method: "POST", pattern: "/v1/dash/projects/:id/move", handler: teams.moveProject },
   { method: "POST", pattern: "/v1/dash/projects/:id/delete", handler: projects.dashDeleteProject },
   { method: "GET", pattern: "/v1/dash/export", handler: dashExport },
   { method: "POST", pattern: "/v1/dash/account/delete", handler: dash.dashDeleteAccount },
   { method: "POST", pattern: "/v1/dash/sessions/revoke-all", handler: dash.dashRevokeAllSessions },
   { method: "POST", pattern: "/v1/dash/account/name", handler: dash.dashSetName },
   { method: "POST", pattern: "/v1/dash/notices/:id/read", handler: markNoticeRead },
-
-  { method: "POST", pattern: "/v1/dash/teams", handler: teams.createTeam },
-  { method: "GET", pattern: "/v1/dash/teams", handler: teams.listTeams },
-  { method: "GET", pattern: "/v1/dash/teams/:id", handler: teams.getTeam },
-  { method: "POST", pattern: "/v1/dash/teams/:id/members/:acc/role", handler: teams.setMemberRole },
-  { method: "POST", pattern: "/v1/dash/teams/:id/members/:acc/remove", handler: teams.removeMember },
-  { method: "POST", pattern: "/v1/dash/teams/:id/leave", handler: teams.leaveTeam },
-  { method: "POST", pattern: "/v1/dash/teams/:id/projects", handler: teams.createTeamProject },
-  { method: "GET", pattern: "/v1/dash/projects/:id/members", handler: teams.listProjectMembers },
-  { method: "POST", pattern: "/v1/dash/projects/:id/members", handler: teams.addProjectMember },
-  { method: "POST", pattern: "/v1/dash/projects/:id/members/:acc/remove", handler: teams.removeProjectMember },
-  { method: "POST", pattern: "/v1/dash/projects/:id/members/:acc/approve", handler: teams.approveRequest },
-  { method: "POST", pattern: "/v1/dash/projects/:id/members/:acc/erase-records", handler: teams.eraseMemberRecords },
-  { method: "POST", pattern: "/v1/dash/projects/:id/join_policy", handler: teams.setJoinPolicy },
-  { method: "POST", pattern: "/v1/dash/projects/:id/request", handler: teams.requestJoin },
-  { method: "GET", pattern: "/v1/dash/audit", handler: teams.teamAudit },
-  { method: "POST", pattern: "/v1/dash/teams/:id/invites", handler: invites.createInvite },
-  { method: "GET", pattern: "/v1/dash/teams/:id/invites", handler: invites.listInvites },
-  { method: "POST", pattern: "/v1/dash/invites/:id/revoke", handler: invites.revokeInvite },
-  { method: "POST", pattern: "/v1/dash/invites/:id/resend", handler: invites.resendInvite },
-  { method: "POST", pattern: "/v1/dash/invites/:code/accept", handler: invites.acceptInvite },
-  { method: "GET", pattern: "/v1/invites/:code", handler: invites.inviteSummary },
-  { method: "POST", pattern: "/v1/join/start", handler: invites.joinStart },
-  { method: "POST", pattern: "/v1/join/redeem", handler: invites.joinRedeem },
 
   { method: "POST", pattern: "/v1/device/code", handler: device.issueCode },
   { method: "POST", pattern: "/v1/device/token", handler: device.pollToken },
@@ -93,12 +73,14 @@ const ROUTES: Route[] = [
   { method: "POST", pattern: "/v1/devices/revoke-all", handler: deviceRevokeAll },
   { method: "GET", pattern: "/v1/me", handler: device.me },
   { method: "GET", pattern: "/v1/projects", handler: projects.listProjects },
-  { method: "GET", pattern: "/v1/projects/:id", handler: projects.getProject },
   { method: "POST", pattern: "/v1/projects", handler: projects.createProject },
+  { method: "GET", pattern: "/v1/projects/:id", handler: projects.getProject },
   { method: "POST", pattern: "/v1/projects/:id/origins", handler: projects.addOrigin },
   { method: "DELETE", pattern: "/v1/projects/:id/origins", handler: projects.removeOrigin },
   { method: "POST", pattern: "/v1/spaces/:projectId/push", handler: spaces.push },
   { method: "GET", pattern: "/v1/spaces/:projectId/changes", handler: spaces.changes },
+  { method: "POST", pattern: "/v1/spaces/:projectId/share", handler: spaces.share },
+  { method: "POST", pattern: "/v1/spaces/:projectId/presence", handler: spaces.presence },
 
   { method: "POST", pattern: "/v1/webhooks/github", handler: githubWebhook },
 
@@ -138,7 +120,6 @@ function isDeviceApi(path: string): boolean {
     path === "/v1/device" ||
     path.startsWith("/v1/device/") ||
     path.startsWith("/v1/devices/") ||
-    path.startsWith("/v1/join/") ||
     path === "/v1/me" ||
     path === "/v1/projects" ||
     path.startsWith("/v1/projects/") ||
@@ -166,7 +147,7 @@ async function spa(request: Request, env: Env): Promise<Response> {
 }
 
 function isBrowserPage(path: string): boolean {
-  return path === "/device" || path.startsWith("/auth/") || path.startsWith("/join/");
+  return path === "/device" || path.startsWith("/auth/");
 }
 
 async function handle(request: Request, env: Env): Promise<Response> {
