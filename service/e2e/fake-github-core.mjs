@@ -115,12 +115,19 @@ export function createFakeGitHub(o) {
     return json({ message: "Not Found" }, 404);
   }
 
+  let outage = null;
   const levelOf = (repo, user) => permissions.get(`${repo.id}|${user.id}`) ?? "none";
 
   function shape(repo, user) {
     const rank = PERMISSION_RANK[levelOf(repo, user)];
     return { ...repo, permissions: { admin: rank >= 5, maintain: rank >= 4, push: rank >= 3, triage: rank >= 2, pull: rank >= 1 || !repo.private } };
   }
+
+  const selected = (install, repo) => !install.only || install.only.includes(repo.name);
+  const ssoRefusal = (owner) =>
+    json({ message: "Resource protected by organization SAML enforcement." }, 403, {
+      "X-GitHub-SSO": `required; url=${o.webBase}/orgs/${owner}/sso?authorization_request=fake`,
+    });
 
   function paged(url, key, items) {
     const size = Math.min(Number(url.searchParams.get("per_page") ?? 30), 100);
@@ -151,18 +158,19 @@ export function createFakeGitHub(o) {
       const install = [...installs.values()].find((i) => i.id === Number(listed[1]));
       if (!install) return json({ message: "Not Found" }, 404);
       if (ssoOwners.has(install.account.login.toLowerCase())) {
-        return json({ message: "Resource protected by organization SAML enforcement." }, 403, {
-          "X-GitHub-SSO": `required; url=${o.webBase}/orgs/${install.account.login}/sso?authorization_request=fake`,
-        });
+        return ssoRefusal(install.account.login);
       }
       // A suspended installation answers like any other.
-      return paged(url, "repositories", mine.filter((r) => r.owner.id === install.account.id).map((r) => shape(r, user)));
+      return paged(url, "repositories", mine.filter((r) => r.owner.id === install.account.id && selected(install, r)).map((r) => shape(r, user)));
     }
     const m = /^\/repos\/([^/]+)\/([^/]+)$/.exec(path);
-    if (m) {
-      const repo = repos.get(`${m[1]}/${m[2]}`.toLowerCase());
+    const byId = /^\/repositories\/(\d+)$/.exec(path);
+    if (m || byId) {
+      const repo = m ? repos.get(`${m[1]}/${m[2]}`.toLowerCase()) : [...repos.values()].find((r) => r.id === Number(byId[1]));
       const install = repo && installs.get(repo.owner.login.toLowerCase());
-      const visible = repo && ((install && !install.suspended_at && levelOf(repo, user) !== "none") || !repo.private);
+      const mineToo = install && !install.suspended_at && selected(install, repo) && levelOf(repo, user) !== "none";
+      if (repo?.private && mineToo && ssoOwners.has(repo.owner.login.toLowerCase())) return ssoRefusal(repo.owner.login);
+      const visible = repo && (mineToo || !repo.private);
       return visible ? json(shape(repo, user)) : json({ message: "Not Found" }, 404);
     }
     return json({ message: "Not Found" }, 404);
@@ -177,6 +185,7 @@ export function createFakeGitHub(o) {
     requests.push({ method: req.method, path, api: isApi });
     const failure = failures.findIndex((f) => path === f.path);
     if (failure >= 0) return new Response("unavailable", { status: failures.splice(failure, 1)[0].status });
+    if (isApi && outage) return new Response("{}", outage);
     const response = await (isApi ? api(url, path, req) : web(url, req));
     const held = holds.findIndex((h) => path === h.path);
     if (held >= 0) {
@@ -218,6 +227,18 @@ export function createFakeGitHub(o) {
       const installation = { id: nextId++, account, repository_selection: "all", suspended_at: null };
       installs.set(owner.toLowerCase(), installation);
       return installation;
+    },
+    reinstall(owner) {
+      installs.delete(owner.toLowerCase());
+      this.install(owner);
+    },
+    moveToEnd(fullName) {
+      const repo = repos.get(fullName.toLowerCase());
+      repos.delete(fullName.toLowerCase());
+      repos.set(fullName.toLowerCase(), repo);
+    },
+    selectRepos(owner, names) {
+      Object.assign(installs.get(owner.toLowerCase()), { only: names, repository_selection: "selected" });
     },
     suspend(owner, on = true) {
       installs.get(owner.toLowerCase()).suspended_at = on ? new Date().toISOString() : null;
@@ -270,6 +291,9 @@ export function createFakeGitHub(o) {
       const released = new Promise((resolve) => (release = resolve));
       holds.push({ path, reached, released });
       return { reached: reachedPromise, release };
+    },
+    setOutage(answer) {
+      outage = answer;
     },
     setAccessTtl(seconds) {
       accessTtl = seconds;

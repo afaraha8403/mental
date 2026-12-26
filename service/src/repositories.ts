@@ -3,6 +3,7 @@ import { withUserToken } from "./connections";
 import { newId } from "./crypto";
 import { ApiError, ok } from "./http";
 import { type CodePlatform, type Permission, PlatformError, type PlatformList } from "./platform";
+import { ANSWERED, frozenAfter, linkProjects } from "./repo-access";
 
 /** How long a repository list, and each right in it, may be used. */
 const LIST_TTL_MS = 10 * 60 * 1000;
@@ -70,22 +71,22 @@ export async function saveList(env: Env, platform: CodePlatform, accountId: stri
          suspended_at = excluded.suspended_at, updated_at = excluded.updated_at
        WHERE updated_at < excluded.updated_at`,
     ).bind(accountId, provider, host, infoText, at, JSON.stringify(list.installations)),
-    // Team sync stays stopped after a change of owner until a person confirms it. The other reasons end when the app is back.
     env.DB.prepare(
       `INSERT INTO repositories (id, provider, host, provider_repo_id, full_name, owner_id, installation_id, archived, updated_at)
        SELECT value->>'newId', ?2, ?3, value->>'id', value->>'fullName', value->>'ownerId', value->>'installationId', value->>'archived', ?5 FROM json_each(?6) WHERE ${stored}
        ON CONFLICT (provider, host, provider_repo_id) DO UPDATE SET full_name = excluded.full_name, owner_id = excluded.owner_id,
          installation_id = excluded.installation_id, archived = excluded.archived, updated_at = excluded.updated_at,
-         frozen_reason = CASE WHEN (frozen_reason = 'new_owner' OR owner_id != excluded.owner_id)
-           AND EXISTS (SELECT 1 FROM team_syncs t WHERE t.repository_id = repositories.id) THEN 'new_owner' END
+         frozen_reason = ${frozenAfter("excluded.owner_id")}
        WHERE updated_at < excluded.updated_at AND COALESCE(invalidated_at, 0) < excluded.updated_at`,
     ).bind(accountId, provider, host, infoText, at, repositories),
+    // A right goes only with the owner and the archived state it was read with, see ask() in repo-access.ts.
     // CROSS JOIN keeps the order of the tables: SQLite otherwise reads the whole list again for each stored repository.
     env.DB.prepare(
       `INSERT INTO repo_access (repository_id, account_id, permission, checked_at)
        SELECT r.id, ?1, j.value->>'permission', ?5 FROM json_each(?6) j
-         CROSS JOIN repositories r ON r.provider = ?2 AND r.host = ?3 AND r.provider_repo_id = j.value->>'id' WHERE ${stored}
-       ON CONFLICT (repository_id, account_id) DO UPDATE SET permission = excluded.permission, checked_at = excluded.checked_at
+         CROSS JOIN repositories r ON r.provider = ?2 AND r.host = ?3 AND r.provider_repo_id = j.value->>'id'
+           AND r.owner_id = j.value->>'ownerId' AND r.archived = j.value->>'archived' WHERE ${stored}
+       ON CONFLICT (repository_id, account_id) DO UPDATE SET permission = excluded.permission, checked_at = excluded.checked_at, ${ANSWERED}
        WHERE checked_at < excluded.checked_at`,
     ).bind(accountId, provider, host, infoText, at, repositories),
     // What the platform no longer lists is out of reach. An installation that could not be read says nothing about its repositories.
@@ -94,6 +95,12 @@ export async function saveList(env: Env, platform: CodePlatform, accountId: stri
          SELECT 1 FROM repositories r WHERE r.id = repo_access.repository_id AND r.provider = ?2 AND r.host = ?3
            AND (r.installation_id IS NULL OR r.installation_id NOT IN (SELECT value FROM json_each(?6))))`,
     ).bind(accountId, provider, host, infoText, at, JSON.stringify(unread.map((i) => i.id))),
+    // A repository that got no right above, because a newer answer knows it differently, must not stay away until this list is old.
+    env.DB.prepare(
+      `UPDATE connections SET repositories_at = NULL WHERE account_id = ?1 AND provider = ?2 AND host = ?3 AND repositories_info = ?4 AND EXISTS (
+         SELECT 1 FROM json_each(?5) j CROSS JOIN repositories r ON r.provider = ?2 AND r.host = ?3 AND r.provider_repo_id = j.value->>'id'
+         WHERE r.owner_id != j.value->>'ownerId' OR r.archived != j.value->>'archived')`,
+    ).bind(accountId, provider, host, infoText, repositories),
   ]);
 }
 
@@ -135,16 +142,7 @@ async function listAnswer(ctx: Ctx, platform: CodePlatform, maxAgeMs: number): P
 /** The repositories the person can reach, and their own projects, by name. */
 async function rows(env: Env, platform: CodePlatform, accountId: string): Promise<RepositoryRow[]> {
   const [, reachable, projects] = await env.DB.batch([
-    // A project joins its repository by address once, and then follows the repository through a new name.
-    env.DB.prepare(
-      `UPDATE projects SET repository_id = found.id, repository_origin = found.origin FROM (
-         SELECT p.id AS project_id, MIN(r.id) AS id, MIN(o.origin_norm) AS origin FROM projects p CROSS JOIN project_origins o ON o.project_id = p.id
-           CROSS JOIN repositories r ON r.host || '/' || lower(r.full_name) = lower(o.origin_norm) AND r.provider = ?2 AND r.host = ?3
-           CROSS JOIN repo_access a ON a.repository_id = r.id AND a.account_id = ?1 AND a.permission != 'none'
-         WHERE p.owner_type = 'account' AND p.owner_id = ?1 AND p.repository_id IS NULL AND p.deleted_at IS NULL
-         GROUP BY p.id HAVING COUNT(DISTINCT r.id) = 1) AS found
-       WHERE projects.id = found.project_id`,
-    ).bind(accountId, platform.provider, platform.host),
+    linkProjects(env, platform, accountId),
     env.DB.prepare(
       `SELECT r.id, r.full_name, r.archived, r.frozen_reason, a.permission,
          CASE WHEN i.installation_id IS NULL THEN 'not_installed' WHEN i.suspended_at IS NOT NULL THEN 'suspended' ELSE 'installed' END AS app

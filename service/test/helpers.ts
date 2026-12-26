@@ -136,7 +136,7 @@ export async function pairDevice(session: Session, name = "laptop"): Promise<Pai
 
 /** Grants a `pro` entitlement directly in D1, as the operator script does. `endsAt` null is open-ended. */
 export async function grantPro(
-  ownerType: "account" | "team",
+  ownerType: "account" | "team" | "repository",
   ownerId: string,
   o: { startsAt?: number; endsAt?: number | null } = {},
 ) {

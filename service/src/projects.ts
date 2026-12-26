@@ -1,6 +1,8 @@
 import { type Ctx, requireDevice, requireSession } from "./auth";
 import { newId } from "./crypto";
 import { ApiError, ok, readJson, requireString } from "./http";
+import { github } from "./platform-github";
+import { linkProjects } from "./repo-access";
 import { authorizeProject, spaceStub } from "./spaces";
 import { deleteTeamProject, managedProject, renameTeamProject, teamHandles } from "./teams";
 
@@ -72,6 +74,7 @@ export async function insertProject(
       env.DB.prepare(
         "INSERT INTO project_origins (project_id, origin_norm) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM projects WHERE id = ?1)",
       ).bind(id, origin),
+      linkProjects(env, github(env), accountId),
     );
   }
   try {
@@ -254,15 +257,15 @@ export async function addOrigin(ctx: Ctx): Promise<Response> {
   const origin = validOrigin((await readJson(ctx.request)).origin);
   await originManager(ctx, accountId);
   // Cap and insert in one statement, like project creation.
-  const res = await ctx.env.DB.prepare(
+  const insert = ctx.env.DB.prepare(
     `INSERT INTO project_origins (project_id, origin_norm)
      SELECT ?1, ?2
      WHERE (SELECT COUNT(*) FROM project_origins WHERE project_id = ?1) < ?3
        AND EXISTS (SELECT 1 FROM projects WHERE id = ?1 AND deleted_at IS NULL)
      ON CONFLICT DO NOTHING`,
   )
-    .bind(ctx.params.id, origin, MAX_ORIGINS_PER_PROJECT)
-    .run();
+    .bind(ctx.params.id, origin, MAX_ORIGINS_PER_PROJECT);
+  const [res] = await ctx.env.DB.batch([insert, linkProjects(ctx.env, github(ctx.env), accountId)]);
   if (res.meta.changes === 0) {
     const has = await ctx.env.DB.prepare(
       "SELECT 1 AS yes FROM project_origins WHERE project_id = ? AND origin_norm = ?",

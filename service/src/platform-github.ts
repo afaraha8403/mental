@@ -8,6 +8,7 @@ import {
   PlatformError,
   type PlatformRepo,
   type PlatformUser,
+  type RepositoryAnswer,
   type Tokens,
 } from "./platform";
 
@@ -17,6 +18,8 @@ const TIMEOUT_MS = 10_000;
 const PAGE = 100;
 /** Repositories kept in one list. With the 100 installations read at most, a list takes at most 131 requests. */
 const MAX_REPOSITORIES = 3000;
+/** Pages of installations read to find the one of a repository. */
+const MAX_INSTALLATION_PAGES = 10;
 /** Requests on their way at one time. A Worker holds back more than 6, and their timeout would already run. */
 const PARALLEL = 5;
 
@@ -75,7 +78,11 @@ function apiFetch(env: Env, op: PlatformError["op"], path: string, token: string
   });
 }
 
+/** GitHub answers 403 both for "no" and for "too many requests". */
+const requestsUsedUp = (res: Response) => res.status === 429 || (res.status === 403 && (res.headers.has("Retry-After") || res.headers.get("X-RateLimit-Remaining") === "0"));
+
 async function readBody(op: PlatformError["op"], res: Response): Promise<unknown> {
+  if (requestsUsedUp(res)) throw new PlatformError(op, 429);
   if (!res.ok) throw new PlatformError(op, res.status);
   return res.json().catch(() => {
     throw new PlatformError(op, 502);
@@ -163,13 +170,78 @@ function repoOf(installationId: string, r: any): PlatformRepo {
   };
 }
 
-async function readList(env: Env, token: string): Promise<PlatformList> {
-  const { total, items } = listPage("installations", "installations", await apiGet(env, "installations", `user/installations?per_page=${PAGE}`, token));
-  const installations = items.map((i): PlatformInstallation => {
+/** `everyRepository` is false when the owner picked single repositories. */
+type Installation = PlatformInstallation & { everyRepository: boolean };
+type InstallationPage = { total: number; installations: Installation[] };
+
+/** One page of the installations a person can see. */
+async function readInstallations(env: Env, token: string, page = 1): Promise<InstallationPage> {
+  const { total, items } = listPage("installations", "installations", await apiGet(env, "installations", `user/installations?per_page=${PAGE}&page=${page}`, token));
+  const installations = items.map((i) => {
     if (!Number.isSafeInteger(i?.id) || !Number.isSafeInteger(i.account?.id)) throw new PlatformError("installations", 502);
     const suspendedAt = i.suspended_at ? Date.parse(i.suspended_at) || Date.now() : null;
-    return { id: String(i.id), ownerId: String(i.account.id), ownerLogin: String(i.account.login ?? ""), suspendedAt, signInUrl: null };
+    return { id: String(i.id), ownerId: String(i.account.id), ownerLogin: String(i.account.login ?? ""), suspendedAt, signInUrl: null, everyRepository: i.repository_selection === "all" };
   });
+  return { total, installations };
+}
+
+async function readRepository(env: Env, token: string, id: string, installationId: string | null): Promise<RepositoryAnswer> {
+  const [res, first] = await Promise.all([apiFetch(env, "repository", `repositories/${encodeURIComponent(id)}`, token), readInstallations(env, token)]);
+  if (requestsUsedUp(res)) throw new PlatformError("repository", 429);
+  const url = res.status === 403 ? signInUrl(env, res) : null;
+  if (url) return { state: "sign_in", url };
+  if (res.status === 403 || res.status === 404) {
+    // A private repository of a suspended installation answers 404.
+    const known = installationId === null ? null : await findInstallation(env, token, first, (i) => i.id === installationId);
+    return known && known.suspendedAt !== null ? { state: "suspended", installation: known } : { state: "none" };
+  }
+  const body = (await readBody("repository", res)) as any;
+  const repository = repoOf("", body);
+  if (repository.id !== id) throw new PlatformError("repository", 502);
+  const installation = await findInstallation(env, token, first, (i) => i.ownerId === repository.ownerId);
+  if (!installation) return { state: "none" };
+  if (installation.suspendedAt !== null) {
+    // Without the push right there is nothing that the end of the pause could bring back.
+    const pushes = repository.permission === "push" || repository.permission === "admin";
+    return pushes ? { state: "suspended", installation } : { state: "none" };
+  }
+  // Everyone can open a public repository, so the answer above does not show that the app is on it.
+  if (body.private !== true && !installation.everyRepository) {
+    const selected = await findSelected(env, token, installation.id, id);
+    if (selected !== "yes") return selected === "no" ? { state: "none" } : { state: "sign_in", url: selected.signInUrl };
+  }
+  return { state: "seen", repository: { ...repository, installationId: installation.id }, installation };
+}
+
+/**
+ * More pages than Mental reads: nobody can say yes or no. It pauses at once like used-up requests, because
+ * a person can bring it about.
+ */
+const tooManyPages = (op: PlatformError["op"]) => new PlatformError(op, 429);
+
+/** Looks through the pages of installations, from `first`. Null when none fits. */
+async function findInstallation(env: Env, token: string, first: InstallationPage, wanted: (i: Installation) => boolean): Promise<Installation | null> {
+  for (let page = 1, now = first; ; now = await readInstallations(env, token, ++page)) {
+    const found = now.installations.find(wanted);
+    if (found) return found;
+    if (page * PAGE >= now.total) return null;
+    if (page === MAX_INSTALLATION_PAGES) throw tooManyPages("installations");
+  }
+}
+
+/** Whether the owner picked the repository for this installation. */
+async function findSelected(env: Env, token: string, installationId: string, id: string): Promise<"yes" | "no" | { signInUrl: string }> {
+  for (let page = 1; page <= MAX_REPOSITORIES / PAGE; page++) {
+    const { total, items, signInUrl } = await repoPage(env, token, installationId, page);
+    if (signInUrl) return { signInUrl };
+    if (items.some((r) => String(r?.id) === id)) return "yes";
+    if (page * PAGE >= total) return "no";
+  }
+  throw tooManyPages("repositories");
+}
+
+async function readList(env: Env, token: string): Promise<PlatformList> {
+  const { total, installations } = await readInstallations(env, token);
   // GitHub still lists the repositories of a suspended installation with the person's rights.
   const readable = installations.filter((i) => i.suspendedAt === null);
   const firsts = await pooled(readable, (i) => repoPage(env, token, i.id, 1));
@@ -245,6 +317,7 @@ export function github(env: Env): CodePlatform {
     },
     refresh: (refreshToken) => tokenRequest(env, "refresh", { grant_type: "refresh_token", refresh_token: refreshToken }),
     repositories: (token) => readList(env, token),
+    repository: (token, id, installationId) => readRepository(env, token, id, installationId),
     installUrl: (token, fullName) => installPage(env, token, fullName),
   };
 }

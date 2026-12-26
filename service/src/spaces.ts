@@ -2,6 +2,8 @@ import { type Ctx, readBearer } from "./auth";
 import { sha256Hex } from "./crypto";
 import { projectPro, requireSpacePro } from "./entitlements";
 import { ApiError, ok, readText } from "./http";
+import { github } from "./platform-github";
+import { planFor } from "./repo-access";
 import { rejectToken, retirePreviousToken } from "./rotation";
 import { RETIRED, type Principal, type SyncSpace } from "./sync-space";
 
@@ -44,7 +46,8 @@ export interface ProjectGrant extends Principal {
  * @throws 401 for an unknown or revoked device, 403 for a missing project or no
  * access (a missing project and a stranger are indistinguishable on purpose),
  * 402 `pro_required` when `requirePro` is set and the owner has no Pro (grace over),
- * 402 `pro_lapsed` for `"write"` during the grace period (see {@link requireSpacePro}).
+ * 402 `pro_lapsed` for `"write"` during the grace period (see {@link requireSpacePro}). For a project of a
+ * repository, also what {@link planFor} throws.
  */
 export async function authorizeProject(
   ctx: Ctx,
@@ -56,7 +59,7 @@ export async function authorizeProject(
   // One round trip: an idle sync is this read plus one call to the space.
   const [found, entitled] = await ctx.env.DB.batch([
     ctx.env.DB.prepare(
-      `SELECT d.id AS device_id, d.account_id, d.token_hash, d.prev_token_hash, p.id AS project_id, p.owner_type,
+      `SELECT d.id AS device_id, d.account_id, d.token_hash, d.prev_token_hash, p.id AS project_id, p.owner_type, p.repository_id,
        (p.owner_type = 'account' AND p.owner_id = d.account_id)
          OR (p.owner_type = 'team'
            AND EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.account_id = d.account_id AND m.status = 'active')
@@ -79,6 +82,7 @@ export async function authorizeProject(
         prev_token_hash: string | null;
         project_id: string | null;
         owner_type: "account" | "team" | null;
+        repository_id: string | null;
         allowed: number | null;
         removed: number | null;
       }
@@ -91,7 +95,12 @@ export async function authorizeProject(
   if (!row.project_id || !row.owner_type || !row.allowed) {
     throw new ApiError(403, "forbidden", "forbidden", row.removed ? { purge: true } : {});
   }
-  if (pro) requireSpacePro(pro.state(entitled.results), requirePro === "write");
+  if (pro) {
+    let plan = pro.state(entitled.results);
+    // The plan of a repository also covers the private sync of the people who can push to it.
+    if (!plan.active && row.owner_type === "account" && row.repository_id) plan = await planFor(ctx.env, github(ctx.env), row.account_id, row.repository_id, plan);
+    requireSpacePro(plan, requirePro === "write");
+  }
   return { accountId: row.account_id, deviceId: row.device_id, projectId: row.project_id, ownerType: row.owner_type };
 }
 

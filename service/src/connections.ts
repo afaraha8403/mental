@@ -84,10 +84,10 @@ async function sealed(env: Env, key: Key, t: Tokens) {
 export async function connectionStatement(env: Env, platform: CodePlatform, accountId: string, user: PlatformUser, tokens: Tokens): Promise<D1PreparedStatement> {
   const { provider, host } = platform;
   return env.DB.prepare(
-    `INSERT INTO connections (account_id, provider, host, provider_user_id, login, access_enc, access_expires_at, refresh_enc, refresh_expires_at, updated_at)
-     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND deleted_at IS NULL)
+    `INSERT INTO connections (account_id, provider, host, provider_user_id, login, access_enc, access_expires_at, refresh_enc, refresh_expires_at, signed_in_at, updated_at)
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10 WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ?1 AND deleted_at IS NULL)
      ON CONFLICT (account_id, provider, host) DO UPDATE SET login = ?5, access_enc = ?6, access_expires_at = ?7, refresh_enc = ?8, refresh_expires_at = ?9,
-       token_version = token_version + 1, refresh_lease_until = NULL, repositories_at = NULL, updated_at = ?10`,
+       token_version = token_version + 1, refresh_lease_until = NULL, repositories_at = NULL, signed_in_at = ?10, updated_at = ?10`,
   ).bind(accountId, provider, host, user.id, user.login, ...(await sealed(env, { accountId, provider, host }, tokens)), Date.now());
 }
 

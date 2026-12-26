@@ -4,11 +4,14 @@ import { ApiError } from "./http";
 export const GRACE_DAYS = 14;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** Days after the grace period during which the team notes of a repository can still be exported. */
+export const EXPORT_DAYS = 30;
+
 /**
- * Where an active Pro comes from: the account's own row, the team's own row,
- * or the row of an active owner of the team (`owner`, inherited).
+ * Where an active Pro comes from: the account's own row, the team's own row, the
+ * row of an active owner of the team (`owner`, inherited), or the row of the repository.
  */
-export type ProSource = "account" | "team" | "owner";
+export type ProSource = "account" | "team" | "owner" | "repository";
 
 /**
  * Pro state as the API shows it.
@@ -27,7 +30,7 @@ export interface ProState {
 }
 
 interface Row {
-  owner_type: "account" | "team";
+  owner_type: "account" | "team" | "repository";
   ends_at: number | null;
   /** True for an account row that counts only because its account owns the team. */
   inherited?: boolean;
@@ -38,7 +41,7 @@ const NONE: ProState = { active: false, source: null, ends_at: null, grace_until
 /** Picks the state from candidate rows: an active row wins; otherwise the latest-ended row decides grace. */
 function resolve(rows: Row[], now: number): ProState {
   const sourceOf = (r: Row, inherited: boolean | undefined): ProSource =>
-    r.owner_type === "team" ? "team" : inherited ? "owner" : "account";
+    r.owner_type !== "account" ? r.owner_type : inherited ? "owner" : "account";
   const active = rows.filter((r) => r.ends_at === null || r.ends_at > now);
   if (active.length > 0) {
     // Prefer the open-ended row, then the one that lasts longest, then the team's own over an inherited one.
@@ -111,6 +114,21 @@ export function projectPro(env: Env, projectId: string, now = Date.now()): { sta
         now,
       ),
   };
+}
+
+/** Pro state of a repository, by its own rows, as a statement for a batch like {@link projectPro}. */
+export function repositoryPro(env: Env, repositoryId: string, now = Date.now()): { statement: D1PreparedStatement; state: (rows: unknown[]) => ProState } {
+  return {
+    statement: env.DB.prepare(
+      "SELECT owner_type, ends_at FROM entitlements WHERE owner_type = 'repository' AND owner_id = ?1 AND feature = 'pro' AND starts_at <= ?2",
+    ).bind(repositoryId, now),
+    state: (rows) => resolve(rows as Row[], now),
+  };
+}
+
+/** Whether the team notes of a repository can be exported: from the start of its plan until {@link EXPORT_DAYS} after the grace period. */
+export function canExport(state: ProState, now = Date.now()): boolean {
+  return state.active || (state.ends_at !== null && now < state.ends_at + (GRACE_DAYS + EXPORT_DAYS) * DAY_MS);
 }
 
 /** Returns true when the account holds Pro right now. */

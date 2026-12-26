@@ -12,6 +12,7 @@
 -- repositories_at is when the repository list of this person was read, and null makes the next request
 -- read it again. repositories_info is what that list said besides the repositories, as JSON. A list that
 -- was read before repositories_void_at is not stored, because a webhook has reported a change since.
+-- signed_in_at is the last finished sign-in. Answers and refusals in repo_access from before it do not count.
 CREATE TABLE connections (
   account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
   provider TEXT NOT NULL CHECK (provider IN ('github', 'gitlab')),
@@ -27,6 +28,7 @@ CREATE TABLE connections (
   repositories_at INTEGER,
   repositories_info TEXT,
   repositories_void_at INTEGER,
+  signed_in_at INTEGER,
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (account_id, provider, host),
   UNIQUE (provider, host, provider_user_id)
@@ -114,11 +116,16 @@ CREATE TABLE memberships (
 CREATE INDEX memberships_account ON memberships (account_id);
 
 -- Cache of the platform's answer. It is never the source of a right.
+-- problem says why the last question, at tried_at, got no answer. The answer before it stays.
+-- Until lease_until one request is asking, and the others wait for its answer.
 CREATE TABLE repo_access (
   repository_id TEXT NOT NULL REFERENCES repositories (id) ON DELETE CASCADE,
   account_id TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
   permission TEXT NOT NULL CHECK (permission IN ('none', 'read', 'push', 'admin')),
   checked_at INTEGER NOT NULL,
+  tried_at INTEGER,
+  problem TEXT,
+  lease_until INTEGER,
   PRIMARY KEY (repository_id, account_id)
 );
 CREATE INDEX repo_access_account ON repo_access (account_id);

@@ -53,6 +53,49 @@ describe("scripts/pro.mjs", () => {
     assert.deepEqual(rows(), []);
   });
 
+  it("grants a repository that Mental knows, by any case of its name, and revokes it", () => {
+    sql("INSERT INTO repositories (id, provider, host, provider_repo_id, full_name, owner_id, installation_id, updated_at) VALUES ('repo_old', 'github', 'github.com', '1', 'Acme/App', '9', '5', 1), ('repo_new', 'github', 'github.com', '2', 'Acme/App', '9', '5', 2)");
+    const unknown = pro("grant", "--repo", "acme/nothing", ...local());
+    assert.equal(unknown.status, 1);
+    assert.match(unknown.stderr, /no such repository/);
+    assert.equal(pro("grant", "--repo", "acme/app; DROP", ...local()).status, 1);
+    sql("UPDATE repositories SET updated_at = 2");
+    const twice = pro("grant", "--repo", "acme/app", ...local());
+    assert.equal(twice.status, 1);
+    assert.match(twice.stderr, /more than one repository/);
+    assert.deepEqual(sql("SELECT * FROM entitlements"), []);
+    sql("UPDATE repositories SET installation_id = NULL");
+    const gone = pro("grant", "--repo", "acme/app", ...local());
+    assert.equal(gone.status, 1);
+    assert.match(gone.stderr, /no such repository.*install the app/);
+    sql("UPDATE repositories SET installation_id = '5'; UPDATE repositories SET updated_at = 1 WHERE id = 'repo_old'");
+    const r = pro("grant", "--repo", "acme/app", ...local());
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(sql("SELECT owner_type, owner_id, ends_at FROM entitlements"), [{ owner_type: "repository", owner_id: "repo_new", ends_at: null }]);
+    assert.equal(rows("--repo", "acme/app")[0].who, "Acme/App");
+    // A newer repository with the same name must not hide the grant, also when the app is gone.
+    sql("UPDATE repositories SET updated_at = 3, installation_id = NULL WHERE id = 'repo_old'");
+    assert.equal(rows("--repo", "acme/app")[0].status, "active");
+    assert.equal(pro("revoke", "--repo", "acme/app", ...local()).status, 0);
+    assert.notEqual(rows("--repo", "acme/app")[0].ends_at, null);
+    const again = pro("revoke", "--repo", "acme/app", ...local());
+    assert.equal(again.status, 1);
+    assert.match(again.stderr, /active grant/);
+
+    // Two repositories that had the name at different times can both hold a grant. Their ids tell them apart.
+    sql("DELETE FROM entitlements; UPDATE repositories SET updated_at = 1, installation_id = '5'");
+    for (const id of ["repo_old", "repo_new"]) assert.equal(pro("grant", "--repo", id, ...local()).status, 0);
+    const both = pro("revoke", "--repo", "acme/app", ...local());
+    assert.equal(both.status, 1);
+    assert.match(both.stderr, /list --repo.*--repo <id>/);
+    assert.deepEqual(rows("--repo", "acme/app").map((r) => r.id), ["repo_old", "repo_new"]);
+    assert.match(pro("list", "--repo", "acme/app", ...local()).stdout, /repo_old[\s\S]*repo_new/);
+    assert.equal(pro("revoke", "--repo", "repo_old", ...local()).status, 0);
+    assert.deepEqual(rows("--repo", "acme/app").map((r) => r.ends_at === null), [false, true]);
+    assert.equal(pro("revoke", "--repo", "acme/app", ...local()).status, 0);
+    sql("DELETE FROM entitlements; DELETE FROM repositories");
+  });
+
   it("grants account Pro open-ended with a note, and list shows it", () => {
     const r = pro("grant", "--email", "A@Example.com", "--note", "friend of the project #1", ...local());
     assert.equal(r.status, 0, r.stderr);

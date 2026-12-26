@@ -356,11 +356,12 @@ A new account has no Pro. While Mental Pro is a preview, the maintainer grants P
 - An account holds Pro when it has an active `pro` grant.
 - A team holds Pro when it has its own active grant, or when an active owner of the team holds account Pro.
 - The grant of an admin or a member never counts for the team.
+- A repository on GitHub holds Pro when it has its own active grant. That grant covers the private sync of this repository for everyone who can push to it. The server asks GitHub for the push right, and uses the answer for 10 minutes. While GitHub does not answer, the last answer counts for up to an hour. For each person, the grant covers one project of the repository: the oldest one.
 - If the owner is demoted or removed, the team loses that Pro.
 
 **What needs Pro.**
 
-- Sync of a project (push and pull) needs the Pro of the project owner: the account for an account project, the team for a team project.
+- Sync of a project (push and pull) needs the Pro of the project owner: the account for an account project, the team for a team project. For an account project of a GitHub repository, a grant of that repository is enough.
 - To create a team, your account must hold Pro.
 - To send or resend an invite, the team must hold Pro.
 - Without Pro, the server answers 402 `pro_required`.
@@ -388,7 +389,9 @@ node scripts/pro.mjs grant  --account acc_... --remote           # the account i
 node scripts/pro.mjs grant  --github ada --remote               # the account of this GitHub user
 node scripts/pro.mjs grant  --email ada@example.com --until 2027-03-31 --note "pilot, renew in March" --remote
 node scripts/pro.mjs grant  --team acme-robotics --remote       # open-ended
+node scripts/pro.mjs grant  --repo acme/app --remote            # everyone who can push to this repository
 node scripts/pro.mjs revoke --email ada@example.com --remote    # ends the grant now; grace starts
+node scripts/pro.mjs revoke --repo repo_... --remote            # by the id from `list`, when two repositories had the same name
 node scripts/pro.mjs list --remote                              # every grant, with its status
 node scripts/pro.mjs link --account acc_... --github ada --remote
 ```

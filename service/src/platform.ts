@@ -49,6 +49,20 @@ export interface PlatformList {
   truncated: boolean;
 }
 
+/**
+ * What the platform says now about one repository and one person.
+ *
+ * - `seen`: the person can open it and the Mental app is on it.
+ * - `none`: no access, no such repository, or no app on it. The platform does not say which.
+ * - `suspended`: the owner paused the app.
+ * - `sign_in`: the organization wants a new single sign-on on its page `url` first. This says nothing about the right.
+ */
+export type RepositoryAnswer =
+  | { state: "seen"; repository: PlatformRepo; installation: PlatformInstallation }
+  | { state: "none" }
+  | { state: "suspended"; installation: PlatformInstallation }
+  | { state: "sign_in"; url: string };
+
 /** What differs between code platforms. */
 export interface CodePlatform {
   readonly provider: Provider;
@@ -63,6 +77,11 @@ export interface CodePlatform {
   refresh(refreshToken: string): Promise<Tokens>;
   /** The repositories where the Mental app is installed, with this person's own rights. @throws PlatformError */
   repositories(token: string): Promise<PlatformList>;
+  /**
+   * One repository by its id, with this person's own right. `installationId` is the installation Mental
+   * knows for it. @throws PlatformError, with status 429 when the person's requests are used up
+   */
+  repository(token: string, id: string, installationId: string | null): Promise<RepositoryAnswer>;
   /**
    * The page where the person installs the Mental app. With a repository name that the token can see,
    * the page has only that repository selected.

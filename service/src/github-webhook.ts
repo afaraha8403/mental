@@ -117,7 +117,7 @@ function effects(env: Env, event: string, payload: Record<string, any>, now: num
     if (action === "deleted") return [...voidInstallation(), ...detach(scope, "deleted"), db.prepare(`UPDATE projects SET repository_id = NULL WHERE repository_id IN (${scope.repos})`).bind(scope.key)];
     if (action === "transferred") return [...voidInstallation(), ...detach(scope, "new_owner")];
     const archive = action === "archived" ? [db.prepare(`UPDATE repositories SET archived = 1 WHERE id IN (${scope.repos})`).bind(scope.key)] : [];
-    return [...voidRights(scope), ...archive];
+    return [...voidInstallation(), ...voidRights(scope), ...archive];
   }
   if (event === "github_app_authorization" && action === "revoked" && sender) {
     const mine = "provider = 'github' AND host = 'github.com' AND provider_user_id = ?1";

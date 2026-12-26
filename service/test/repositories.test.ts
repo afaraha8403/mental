@@ -401,6 +401,19 @@ describe("GET /v1/dash/repositories", () => {
     expect(await answer).toBe(good);
     expect(raced).toBe(true);
   });
+
+  it("asks again when somebody else's newer answer says that a repository changed", async () => {
+    const p = await person();
+    const platform = github(env);
+    await list(p.session);
+    const old = await platform.repositories(await userToken(env, platform, p.session.accountId));
+    const at = Date.now() + 5;
+    p.repo.archived = true;
+    await db().prepare("UPDATE repositories SET archived = 1, updated_at = ? WHERE provider_repo_id = ?").bind(at + 5, String(p.repo.id)).run();
+    await saveList(env, platform, p.session.accountId, old, at);
+    await new Promise((r) => setTimeout(r, 20));
+    expect((await list(p.session)).repositories).toMatchObject([{ name: p.name, archived: true }]);
+  });
 });
 
 describe("GET /v1/dash/repositories/install", () => {
@@ -523,6 +536,21 @@ describe("POST /v1/webhooks/github", () => {
     await saveList(env, github(env), p.session.accountId, before, at);
     expect(await rights(p.session.accountId)).toEqual([]);
     expect(await db().prepare("SELECT repositories_at FROM connections WHERE account_id = ?").bind(p.session.accountId).first()).toEqual({ repositories_at: null });
+  });
+
+  it("the first list of a person, read before the repository was renamed and saved after it, is not stored", async () => {
+    const other = await person();
+    await list(other.session);
+    const session = await signIn();
+    const { login } = (await call("/v1/dash/me", { cookie: session.cookie })).body.github;
+    gh.setPermission(other.name, login, "write");
+    const at = Date.now();
+    const before = await github(env).repositories(await userToken(env, github(env), session.accountId));
+    await new Promise((r) => setTimeout(r, 5));
+    gh.renameRepo(other.name, "renamed");
+    await deliver("repository", { action: "renamed", repository: { id: other.repo.id }, installation: { id: other.installation.id } });
+    await saveList(env, github(env), session.accountId, before, at);
+    expect((await list(session)).repositories).toMatchObject([{ name: `${other.owner}/renamed` }]);
   });
 
   it("an own project still says why team sync stopped after the repository left the list", async () => {
