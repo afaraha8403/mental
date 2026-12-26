@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { usePageHeading } from './hooks';
+import { icons } from './icons';
 
 /**
  * Page title row: the focusable `h1` (it also sets the document title), an optional description,
- * optional badges under the title, a breadcrumb above it and actions on the right.
+ * optional badges under the title, a breadcrumb or an eyebrow line above it and actions on the right.
  */
 export function PageHeader({
   title,
@@ -11,18 +12,21 @@ export function PageHeader({
   actions,
   meta,
   crumb,
+  eyebrow,
 }: {
   title: string;
   description?: ReactNode;
   actions?: ReactNode;
   meta?: ReactNode;
   crumb?: ReactNode;
+  eyebrow?: string;
 }) {
   const heading = usePageHeading(title);
   return (
     <div className="page-header">
       <div>
         {crumb && <p className="crumb">{crumb}</p>}
+        {eyebrow && <p className="eyebrow">{eyebrow}</p>}
         <h1 ref={heading} tabIndex={-1}>
           {title}
         </h1>
@@ -100,7 +104,7 @@ const ICON = { success: '✓', error: '!', info: 'i' } as const;
 export function Notice({ tone = 'info', children }: { tone?: keyof typeof ICON; children: ReactNode }) {
   return (
     <div className={`notice ${tone}`} role={tone === 'error' ? 'alert' : 'status'}>
-      <span className="icon" aria-hidden="true">
+      <span className="notice-mark" aria-hidden="true">
         {ICON[tone]}
       </span>
       <span>{children}</span>
@@ -192,7 +196,7 @@ function DialogBody({ title, onClose, children }: { title: string; onClose: () =
   );
 }
 
-/** Copies `text` to the clipboard and announces "Copied" (or the failure) to screen readers. */
+/** A "Copy" button; `label` says what it copies, for screen readers. It copies `text` to the clipboard and announces "Copied" (or the failure) to screen readers. */
 export function CopyButton({ text, label }: { text: string; label: string }) {
   const [message, setMessage] = useState('');
   async function copy() {
@@ -205,8 +209,9 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
   }
   return (
     <>
-      <button type="button" className="btn secondary" onClick={() => void copy()}>
-        {label}
+      <button type="button" className="btn" aria-label={label} onClick={() => void copy()}>
+        {icons.copy}
+        Copy
       </button>
       <span role="status" className={message === 'Copied' ? 'copied' : 'error'}>
         {message}

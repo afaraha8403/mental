@@ -1,3 +1,4 @@
+import { icons } from '../icons';
 import { Link, useRouter } from '../router';
 import { Notice, PageHeader } from '../ui';
 
@@ -12,6 +13,7 @@ export function GitHubSignIn({ returnTo }: { returnTo: string }) {
     <div className="github-signin">
       <div className="btn-group stretch">
         <a className="btn" href={githubStartUrl(returnTo)}>
+          {icons.github}
           Continue with GitHub
         </a>
       </div>
@@ -26,7 +28,7 @@ export function SignIn({ returnToDevice }: { returnToDevice: boolean }) {
   const deleted = new URLSearchParams(search).has('deleted');
   return (
     <section className="card narrow">
-      <PageHeader title="Sign in" />
+      <PageHeader title="Sign in" eyebrow="Mental Pro" />
       {deleted && <Notice tone="success">Your account and its data were deleted.</Notice>}
       {returnToDevice && <p className="muted">Sign in first, then approve your device.</p>}
       <GitHubSignIn returnTo={returnToDevice ? '/device' : '/'} />

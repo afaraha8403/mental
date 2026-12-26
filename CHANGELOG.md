@@ -128,6 +128,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mental doctor` says in the Pro network row that team projects also share presence (branch, touched paths, focus).
 
 ### Changes
+- Mental Pro dashboard: app.getmental.dev now has the design of getmental.dev: its colours, logo, header, buttons, cards and command boxes. It starts in the light theme, and a switch in the header changes to dark and remembers it. A test compares the colours of the two, so they stay the same.
 - Mental Pro service: a sync costs far less. For a space of 5,000 records, a page of 500 reads 509 rows (before: 11,003), a cold start 2 (before: 5,001), and a push of 100 new records writes 304 rows (before: 700). Authorization is one database round trip.
 - Mental Pro service: `push` and `changes` name `account_id`, `device_id` and `owner_type`; `changes` also returns `purged_seq`, and a conflict names the `visibility` of the server's record.
 - Mental Pro: the background sync starts 2 git processes in a team project (before: 5).

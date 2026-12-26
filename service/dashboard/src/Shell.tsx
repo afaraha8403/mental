@@ -1,22 +1,41 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { api } from './api';
+import { icons, Logo } from './icons';
 import { SecurityNoticeBanner } from './pages/Notices';
 import { Link, useRouter } from './router';
 import { accountLabel, useSession } from './session';
+import { useTheme } from './theme';
 import { ProBanner } from './widgets';
 
 const NAV = [
-  { to: '/', label: 'Repositories', also: '/repositories/' },
-  { to: '/teams', label: 'Teams' },
-  { to: '/devices', label: 'Devices' },
-  { to: '/settings', label: 'Settings' },
+  { to: '/', label: 'Repositories', icon: icons.repositories, also: '/repositories/' },
+  { to: '/teams', label: 'Teams', icon: icons.teams },
+  { to: '/devices', label: 'Devices', icon: icons.devices },
+  { to: '/settings', label: 'Settings', icon: icons.settings },
 ];
 
 function Brand() {
   return (
     <Link to="/" className="brand">
-      Mental <span>Pro</span>
+      <Logo />
+      Mental <span className="brand-tag">Pro</span>
     </Link>
+  );
+}
+
+/** What the header holds on every page, like the header of the website: the docs and the theme switch. */
+function HeaderActions({ children }: { children?: ReactNode }) {
+  const [theme, toggle] = useTheme();
+  return (
+    <div className="head-actions">
+      <a className="head-link" href="https://getmental.dev/docs/pro/">
+        Docs
+      </a>
+      <button type="button" className="icon-btn" aria-label={theme === 'dark' ? 'Use light theme' : 'Use dark theme'} onClick={toggle}>
+        {theme === 'dark' ? icons.sun : icons.moon}
+      </button>
+      {children}
+    </div>
   );
 }
 
@@ -78,12 +97,12 @@ function SideNav() {
     <header className="side" data-open={open} onKeyDown={onKeyDown}>
       <div className="side-head">
         <Brand />
-        <button ref={button} type="button" className="menu-btn" aria-expanded={open} aria-controls={panel} onClick={() => setOpen(!open)}>
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-            {open ? <path d="M5 5l10 10M15 5L5 15" /> : <path d="M3 5h14M3 10h14M3 15h14" />}
-          </svg>
-          Menu
-        </button>
+        <HeaderActions>
+          <button ref={button} type="button" className="menu-btn" aria-expanded={open} aria-controls={panel} onClick={() => setOpen(!open)}>
+            {open ? icons.close : icons.menu}
+            Menu
+          </button>
+        </HeaderActions>
       </div>
       <div id={panel} ref={panelRef} className="side-panel">
         <nav className="nav" aria-label="Main">
@@ -91,6 +110,7 @@ function SideNav() {
             {NAV.map((n) => (
               <li key={n.to}>
                 <Link to={n.to} aria-current={path === n.to || path.startsWith(n.also ?? `${n.to}/`) ? 'page' : undefined}>
+                  {n.icon}
                   {n.label}
                 </Link>
               </li>
@@ -124,8 +144,11 @@ export function Shell({ children }: { children: ReactNode }) {
       {signedIn ? (
         <SideNav />
       ) : (
-        <header className="anon-bar">
-          <Brand />
+        <header className="topbar">
+          <div className="side-head">
+            <Brand />
+            <HeaderActions />
+          </div>
         </header>
       )}
       <div className="content">
