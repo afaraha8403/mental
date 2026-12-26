@@ -15,6 +15,13 @@ interface SessionValue {
   expire: () => void;
 }
 
+/** How the signed-in person is named on the page: their email address, or `@login` when they have none. */
+export function accountLabel(state: SessionState): string | undefined {
+  if (state.status !== 'in') return undefined;
+  const { account, github } = state.me;
+  return (account.emails.find((m) => m.is_primary) ?? account.emails[0])?.email ?? (github ? `@${github.login}` : undefined);
+}
+
 const SessionContext = createContext<SessionValue | null>(null);
 
 /** Holds the signed-in account, discovered by calling `GET /v1/dash/me`. */

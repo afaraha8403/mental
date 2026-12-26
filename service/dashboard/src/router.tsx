@@ -55,3 +55,10 @@ export function Link({ to, onClick, ...rest }: { to: string } & AnchorHTMLAttrib
     />
   );
 }
+
+/** Replaces the current location with `to` as soon as it renders, so the old URL is not left in the history. */
+export function Redirect({ to }: { to: string }) {
+  const { navigate } = useRouter();
+  useEffect(() => navigate(to, { replace: true }), [navigate, to]);
+  return null;
+}

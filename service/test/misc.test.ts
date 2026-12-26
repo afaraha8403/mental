@@ -1,17 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { env } from "cloudflare:workers";
+import { describe, expect, it, vi } from "vitest";
+import { sendMail } from "../src/mail";
 import { call, envWith, signIn, unique } from "./helpers";
 
 describe("dev outbox", () => {
   it("is available in development mode and returns the newest messages first", async () => {
     const to = `outbox-${unique()}@example.com`;
-    await call("/auth/login", { json: { email: to } });
-    await call("/auth/login", { json: { email: to } });
+    for (const n of ["first", "second"]) await sendMail(env as Env, { to, subject: "Hello", text: n });
     const res = await call(`/v1/dev/outbox?to=${encodeURIComponent(to)}`);
     expect(res.status).toBe(200);
     expect(res.body.messages).toHaveLength(2);
-    expect(res.body.messages[0]).toMatchObject({ to, subject: "Your Mental sign-in link" });
+    expect(res.body.messages[0]).toMatchObject({ to, subject: "Hello", text: "second" });
     expect(res.body.messages[0].created_at).toBeGreaterThanOrEqual(res.body.messages[1].created_at);
-    expect(res.body.messages[0].text).not.toBe(res.body.messages[1].text);
   });
 
   it("requires ?to= and finds nothing for other addresses", async () => {
@@ -19,14 +19,16 @@ describe("dev outbox", () => {
     expect((await call(`/v1/dev/outbox?to=nobody-${unique()}@example.com`)).body.messages).toEqual([]);
   });
 
-  it("is a 404 when DEV_MODE is unset, and mail is not written to D1", async () => {
+  it("is a 404 when DEV_MODE is unset, and mail goes through env.EMAIL and not to D1", async () => {
     const to = `prod-${unique()}@example.com`;
-    const prod = envWith({ DEV_MODE: undefined, EMAIL: { send: async () => ({ messageId: "x" }) } });
+    const sent: any[] = [];
+    const prod = envWith({ DEV_MODE: undefined, EMAIL: { send: async (m: unknown) => (sent.push(m), { messageId: "x" }) } });
     const res = await call(`/v1/dev/outbox?to=${to}`, { env: prod });
     expect(res.status).toBe(404);
     expect(res.body.error.code).toBe("not_found");
-    await call("/auth/login", { json: { email: to }, env: prod });
-    // Dev mode is back on for this read: the earlier login must not have reached the outbox.
+    await sendMail(prod, { to, subject: "Hello", text: "Body", html: "<p>Body</p>" });
+    expect(sent).toEqual([{ from: { email: "no-reply@getmental.dev", name: "Mental" }, to, subject: "Hello", text: "Body", html: "<p>Body</p>" }]);
+    // Dev mode is back on for this read: the earlier mail must not have reached the outbox.
     expect((await call(`/v1/dev/outbox?to=${to}`)).body.messages).toEqual([]);
   });
 
@@ -40,7 +42,7 @@ describe("dev outbox", () => {
 
 describe("routing", () => {
   it("serves the SPA for browser pages that are not API routes", async () => {
-    for (const path of ["/auth/verify?token=x", "/auth/anything", "/device", "/join/mtl_inv_abc"]) {
+    for (const path of ["/auth/github/done?error=denied", "/auth/anything", "/device", "/join/mtl_inv_abc"]) {
       const res = await call(path);
       expect(res.status, path).toBe(200);
       expect(String(res.body), path).toContain("<html");
@@ -93,8 +95,8 @@ describe("routing", () => {
 
 describe("mail failure logging", () => {
   it("logs only the error class, never a provider message that echoes the recipient", async () => {
-    const { vi } = await import("vitest");
-    const to = `victim-${unique()}@example.com`;
+    const s = await signIn();
+    const to = s.email;
     const failing = envWith({
       DEV_MODE: undefined,
       EMAIL: {
@@ -105,10 +107,11 @@ describe("mail failure logging", () => {
     });
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      const res = await call("/auth/login", { json: { email: to }, env: failing });
+      const code = await call("/v1/device/code", { json: { name: "laptop", platform: "linux" } });
+      const res = await call("/v1/dash/device/approve", { json: { user_code: code.body.user_code }, cookie: s.cookie, env: failing });
       expect(res.status).toBe(200);
       const logged = spy.mock.calls.map((args) => args.map(String).join(" ")).join("\n");
-      expect(logged).toContain("login mail failed");
+      expect(logged).toContain("account mail failed");
       expect(logged).not.toContain(to);
     } finally {
       spy.mockRestore();

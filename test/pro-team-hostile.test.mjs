@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { sha256 } from "../bin/lib/pro-concepts.mjs";
-import { hopWireBody } from "../bin/lib/pro-sync.mjs";
+import { hopWireBody } from "../bin/lib/pro-hops.mjs";
 import { conceptText } from "./pro-concept-helpers.mjs";
 import { symlinkSkip, tempHome } from "./helpers.mjs";
 import { enroll, startTeam, walkFiles } from "./pro-team-helpers.mjs";
@@ -137,7 +137,8 @@ test("keys that differ only by case or Unicode form collide: the first wins, the
     assert.match(readFileSync(join(t.ali.overlay(t.paul), kept.find((k) => /Foo|caf/.test(k))), "utf8"), /first|nfc/);
     // The collision is checked against what is already on disk too, not only within one pull.
     const next = await attack(t, [{ key: "notes/FOO.md", body: NOTE("third") }]);
-    assert.deepEqual(next.out.rejectedRecords.map((x) => x.reason), ["collision"]);
+    assert.deepEqual(next.out.rejectedRecords.map((x) => [x.key, x.reason]).filter(([k]) => k === "notes/FOO.md"), [["notes/FOO.md", "collision"]]);
+    assert.equal(t.ali.overlayFiles(t.paul).length, 2);
   } finally {
     await t.close();
   }

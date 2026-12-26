@@ -6,8 +6,7 @@ interface __BaseEnv_Env {
 	EMAIL: SendEmail;
 	AUTH_LIMIT: RateLimit;
 	ASSETS: Fetcher;
-	RP_ID: "getmental.dev";
-	RP_ORIGIN: "https://app.getmental.dev";
+	APP_ORIGIN: "https://app.getmental.dev";
 	SYNC_SPACE: DurableObjectNamespace<import("./src/index").SyncSpace>;
 }
 declare namespace Cloudflare {
@@ -22,7 +21,7 @@ type StringifyValues<EnvType extends Record<string, unknown>> = {
 	[Binding in keyof EnvType]: EnvType[Binding] extends string ? EnvType[Binding] : string;
 };
 declare namespace NodeJS {
-	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "RP_ID" | "RP_ORIGIN">> {}
+	interface ProcessEnv extends StringifyValues<Pick<Cloudflare.Env, "APP_ORIGIN">> {}
 }
 declare module "*.txt" {
 	const value: string;

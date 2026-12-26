@@ -1,5 +1,6 @@
 import { env, exports } from "cloudflare:workers";
 import worker from "../src/index";
+import { fakeGitHub } from "./github-fake";
 
 export const ORIGIN = "https://app.getmental.dev";
 
@@ -44,7 +45,7 @@ export async function call<T = Record<string, any>>(path: string, o: Opts = {}):
   if (o.protocol !== null) headers["X-Mental-Protocol"] = o.protocol ?? "1";
   if (method !== "GET" && o.origin !== false) headers.Origin = o.origin ?? ORIGIN;
   const body = o.rawBody ?? (o.json !== undefined ? JSON.stringify(o.json) : undefined);
-  const request = new Request(`${ORIGIN}${path}`, { method, headers, body });
+  const request = new Request(`${ORIGIN}${path}`, { method, headers, body, redirect: "manual" });
   const res = o.env ? await worker.fetch(request, o.env) : await exports.default.fetch(request);
   const text = await res.text();
   let parsed: unknown = text;
@@ -80,13 +81,6 @@ export async function lastMail(to: string) {
   return res.body.messages[0];
 }
 
-/** Pulls the sign-in token out of a mail body. */
-export function tokenFromMail(text: string): string {
-  const m = /token=(mtl_lnk_[A-Za-z0-9]{32})/.exec(text);
-  if (!m) throw new Error(`no token in mail: ${text}`);
-  return m[1];
-}
-
 export interface Session {
   email: string;
   accountId: string;
@@ -95,17 +89,31 @@ export interface Session {
   created: boolean;
 }
 
-/** Signs in through the real flow: login, read the mail, POST verify. */
+/** Reads one cookie's `name=value` pair from a response's Set-Cookie headers. */
+export function setCookie(headers: Headers, name: string): string | undefined {
+  return headers
+    .getSetCookie()
+    .map((c) => c.split(";")[0])
+    .find((c) => c.startsWith(`${name}=`));
+}
+
+/** The GitHub login the fake GitHub gives the holder of an address. */
+const loginOf = (email: string) => email.replace(/[^a-z0-9]+/gi, "-");
+
+/** Signs in through the real GitHub flow, as the GitHub user whose primary address is `email`. */
 export async function signIn(email = `user-${unique()}@example.com`, cookie?: string): Promise<Session> {
-  const login = await call("/auth/login", { json: { email } });
-  if (login.status !== 200) throw new Error(`login failed: ${login.status}`);
-  const token = tokenFromMail((await lastMail(email)).text);
-  const verify = await call("/auth/verify", { json: { token }, cookie });
-  if (verify.status !== 200) throw new Error(`verify failed: ${verify.status}`);
-  const setCookie = verify.headers.get("Set-Cookie") ?? "";
-  const value = /^(__Host-mtl_ses=[^;]+)/.exec(setCookie)?.[1];
-  if (!value) throw new Error("no session cookie");
-  return { email, accountId: verify.body.account.id, cookie: value, created: verify.body.account.created };
+  const login = loginOf(email);
+  const gh = fakeGitHub();
+  const user = gh.user(login) ?? gh.addUser({ login, emails: [{ email, primary: true, verified: true }] });
+  const start = await call("/auth/github/start");
+  if (start.status !== 302) throw new Error(`start failed: ${start.status}`);
+  const back = new URL(gh.approve(start.headers.get("Location")!, login));
+  const known = await env.DB.prepare("SELECT 1 AS yes FROM connections WHERE provider = 'github' AND provider_user_id = ?").bind(String(user.id)).first();
+  const done = await call(back.pathname + back.search, { cookie: [setCookie(start.headers, "__Host-mtl_ghs"), cookie].filter(Boolean).join("; ") });
+  const session = setCookie(done.headers, "__Host-mtl_ses");
+  if (!session) throw new Error(`sign-in failed: ${done.status} ${done.headers.get("Location")}`);
+  const me = await call("/v1/dash/me", { cookie: session });
+  return { email, accountId: me.body.account.id, cookie: session, created: !known };
 }
 
 export interface Paired {
@@ -128,7 +136,7 @@ export async function pairDevice(session: Session, name = "laptop"): Promise<Pai
 
 /** Grants a `pro` entitlement directly in D1, as the operator script does. `endsAt` null is open-ended. */
 export async function grantPro(
-  ownerType: "account" | "team",
+  ownerType: "account" | "team" | "repository",
   ownerId: string,
   o: { startsAt?: number; endsAt?: number | null } = {},
 ) {

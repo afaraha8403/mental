@@ -209,17 +209,16 @@ describe("approval", () => {
 });
 
 describe("token storage", () => {
-  it("keeps only 64-hex hashes in D1 for device, code, link and session secrets", async () => {
+  it("keeps only 64-hex hashes in D1 for device, code and session secrets", async () => {
     const { session, device } = await account("storage");
     const dump = JSON.stringify([
       (await db().prepare("SELECT * FROM devices WHERE account_id = ?").bind(session.accountId).all()).results,
       (await db().prepare("SELECT * FROM sessions WHERE account_id = ?").bind(session.accountId).all()).results,
       (await db().prepare("SELECT * FROM device_codes WHERE account_id = ?").bind(session.accountId).all()).results,
-      (await db().prepare("SELECT * FROM login_links WHERE email_norm = ?").bind(session.email).all()).results,
     ]);
     expect(dump).not.toContain(device.token);
     expect(dump).not.toContain(session.cookie.split("=")[1]);
-    expect(dump).not.toMatch(/mtl_(dev|dvc|lnk|ses)_/);
+    expect(dump).not.toMatch(/mtl_(dev|dvc|ses)_/);
     const row = await db().prepare("SELECT token_hash FROM devices WHERE id = ?").bind(device.deviceId).first<any>();
     expect(row.token_hash).toMatch(/^[0-9a-f]{64}$/);
   });

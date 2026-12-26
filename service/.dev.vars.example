@@ -8,8 +8,25 @@ DEV_MODE=1
 #   npx wrangler d1 migrations apply mental-pro --local
 #   npx wrangler dev --port 8787 --local-upstream localhost:8787
 #
-# WebAuthn relying party for local passkeys. The browser only offers a passkey
-# when RP_ID is the host you browse and RP_ORIGIN is its exact origin (scheme,
-# host and port). Match the port you run wrangler dev on.
-RP_ID=localhost
-RP_ORIGIN=http://localhost:8787
+# The exact origin you browse (scheme, host and port). Sign-in starts and ends here. Match the
+# port you run wrangler dev on.
+APP_ORIGIN=http://localhost:8787
+#
+# Where Pro access requests are mailed (the "Request access" button). Unset: requests are only stored,
+# and `node scripts/pro.mjs requests` lists them. Use your own address; never commit a real one.
+# OPERATOR_EMAIL=operator@example.com
+#
+# Sign in with GitHub (a GitHub App with Metadata: read and Email addresses: read). The callback URL
+# registered on the app is APP_ORIGIN + /auth/github/callback. In production, set the secrets with
+# `npx wrangler secret put <NAME>`; the client id may live in wrangler.jsonc vars.
+# GITHUB_APP_CLIENT_ID=Iv23li...
+# GITHUB_APP_CLIENT_SECRET=...
+# The name in the app's address, github.com/apps/<slug>. It may live in wrangler.jsonc vars, too.
+# GITHUB_APP_SLUG=mental-pro
+# Webhook URL on the app: APP_ORIGIN + /v1/webhooks/github, with this secret. Any long random text.
+# GITHUB_WEBHOOK_SECRET=...
+# Token encryption key: node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+# GITHUB_TOKEN_KEY=...
+# DEV_MODE only: point at a fake GitHub (the e2e harness does this).
+# GITHUB_WEB_BASE=http://127.0.0.1:9999
+# GITHUB_API_BASE=http://127.0.0.1:9999/api

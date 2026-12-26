@@ -4,10 +4,11 @@ import assert from "node:assert/strict";
 import { appendFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { applyTag } from "../bin/lib/retag.mjs";
-import { listLocalHops } from "../bin/lib/pro-sync.mjs";
+import { listLocalHops } from "../bin/lib/pro-hops.mjs";
 import { startFakeProServer } from "./fixtures/fake-pro-server.mjs";
 import { NO_BG, envelope, mentalAsync } from "./pro-helpers.mjs";
 import { conceptDevice, conceptText, pushedChanges, serverRecords, visibilityByKey } from "./pro-concept-helpers.mjs";
+import { enroll, startTeam } from "./pro-team-helpers.mjs";
 
 const prjOf = (r) => r.data.project.serverProjectId;
 const POSTS_AFTER = (fake, mark) => fake.state.log.slice(mark).filter((r) => r.method === "POST");
@@ -369,9 +370,10 @@ test("a whole directory removed by hand is held, never silently tombstoned", asy
 });
 
 test("visibility on the wire follows Appendix B", async () => {
-  const fake = await startFakeProServer();
+  const team = await startTeam(["ali"]);
+  const { fake, devices: { ali: a } } = team;
   try {
-    const a = await conceptDevice(fake);
+    await enroll(team, a);
     await a.decide("Team decision");
     await a.decide("Private decision", "Because.", ["--private"]);
     await a.attention("Thread item", "thread");
@@ -410,7 +412,7 @@ test("visibility on the wire follows Appendix B", async () => {
       "hand-from": "private",
     });
   } finally {
-    await fake.close();
+    await team.close();
   }
 });
 
@@ -667,7 +669,7 @@ test("a held-back local edit never leaves, and a server edit still keeps it as a
     appendFileSync(b.abs("notes/n0.md"), `\n${LEAK}\n`);
     const leaky = b.read("notes/n0.md");
     const r = await b.sync();
-    assert.equal(r.data.heldRecords.length, 1);
+    assert.equal(r.data.heldRecords.length, 0, "the pull came first, so nothing is left to hold");
     assert.equal(r.data.records.conflicts, 1, "B's edit is kept under conflicts/ even though it was never sent");
     assert.equal(b.read("conflicts/notes/n0.md"), leaky);
     assert.equal(b.read("notes/n0.md"), a.read("notes/n0.md"));

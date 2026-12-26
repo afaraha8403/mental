@@ -20,7 +20,7 @@ import { runGit, gitAvailable } from "./git.mjs";
 import { syncDbPath, loadDatabaseSync } from "./index.mjs";
 import { parseFrontmatter } from "./okf.mjs";
 import { isSafeId, listPeerKeys, projectCacheDir, readProjectInfo } from "./pro-team.mjs";
-import { readSyncState } from "./pro-sync.mjs";
+import { readSyncState } from "./pro-run.mjs";
 import { isDefaultBranch, plain, readTeamState, safeRepoPath, updateTeamState, validatePresence, porcelainPaths } from "./team-presence.mjs";
 import { pathCovers } from "./why.mjs";
 

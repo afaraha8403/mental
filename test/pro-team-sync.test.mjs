@@ -407,7 +407,7 @@ test("an account project learns its kind once and never grows an overlay", async
     const status = await d.json(["pro", "status"]);
     assert.equal(status.data.team, null);
     const vis = visibilityByKey(fake, pid);
-    assert.deepEqual(Object.values(vis), ["team"], "kind check still decides: a non-private record is team");
+    assert.deepEqual(Object.values(vis), ["private"], "nothing is shared until the project belongs to a team");
   } finally {
     await fake.close();
   }

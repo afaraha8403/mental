@@ -3,20 +3,23 @@
  * decisions, attention, notes and status with Mental Pro.
  */
 import { markBindingPurged, markBindingTeamLinked } from "../lib/bindings.mjs";
+import { forgetLedger } from "../lib/pro-ledger.mjs";
+import { BACKGROUND_INTERVAL_MS, acquireSyncLock, clearSyncState, failedState, readSyncState, resolveProTarget, setTargetLink, syncBusy, waitForBackgroundTurn, writeSyncState } from "../lib/pro-run.mjs";
 import { getRemoteUrl, normalizeOrigin } from "../lib/git.mjs";
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { createProClient, formatGraceDate, ProError, resolveStoredServer } from "../lib/pro-client.mjs";
 import { linkPersonal, linkRepoByOrigin, verifyProject } from "../lib/pro-link.mjs";
-import { RESTORED_DELETED, acquireBackgroundLock, clearSyncState, forgetLedger, openLedger, readSyncState, resolveProTarget, setTargetLink, syncHops, writeSyncState } from "../lib/pro-sync.mjs";
+import { OwnerChanged, RESTORED_DELETED, syncHops } from "../lib/pro-sync.mjs";
 import { publishPresence } from "../lib/team-presence.mjs";
 import { clearTeamIndex } from "../lib/team-related.mjs";
 import { ensureProjectInfo, projectCacheDir, purgeProjectCache } from "../lib/pro-team.mjs";
 import { chooseProfile, pinTarget } from "../lib/pro-profile.mjs";
 import { loadProCredentials, proEnabled, saveProSnapshot } from "../lib/pro.mjs";
 import { rotateIfDue } from "../lib/pro-rotate.mjs";
-import { adoptAccountChange, mergeNotice } from "../lib/pro-account.mjs";
 
 const SERVER_PROJECT_RE = /^prj_[A-Za-z0-9]{20}$/;
+/** A background run reads every file, not just the changed ones, this often. */
+const FULL_CHECK_MS = 24 * 60 * 60_000;
 
 /**
  * Human text of one sync result.
@@ -38,6 +41,7 @@ export function formatSync(d) {
   for (const x of (d.rejectedRecords ?? []).slice(0, 20)) lines.push(`rejected ${x.key} (${x.reason})`);
   if ((d.rejectedRecords ?? []).length > 20) lines.push(`…and ${d.rejectedRecords.length - 20} more rejected records`);
   if (d.quotaExceeded?.count) lines.push(`quota exceeded: ${d.quotaExceeded.count} record(s) not stored on the server (keys ${d.quotaExceeded.keys.join(", ")}); local files untouched`);
+  if (d.keptPrivate) lines.push(`${d.keptPrivate} edited record(s) stay private: they are older than the link to the team. Add \`visibility: team\` to a record to share it.`);
   if (d.partial) lines.push(`pull stopped early (${d.partial}); run \`mental sync\` again to continue`);
   for (const h of d.held) lines.push(`held back ${h.date} ${h.time ?? ""} (${h.kinds.join(", ")}) — never sent`.replace("  ", " "));
   const restored = (d.heldRecords ?? []).filter((h) => h.kinds.includes(RESTORED_DELETED));
@@ -48,47 +52,54 @@ export function formatSync(d) {
 }
 
 /**
- * One sync of a linked project: learns whether it is a team project, then pushes and pulls.
+ * One sync of a linked project: learns whether it is a team project, then pulls and pushes. The
+ * caller holds the project's sync lock.
  * Presence (M4) is published by background runs only, which the CLI starts itself after commands and
  * `mental focus`; a manual foreground `mental sync` leaves it alone.
- * @param {{ home: string, env: NodeJS.ProcessEnv, client: ReturnType<typeof createProClient>, target: import("../lib/pro-sync.mjs").ProTarget, serverProjectId: string, confirmDeletes?: boolean, acceptDeletes?: boolean, keepRestored?: boolean, background?: boolean }} opts
+ * @param {{ home: string, env: NodeJS.ProcessEnv, client: ReturnType<typeof createProClient>, target: import("../lib/pro-run.mjs").ProTarget, serverProjectId: string, lock: import("../lib/pro-run.mjs").SyncLock, confirmDeletes?: boolean, acceptDeletes?: boolean, keepRestored?: boolean, background?: boolean, full?: boolean }} opts
  * @throws {ProError} Including a 403 with `purge`, which the caller hands to `purgeLinkedProject`.
  */
-export async function syncLinkedProject({ home, env, client, target, serverProjectId, confirmDeletes = false, acceptDeletes = false, keepRestored = false, background = false }) {
-  // A personal bundle is never a team project, so it makes no extra request.
-  let info = target.personal ? null : await ensureProjectInfo(client, { home, env, projectId: serverProjectId });
+export async function syncLinkedProject({ home, env, client, target, serverProjectId, lock, confirmDeletes = false, acceptDeletes = false, keepRestored = false, background = false, full = true }) {
   const projectDir = projectCacheDir(home, env, serverProjectId);
-  const isTeam = info?.ownerType === "team" && projectDir !== null;
-  // Linking by origin or an older CLI may not have stamped the binding yet; stamping now only ever
-  // keeps more history private (Appendix C addendum 1).
-  const linkedAt = isTeam && !target.personal ? (target.teamLinkedAt ?? markBindingTeamLinked(home, target.localId)) : null;
-  const r = await syncHops({
-    home, env, localId: target.localId, root: target.where.root, gitRoot: target.where.gitRoot, serverProjectId, client,
-    concepts: { personal: target.personal, confirmDeletes, acceptDeletes, keepRestored },
-    restoredAt: target.restoredAt ?? null,
-    team: isTeam ? { projectDir, linkedAt } : null,
-  });
-  // Presence is current state, so the pre-link history rule does not apply. Team projects only.
-  if (background && isTeam && !target.personal) {
-    const ledger = openLedger(home, target.localId, serverProjectId, env);
+  let force = false;
+  for (;;) {
+    // A personal bundle is never a team project, so it makes no extra request.
+    let info = target.personal ? null : await ensureProjectInfo(client, { home, env, projectId: serverProjectId, force });
+    const isTeam = info?.ownerType === "team" && projectDir !== null;
+    // Linking by origin or an older CLI may not have stamped the binding yet; stamping now only ever
+    // keeps more history private (Appendix C addendum 1).
+    const linkedAt = isTeam ? (target.teamLinkedAt ?? markBindingTeamLinked(home, target.localId)) : null;
+    let r;
     try {
-      await publishPresence({ home, env, localId: target.localId, root: target.where.root, gitRoot: target.where.gitRoot, teamLinkedAt: linkedAt, serverProjectId, client, ledger });
-    } finally {
-      ledger.close();
+      r = await syncHops({
+        home, env, localId: target.localId, root: target.where.root, gitRoot: target.where.gitRoot, serverProjectId, client, lock, full,
+        concepts: { personal: target.personal, confirmDeletes, acceptDeletes, keepRestored },
+        restoredAt: target.restoredAt ?? null,
+        team: isTeam ? { projectDir, linkedAt, relink: () => markBindingTeamLinked(home, target.localId, { again: true }) } : null,
+      });
+    } catch (err) {
+      if (!(err instanceof OwnerChanged)) throw err;
+      if (force || target.personal) throw new ProError("bad_response", "The server's answers about this project's owner do not agree. Nothing was synced.");
+      force = true;
+      continue;
     }
+    // Presence is current state, so the pre-link history rule does not apply. Team projects only.
+    if (background && isTeam) {
+      await publishPresence({ home, env, localId: target.localId, root: target.where.root, gitRoot: target.where.gitRoot, teamLinkedAt: r.linkedAt, storedVisibility: r.storedVisibility, serverProjectId, client, lock, deviceId: r.deviceId });
+    }
+    // A teammate who joined since the cache was written has no handle yet.
+    if (isTeam && info && r.peers.authors.some((a) => !info.members.some((m) => m.accountId === a))) {
+      info = await ensureProjectInfo(client, { home, env, projectId: serverProjectId, force: true });
+    }
+    return { r, info, team: isTeam };
   }
-  // A teammate who joined since the cache was written has no handle yet.
-  if (isTeam && info && r.peers.authors.some((a) => !info.members.some((m) => m.accountId === a))) {
-    info = await ensureProjectInfo(client, { home, env, projectId: serverProjectId, force: true });
-  }
-  return { r, info, team: isTeam };
 }
 
 /**
  * The server said this account was removed from a project. Deletes what the team left on this
  * machine (the PeerOverlay and the info cache) and forgets the link. The user's own records, in
  * the bundle, are never touched.
- * @param {{ home: string, env: NodeJS.ProcessEnv, target: import("../lib/pro-sync.mjs").ProTarget, serverProjectId: string }} opts
+ * @param {{ home: string, env: NodeJS.ProcessEnv, target: import("../lib/pro-run.mjs").ProTarget, serverProjectId: string }} opts
  * @returns {{ purged: true, project: { id: string, name: string, serverProjectId: string } }}
  */
 export function purgeLinkedProject({ home, env, target, serverProjectId }) {
@@ -141,120 +152,129 @@ export async function cmdSync(args, io = {}) {
   if (!home || !proEnabled(home)) {
     return fail({ code: "not-logged-in", message: "Not logged in to Mental Pro.", hint: "Run `mental login`." });
   }
-  const resolved = resolveProTarget({ cwd, home, env, dir: args.dir ?? null, write: !background });
+  let resolved = resolveProTarget({ cwd, home, env, dir: args.dir ?? null, write: !background });
   if (!resolved.ok) return fail(resolved.error);
-  const target = resolved.data;
-  const where = target.where;
-  if (!flagProject && !target.serverProjectId && target.purgedFrom) {
-    return fail({
-      code: "purged",
-      message: `This repo was removed from the team project ${target.purgedFrom}, so mental sync will not link it to a project on its own.`,
-      hint: "Run `mental project link --create` for a personal project, or `mental join <ticket>` with a new invite.",
-    }, EXIT_USAGE);
+  const localId = resolved.data.localId;
+  const afterWrite = background && (await waitForBackgroundTurn(home, localId, env));
+  // A background run that found another one leaves the work to it, unless a write waits to be sent.
+  const lock = await acquireSyncLock(home, localId, env, background ? { waitMs: afterWrite ? BACKGROUND_INTERVAL_MS : 0 } : {});
+  if (!lock) {
+    const busy = syncBusy();
+    return background ? 0 : fail({ code: busy.code, message: busy.message, hint: busy.hint });
   }
-
-  // The binding's pinned profile, else the default. Never another profile's token.
-  const choice = chooseProfile(home, { pinned: target.proProfile ?? null });
-  if (!choice.ok) return fail(choice.error, choice.error.code === "usage" ? EXIT_USAGE : 1);
-  const { creds, name: profile } = choice;
-
-  const release = background ? acquireBackgroundLock(home, target.localId, env) : () => {};
-  if (!release) return 0;
-  let server;
   try {
-    const resolvedServer = resolveStoredServer(env, creds);
-    server = resolvedServer.server;
-    if (resolvedServer.warning && !background) warnings.push(resolvedServer.warning);
-  } catch (err) {
-    if (!(err instanceof ProError)) throw err;
-    release();
-    return fail({ code: err.code, message: err.message }, EXIT_USAGE);
-  }
-  if (!choice.pinned) pinTarget(home, target, profile);
-  // Renew the token when it is 7 days old, before the first request that uses it (Appendix F7).
-  let token = creds.token;
-  try {
-    const renewed = await rotateIfDue({ home, profile, server });
-    token = renewed.creds.token;
-    if (renewed.warning && !background) warnings.push(renewed.warning);
-  } catch (err) {
-    if (!(err instanceof ProError)) throw err;
-    release();
-    return fail({ code: err.code, message: err.message, ...(err.hint ? { hint: err.hint } : {}) });
-  }
-  const client = createProClient({ server, token, reloadToken: () => loadProCredentials(home, profile)?.token ?? null });
-  // A merged account (Appendix F9): this device's token now acts as the surviving account. Forget the
-  // ledger and cursor of the profile's projects so this sync re-reads them. Best effort: a failing
-  // `me` call fails the sync's own requests the same way.
-  /** @type {any} */
-  let accountMerged = null;
-  try {
-    const me = await client.me();
-    accountMerged = adoptAccountChange({ home, env, profile, creds, me });
-    if (accountMerged && !background) warnings.push(mergeNotice(accountMerged));
-  } catch (err) {
-    if (!(err instanceof ProError)) throw err;
-  }
-  /** Refreshes the cached Pro state that `mental pro status` shows. Best effort, foreground only. */
-  const refreshPro = async () => {
-    if (background) return;
-    try {
-      saveProSnapshot(home, profile, (await client.me()).pro);
-    } catch {
-      // the cache stays as it was
-    }
-  };
-  /** @type {import("../lib/pro-sync.mjs").SyncState} */
-  const state = { at: new Date().toISOString(), mode: background ? "background" : "foreground", ok: false, error: null, serverProjectId: target.serverProjectId, pushed: 0, pulled: 0, rejected: 0, held: [], heldRecords: [], deletesHeld: 0, pullDeletesHeld: 0, rejectedRecords: [], quotaExceeded: { count: 0, keys: [] }, partial: null, ...(accountMerged ? { accountMerged: { ...accountMerged, at: new Date().toISOString() } } : {}) };
-  try {
-    // Same check as `project link --project`: the project must be visible here and of the right kind.
-    if (flagProject) await verifyProject(client, flagProject, { personal: target.personal });
-    let serverProjectId = flagProject ?? target.serverProjectId;
-    let linked = flagProject ? "flag" : "existing-link";
-    if (!serverProjectId) {
-      if (background) throw new ProError("not-linked", "Project is not linked yet. Run `mental sync` once in the foreground.");
-      let found;
-      if (target.personal) {
-        found = await linkPersonal(client, { name: target.name, create: false });
-      } else {
-        const origin = target.origin ?? normalizeOrigin(where.gitRoot ? getRemoteUrl(where.gitRoot, "origin", { env }) : null);
-        found = await linkRepoByOrigin(client, { name: target.name, origin, create: true });
-      }
-      serverProjectId = found.id;
-      linked = found.how;
-    }
-    if (serverProjectId !== target.serverProjectId) setTargetLink(home, target, serverProjectId);
-    state.serverProjectId = serverProjectId;
-    const { r } = await syncLinkedProject({ home, env, client, target, serverProjectId, confirmDeletes, acceptDeletes, keepRestored, background });
-    Object.assign(state, { ok: true, pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, held: r.held, heldRecords: r.heldRecords, deletesHeld: r.deletesHeld, pullDeletesHeld: r.pullDeletesHeld, rejectedRecords: r.rejectedRecords, records: r.records, quotaExceeded: r.quotaExceeded, partial: r.partial, paused: r.paused });
-    writeSyncState(home, target.localId, env, state);
-    const data = {
-      project: { id: target.localId, name: target.name, serverProjectId }, linked,
-      pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, rejectedRecords: r.rejectedRecords, held: r.held, heldRecords: r.heldRecords,
-      deletesHeld: r.deletesHeld, pullDeletesHeld: r.pullDeletesHeld, reconcile: r.reconcile, records: r.records, quotaExceeded: r.quotaExceeded, partial: r.partial, lastSeq: r.lastSeq,
-      peers: r.peers, paused: r.paused ?? null, profile,
-    };
-    await refreshPro();
-    printResult(stdout, { ...args, warnings }, true, data, undefined, formatSync);
-    return 0;
-  } catch (err) {
-    if (!(err instanceof ProError)) throw err;
-    if (err.purge && state.serverProjectId) {
-      const data = purgeLinkedProject({ home, env, target, serverProjectId: state.serverProjectId });
-      printResult(stdout, { ...args, warnings }, true, data, undefined, formatPurge);
-      return 0;
-    }
-    const prev = readSyncState(home, target.localId, env);
-    state.error = { code: err.code, message: err.message };
-    if (err.code === "pro_required" || err.code === "pro_lapsed") await refreshPro();
-    state.held = prev?.held ?? [];
-    state.heldRecords = prev?.heldRecords ?? [];
-    state.deletesHeld = prev?.deletesHeld ?? 0;
-    state.pullDeletesHeld = prev?.pullDeletesHeld ?? 0;
-    state.rejectedRecords = prev?.rejectedRecords ?? [];
-    writeSyncState(home, target.localId, env, state);
-    return fail({ code: err.code, message: err.message, ...(err.hint ? { hint: err.hint } : {}) }, err.code === "project-ambiguous" ? EXIT_USAGE : 1);
+    // The run that just ended may have linked, unlinked or restored this project.
+    resolved = resolveProTarget({ cwd, home, env, dir: args.dir ?? null });
+    if (!resolved.ok) return fail(resolved.error);
+    return await run(resolved.data);
   } finally {
-    release();
+    lock.release();
+  }
+
+  /** @param {import("../lib/pro-run.mjs").ProTarget} target */
+  async function run(target) {
+    if (!flagProject && !target.serverProjectId && target.purgedFrom) {
+      return fail({
+        code: "purged",
+        message: `This repo was removed from the team project ${target.purgedFrom}, so mental sync will not link it to a project on its own.`,
+        hint: "Run `mental project link --create` for a personal project, or `mental join <ticket>` with a new invite.",
+      }, EXIT_USAGE);
+    }
+
+    // The binding's pinned profile, else the default. Never another profile's token.
+    const choice = chooseProfile(home, { pinned: target.proProfile ?? null });
+    if (!choice.ok) return fail(choice.error, choice.error.code === "usage" ? EXIT_USAGE : 1);
+    const { creds, name: profile } = choice;
+    const prev = readSyncState(home, localId, env);
+    const age = Date.now() - Date.parse(prev?.fullAt ?? "");
+    const full = !background || !(age >= 0 && age < FULL_CHECK_MS);
+    /** @type {import("../lib/pro-run.mjs").SyncState} */
+    let state = { at: new Date().toISOString(), mode: background ? "background" : "foreground", ok: false, error: null, serverProjectId: target.serverProjectId, pushed: 0, pulled: 0, rejected: 0, held: [], heldRecords: [], deletesHeld: 0, pullDeletesHeld: 0, rejectedRecords: [], quotaExceeded: { count: 0, keys: [] }, partial: null, fullAt: prev?.fullAt ?? null };
+    /** @param {ProError} err */
+    const failRun = (err) => {
+      writeSyncState(home, localId, env, failedState(prev, state, err));
+      return fail({ code: err.code, message: err.message, ...(err.hint ? { hint: err.hint } : {}) }, err.code === "project-ambiguous" ? EXIT_USAGE : 1);
+    };
+    let server;
+    try {
+      const resolvedServer = resolveStoredServer(env, creds);
+      server = resolvedServer.server;
+      if (resolvedServer.warning && !background) warnings.push(resolvedServer.warning);
+    } catch (err) {
+      if (!(err instanceof ProError)) throw err;
+      return fail({ code: err.code, message: err.message }, EXIT_USAGE);
+    }
+    if (!choice.pinned) pinTarget(home, target, profile);
+    // Renew the token when it is 7 days old, before the first request that uses it (Appendix F7).
+    let token = creds.token;
+    try {
+      const renewed = await rotateIfDue({ home, profile, server });
+      token = renewed.creds.token;
+      if (renewed.warning && !background) warnings.push(renewed.warning);
+    } catch (err) {
+      if (!(err instanceof ProError)) throw err;
+      return failRun(err);
+    }
+    const base = createProClient({ server, token, reloadToken: () => loadProCredentials(home, profile)?.token ?? null });
+    /** @type {Promise<any> | null} */
+    let asked = null;
+    // Who the account is does not change during one run, so it is asked at most once.
+    const client = { ...base, me: () => (asked ??= base.me()) };
+    /** Refreshes the cached Pro state that `mental pro status` shows. Best effort, foreground only. */
+    const refreshPro = async () => {
+      if (background) return;
+      try {
+        saveProSnapshot(home, profile, (await client.me()).pro);
+      } catch {
+        // the cache stays as it was
+      }
+    };
+    try {
+      // Same check as `project link --project`: the project must be visible here and of the right kind.
+      if (flagProject) await verifyProject(client, flagProject, { personal: target.personal });
+      let serverProjectId = flagProject ?? target.serverProjectId;
+      let linked = flagProject ? "flag" : "existing-link";
+      if (!serverProjectId) {
+        if (background) throw new ProError("not-linked", "Project is not linked yet. Run `mental sync` once in the foreground.");
+        let found;
+        if (target.personal) {
+          found = await linkPersonal(client, { name: target.name, create: false });
+        } else {
+          const { gitRoot } = target.where;
+          const origin = target.origin ?? normalizeOrigin(gitRoot ? getRemoteUrl(gitRoot, "origin", { env }) : null);
+          found = await linkRepoByOrigin(client, { name: target.name, origin, create: true });
+        }
+        serverProjectId = found.id;
+        linked = found.how;
+      }
+      if (serverProjectId !== target.serverProjectId) {
+        if (target.serverProjectId) forgetLedger(home, localId, target.serverProjectId, env);
+        target = setTargetLink(home, target, serverProjectId);
+      }
+      state.serverProjectId = serverProjectId;
+      const { r } = await syncLinkedProject({ home, env, client, target, serverProjectId, lock, confirmDeletes, acceptDeletes, keepRestored, background, full });
+      state = { ...state, ok: true, pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, held: r.held, heldRecords: r.heldRecords, deletesHeld: r.deletesHeld, pullDeletesHeld: r.pullDeletesHeld, rejectedRecords: r.rejectedRecords, records: r.records, quotaExceeded: r.quotaExceeded, partial: r.partial, paused: r.paused, fullAt: full ? state.at : state.fullAt };
+      writeSyncState(home, localId, env, state);
+      await refreshPro();
+      printResult(stdout, { ...args, warnings }, true, { project: { id: localId, name: target.name, serverProjectId }, linked, ...syncReport(r), profile }, undefined, formatSync);
+      return 0;
+    } catch (error) {
+      // A failure on this computer (a full disk) is reported and recorded like one of the server's.
+      const err = error instanceof ProError ? error : new ProError("local_error", `Sync stopped: ${error?.message ?? error}. Nothing was lost; the next sync continues.`);
+      if (err.purge && state.serverProjectId) {
+        const data = purgeLinkedProject({ home, env, target, serverProjectId: state.serverProjectId });
+        printResult(stdout, { ...args, warnings }, true, data, undefined, formatPurge);
+        return 0;
+      }
+      if (err.code === "pro_required" || err.code === "pro_lapsed") await refreshPro();
+      return failRun(err);
+    }
   }
 }
+
+/** The part of a sync result that commands print. @param {Awaited<ReturnType<typeof syncHops>>} r */
+export const syncReport = (r) => ({
+  pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, rejectedRecords: r.rejectedRecords, held: r.held, heldRecords: r.heldRecords,
+  deletesHeld: r.deletesHeld, pullDeletesHeld: r.pullDeletesHeld, keptPrivate: r.keptPrivate, reconcile: r.reconcile, records: r.records,
+  quotaExceeded: r.quotaExceeded, partial: r.partial, lastSeq: r.lastSeq, peers: r.peers, paused: r.paused ?? null,
+});

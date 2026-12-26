@@ -22,6 +22,7 @@ import { readWatermark } from "./watermark.mjs";
 import { isFeatureOn } from "./config.mjs";
 import { heartbeatTrack } from "./time.mjs";
 import { scanStale, STALE_DAYS_DEFAULT } from "./stale.mjs";
+import { PERSONAL_LOCAL_ID, syncProblem } from "./pro-run.mjs";
 import { formatTeamLine, hookLine, teamSummary } from "./team-related.mjs";
 
 export { ATTENTION_HEARTBEAT_CAP, DECISION_HEARTBEAT_CAP };
@@ -86,6 +87,7 @@ export const HEARTBEAT_JSON_FIELDS = [
   "stale",
   "track",
   "team",
+  "sync",
 ];
 
 /**
@@ -201,6 +203,8 @@ function collectHeartbeatBody(args, where, git, root, { pingTrack, team }) {
     const summary = teamSummary({ where, home, env, git });
     if (summary) data.team = summary;
   }
+  const sync = home && root ? syncProblem(home, where.id ?? PERSONAL_LOCAL_ID, env) : null;
+  if (sync) data.sync = sync;
 
   if (root && home && isBundleRoot(where) && isFeatureOn(home, "track", where.id || null)) {
     const track = heartbeatTrack(root, {
@@ -306,7 +310,8 @@ export function formatHeartbeat(data, now = new Date(), env = process.env, args 
   if (against) lines.push(`Against ${against}`);
   // Structured facts only: a teammate's own words never reach the human heartbeat.
   const teamText = data.team ? hookLine(data.team) : null;
-  const selfWarn = data.team?.self?.lastPushOk === false ? "Team    your presence is not reaching teammates (mental sync shows why)" : null;
-  lines.push("", `Now     ${nowLine}`, `Git     ${gitLine}${recent}`, `Hops    ${parks}`, ...(teamText ? [formatTeamLine(teamText)] : []), ...(selfWarn ? [selfWarn] : []), ...eyesBlock, "In the air", air, ...laterBlock, "Unsettled", open, ...settled, ...staleBlock);
+  const syncWarn = data.sync ? `Sync    ${data.sync.message} (${data.sync.code})` : null;
+  const selfWarn = !syncWarn && data.team?.self?.lastPushOk === false ? "Team    your presence is not reaching teammates (mental sync shows why)" : null;
+  lines.push("", `Now     ${nowLine}`, `Git     ${gitLine}${recent}`, `Hops    ${parks}`, ...(teamText ? [formatTeamLine(teamText)] : []), ...(selfWarn ? [selfWarn] : []), ...(syncWarn ? [syncWarn] : []), ...eyesBlock, "In the air", air, ...laterBlock, "Unsettled", open, ...settled, ...staleBlock);
   return lines.join("\n");
 }

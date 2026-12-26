@@ -11,7 +11,8 @@ import * as proClient from "../bin/lib/pro-client.mjs";
 const { createProClient, ProError, resolveProServer } = proClient;
 const resolveStoredServer = (...a) => proClient.resolveStoredServer(...a);
 import { loadProCredentials, proCredentialsPath } from "../bin/lib/pro.mjs";
-import { insertHop, listLocalHops, parseHopWire, syncHops } from "../bin/lib/pro-sync.mjs";
+import { insertHop, listLocalHops, parseHopWire } from "../bin/lib/pro-hops.mjs";
+import { syncHops } from "../bin/lib/pro-sync.mjs";
 import { CLI, gitEnv } from "./helpers.mjs";
 import { startFakeProServer } from "./fixtures/fake-pro-server.mjs";
 import { NO_BG, envelope, loginHome, makeHome, mentalAsync, startMental, writeHopFile } from "./pro-helpers.mjs";
@@ -240,16 +241,15 @@ test("C6: pulled hostile hops are counted as rejected and never written (control
   assert.doesNotMatch(readFileSync(join(h.bundle, "journal", "2026-01-03.md"), "utf8"), /\u001b/);
 });
 
-test("C6: a 500 from changes is retried once with the limit halved (floor 50), then fails cleanly", async () => {
+test("C6: a 500 from changes is retried with smaller pages down to 50, then fails cleanly", async () => {
   const h = makeHome();
   const limits = [];
   const mk = (failures) => ({ push: async () => ({ ok: true, results: [] }), changes: async (_p, _s, limit) => { limits.push(limit); if (limits.length <= failures) throw new ProError("internal", "boom", { status: 500 }); return { ok: true, changes: [], last_seq: 0, more: false }; } });
   await syncHops(syncArgs(h, mk(1)));
-  assert.deepEqual(limits, [500, 250]);
+  assert.deepEqual(limits, [500, 125]);
   limits.length = 0;
   await assert.rejects(syncHops(syncArgs(h, mk(99))), (e) => e instanceof ProError && e.status === 500);
-  assert.deepEqual(limits, [500, 250], "one retry only");
-  limits.length = 0;
+  assert.deepEqual(limits, [500, 125, 50], "never without an end");
   limits.length = 0;
   await syncHops(syncArgs(h, mk(1), { pageLimit: 60 }));
   assert.deepEqual(limits, [60, 50], "never below the floor of 50");
@@ -265,7 +265,7 @@ test("C6: against the fake, a 500 above limit 250 recovers by halving", async ()
     const { project } = await client.createProject({ name: "p", kind: "repo", origin: "github.com/x/y" });
     const r = await syncHops({ ...syncArgs(h, client), serverProjectId: project.id });
     assert.equal(r.pulled, 0);
-    assert.deepEqual(fake.requests("GET", "/v1/spaces").map((q) => new URLSearchParams(q.query).get("limit")), ["500", "250"]);
+    assert.deepEqual(fake.requests("GET", "/v1/spaces").map((q) => new URLSearchParams(q.query).get("limit")), ["500", "125"]);
   } finally {
     await fake.close();
   }
@@ -391,7 +391,7 @@ test("C14: a failed owner-only ACL on pro.json is a warning (stderr + JSON warni
 // ---------------------------------------------------------------- re-audit: hostile seq
 
 const BAD_SEQS = [["1e300", 1e300], ["negative", -1], ["string", "12"], ["fraction", 1.5], ["null", null], ["unsafe integer", 2 ** 53]];
-const { openLedger } = await import("../bin/lib/pro-sync.mjs");
+const { openLedger } = await import("../bin/lib/pro-ledger.mjs");
 const ledgerOf = (h) => openLedger(h.home, h.id, PRJ, { XDG_CACHE_HOME: join(h.home, ".cache") });
 
 for (const [name, bad] of BAD_SEQS) {

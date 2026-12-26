@@ -4,7 +4,7 @@ import {IconButton} from '@astryxdesign/core/IconButton';
 import {TopNav, TopNavHeading, TopNavItem} from '@astryxdesign/core/TopNav';
 import {MoonIcon, SunIcon} from '@heroicons/react/24/outline';
 import {useEffect, useState} from 'react';
-import {GITHUB_URL} from '../site';
+import {APP_URL, GITHUB_URL} from '../site';
 import {useColorMode} from './AstryxRoot';
 
 const NAV = [
@@ -90,6 +90,7 @@ export function SiteHeader({atHome = true}: {atHome?: boolean}) {
             rel="noopener noreferrer"
             icon={<img className="mono" src="/logos/github.svg" alt="GitHub" width={20} height={20} />}
           />
+          <Button label="Sign in" variant="ghost" href={APP_URL} />
           <Button label="Install" variant="primary" href={atHome ? '#install' : '/#install'} />
         </>
       }

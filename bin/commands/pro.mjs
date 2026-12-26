@@ -4,7 +4,7 @@
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { formatGraceDate, ProError, resolveStoredServer } from "../lib/pro-client.mjs";
 import { countConflictCopies } from "../lib/pro-concepts.mjs";
-import { BACKGROUND_INTERVAL_MS, readSyncState, resolveProTarget } from "../lib/pro-sync.mjs";
+import { BACKGROUND_INTERVAL_MS, readSyncState, resolveProTarget } from "../lib/pro-run.mjs";
 import { overlayCounts, readProjectInfo } from "../lib/pro-team.mjs";
 import { chooseProfile } from "../lib/pro-profile.mjs";
 import { loadProSnapshot, proEnabled } from "../lib/pro.mjs";
@@ -38,7 +38,6 @@ function formatStatus(d) {
     if (!s) lines.push("last sync: never");
     else if (s.ok) lines.push(`last sync: ${s.at} (${s.mode}) pushed ${s.pushed}, pulled ${s.pulled}`);
     else lines.push(`last sync FAILED: ${s.at} (${s.mode}) ${s.error?.code}: ${s.error?.message}`);
-    if (s?.accountMerged) lines.push(`account merged: this device now acts as ${s.accountMerged.to} (${s.accountMerged.at.slice(0, 10)}); linked projects were re-read from the server`);
     if (s?.quotaExceeded?.count) lines.push(`quota rejections: ${s.quotaExceeded.count} record(s) not stored on the server (keys ${s.quotaExceeded.keys.join(", ")}); local files untouched`);
     if (s?.paused) lines.push(`pushes paused: Pro ended${s.paused.graceUntil ? `; read-only until ${formatGraceDate(s.paused.graceUntil)}` : ""}; ${s.paused.count} record(s) wait to be sent`);
     if (d.conflicts) lines.push(`conflicts: ${d.conflicts} copy(ies) under conflicts/ — compare with the synced files, then delete the copies`);

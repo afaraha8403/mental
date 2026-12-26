@@ -2,7 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import worker from "../src/index";
-import { normalizeEmail } from "../src/login";
+import { normalizeEmail } from "../src/email";
 import type { SyncSpace } from "../src/sync-space";
 import {
   ORIGIN,
@@ -17,8 +17,6 @@ import {
   pull,
   push,
   signIn,
-  tokenFromMail,
-  lastMail,
   unique,
 } from "./helpers";
 
@@ -171,38 +169,6 @@ describe("S1 storage bounds", () => {
   });
 });
 
-describe("S3 login link limits", () => {
-  const outbox = async (to: string) =>
-    (await call<{ messages: unknown[] }>(`/v1/dev/outbox?to=${encodeURIComponent(to)}`)).body.messages;
-
-  it("answers 200 and sends nothing past 5 links per address", async () => {
-    const to = email();
-    for (let i = 0; i < 10; i++) {
-      const res = await call("/auth/login", { json: { email: to } });
-      expect(res.status).toBe(200);
-      expect(res.body).toEqual({ ok: true });
-    }
-    expect(await outbox(to)).toHaveLength(5);
-  });
-
-  it("never exceeds 5 links when 25 requests race", async () => {
-    const to = email();
-    const results = await Promise.all(Array.from({ length: 25 }, () => call("/auth/login", { json: { email: to } })));
-    expect(results.every((r) => r.status === 200)).toBe(true);
-    const row = await db().prepare("SELECT COUNT(*) AS n FROM login_links WHERE email_norm = ?").bind(to).first<{ n: number }>();
-    expect(row?.n).toBe(5);
-    expect(await outbox(to)).toHaveLength(5);
-  });
-
-  it("does not lock the owner out: a link mailed before the flood still signs in", async () => {
-    const to = email();
-    await call("/auth/login", { json: { email: to } });
-    const token = tokenFromMail((await lastMail(to)).text);
-    for (let i = 0; i < 12; i++) await call("/auth/login", { json: { email: to } });
-    expect((await call("/auth/verify", { json: { token } })).status).toBe(200);
-  });
-});
-
 describe("S4 per-IP keys", () => {
   it("shares one budget across a whole IPv6 /64, however the address is written", async () => {
     let ok = 0;
@@ -223,44 +189,7 @@ describe("S4 per-IP keys", () => {
   });
 });
 
-describe("S5 link-info", () => {
-  async function mailedToken(to: string) {
-    await call("/auth/login", { json: { email: to } });
-    return tokenFromMail((await lastMail(to)).text);
-  }
-
-  it("returns only the masked address and does not consume the link", async () => {
-    const to = `ada-${unique()}@example.com`;
-    const token = await mailedToken(to);
-    for (let i = 0; i < 2; i++) {
-      const res = await call(`/auth/link-info?token=${token}`);
-      expect(res.status).toBe(200);
-      expect(res.body).toEqual({ ok: true, email_masked: "a***@example.com", same_account: null });
-    }
-    expect((await call("/auth/verify", { json: { token } })).status).toBe(200);
-  });
-
-  it("answers 401 for unknown, malformed, used and expired links", async () => {
-    const used = await mailedToken(email());
-    await call("/auth/verify", { json: { token: used } });
-    const expired = await mailedToken(email());
-    await db().prepare("UPDATE login_links SET expires_at = 1").run();
-    const cases = [`mtl_lnk_${"a".repeat(32)}`, "nonsense", used, expired];
-    for (const token of cases) {
-      const res = await call(`/auth/link-info?token=${token}`);
-      expect(res.status, token).toBe(401);
-      expect(res.body.ok).toBe(false);
-    }
-    expect((await call("/auth/link-info")).status).toBe(401);
-  });
-
-  it("rate-limits lookups per IP", async () => {
-    const ip = freshIp();
-    const statuses: number[] = [];
-    for (let i = 0; i < 40; i++) statuses.push((await call(`/auth/link-info?token=mtl_lnk_${"b".repeat(32)}`, { ip })).status);
-    expect(statuses).toContain(429);
-  });
-
+describe("S5 device page", () => {
   it("tells the device page who the browser is signed in as and where the request came from", async () => {
     const { session } = await account();
     const code = await call("/v1/device/code", { json: { name: "x" } });
@@ -414,9 +343,6 @@ describe("S12 email syntax", () => {
     expect(normalizeEmail(" First.Last+tag@Sub.Example.co.uk ")).toBe("first.last+tag@sub.example.co.uk");
   });
 
-  it("answers 400 over HTTP", async () => {
-    expect((await call("/auth/login", { json: { email: "a,b@example.com" } })).status).toBe(400);
-  });
 });
 
 describe("S13 streamed body limit", () => {
@@ -431,7 +357,7 @@ describe("S13 streamed body limit", () => {
       },
     });
     const res = await exports.default.fetch(
-      new Request(`${ORIGIN}/auth/login`, {
+      new Request(`${ORIGIN}/v1/device/code`, {
         method: "POST",
         body: stream,
         // @ts-expect-error duplex is required for stream bodies and missing from the lib types
@@ -445,24 +371,20 @@ describe("S13 streamed body limit", () => {
 });
 
 describe("S14 housekeeping", () => {
-  it("purges expired login links, device codes and sessions after a day of grace", async () => {
+  it("purges expired device codes and sessions after a day of grace", async () => {
     const { session } = await account();
     const now = Date.now();
     const day = 86_400_000;
     const sql = db();
     await sql.batch([
-      sql.prepare("INSERT INTO login_links (token_hash, email_norm, purpose, expires_at) VALUES ('old', 'x@y.z', 'login', ?), ('recent', 'x@y.z', 'login', ?), ('live', 'x@y.z', 'login', ?)").bind(now - 3 * day, now - day / 2, now + 1000),
-      sql.prepare("INSERT INTO device_codes (device_code_hash, user_code, status, expires_at) VALUES ('dold', 'BBBB-BBBB', 'pending', ?), ('dlive', 'CCCC-CCCC', 'pending', ?)").bind(now - 3 * day, now + 1000),
+      sql.prepare("INSERT INTO device_codes (device_code_hash, user_code, status, expires_at) VALUES ('dold', 'BBBB-BBBB', 'pending', ?), ('drecent', 'DDDD-DDDD', 'pending', ?), ('dlive', 'CCCC-CCCC', 'pending', ?)").bind(now - 3 * day, now - day / 2, now + 1000),
       sql.prepare("INSERT INTO sessions (id_hash, account_id, created_at, expires_at) VALUES ('sold', ?, 1, ?)").bind(session.accountId, now - 3 * day),
     ]);
     await worker.scheduled!({ scheduledTime: now, cron: "17 * * * *", noRetry() {} } as ScheduledController, env);
     const left = async (table: string, col: string) =>
       (await sql.prepare(`SELECT ${col} AS k FROM ${table}`).all<{ k: string }>()).results.map((r) => r.k);
-    const links = await left("login_links", "token_hash");
-    expect(links).not.toContain("old");
-    expect(links).toEqual(expect.arrayContaining(["recent", "live"]));
     expect(await left("device_codes", "device_code_hash")).not.toContain("dold");
-    expect(await left("device_codes", "device_code_hash")).toContain("dlive");
+    expect(await left("device_codes", "device_code_hash")).toEqual(expect.arrayContaining(["drecent", "dlive"]));
     expect(await left("sessions", "id_hash")).not.toContain("sold");
     expect((await call("/v1/dash/me", { cookie: session.cookie })).status).toBe(200);
   });
@@ -503,7 +425,7 @@ describe("S14 housekeeping", () => {
     expect((await call("/v1/me", { bearer: device.token })).status).toBe(200);
     const s = await signIn();
     expect((await call("/v1/dash/me", { cookie: s.cookie, protocol: null })).status).toBe(200);
-    expect((await call("/auth/login", { json: { email: email() }, protocol: null })).status).toBe(200);
+    expect((await call("/auth/logout", { json: {}, protocol: null })).status).toBe(200);
   });
 
   describe("failed user-code lookups", () => {

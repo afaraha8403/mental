@@ -1,7 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { api, ApiError, type DeviceRequest, type JoinTarget } from '../api';
-import { describeError, formatTime, usePageHeading } from '../hooks';
-import { useSession } from '../session';
+import { describeError, formatTime } from '../hooks';
+import { accountLabel, useSession } from '../session';
+import { Link } from '../router';
+import { CopyBlock, Notice, PageHeader } from '../ui';
+
+const STEP = 'Step 2 of 3: Connect this computer';
 
 const ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ';
 
@@ -29,12 +33,8 @@ type Phase =
 
 /** Pairing page: the user types the code shown by `mental login`, then approves or denies. */
 export function DevicePage() {
-  const { state, expire } = useSession();
-  const accountEmail =
-    state.status === 'in'
-      ? (state.me.account.emails.find((m) => m.is_primary) ?? state.me.account.emails[0])?.email
-      : undefined;
-  const heading = usePageHeading('Approve a device');
+  const { state, expire, refresh } = useSession();
+  const signedInAs = accountLabel(state);
   const [input, setInput] = useState('');
   const [phase, setPhase] = useState<Phase>({ step: 'enter' });
   const [busy, setBusy] = useState(false);
@@ -69,6 +69,8 @@ export function DevicePage() {
     try {
       await (outcome === 'approved' ? api.approveDevice(phase.code) : api.denyDevice(phase.code));
       setPhase({ step: 'done', outcome });
+      // An approval writes a notice; re-read the account so the status area shows it now, not after a reload.
+      if (outcome === 'approved') void refresh();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) expire();
       else if (err instanceof ApiError && err.status === 409)
@@ -82,24 +84,34 @@ export function DevicePage() {
   if (phase.step === 'done') {
     return (
       <section className="card narrow">
-        <h1 ref={heading} tabIndex={-1}>
-          {phase.outcome === 'approved' ? 'Device approved' : 'Request denied'}
-        </h1>
-        <p role="status">
-          {phase.outcome === 'approved'
-            ? 'You can go back to your terminal. It finishes signing in within a few seconds.'
-            : 'The device was not given access.'}
-        </p>
-        <button
-          type="button"
-          className="btn secondary"
-          onClick={() => {
-            setInput('');
-            setPhase({ step: 'enter' });
-          }}
-        >
-          Enter another code
-        </button>
+        <PageHeader crumb={phase.outcome === 'approved' ? STEP : undefined} title={phase.outcome === 'approved' ? 'Device approved' : 'Request denied'} />
+        {phase.outcome === 'approved' ? (
+          <>
+            <Notice tone="success">You can go back to your terminal. It finishes signing in within a few seconds.</Notice>
+            <h2>Next: sync a repository</h2>
+            <p>Run this in the repository you want to sync. Its notes then show up on your other computers.</p>
+            <CopyBlock text="mental sync" label="Copy sync command" />
+          </>
+        ) : (
+          <p role="status">The device was not given access.</p>
+        )}
+        <div className="actions">
+          {phase.outcome === 'approved' && (
+            <Link to="/" className="btn">
+              Go to Repositories
+            </Link>
+          )}
+          <button
+            type="button"
+            className="btn secondary"
+            onClick={() => {
+              setInput('');
+              setPhase({ step: 'enter' });
+            }}
+          >
+            Enter another code
+          </button>
+        </div>
       </section>
     );
   }
@@ -110,19 +122,17 @@ export function DevicePage() {
     const pending = request.status === 'pending' && request.expires_at > Date.now();
     return (
       <section className="card">
-        <h1 ref={heading} tabIndex={-1}>
-          Approve a device
-        </h1>
-        {accountEmail && (
+        <PageHeader crumb={STEP} title="Approve a device" />
+        {signedInAs && (
           <p>
-            Signed in as <strong>{accountEmail}</strong>. Approving gives this device access to this account.
+            Signed in as <strong>{signedInAs}</strong>. Approving gives this device access to this account.
           </p>
         )}
         {project && (
-          <p role="note" className="notice">
+          <Notice>
             This device is joining the project <strong>{project.name}</strong>. Approving gives it access to that
             project.
-          </p>
+          </Notice>
         )}
         <dl className="facts">
           <dt>Code</dt>
@@ -164,7 +174,7 @@ export function DevicePage() {
                 {error}
               </p>
             )}
-            <div className="actions">
+            <div className="btn-group">
               <button type="button" className="btn" disabled={busy} onClick={() => decide('approved')}>
                 Approve
               </button>
@@ -180,27 +190,28 @@ export function DevicePage() {
               : `This request was already ${request.status}.`}
           </p>
         )}
-        <button
-          type="button"
-          className="btn secondary"
-          onClick={() => {
-            setError('');
-            setPhase({ step: 'enter' });
-          }}
-        >
-          Use a different code
-        </button>
+        <div className="actions">
+          <button
+            type="button"
+            className="btn secondary"
+            onClick={() => {
+              setError('');
+              setPhase({ step: 'enter' });
+            }}
+          >
+            Use a different code
+          </button>
+        </div>
       </section>
     );
   }
 
   return (
     <section className="card narrow">
-      <h1 ref={heading} tabIndex={-1}>
-        Approve a device
-      </h1>
-      <p className="muted">
-        Run <code>mental login</code> in your terminal, then type the code it shows.
+      <PageHeader crumb={STEP} title="Approve a device" />
+      <p>
+        Run <code>mental login</code> in your terminal, then type the code it shows. Approving gives that computer
+        access to your Mental Pro account.
       </p>
       <form onSubmit={lookup} noValidate>
         <div className="field">

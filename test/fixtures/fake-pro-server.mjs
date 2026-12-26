@@ -88,7 +88,7 @@ export async function startFakeProServer(opts = {}) {
   const fail = (res, status, code, message = code) => respond(res, status, { ok: false, error: { code, message } });
   const space = (projectId) => {
     let s = state.spaces.get(projectId);
-    if (!s) state.spaces.set(projectId, (s = { lastSeq: 0, records: new Map(), retractions: new Map() }));
+    if (!s) state.spaces.set(projectId, (s = { lastSeq: 0, purgedSeq: 0, records: new Map(), retractions: new Map() }));
     return s;
   };
 
@@ -192,7 +192,8 @@ export async function startFakeProServer(opts = {}) {
     if (!cur && state.quota !== null && sp.records.size >= state.quota) return { key, status: "rejected", code: "quota_exceeded" };
     const curBase = cur ? (cur.deleted ? "-" : cur.hash) : null;
     if ((c.base ?? null) !== curBase) {
-      return { key, status: "conflict", server: { hash: cur.hash, body: cur.body, deleted: cur.deleted, seq: cur.seq } };
+      // The real space answers a null hash when it holds no row, for example after the 30-day tombstone purge.
+      return { key, status: "conflict", server: cur ? { hash: cur.hash, body: cur.body, deleted: cur.deleted, seq: cur.seq, visibility: cur.visibility } : { hash: null, body: null, deleted: false, seq: 0, visibility: null } };
     }
     sp.lastSeq += 1;
     // Like the real space: a record that was team and is now private leaves a body-less retraction
@@ -393,13 +394,15 @@ export async function startFakeProServer(opts = {}) {
     const m = /^\/v1\/spaces\/([^/]+)\/(push|changes)$/.exec(path);
     if (m) {
       const projectId = decodeURIComponent(m[1]);
-      if (!spaceAccess(dev, projectId, res, method === "POST" && m[2] === "push")) return;
+      const p = spaceAccess(dev, projectId, res, method === "POST" && m[2] === "push");
+      if (!p) return;
       const sp = space(projectId);
+      const caller = { account_id: dev.accountId, device_id: dev.id, owner_type: p.ownerType };
       if (method === "POST" && m[2] === "push") {
         const changes = body?.changes;
         if (!Array.isArray(changes) || changes.length > 500) return fail(res, 400, "bad_request");
         const results = changes.map((c) => applyChange(sp, dev, c));
-        return respond(res, 200, { ok: true, results, last_seq: sp.lastSeq });
+        return respond(res, 200, { ok: true, results, last_seq: sp.lastSeq, ...caller });
       }
       if (method === "GET" && m[2] === "changes") {
         const since = Number(url.searchParams.get("since") ?? 0);
@@ -416,7 +419,7 @@ export async function startFakeProServer(opts = {}) {
           bytes += Buffer.byteLength(JSON.stringify(r));
           if (bytes >= state.changesByteBudget) break;
         }
-        return respond(res, 200, { ok: true, changes: page, last_seq: page.length ? page[page.length - 1].seq : sp.lastSeq, more: visible.length > page.length });
+        return respond(res, 200, { ok: true, changes: page, last_seq: visible.length > page.length ? page[page.length - 1].seq : sp.lastSeq, more: visible.length > page.length, purged_seq: sp.purgedSeq ?? 0, ...caller });
       }
     }
     return fail(res, 404, "not_found");
@@ -468,6 +471,29 @@ export async function startFakeProServer(opts = {}) {
       state.memberInfo.set(id, new Map([[ownerAccountId, { handle: ownerHandle, role: "maintainer", status: "active" }]]));
       return id;
     },
+    /**
+     * What the dashboard's "Move to a team" does (`POST /v1/dash/projects/:id/move`): the account
+     * project keeps its id, origins and records, becomes a team project with its owner as the only
+     * member (maintainer), and everything already in its space turns private.
+     */
+    moveProjectToTeam(projectId, { teamId = `team_${rand(20)}`, ownerHandle = "owner" } = {}) {
+      const p = state.projects.get(projectId);
+      const ownerAccountId = p.ownerId;
+      p.ownerType = "team";
+      p.ownerId = teamId;
+      p.teamId = teamId;
+      state.proTeams.add(teamId);
+      state.memberInfo.set(projectId, new Map([[ownerAccountId, { handle: ownerHandle, role: "maintainer", status: "active" }]]));
+      const sp = state.spaces.get(projectId);
+      for (const r of sp?.records.values() ?? []) {
+        if (r.visibility === "team") {
+          r.visibility = "private";
+          sp.lastSeq += 1;
+          r.seq = sp.lastSeq;
+        }
+      }
+      return teamId;
+    },
     /** Admits (or re-admits) a member of a team project. */
     addMember(projectId, accountId, handle, role = "member") {
       state.memberInfo.get(projectId).set(accountId, { handle, role, status: "active" });
@@ -494,75 +520,6 @@ export async function startFakeProServer(opts = {}) {
         seq: sp.lastSeq, device_id: "dev_injected", updated_at: Date.now(),
       });
       return sp.lastSeq;
-    },
-    /**
-     * Simulates the server's account merge (Appendix F9): `fromId`'s devices, projects and memberships
-     * become `intoId`'s (tokens stay valid), and every space rewrites `fromId`'s records as `intoId`'s
-     * with the service's key rules: a key `intoId` lacks moves; the same hash is dropped; a different
-     * hash moves to `<name>.merged-<6 of the id>.md` (status and presence are dropped); the old team
-     * rows become tombstones with new seqs and the private ones vanish.
-     */
-    merge(fromId, intoId) {
-      const suffix = fromId.replace(/^acc_/, "").slice(0, 6);
-      for (const d of state.devices.values()) if (d.accountId === fromId) d.accountId = intoId;
-      for (const p of state.projects.values()) {
-        if (p.ownerType === "account" && p.ownerId === fromId) {
-          const clash = p.kind === "personal" && [...state.projects.values()].some((q) => q !== p && q.ownerType === "account" && q.ownerId === intoId && q.kind === "personal");
-          if (clash) {
-            p.kind = "repo";
-            p.name = `${p.name.slice(0, 88)} (merged)`;
-          }
-          p.ownerId = intoId;
-        }
-      }
-      for (const set of state.members.values()) if (set.delete(fromId)) set.add(intoId);
-      for (const info of state.memberInfo.values()) {
-        const b = info.get(fromId);
-        if (!b) continue;
-        info.delete(fromId);
-        const a = info.get(intoId);
-        if (!a || (a.status !== "active" && b.status === "active")) info.set(intoId, b);
-        else if (a.status === "active" && b.status === "active" && b.role === "maintainer") a.role = "maintainer";
-      }
-      if (state.proAccounts.has(fromId)) state.proAccounts.add(intoId);
-      for (const [cookie, id] of state.sessions) if (id === fromId) state.sessions.delete(cookie);
-      const email = state.emails.get(fromId);
-      if (email) state.emails.delete(fromId);
-      for (const sp of state.spaces.values()) {
-        const mine = [...sp.records.values()].filter((r) => r.author_id === fromId && !r.deleted).sort((x, y) => x.seq - y.seq);
-        for (const r of mine) {
-          const held = sp.records.get(`${intoId}|${r.key}`);
-          let target = r.key;
-          if (held && !held.deleted) {
-            if (held.hash === r.hash || r.kind === "status" || r.kind === "presence") target = null;
-            else {
-              const base = r.key.replace(/\.md$/, "");
-              for (let n = 1; ; n += 1) {
-                const candidate = `${base}.merged-${suffix}${n > 1 ? `-${n}` : ""}.md`;
-                const there = sp.records.get(`${intoId}|${candidate}`);
-                if (there && !there.deleted && there.hash === r.hash) {
-                  target = null;
-                  break;
-                }
-                if (!there || there.deleted) {
-                  target = candidate;
-                  break;
-                }
-              }
-            }
-          }
-          if (target !== null) {
-            sp.lastSeq += 1;
-            sp.records.set(`${intoId}|${target}`, { ...r, author_id: intoId, key: target, seq: sp.lastSeq, deleted: false });
-            if (r.visibility === "team") sp.retractions.delete(`${intoId}|${target}`);
-          }
-          if (r.visibility === "team") {
-            sp.lastSeq += 1;
-            sp.records.set(`${fromId}|${r.key}`, { ...r, deleted: true, body: null, hash: "-", seq: sp.lastSeq });
-          } else sp.records.delete(`${fromId}|${r.key}`);
-        }
-      }
-      state.accounts.delete(fromId);
     },
     /** Live record keys of one author in a project. */
     liveKeys: (projectId, accountId) => [...space(projectId).records.values()].filter((r) => r.author_id === accountId && !r.deleted).map((r) => r.key).sort(),

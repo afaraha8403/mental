@@ -2,7 +2,7 @@ import { type Ctx, requireSession, shield } from "./auth";
 import { newId } from "./crypto";
 import { accountPro, ownerLapseStatement, requireActivePro, teamPro } from "./entitlements";
 import { ApiError, ok, readJson, requireString } from "./http";
-import { type DeleteOptions, deleteProjectData, validOrigin } from "./projects";
+import { type DeleteOptions, deleteProjectData, ownedProject, validOrigin } from "./projects";
 import { inviteRows } from "./invites";
 import { liveSpace, spaceStub } from "./spaces";
 
@@ -49,23 +49,24 @@ export function auditStatement(
  * Computes the handle of every account that ever belonged to the team
  * (removed members included, so a handle never shifts when someone leaves).
  *
- * A handle is the account display name, or the local part of the primary
- * email. It is unique within the team, case-insensitively: the member who
+ * A handle is the account display name, the local part of the primary
+ * email, or the login on the code platform. It is unique within the team, case-insensitively: the member who
  * joined first keeps the plain handle and later ones get `-2`, `-3`, ...
  */
 export async function teamHandles(env: Env, teamId: string): Promise<Map<string, string>> {
   const { results } = await env.DB.prepare(
     `SELECT tm.account_id, a.display_name,
-       (SELECT e.email_norm FROM account_emails e WHERE e.account_id = tm.account_id ORDER BY e.is_primary DESC, e.email_norm LIMIT 1) AS email
+       (SELECT e.email_norm FROM account_emails e WHERE e.account_id = tm.account_id ORDER BY e.is_primary DESC, e.email_norm LIMIT 1) AS email,
+       (SELECT c.login FROM connections c WHERE c.account_id = tm.account_id ORDER BY c.provider LIMIT 1) AS login
      FROM team_members tm JOIN accounts a ON a.id = tm.account_id
      WHERE tm.team_id = ? ORDER BY tm.joined_at, tm.account_id`,
   )
     .bind(teamId)
-    .all<{ account_id: string; display_name: string | null; email: string | null }>();
+    .all<{ account_id: string; display_name: string | null; email: string | null; login: string | null }>();
   const taken = new Set<string>();
   const out = new Map<string, string>();
   for (const row of results) {
-    const base = row.display_name || row.email?.split("@")[0] || "member";
+    const base = row.display_name || row.email?.split("@")[0] || row.login || "member";
     let handle = base;
     for (let n = 2; taken.has(handle.toLowerCase()); n++) handle = `${base}-${n}`;
     taken.add(handle.toLowerCase());
@@ -506,6 +507,169 @@ export async function deleteTeamProject(ctx: Ctx, accountId: string, body: Recor
     ],
   });
   return ok();
+}
+
+/** A team project that already carries one of the origins in `projectId`, or null. */
+async function originClash(env: Env, teamId: string, projectId: string): Promise<{ id: string; name: string; origin: string } | null> {
+  return env.DB.prepare(
+    `SELECT p.id, p.name, o.origin_norm AS origin FROM project_origins o JOIN projects p ON p.id = o.project_id
+     WHERE p.owner_type = 'team' AND p.owner_id = ?1 AND p.deleted_at IS NULL AND p.id != ?2
+       AND o.origin_norm IN (SELECT origin_norm FROM project_origins WHERE project_id = ?2)
+     ORDER BY p.created_at, p.id LIMIT 1`,
+  )
+    .bind(teamId, projectId)
+    .first<{ id: string; name: string; origin: string }>();
+}
+
+/**
+ * POST /v1/dash/projects/:id/move with `{ team_id }`: turns a personal repository project into a
+ * project of a team. The project keeps its id, origins and synced data, so computers that already
+ * sync it keep syncing. The caller becomes its maintainer and the only member; the join policy is
+ * the default for a new team project (`admin`), so nobody else gets in until an admin admits them.
+ *
+ * The caller must own the project and be an owner or admin of a team that has active Pro. Records
+ * synced before the move are made private (see `SyncSpace.hideHistory`), so teammates never see
+ * the history that was synced before the project was shared.
+ *
+ * @throws 403 when the project is not the caller's own account project or the caller does not manage
+ * the team, 402 `pro_required` without team Pro, 409 `personal_project` for the project of notes
+ * that belong to no repository, 409 `origin_conflict` when the team already has a project for the same
+ * repository (nothing is merged), 409 `project_limit` at the team's cap.
+ */
+export async function moveProject(ctx: Ctx): Promise<Response> {
+  const { accountId } = await requireSession(ctx);
+  const body = await readJson(ctx.request);
+  const teamId = requireString(body.team_id, "team_id", 64);
+  const projectId = ctx.params.id;
+  await ownedProject(ctx.env, accountId, projectId);
+  const row = await ctx.env.DB.prepare("SELECT name, kind FROM projects WHERE id = ?").bind(projectId).first<{ name: string; kind: string }>();
+  if (!row) throw new ApiError(403, "forbidden");
+  const actor = await teamManager(ctx.env, accountId, teamId);
+  if (row.kind === "personal") {
+    throw new ApiError(409, "personal_project", "Your personal project holds notes that belong to no repository, so it cannot move to a team");
+  }
+  requireActivePro(await teamPro(ctx.env, actor.teamId), "This team has no active Pro entitlement");
+  const clash = await originClash(ctx.env, actor.teamId, projectId);
+  if (clash) {
+    throw new ApiError(409, "origin_conflict", `This team already has a project for ${clash.origin}: ${clash.name}. Open that one, or delete it first.`, {
+      project: { id: clash.id, name: clash.name },
+      origin: clash.origin,
+    });
+  }
+  // Hidden before the owner changes, so there is no moment at which a teammate could be admitted to a project that still holds
+  // team-visible history. Safe to repeat and safe if the move below is then refused.
+  await liveSpace(spaceStub(ctx.env, projectId).hideHistory());
+  // Each statement runs only if the one before it changed a row, so a lost race leaves nothing half moved.
+  const [moved] = await ctx.env.DB.batch([
+    ctx.env.DB.prepare(
+      `UPDATE projects SET owner_type = 'team', owner_id = ?2, join_policy = 'admin'
+       WHERE id = ?1 AND owner_type = 'account' AND owner_id = ?3 AND kind = 'repo' AND deleted_at IS NULL
+         AND (SELECT COUNT(*) FROM projects WHERE owner_type = 'team' AND owner_id = ?2 AND deleted_at IS NULL) < ?4
+         AND NOT EXISTS (
+           SELECT 1 FROM project_origins o JOIN projects p ON p.id = o.project_id
+           WHERE p.owner_type = 'team' AND p.owner_id = ?2 AND p.deleted_at IS NULL AND p.id != ?1
+             AND o.origin_norm IN (SELECT origin_norm FROM project_origins WHERE project_id = ?1))`,
+    ).bind(projectId, actor.teamId, accountId, MAX_PROJECTS_PER_TEAM),
+    ctx.env.DB.prepare(
+      `INSERT INTO project_members (project_id, account_id, role, status, added_by)
+       SELECT ?1, ?2, 'maintainer', 'active', ?2 WHERE changes() = 1
+       ON CONFLICT (project_id, account_id) DO UPDATE SET role = 'maintainer', status = 'active', added_by = ?2`,
+    ).bind(projectId, accountId),
+    auditStatement(ctx.env, {
+      actor: accountId,
+      action: "team.project.move",
+      target: `project:${projectId}`,
+      teamId: actor.teamId,
+      detail: `${row.name} (from personal)`,
+      onlyIf: "SELECT 1 WHERE changes() = 1",
+    }),
+  ]);
+  if (moved.meta.changes !== 1) {
+    const late = await originClash(ctx.env, actor.teamId, projectId);
+    if (late) throw new ApiError(409, "origin_conflict", `This team already has a project for ${late.origin}: ${late.name}.`, { project: { id: late.id, name: late.name }, origin: late.origin });
+    const live = await ctx.env.DB.prepare("SELECT COUNT(*) AS n FROM projects WHERE owner_type = 'team' AND owner_id = ? AND deleted_at IS NULL")
+      .bind(actor.teamId)
+      .first<{ n: number }>();
+    if ((live?.n ?? 0) >= MAX_PROJECTS_PER_TEAM) {
+      throw new ApiError(409, "project_limit", `A team can hold at most ${MAX_PROJECTS_PER_TEAM} projects`);
+    }
+    throw new ApiError(409, "conflict", "This project could not be moved. Reload and try again.");
+  }
+  return ok({ project: { id: projectId, name: row.name, kind: "repo", owner_type: "team", team_id: actor.teamId, join_policy: "admin" } });
+}
+
+/**
+ * GET /v1/dash/projects/:id: one project as its page shows it. The owner of a personal project and
+ * every active member of the owning team may read it. Members of a team project are listed to
+ * those who manage it (with email addresses) and to the project's own members (handles only).
+ *
+ * @throws 403 for a missing project, a stranger and a removed team member.
+ */
+export async function dashProject(ctx: Ctx): Promise<Response> {
+  const { accountId } = await requireSession(ctx);
+  const row = await ctx.env.DB.prepare(
+    "SELECT id, name, kind, owner_type, owner_id, join_policy, created_at FROM projects WHERE id = ? AND deleted_at IS NULL",
+  )
+    .bind(ctx.params.id)
+    .first<{ id: string; name: string; kind: string; owner_type: string; owner_id: string; join_policy: string; created_at: number }>();
+  if (!row) throw new ApiError(403, "forbidden");
+  const origins = ctx.env.DB.prepare("SELECT origin_norm FROM project_origins WHERE project_id = ? ORDER BY origin_norm").bind(row.id);
+  if (row.owner_type === "account") {
+    if (row.owner_id !== accountId) throw new ApiError(403, "forbidden");
+    const found = await origins.all<{ origin_norm: string }>();
+    return ok({
+      project: { id: row.id, name: row.name, kind: row.kind, owner_type: "account", join_policy: row.join_policy, created_at: row.created_at, origins: found.results.map((o) => o.origin_norm), team: null },
+      me: { project_role: null, project_status: null, team_role: null, can_manage: true, can_delete: true, can_move: row.kind === "repo" },
+      members: [],
+    });
+  }
+  const access = await projectAccess(ctx, accountId);
+  const [found, mine, team, rows, handles] = await Promise.all([
+    origins.all<{ origin_norm: string }>(),
+    ctx.env.DB.prepare("SELECT role, status FROM project_members WHERE project_id = ? AND account_id = ?")
+      .bind(row.id, accountId)
+      .first<{ role: string; status: string }>(),
+    ctx.env.DB.prepare("SELECT id, name FROM teams WHERE id = ?").bind(access.teamId).first<{ id: string; name: string }>(),
+    ctx.env.DB.prepare(
+      `SELECT m.account_id, m.role, m.status,
+         (SELECT e.email_norm FROM account_emails e WHERE e.account_id = m.account_id ORDER BY e.is_primary DESC, e.email_norm LIMIT 1) AS email
+       FROM project_members m JOIN team_members t ON t.team_id = ?2 AND t.account_id = m.account_id AND t.status = 'active'
+       WHERE m.project_id = ?1 ORDER BY m.account_id`,
+    )
+      .bind(row.id, access.teamId)
+      .all<{ account_id: string; role: string; status: string; email: string | null }>(),
+    teamHandles(ctx.env, access.teamId),
+  ]);
+  const isMember = mine?.status === "active";
+  const manager = access.canManage;
+  const visible = rows.results.filter((m) => (manager ? m.status !== "removed" : isMember && m.status === "active"));
+  return ok({
+    project: {
+      id: row.id,
+      name: row.name,
+      kind: row.kind,
+      owner_type: "team",
+      join_policy: row.join_policy,
+      created_at: row.created_at,
+      origins: found.results.map((o) => o.origin_norm),
+      team: team ? { id: team.id, name: team.name, pro: (await teamPro(ctx.env, access.teamId)).active } : null,
+    },
+    me: {
+      project_role: mine?.role ?? null,
+      project_status: mine?.status ?? null,
+      team_role: access.teamRole,
+      can_manage: manager,
+      can_delete: access.teamRole !== "member",
+      can_move: false,
+    },
+    members: visible.map((m) => ({
+      account_id: m.account_id,
+      handle: handles.get(m.account_id) ?? null,
+      ...(manager ? { email: m.email } : {}),
+      role: m.role,
+      status: m.status,
+    })),
+  });
 }
 
 /** GET /v1/dash/projects/:id/members: every member row of a project (any status) for those who manage it. */

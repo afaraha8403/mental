@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempHome, initRepo, mental, gitEnv } from "./helpers.mjs";
 import { enableMcp, disableMcp, mcpEntry, t3SettingsPath } from "../bin/lib/mcp-hosts.mjs";
-import { T3_PROMPT_MAX, t3PromptUrl, t3RepoParam, t3ThreadId, t3ThreadUrl } from "../bin/lib/t3.mjs";
+import { T3_PROMPT_MAX, t3PromptUrl, t3RepoParam, t3ThreadId, t3ThreadUrl, withoutT3Refs } from "../bin/lib/t3.mjs";
 
 const ENV_ID = "bc948d7d-92bd-489d-b65d-c2311e55e4c7";
 const THREAD = "752702df-aab8-46e6-96bc-832f2aa52f8e";
@@ -223,4 +223,73 @@ test("handoff --share drops T3 thread links but keeps the user's own copy and ot
   assert.match(packed, /^Ref: https:\/\/example\.com\/spec$/m);
   assert.match(packed, /^Resume: Next: a$/m);
   assert.match(packed, /^Resume: Next: b$/m);
+});
+
+test("handoff --share also drops the T3 thread link from the refs of a note", () => {
+  const { home } = t3Home();
+  const repo = initRepo(home);
+  const inT3 = { T3CODE_THREAD_ID: THREAD };
+  const own = "https://example.com/a,b";
+  ok(mental(home, repo.root, ["park", "--resume", "Next: a", "--attention", "Check y", "--kind", "verify", "--ref", own, "--ref", "src/app/[id]/page.tsx", "--via", "cli", "--json"], inT3));
+  const out = join(home, "share-out");
+  ok(mental(home, repo.root, ["handoff", "--title", "Ship", "--resume", "Next: b", "--share", out, "--via", "cli", "--json"], inT3));
+  const id = ok(mental(home, repo.root, ["where", "--json"])).id;
+  const read = (dir) => {
+    const at = join(dir, id, "attention");
+    return readFileSync(join(at, readdirSync(at).find((n) => n.endsWith("check-y.md"))), "utf8");
+  };
+  assert.match(read(join(home, ".mental", "projects")), /app\.t3\.codes/, "the local note keeps the link");
+  const packed = read(join(out, "slices"));
+  assert.doesNotMatch(packed, /app\.t3\.codes/);
+  assert.match(packed, /^refs: \["https:\/\/example\.com\/a,b", "?src\/app\/\[id\]\/page\.tsx"?\]$/m);
+});
+
+test("taking out the thread link does not turn the next line of a journal into a heading", () => {
+  const link = `Ref: https://app.t3.codes/threads/${ENV_ID}/${THREAD}\n`;
+  const day = (first, rest) => `# 2026-12-25\n\n## 15:09 — Parked\n${first}${rest}\n\n## 14:00 — Ship\nResume: a\n`;
+  const guard = "Ref: T3 Code thread\n";
+  for (const rest of ["  ## Not a heading", "  Via: import other"]) {
+    assert.equal(withoutT3Refs("journal", day(link, rest)), day(guard, rest));
+    assert.equal(withoutT3Refs("journal", day(link + link, rest)), day(guard, rest));
+    // The mark of an imported entry goes on the next sync, and then the line after it is the first one.
+    assert.equal(withoutT3Refs("journal", day(`Via: import backup\n${link}`, rest)), day(`${guard}Via: import backup\n`, rest));
+    assert.equal(withoutT3Refs("note", day(link, rest)), day("", rest), "a note has no entries to protect");
+  }
+  assert.equal(withoutT3Refs("journal", day(link, "Text")), day("", "Text"));
+});
+
+test("the CLI and the server take the same links out of a front matter", async () => {
+  const rules = (file) => /const THREADS[\s\S]*?(?=\n\/\*\*\n \* The (?:body|text))/.exec(readFileSync(new URL(file, import.meta.url), "utf8"))[0].replace(/= .*threads\/.;/, "");
+  const frontMatter = (file) => /function withoutFrontLinks[\s\S]*?\n}/.exec(readFileSync(new URL(file, import.meta.url), "utf8"))[0].replace("(text: string): string", "(text)");
+  const [cli, server] = ["../bin/lib/t3.mjs", "../service/src/t3-refs.ts"];
+  assert.equal(rules(cli), rules(server));
+  assert.equal(frontMatter(cli), frontMatter(server));
+});
+
+test("a thread link goes whatever white space is after Ref:", () => {
+  const link = `https://app.t3.codes/threads/${ENV_ID}/${THREAD}`;
+  for (const gap of ["", "  ", "\t"]) {
+    assert.equal(withoutT3Refs("journal", `## 15:09 — Parked\nResume: a\nRef:${gap}${link}\nText\n`), "## 15:09 — Parked\nResume: a\nText\n");
+  }
+});
+
+test("handoff --share cleans every journal file and changes no other byte", () => {
+  const { home } = t3Home();
+  const repo = initRepo(home);
+  const link = `Ref: https://app.t3.codes/threads/${ENV_ID}/${THREAD}\n`;
+  ok(mental(home, repo.root, ["park", "--resume", "Next: a", "--via", "cli", "--json"]));
+  const id = ok(mental(home, repo.root, ["where", "--json"])).id;
+  const root = join(home, ".mental", "projects", id);
+  mkdirSync(join(root, "notes"), { recursive: true });
+  const latin = Buffer.from("# Caf\xe9 r\xe9sum\xe9\n", "latin1");
+  const put = (rel, bytes) => writeFileSync(join(root, ...rel.split("/")), bytes);
+  put("journal/2026-12-25.md.bak", `## 15:09 — Parked\n${link}Text\n`);
+  put("journal/2026-12-24.md", Buffer.concat([Buffer.from("## 15:09 Parked\n"), latin, Buffer.from(link)]));
+  put("notes/latin.md", latin);
+  const out = join(home, "share-out");
+  ok(mental(home, repo.root, ["handoff", "--title", "Ship", "--resume", "Next: b", "--share", out, "--via", "cli", "--json"]));
+  const packed = (rel) => readFileSync(join(out, "slices", id, ...rel.split("/")));
+  assert.equal(packed("journal/2026-12-25.md.bak").toString(), "## 15:09 — Parked\nText\n");
+  assert.deepEqual(packed("journal/2026-12-24.md"), Buffer.concat([Buffer.from("## 15:09 Parked\n"), latin]));
+  assert.deepEqual(packed("notes/latin.md"), latin);
 });

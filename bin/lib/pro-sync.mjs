@@ -1,504 +1,78 @@
 /**
- * Mental Pro sync: journal hops (M1) and decision, attention, note and status files (M2). Pure
- * local logic plus calls through `pro-client.mjs`. Nothing here opens a socket itself.
+ * Mental Pro sync engine: journal hops and decision, attention, note and status files. Local logic
+ * plus calls through `pro-client.mjs`; nothing here opens a socket itself.
  *
- * Data shapes:
- * - Wire body of a hop: `<YYYY-MM-DD>\n<heading>\n<normalized body>` (LF only).
- *   Its sha256 is both the record `hash` and the record `key`, so a key is
- *   `sha256(fileDate + "\n" + hopIdentity)`.
- * - SyncLedger: table `sync_ledger(project, key, base_hash, seq)` plus
- *   `sync_state(project, last_seq)` in the rebuildable sqlite cache.
- * - SyncState: `<cache>/<uuid>.pro-sync.json`, the last run's outcome, read by `pro status`.
+ * One run, always in this order:
+ * 1. Pull. Each page is applied and then stored together with the cursor, so a run that breaks off
+ *    continues where it stopped. Whatever cannot be applied yet waits in the ledger's inbox.
+ * 2. End a finished re-read (below) and settle the inbox: deletes from other devices, and records
+ *    the disk refused earlier.
+ * 3. Compare the files with the ledger and push what changed.
+ * 4. Pull again, only when the push showed that someone else wrote in between.
+ * A run with nothing to do is one request and no file reads.
+ *
+ * A re-read (`info.reconcile`) starts the pull at zero. It happens on the first sync, after a restore,
+ * when this device was away for longer than the server keeps deletes, and when the server's own
+ * history went backwards. It is stored, so a re-read that breaks off is still one on the next run.
  */
-import { spawn } from "node:child_process";
-import {
-  closeSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  readdirSync,
-  statSync,
-  unlinkSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { withFileLock, writeAtomic } from "./atomic.mjs";
-import { getPersonalRestoredAt, getPersonalServerProject, loadBindings, markBindingPurged, markBindingTeamLinked, setBindingServerProject, setPersonalServerProject } from "./bindings.mjs";
-import { syncDbPath, loadDatabaseSync, reindexBundle } from "./index.mjs";
-import { hopIdentity, journalHops, parseFrontmatter, stringifyFrontmatter } from "./okf.mjs";
+import { reindexBundle } from "./index.mjs";
+import { classifyText } from "./okf.mjs";
+import { ProError } from "./pro-client.mjs";
 import {
   STATUS_KEY,
+  copyToConflicts,
   foldKey,
+  folderId,
+  hasEntry,
   isConceptKey,
+  isGone,
+  isHistory,
   isSyncConflictItem,
   kindForKey,
   listLocalConcepts,
-  moveToConflicts,
   parentBlocked,
-  portabilityProblem,
+  pathProblem,
   pulledConceptProblem,
   raiseConflictItem,
   readConceptFile,
   removeConceptFile,
+  sameFolder,
   safeConceptPath,
   sha256,
-  visibilityOf,
+  walkConcepts,
   writeConceptFile,
 } from "./pro-concepts.mjs";
-import { ProError } from "./pro-client.mjs";
-import { ensurePeerDir, isSafeId, listPeerKeys, removePeerFile, safeMkdirs } from "./pro-team.mjs";
-import { chooseProfile } from "./pro-profile.mjs";
+import { MAX_HOP_BYTES, headingTime, hasJournal, hopVisibility, hopsToSend, insertHop, journalFiles } from "./pro-hops.mjs";
+import { isSeq, malformedSeq, openLedger } from "./pro-ledger.mjs";
+import { createOverlay } from "./pro-overlay.mjs";
 import { loadEnvSecretValues, scanForUpload } from "./redact.mjs";
-import { parsePresenceKey, validatePresence } from "./team-presence.mjs";
-import { resolveBundle } from "./resolve.mjs";
-import { cacheMentalDir } from "./watermark.mjs";
+import { dropPeerIndex } from "./pro-team.mjs";
+import { PRESENCE_KEY } from "./team-presence.mjs";
+import { clearTeamIndex } from "./team-related.mjs";
 
-/** Minimum gap between two background sync spawns for one project. */
-export const BACKGROUND_INTERVAL_MS = 60_000;
-/** At most one forced (`mental focus`) background sync per project in this window. */
-const FORCED_FLOOR_MS = 10_000;
-
-/** A background lock older than this belongs to a crashed run. */
-const LOCK_STALE_MS = 120_000;
 const PUSH_BATCH = 500;
-/** The server accepts 4 MB per push; stay under it so one large record cannot sink a batch. */
-const PUSH_BATCH_BYTES = 3_500_000;
+/** Aim for small requests: each one that arrives is progress that a broken connection cannot undo. */
+const PUSH_BATCH_BYTES = 1024 * 1024;
+const PUSH_BATCH_BYTES_FLOOR = 128 * 1024;
 const MASS_DELETE_COUNT = 20;
 const MASS_DELETE_FRACTION = 0.25;
 /** A fraction of the project is only a mass delete once at least this many records go. */
 const MASS_DELETE_FLOOR = 5;
+/** Losing every record at once is held from this many on: it is more often a moved folder than a wish. */
+const MASS_DELETE_ALL_FLOOR = 3;
 const MAX_REJECTED_KEYS = 100;
-/** Longest absolute path a pulled record may be written to. */
-const MAX_PATH_BYTES = 1024;
 const PULL_PAGE_LIMIT = 500;
 const PULL_LIMIT_FLOOR = 50;
 /** A hostile or broken server cannot keep one sync pulling forever. */
 const MAX_PULL_PAGES = 1000;
 const MAX_PULL_BYTES = 256 * 1024 * 1024;
-const MAX_HOP_BYTES = 1024 * 1024;
 const MAX_QUOTA_KEYS = 100;
-// C0 except \n and \t, DEL, and C1. A pulled heading or body with these could move the cursor or
-// rewrite the screen when printed, so it is refused instead of cleaned.
-// eslint-disable-next-line no-control-regex
-const CONTROL_CHARS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
+const HOP_KEY = /^[0-9a-f]{64}$/;
 /** Reason on a held record: a restore brought back a file the server had already deleted. */
 export const RESTORED_DELETED = "restored_deleted";
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const DATED_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.md$/;
-
-const lf = (text) => String(text ?? "").replace(/\r\n/g, "\n");
-
-/**
- * Wire body of one hop. CRLF is normalized before anything is hashed.
- * @param {string} date `YYYY-MM-DD` of the journal file.
- * @param {{ heading: string, body: string }} hop
- */
-export function hopWireBody(date, hop) {
-  return lf(`${date}\n${hopIdentity({ heading: lf(hop.heading), body: lf(hop.body) })}`);
-}
-
-/**
- * Hop record key: `sha256(date + "\n" + hopIdentity)`, which is the hash of the wire body.
- * @param {string} wire
- */
-export function hopKey(wire) {
-  return sha256(wire);
-}
-
-/**
- * Splits a wire body. Server data is untrusted, so anything that could change which
- * file is written, or that would split into several hops, is refused.
- * @param {unknown} wire
- * @returns {{ date: string, heading: string, rest: string } | null}
- */
-export function parseHopWire(wire) {
-  if (typeof wire !== "string" || wire.includes("\r") || CONTROL_CHARS.test(wire)) return null;
-  const first = wire.indexOf("\n");
-  const second = first < 0 ? -1 : wire.indexOf("\n", first + 1);
-  const date = first < 0 ? "" : wire.slice(0, first);
-  const heading = first < 0 ? "" : wire.slice(first + 1, second < 0 ? wire.length : second);
-  const rest = second < 0 ? "" : wire.slice(second + 1);
-  if (!DATE_RE.test(date) || !heading.trim() || heading !== heading.trim()) return null;
-  if (/^## /m.test(rest)) return null;
-  return { date, heading, rest };
-}
-
-/**
- * Every hop in the bundle's dated journal files. A hop that cannot be sent (control characters, a
- * malformed heading) is left out of the result and, when `invalid` is given, listed there.
- * @param {string} root
- * @param {Array<{ date: string, time: string | null, kinds: string[] }>} [invalid]
- * @returns {Array<{ date: string, heading: string, wire: string, key: string, text: string }>}
- */
-export function listLocalHops(root, invalid) {
-  const dir = join(root, "journal");
-  if (!existsSync(dir)) return [];
-  const out = [];
-  for (const name of readdirSync(dir).sort()) {
-    const m = name.match(DATED_FILE_RE);
-    if (!m) continue;
-    const { data, body } = parseFrontmatter(lf(readFileSync(join(dir, name), "utf8")));
-    const explicitTeam = String(data.visibility ?? "").trim().toLowerCase() === "team";
-    for (const hop of journalHops(body)) {
-      const wire = hopWireBody(m[1], hop);
-      const parsed = parseHopWire(wire);
-      if (!parsed) {
-        const bad = wire.includes("\r") || CONTROL_CHARS.test(wire) ? "control" : "invalid";
-        invalid?.push({ date: m[1], time: String(hop.heading).match(/^\d{1,2}:\d{2}/)?.[0] ?? null, kinds: [bad] });
-        continue;
-      }
-      out.push({ date: m[1], heading: parsed.heading, wire, key: hopKey(wire), text: `${parsed.heading}\n${parsed.rest}`, explicitTeam });
-    }
-  }
-  return out;
-}
-
-/**
- * Whether a hop is older than the team link (Appendix C addendum 1), so it must stay private.
- * Journal dates and heading times are local. A hop counts as new only when its minute is after the
- * minute of linking; a hop with no readable time counts as new only on a later day. The journal
- * file's frontmatter can opt a whole day in with `visibility: team`.
- * @param {{ date: string, heading: string, explicitTeam?: boolean }} hop
- * @param {string | null | undefined} linkedAt ISO time of linking, or none.
- */
-export function hopIsHistory(hop, linkedAt) {
-  if (!linkedAt || hop.explicitTeam) return false;
-  const linked = new Date(linkedAt);
-  if (Number.isNaN(linked.getTime())) return true;
-  const [y, mo, d] = hop.date.split("-").map(Number);
-  const mins = headingMinutes(hop.heading);
-  const linkDay = new Date(linked.getFullYear(), linked.getMonth(), linked.getDate()).getTime();
-  if (mins === null) return new Date(y, mo - 1, d).getTime() <= linkDay;
-  const hopMinute = new Date(y, mo - 1, d, Math.floor(mins / 60), mins % 60).getTime();
-  const linkMinute = new Date(linked.getFullYear(), linked.getMonth(), linked.getDate(), linked.getHours(), linked.getMinutes()).getTime();
-  return hopMinute <= linkMinute;
-}
-
-const headingMinutes = (heading) => {
-  const t = heading.match(/^(\d{1,2}):(\d{2})\b/);
-  return t ? Number(t[1]) * 60 + Number(t[2]) : null;
-};
-
-/**
- * Adds a pulled hop to `journal/<date>.md` in heading-time order.
- * Inserting a hop that is already there changes no byte. The frontmatter timestamp
- * moves only when a hop is added. Never writes a "(from backup)" heading.
- * @param {string} root
- * @param {string} wire
- * @param {{ now?: Date }} [opts]
- * @returns {{ added: boolean, invalid?: boolean, path?: string }}
- */
-export function insertHop(root, wire, { now = new Date() } = {}) {
-  const parsed = parseHopWire(wire);
-  if (!parsed) return { added: false, invalid: true };
-  const { date, heading, rest } = parsed;
-  const relPath = `journal/${date}.md`;
-  const file = join(root, "journal", `${date}.md`);
-  mkdirSync(dirname(file), { recursive: true });
-  return withFileLock(`${file}.lock`, () => {
-    const block = `## ${heading}\n${rest.trim() ? `${rest.trim()}\n` : ""}`;
-    if (!existsSync(file)) {
-      writeAtomic(
-        file,
-        stringifyFrontmatter(
-          {
-            type: "Journal",
-            title: `Journal — ${date}`,
-            description: `Work log for ${date}.`,
-            tags: ["journal"],
-            timestamp: now.toISOString(),
-            status: "active",
-          },
-          `# ${date}\n\n${block}`,
-        ),
-      );
-      return { added: true, path: relPath };
-    }
-    const raw = readFileSync(file, "utf8");
-    const crlf = raw.includes("\r\n");
-    const { data, body } = parseFrontmatter(lf(raw));
-    const key = hopKey(wire);
-    if (journalHops(body).some((h) => hopKey(hopWireBody(date, h)) === key)) return { added: false, path: relPath };
-    const at = headingMinutes(heading);
-    let next = null;
-    if (at !== null) {
-      for (const m of body.matchAll(/^## (.*)$/gm)) {
-        const mins = headingMinutes(m[1].trim());
-        if (mins !== null && mins > at) {
-          next = m.index;
-          break;
-        }
-      }
-    }
-    const nextBody =
-      next === null ? `${body.replace(/\s*$/, "")}\n\n${block}` : `${body.slice(0, next)}${block}\n${body.slice(next)}`;
-    data.timestamp = now.toISOString();
-    const text = stringifyFrontmatter(data, nextBody);
-    writeAtomic(file, crlf ? text.replace(/\n/g, "\r\n") : text);
-    return { added: true, path: relPath };
-  });
-}
-
-/**
- * Removes one hop, by record key, from the dated journal files of a PeerOverlay folder. A journal
- * file left with no hop is deleted. An unknown key changes nothing.
- * @param {string} root
- * @param {string} key
- * @returns {boolean} Whether a hop was removed.
- */
-export function removeHop(root, key) {
-  const dir = join(root, "journal");
-  if (!/^[0-9a-f]{64}$/.test(key)) return false;
-  try {
-    if (!lstatSync(dir).isDirectory()) return false;
-  } catch {
-    return false;
-  }
-  for (const name of readdirSync(dir)) {
-    const m = name.match(DATED_FILE_RE);
-    if (!m) continue;
-    const file = join(dir, name);
-    try {
-      if (!lstatSync(file).isFile()) continue;
-    } catch {
-      continue;
-    }
-    const removed = withFileLock(`${file}.lock`, () => {
-      const raw = readFileSync(file, "utf8");
-      const crlf = raw.includes("\r\n");
-      const { data, body } = parseFrontmatter(lf(raw));
-      const parts = body.split(/^## /m);
-      let at = -1;
-      for (let i = 1; i < parts.length && at < 0; i += 1) {
-        const heading = (parts[i].split(/\r?\n/, 1)[0] || "").trim();
-        if (!heading) continue;
-        const hop = { heading, body: parts[i].slice(heading.length).replace(/^\r?\n/, "") };
-        if (hopKey(hopWireBody(m[1], hop)) === key) at = i;
-      }
-      if (at < 0) return false;
-      parts.splice(at, 1);
-      if (parts.length === 1) {
-        unlinkSync(file);
-        return true;
-      }
-      const text = stringifyFrontmatter(data, parts.join("## "));
-      writeAtomic(file, crlf ? text.replace(/\n/g, "\r\n") : text);
-      return true;
-    });
-    if (removed) return true;
-  }
-  return false;
-}
-
-/**
- * Sync ledger in the rebuildable sqlite cache. Without `node:sqlite` it is a no-op store
- * (`persistent` is false): hop sync stays correct because every step is idempotent, but concept
- * sync is skipped, because without a base hash every edit would look like a conflict.
- * A row's `baseHash` is the hash both sides last agreed on, or `"-"` when the server holds a tombstone.
- * @param {string} home
- * @param {string} localId
- * @param {string} serverProjectId
- * @param {NodeJS.ProcessEnv} env
- */
-export function openLedger(home, localId, serverProjectId, env) {
-  const DatabaseSync = loadDatabaseSync();
-  /** @type {import("node:sqlite").DatabaseSync | null} */
-  let db = null;
-  if (DatabaseSync) {
-    try {
-      const file = syncDbPath(home, localId, env);
-      mkdirSync(dirname(file), { recursive: true });
-      db = new DatabaseSync(file);
-      db.exec("PRAGMA busy_timeout = 5000");
-      db.exec(
-        "CREATE TABLE IF NOT EXISTS sync_ledger (project TEXT NOT NULL, key TEXT NOT NULL, base_hash TEXT NOT NULL, seq INTEGER NOT NULL, visibility TEXT NOT NULL DEFAULT 'private', PRIMARY KEY (project, key));" +
-          "CREATE TABLE IF NOT EXISTS sync_state (project TEXT PRIMARY KEY, last_seq INTEGER NOT NULL);" +
-          "CREATE TABLE IF NOT EXISTS sync_held (project TEXT NOT NULL, key TEXT NOT NULL, seq INTEGER NOT NULL, visibility TEXT NOT NULL, PRIMARY KEY (project, key));" +
-          "CREATE TABLE IF NOT EXISTS sync_meta (project TEXT PRIMARY KEY, completed_at TEXT NOT NULL);",
-      );
-      // A cache from the M1 CLI has no visibility column. That CLI pulled every change and ignored
-      // the record kinds it did not know, so its cursor is past records this CLI must fetch. The
-      // column and the cursor reset change together, once; re-applying what is already local is idempotent.
-      if (!db.prepare("PRAGMA table_info(sync_ledger)").all().some((c) => c.name === "visibility")) {
-        db.exec("BEGIN IMMEDIATE");
-        try {
-          db.exec("ALTER TABLE sync_ledger ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private'");
-          db.exec("UPDATE sync_state SET last_seq = 0");
-          db.exec("COMMIT");
-        } catch {
-          try {
-            db.exec("ROLLBACK");
-          } catch {
-            // another process finished the migration first
-          }
-        }
-      }
-    } catch {
-      db = null;
-    }
-  }
-  const getRow = db?.prepare("SELECT base_hash, seq, visibility FROM sync_ledger WHERE project = ? AND key = ?");
-  const setRow = db?.prepare("INSERT OR REPLACE INTO sync_ledger (project, key, base_hash, seq, visibility) VALUES (?, ?, ?, ?, ?)");
-  const toRow = (row) => ({ baseHash: String(row.base_hash), seq: Number(row.seq), visibility: row.visibility === "team" ? "team" : "private" });
-  return {
-    persistent: db !== null,
-    /** @param {string} key @returns {{ baseHash: string, seq: number, visibility: "team" | "private" } | null} */
-    get(key) {
-      const row = getRow?.get(serverProjectId, key);
-      return row ? toRow(row) : null;
-    },
-    /** @param {string} key @param {string} baseHash @param {number} seq @param {"team" | "private"} [visibility] */
-    set(key, baseHash, seq, visibility = "private") {
-      if (!isSeq(seq)) throw malformedSeq("ledger");
-      setRow?.run(serverProjectId, key, baseHash, seq, visibility);
-    },
-    /** Every row of this project, by key. */
-    all() {
-      const out = new Map();
-      for (const row of db?.prepare("SELECT key, base_hash, seq, visibility FROM sync_ledger WHERE project = ?").all(serverProjectId) ?? []) {
-        out.set(String(row.key), toRow(row));
-      }
-      return out;
-    },
-    lastSeq() {
-      const row = db?.prepare("SELECT last_seq FROM sync_state WHERE project = ?").get(serverProjectId);
-      return row ? Number(row.last_seq) : 0;
-    },
-    /** @param {number} seq */
-    setLastSeq(seq) {
-      if (!isSeq(seq)) throw malformedSeq("cursor");
-      db?.prepare("INSERT OR REPLACE INTO sync_state (project, last_seq) VALUES (?, ?)").run(serverProjectId, seq);
-    },
-    /** Files a restore brought back that the server holds a tombstone for (Appendix F4). */
-    heldAll() {
-      return (db?.prepare("SELECT key, seq, visibility FROM sync_held WHERE project = ?").all(serverProjectId) ?? []).map((r) => ({
-        key: String(r.key), seq: Number(r.seq), visibility: /** @type {"team" | "private"} */ (r.visibility === "team" ? "team" : "private"),
-      }));
-    },
-    /** @param {string} key @param {number} seq @param {"team" | "private"} visibility */
-    hold(key, seq, visibility) {
-      if (!isSeq(seq)) throw malformedSeq("held");
-      db?.prepare("INSERT OR REPLACE INTO sync_held (project, key, seq, visibility) VALUES (?, ?, ?, ?)").run(serverProjectId, key, seq, visibility);
-    },
-    /** @param {string} key */
-    unhold(key) {
-      db?.prepare("DELETE FROM sync_held WHERE project = ? AND key = ?").run(serverProjectId, key);
-    },
-    /** ISO time the last sync finished its pull, or null. */
-    completedAt() {
-      const row = db?.prepare("SELECT completed_at FROM sync_meta WHERE project = ?").get(serverProjectId);
-      return row ? String(row.completed_at) : null;
-    },
-    /** @param {string} at */
-    markCompleted(at) {
-      db?.prepare("INSERT OR REPLACE INTO sync_meta (project, completed_at) VALUES (?, ?)").run(serverProjectId, at);
-    },
-    close() {
-      try {
-        db?.close();
-      } catch {
-        // cache only
-      }
-    },
-  };
-}
-
-/**
- * True for a sequence number a server may legitimately send: a non-negative safe integer.
- * `Number.isInteger` alone accepts 1e300, which would poison the stored cursor for good.
- * @param {unknown} n
- */
-export function isSeq(n) {
-  return Number.isSafeInteger(n) && /** @type {number} */ (n) >= 0;
-}
-
-/** @param {string} what @returns {ProError} */
-function malformedSeq(what) {
-  return new ProError("bad_response", `The server sent a malformed sequence number (${what}). Nothing was stored from it.`);
-}
-
-/**
- * Forgets everything the ledger knows about one server project (`mental project unlink`).
- * Local files and server data are untouched.
- * @param {string} home @param {string} localId @param {string} serverProjectId @param {NodeJS.ProcessEnv} env
- */
-export function forgetLedger(home, localId, serverProjectId, env) {
-  const DatabaseSync = loadDatabaseSync();
-  const file = syncDbPath(home, localId, env);
-  if (!DatabaseSync || !existsSync(file)) return;
-  try {
-    const db = new DatabaseSync(file);
-    try {
-      db.exec("PRAGMA busy_timeout = 5000");
-      for (const sql of ["DELETE FROM sync_ledger WHERE project = ?", "DELETE FROM sync_state WHERE project = ?", "DELETE FROM sync_held WHERE project = ?", "DELETE FROM sync_meta WHERE project = ?"]) {
-        try {
-          db.prepare(sql).run(serverProjectId);
-        } catch {
-          // table not created yet: nothing to forget
-        }
-      }
-    } finally {
-      db.close();
-    }
-  } catch {
-    // cache only
-  }
-}
-
-/**
- * @typedef {{ date: string, time: string | null, kinds: string[] }} HeldHop
- * @typedef {{ path: string, kinds: string[] }} HeldRecord
- * @typedef {{ key: string, reason: string }} RejectedRecord
- * @typedef {{
- *   at: string,
- *   mode: "foreground" | "background",
- *   ok: boolean,
- *   error: { code: string, message: string } | null,
- *   serverProjectId: string | null,
- *   pushed: number,
- *   pulled: number,
- *   rejected: number,
- *   held: HeldHop[],
- *   heldRecords?: HeldRecord[],
- *   deletesHeld?: number,
- *   pullDeletesHeld?: number,
- *   rejectedRecords?: RejectedRecord[],
- *   records?: ConceptCounts,
- *   quotaExceeded?: { count: number, keys: string[] },
- *   partial?: "stalled" | "limit" | null,
- * }} SyncState
- */
-
-/** @param {string} home @param {string} id @param {NodeJS.ProcessEnv} env */
-const cachePath = (home, id, env, suffix) => join(cacheMentalDir(home, env), `${id}.pro-sync.${suffix}`);
-
-/**
- * Last recorded sync outcome for a project, or null.
- * @param {string} home
- * @param {string} id
- * @param {NodeJS.ProcessEnv} env
- * @returns {SyncState | null}
- */
-export function readSyncState(home, id, env) {
-  try {
-    return JSON.parse(readFileSync(cachePath(home, id, env, "json"), "utf8"));
-  } catch {
-    return null;
-  }
-}
-
-/** @param {string} home @param {string} id @param {NodeJS.ProcessEnv} env @param {SyncState} state */
-export function writeSyncState(home, id, env, state) {
-  try {
-    writeAtomic(cachePath(home, id, env, "json"), `${JSON.stringify(state)}\n`);
-  } catch {
-    // state is a convenience; a read-only cache must not fail a sync
-  }
-}
+/** Reasons that can end by themselves, so the record is kept and tried again on every sync. */
+const LOCAL_REASONS = new Set(["collision", "blocked", "type", "unreadable", "overlay", "error"]);
+const CONCEPT_KINDS = new Set(["decision", "attention", "note", "status"]);
 
 /**
  * @typedef {{
@@ -507,22 +81,40 @@ export function writeSyncState(home, id, env, state) {
  *   acceptDeletes?: boolean,
  *   keepRestored?: boolean,
  * }} ConceptOptions
- * `personal` makes every record private. `confirmDeletes` lets held deletes through.
- * `acceptDeletes` and `keepRestored` settle restored files the server deleted (Appendix F4).
+ * `personal` marks the non-git bundle, which has no search index. `confirmDeletes` lets held deletes
+ * through. `acceptDeletes` and `keepRestored` settle restored files the server deleted (Appendix F4).
  *
  * @typedef {{
  *   pushed: number, pulled: number, deletedLocal: number, deletedRemote: number,
  *   conflicts: number, restored: number,
  * }} ConceptCounts
+ * @typedef {{ key: string, kind: string, visibility: "team" | "private", base: string | null, hash: string, body?: string, deleted?: true, history?: boolean }} Change
+ * @typedef {import("./pro-run.mjs").HeldHop} HeldHop
+ * @typedef {import("./pro-run.mjs").HeldRecord} HeldRecord
+ * @typedef {import("./pro-run.mjs").RejectedRecord} RejectedRecord
  */
 
-/** Splits changes into requests of at most 500 changes and about 3.5 MB of bodies. */
-function* pushBatches(changes) {
+/**
+ * The server says the project belongs to a team (or no longer does), and this run was started with
+ * the other idea. Nothing of the answer was applied; the caller looks the project up and starts over.
+ */
+export class OwnerChanged extends Error {}
+
+/** @param {Change} c What goes over the wire. */
+const wireChange = ({ history: _history, ...c }) => c;
+
+/**
+ * Splits changes into requests. Sizes are counted as JSON, because that is what the server limits:
+ * a body full of quotes or line breaks is up to twice its own size on the wire.
+ * @param {Change[]} changes @param {() => number} maxBytes
+ */
+function* pushBatches(changes, maxBytes) {
+  /** @type {Change[]} */
   let batch = [];
   let bytes = 0;
   for (const c of changes) {
-    const size = typeof c.body === "string" ? Buffer.byteLength(c.body) : 0;
-    if (batch.length > 0 && (batch.length >= PUSH_BATCH || bytes + size > PUSH_BATCH_BYTES)) {
+    const size = Buffer.byteLength(JSON.stringify(wireChange(c))) + 1;
+    if (batch.length > 0 && (batch.length >= PUSH_BATCH || bytes + size > maxBytes())) {
       yield batch;
       batch = [];
       bytes = 0;
@@ -535,51 +127,75 @@ function* pushBatches(changes) {
 
 /**
  * Whether a number of deletes crosses the mass-delete guard: more than 20, or at least 5 and more
- * than 25% of the live concept records. Hops never count. Applies to pushed and pulled deletes.
+ * than 25% of the live concept records, or all of them when there are at least 3. Hops never count.
+ * Applies to pushed and pulled deletes.
  * @param {number} deletes @param {number} liveConcepts
  */
 export function deletesNeedConfirmation(deletes, liveConcepts) {
-  return deletes > MASS_DELETE_COUNT || (deletes >= MASS_DELETE_FLOOR && deletes > liveConcepts * MASS_DELETE_FRACTION);
+  return (
+    deletes > MASS_DELETE_COUNT ||
+    (deletes >= MASS_DELETE_FLOOR && deletes > liveConcepts * MASS_DELETE_FRACTION) ||
+    (deletes >= MASS_DELETE_ALL_FLOOR && deletes >= liveConcepts)
+  );
 }
 
 /** Terminal-safe version of a key that came from the server. */
 // eslint-disable-next-line no-control-regex
 const printable = (key) => String(key).replace(/[\u0000-\u001f\u007f-\u009f]/g, "?").slice(0, 512);
 
+const isTimeout = (err) => err instanceof ProError && err.code === "network" && err.timedOut;
+
 /**
- * Pushes unsent local hops and changed concept files, then pulls and applies the server's changes.
+ * Pulls and applies the server's changes, then pushes unsent local hops and changed concept files.
+ * The caller holds the project's sync lock.
  * @param {{
  *   home: string, env: NodeJS.ProcessEnv, localId: string, root: string, gitRoot: string | null,
  *   serverProjectId: string, client: ReturnType<import("./pro-client.mjs").createProClient>, pageLimit?: number,
  *   concepts?: ConceptOptions | null,
  *   restoredAt?: string | null,
- *   team?: { projectDir: string, linkedAt?: string | null } | null,
+ *   team?: { projectDir: string, linkedAt?: string | null, relink?: () => string | null } | null,
+ *   full?: boolean,
+ *   lock?: import("./pro-run.mjs").SyncLock | null,
  * }} opts
  * `pageLimit` is the first `changes` page size (default 500); tests lower it.
- * `team` marks a team project: hops go out as `team`, and records that other members wrote are
- * written to the PeerOverlay under `team.projectDir` instead of the bundle.
+ * `team` marks a team project: records go out as `team` unless something keeps them private, and
+ * records that other members wrote are written to the PeerOverlay under `team.projectDir` instead of
+ * the bundle. Without it every record goes out `private`. `relink` moves the stored link time to now.
  * `concepts` turns on decision, attention, note and status sync; without it only hops sync.
- * @returns {Promise<{ pushed: number, pulled: number, rejected: number, rejectedRecords: RejectedRecord[], held: HeldHop[], heldRecords: HeldRecord[], deletesHeld: number, pullDeletesHeld: number, reconcile: boolean, records: ConceptCounts, lastSeq: number, quotaExceeded: { count: number, keys: string[] }, partial: "stalled" | "limit" | null, peers: { written: number, removed: number, presence: number, authors: string[] } }>}
+ * `full` reads every file instead of trusting the stamps of unchanged ones.
+ * @returns {Promise<{ pushed: number, pulled: number, rejected: number, rejectedRecords: RejectedRecord[], held: HeldHop[], heldRecords: HeldRecord[], deletesHeld: number, pullDeletesHeld: number, reconcile: boolean, records: ConceptCounts, lastSeq: number, quotaExceeded: { count: number, keys: string[] }, partial: "stalled" | "limit" | null, paused: { reason: string, graceUntil: number | null, count: number } | null, keptPrivate: number, accountId: string | null, deviceId: string | null, linkedAt: string | null, storedVisibility: (key: string) => "team" | "private" | null, peers: { written: number, removed: number, presence: number, authors: string[] } }>}
  * `pushed` and `pulled` count hops and concept files together. `quotaExceeded.count` is every
  * record the server refused with `quota_exceeded`; `keys` lists the first 100.
  * `partial` says why the pull stopped before the server had nothing more.
- * `reconcile` says this run pulled first and held restored files that the server had deleted.
+ * `reconcile` says this run re-read the project, or still holds restored files the server deleted.
+ * `keptPrivate` counts edited records that stay private because they are older than the team link.
  * @throws {import("./pro-client.mjs").ProError}
+ * @throws {OwnerChanged}
  */
-export async function syncHops({ home, env, localId, root, gitRoot, serverProjectId, client, pageLimit = PULL_PAGE_LIMIT, concepts = null, team = null, restoredAt = null }) {
-  const ledger = openLedger(home, localId, serverProjectId, env);
+export async function syncHops({ home, env, localId, root, gitRoot, serverProjectId, client, pageLimit = PULL_PAGE_LIMIT, concepts = null, team = null, restoredAt = null, full = false, lock = null }) {
+  const ledger = openLedger(home, localId, serverProjectId, env, lock);
+  const overlay = team ? createOverlay(team.projectDir) : null;
   try {
-    const envValues = loadEnvSecretValues(gitRoot);
+    let envValues = null;
+    const scan = (text) => scanForUpload(text, { envValues: (envValues ??= loadEnvSecretValues(gitRoot)) });
     const conceptsOn = Boolean(concepts) && ledger.persistent;
-    const personal = concepts?.personal === true;
+    let linkedAt = team?.linkedAt ?? null;
+    const acceptDeletes = concepts?.acceptDeletes === true;
+    const keepRestored = concepts?.keepRestored === true && !acceptDeletes;
+    /** @type {ConceptCounts} */
+    const records = { pushed: 0, pulled: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, restored: 0 };
     /** @type {HeldHop[]} */
     const held = [];
     /** @type {HeldRecord[]} */
     const heldRecords = [];
-    /** @type {ConceptCounts} */
-    const records = { pushed: 0, pulled: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0, restored: 0 };
+    let pushed = 0;
+    let pulledHops = 0;
     let deletesHeld = 0;
     let pullDeletesHeld = 0;
+    let keptPrivate = 0;
+    /** Hops this run decided to keep private, sent or not. */
+    const keptHops = new Set();
+    let touchedLocal = false;
     let rejected = 0;
     /** @type {RejectedRecord[]} */
     const rejectedRecords = [];
@@ -588,725 +204,636 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
       rejected += 1;
       if (rejectedRecords.length < MAX_REJECTED_KEYS) rejectedRecords.push({ key: printable(key), reason });
     };
-    /** Keys by case- and Unicode-folded form, for refusing a pulled key that names an existing file. */
-    const foldIndex = new Map();
-    const remember = (key) => {
-      const f = foldKey(key);
-      const set = foldIndex.get(f) ?? new Set();
-      set.add(key);
-      foldIndex.set(f, set);
-    };
-    const collides = (key) => [...(foldIndex.get(foldKey(key)) ?? [])].some((k) => k !== key);
-    let touchedLocal = false;
-    const acceptDeletes = concepts?.acceptDeletes === true;
-    const keepRestored = concepts?.keepRestored === true && !acceptDeletes;
-    /** Keys of restored files the server deleted that this run must not push (Appendix F4). */
-    const heldKeys = new Set();
+
+    // ------------------------------------------------------------------ who the server says we are
+
+    /** @type {string | null} */
+    let accountId = null;
+    /** @type {string | null} */
+    let deviceId = null;
     /**
-     * Settles a restored file that meets a server tombstone, with no ledger row or a row of "-". `--accept-deletes`
-     * moves it to conflicts/deleted/, `--keep-restored` lets it be re-created, otherwise it is held.
-     * @returns {"accepted" | "kept" | "held"}
+     * Learns the account from an answer, or asks once when the server does not say. A ledger
+     * written for another account (or by a CLI that did not note the account) describes another set
+     * of records, so it is dropped. With it goes the memory of what was private only because it was
+     * old, so the team link starts again now: nothing written before is shared by itself.
+     * @returns {Promise<boolean>} False when the ledger was dropped: the answer in hand was for an old cursor.
+     */
+    const meet = async (res) => {
+      if (typeof res?.owner_type === "string" && (res.owner_type === "team") !== (team !== null)) throw new OwnerChanged();
+      if (accountId !== null) return true;
+      if (typeof res?.account_id === "string") {
+        accountId = res.account_id;
+        deviceId = typeof res.device_id === "string" ? res.device_id : null;
+      } else if (conceptsOn || team) {
+        const me = await client.me();
+        accountId = String(me?.account?.id ?? "");
+        deviceId = typeof me?.device?.id === "string" ? me.device.id : null;
+      } else return true;
+      const known = ledger.info("account");
+      if (known !== accountId && (known !== null || ledger.lastSeq() > 0 || ledger.all().size > 0)) {
+        if (team) linkedAt = team.relink?.() ?? new Date().toISOString();
+        ledger.reset();
+        ledger.setInfo("account", accountId);
+        ledger.setInfo("root", folder);
+        startReread("first");
+        return false;
+      }
+      ledger.setInfo("account", accountId);
+      return true;
+    };
+    const isMine = (c) => typeof c.author_id === "string" && accountId !== "" && c.author_id === accountId;
+    /** In an account project a stranger's record can only be a mistake. Older servers name no account. */
+    const isStranger = (c) => accountId !== null && typeof c.author_id === "string" && !isMine(c);
+
+    // ------------------------------------------------------------------ re-reads
+
+    /** @param {string} why `first`, `restore <time>`, `away` or `reset`. */
+    const startReread = (why) => {
+      ledger.clearSeen();
+      // Everything the server still has is about to be delivered again. What it no longer has must
+      // not come back from here, neither to the bundle nor to a teammate's folder.
+      ledger.inboxClear();
+      ledger.setInfo("reconcile", why);
+      ledger.setInfo("purged", null);
+      ledger.setLastSeq(0);
+      if (!overlay) return;
+      // Noted before it happens: when the folder refuses or the run ends here, a later run does it.
+      ledger.setInfo("overlay", "stale");
+      ledger.flush();
+      if (overlay.clear()) ledger.setInfo("overlay", null);
+    };
+    /** The unfinished re-read. After a restore or a lost cache, a file can be older than a delete. */
+    const reread = () => ledger.info("reconcile");
+    const fromBackup = () => reread() === "first" || Boolean(reread()?.startsWith("restore "));
+    /** The folder this run works on. Rows that describe another folder say nothing about this one. */
+    const folder = conceptsOn ? folderId(root) : null;
+    const isLost = () => {
+      const known = ledger.info("root");
+      if (folder !== null && (known === null || sameFolder(known, folder))) return false;
+      const stored = [...ledger.all()].filter(([key, r]) => r.baseHash !== "-" && (isConceptKey(key) || HOP_KEY.test(key))).map(([key]) => key);
+      if (folder === null) return stored.length > 0;
+      const walked = walkConcepts(root);
+      const journal = hasJournal(root);
+      return stored.some((key) => (isConceptKey(key) ? isGone(walked, root, key) : !journal));
+    };
+    if (conceptsOn) {
+      const done = ledger.completedAt();
+      // A cache written before `restored` existed only knows that its last sync finished after the restore.
+      const seenRestore = ledger.info("restored") ?? (done !== null && restoredAt !== null && Date.parse(restoredAt) <= Date.parse(done) ? restoredAt : null);
+      if (restoredAt !== null && restoredAt !== seenRestore) {
+        // A folder that was lost in between is empty again, so what this re-read already wrote is too.
+        if (reread() !== `restore ${restoredAt}` || isLost()) startReread(`restore ${restoredAt}`);
+      } else if (!reread()?.startsWith("restore ") && isLost()) {
+        // The folder was moved, unmounted or made again. Its files are not deleted records: this is a
+        // new, empty device that gets them back from the server.
+        const account = ledger.info("account") ?? "unknown";
+        const restored = ledger.info("restored");
+        ledger.reset();
+        ledger.setInfo("account", account);
+        ledger.setInfo("restored", restored);
+        startReread("first");
+      } else if (done === null && reread() === null) startReread("first");
+      ledger.setInfo("root", folder);
+    }
+    if (overlay && ledger.info("overlay") !== null && overlay.clear()) startReread(reread() ?? "away");
+
+    /**
+     * Settles a restored file that meets a server tombstone. `--accept-deletes` moves it to
+     * conflicts/deleted/, `--keep-restored` lets it be re-created, otherwise it is held.
      */
     const settleRestored = (key, seq, vis) => {
       if (acceptDeletes) {
         removeConceptFile(root, key);
         ledger.set(key, "-", seq, vis);
         ledger.unhold(key);
-        heldKeys.delete(key);
         records.deletedLocal += 1;
         touchedLocal = true;
-        return "accepted";
-      }
-      if (keepRestored) {
+      } else if (keepRestored) {
         ledger.set(key, "-", seq, vis);
         ledger.unhold(key);
-        heldKeys.delete(key);
-        return "kept";
-      }
-      ledger.hold(key, seq, vis);
-      heldKeys.add(key);
-      return "held";
+      } else ledger.hold(key, seq, vis);
     };
-    // Reconcile mode (Appendix F4): this project was restored since its last completed sync, or has no
-    // ledger yet. It pulls first, so a record another device deleted is seen before anything is pushed.
-    let reconcile = false;
     if (conceptsOn) {
       for (const h of ledger.heldAll()) {
         const abs = safeConceptPath(root, h.key);
-        const cur = abs ? readConceptFile(abs) : { text: null };
+        const cur = abs && hasEntry(root, h.key) ? readConceptFile(abs) : { text: null };
         if (cur.text === null && !cur.invalid) {
           ledger.set(h.key, "-", h.seq, h.visibility);
           ledger.unhold(h.key);
         } else settleRestored(h.key, h.seq, h.visibility);
       }
-      const stamp = Date.parse(restoredAt ?? "");
-      const done = Date.parse(ledger.completedAt() ?? "");
-      const rows = ledger.all();
-      const local = listLocalConcepts(root);
-      reconcile = heldKeys.size > 0 || (rows.size === 0 && local.files.length > 0) || (Number.isFinite(stamp) && !(stamp <= done));
-      if (reconcile) {
-        for (const key of rows.keys()) remember(key);
-        for (const key of local.present) remember(key);
-      }
     }
-    /** @type {Array<{ key: string, kind: string, visibility: string, base: string | null, hash: string, body?: string, deleted?: true }>} */
-    const outgoing = [];
-    /** Builds the push list. Runs after any reconcile pull, so it sees the ledger that pull left. */
-    const buildOutgoing = () => {
-      /** @type {HeldHop[]} */
-      const unsendableHops = [];
-      for (const hop of listLocalHops(root, unsendableHops)) {
-        if (ledger.get(hop.key)) continue;
-        const scan = scanForUpload(hop.text, { envValues });
-        if (scan.hit) {
-          // The title can carry the secret, so a held hop is named by date and time only.
-          held.push({ date: hop.date, time: hop.heading.match(/^\d{1,2}:\d{2}/)?.[0] ?? null, kinds: scan.kinds });
-          continue;
-        }
-        const hopVisibility = team && !hopIsHistory(hop, team.linkedAt) ? "team" : "private";
-        outgoing.push({ key: hop.key, kind: "hop", visibility: hopVisibility, base: null, hash: hop.key, body: hop.wire });
-      }
-      held.push(...unsendableHops);
+    let reconciled = conceptsOn && (reread()?.startsWith("restore ") || ledger.heldAll().length > 0);
 
-      if (conceptsOn) {
-        const rows = ledger.all();
-        const local = listLocalConcepts(root);
-        for (const key of rows.keys()) remember(key);
-        for (const key of local.present) remember(key);
-        for (const f of local.files) {
-          const row = rows.get(f.key);
-          if (row && row.baseHash === f.hash) continue;
-          if (heldKeys.has(f.key)) continue;
-          // A file the ledger already calls deleted that reappears in reconcile mode came back from a restore.
-          if (reconcile && row?.baseHash === "-" && settleRestored(f.key, row.seq, row.visibility) !== "kept") continue;
-          // The key is sent too, so it is scanned with the body.
-          const scan = scanForUpload(`${f.key}\n${f.text}`, { envValues });
-          if (scan.hit) {
-            heldRecords.push({ path: f.key, kinds: scan.kinds });
-            continue;
-          }
-          outgoing.push({ key: f.key, kind: f.kind, visibility: visibilityOf(f.key, f.text, { personal, teamLinkedAt: team?.linkedAt ?? null }), base: row ? row.baseHash : null, hash: f.hash, body: f.text });
-        }
-        for (const u of local.unsendable) heldRecords.push({ path: u.key, kinds: [u.reason] });
-        if (local.complete) {
-          const tombstones = [];
-          for (const [key, row] of rows) {
-            if (row.baseHash === "-" || !isConceptKey(key) || local.present.has(key)) continue;
-            tombstones.push({ key, kind: kindForKey(key), visibility: row.visibility, base: row.baseHash, hash: "-", deleted: /** @type {const} */ (true) });
-          }
-          const live = [...rows].filter(([key, r]) => r.baseHash !== "-" && isConceptKey(key)).length;
-          if (tombstones.length > 0 && !concepts?.confirmDeletes && deletesNeedConfirmation(tombstones.length, live)) deletesHeld = tombstones.length;
-          // First in line, so a full space can never starve a delete behind creates it refuses.
-          else outgoing.unshift(...tombstones);
-        }
-      }
+    // ------------------------------------------------------------------ pull
 
+    /** Existing record files by case- and Unicode-folded key, built when a pull first writes one. */
+    let folds = null;
+    const collisionsOf = (key) => {
+      if (!folds) {
+        folds = new Map();
+        for (const k of walkConcepts(root).keys) folds.set(foldKey(k), (folds.get(foldKey(k)) ?? new Set()).add(k));
+      }
+      return [...(folds.get(foldKey(key)) ?? [])].filter((k) => k !== key);
     };
+    const nowThere = (key) => {
+      collisionsOf(key);
+      folds.set(foldKey(key), (folds.get(foldKey(key)) ?? new Set()).add(key));
+    };
+    const nowGone = (key) => folds?.get(foldKey(key))?.delete(key);
 
-    let pushed = 0;
-    const quotaExceeded = { count: 0, keys: /** @type {string[]} */ ([]) };
-
-    /** Settles a concept the server holds differently from this device. Neither side is lost. */
-    const settleConflict = (key, server) => {
-      const abs = safeConceptPath(root, key);
-      const problem = pulledConceptProblem({ key, kind: kindForKey(key), hash: server.hash, body: server.body });
-      if (!abs || problem) {
-        reject(key, problem ?? "key");
-        return;
-      }
-      const vis = visibilityOf(key, server.body, { personal });
-      const cur = readConceptFile(abs);
-      if (cur.text === server.body) {
-        ledger.set(key, server.hash, server.seq, vis);
-        return;
-      }
-      const exists = cur.text !== null || Boolean(cur.invalid);
-      // Status is a disposable snapshot and sync notices are regenerable; a clash on either is
-      // settled by taking the server's version, which loses nothing worth keeping.
-      const silent = key === STATUS_KEY || isSyncConflictItem(key, server.body) || (cur.text !== null && isSyncConflictItem(key, cur.text));
-      let copy = null;
-      if (exists && !silent) copy = moveToConflicts(root, key, abs);
-      writeConceptFile(root, key, server.body);
-      ledger.set(key, server.hash, server.seq, vis);
+    const write = (key, text) => {
+      writeConceptFile(root, key, text);
+      nowThere(key);
       touchedLocal = true;
-      records.pulled += 1;
-      if (copy) {
-        records.conflicts += 1;
-        raiseConflictItem(root, key, copy);
-      }
+    };
+    /** Records in the ledger that this device and the server hold the same version. */
+    const agree = (key, server, text) => {
+      const facts = team ? classifyText(key, text) : null;
+      const old = facts !== null && isHistory(facts, linkedAt, ledger.get(key));
+      // Older servers do not say how a record in a conflict is stored.
+      const vis = server.visibility === "team" || (server.visibility === undefined && facts?.own === "team" && !old) ? "team" : "private";
+      ledger.set(key, server.hash, server.seq, vis, vis === "team" ? false : facts === null ? null : old || facts.own === "team");
     };
 
-    /** @returns {object | null} A change to send again, when the conflict is only a recreate. */
-    const resolvePushConflict = (change, server) => {
-      if (server.deleted === true) {
-        // A file that meets a tombstone in reconcile mode came back from a backup.
-        if (reconcile && !change.deleted && settleRestored(change.key, server.seq, change.visibility) !== "kept") return null;
-        ledger.set(change.key, "-", server.seq, change.visibility);
-        return change.deleted ? null : { ...change, base: "-" };
+    /** Settles a record the server holds differently from this device. Neither side is lost. */
+    const settleConflict = (key, server) => {
+      const abs = /** @type {string} */ (safeConceptPath(root, key));
+      const cur = readConceptFile(abs);
+      if (cur.text !== server.body) {
+        const exists = cur.text !== null || Boolean(cur.invalid);
+        // Status is a disposable snapshot and sync notices are regenerable; a clash on either is
+        // settled by taking the server's version, which loses nothing worth keeping.
+        const silent = key === STATUS_KEY || isSyncConflictItem(key, server.body) || (cur.text !== null && isSyncConflictItem(key, cur.text));
+        const copy = exists && !silent ? copyToConflicts(root, key, abs) : null;
+        write(key, server.body);
+        records.pulled += 1;
+        if (copy) {
+          records.conflicts += 1;
+          raiseConflictItem(root, key, copy);
+        }
       }
-      const problem = pulledConceptProblem({ key: change.key, kind: change.kind, hash: server.hash, body: server.body });
-      if (problem) {
-        reject(change.key, problem);
-        return null;
-      }
-      const vis = visibilityOf(change.key, server.body, { personal });
-      if (change.deleted) {
-        // The server's copy was edited after this device last saw it. The edit wins over the delete.
-        writeConceptFile(root, change.key, server.body);
-        ledger.set(change.key, server.hash, server.seq, vis);
-        touchedLocal = true;
-        records.restored += 1;
-        return null;
-      }
-      if (server.hash === change.hash) {
-        ledger.set(change.key, server.hash, server.seq, change.visibility);
-        return null;
-      }
-      settleConflict(change.key, server);
+      agree(key, server, server.body);
+    };
+
+    /**
+     * Applies a delete from another device to an unchanged file, or finds that there is nothing to
+     * delete. @returns {boolean} False when the file is there and unchanged: it waits for the guard.
+     */
+    const settleDelete = (c) => {
+      const vis = c.visibility === "team" ? "team" : "private";
+      const cur = hasEntry(root, c.key) ? readConceptFile(/** @type {string} */ (safeConceptPath(root, c.key))) : { text: null };
+      const exists = cur.text !== null || Boolean(cur.invalid);
+      const base = ledger.get(c.key)?.baseHash ?? null;
+      if (exists && cur.text !== null && sha256(cur.text) === base) return false;
+      // A restored file the server deleted is never re-created on its own (Appendix F4). Any other
+      // changed file stays: the ledger now says "deleted", so the next push creates it again.
+      if (exists && fromBackup()) settleRestored(c.key, c.seq, vis);
+      else ledger.set(c.key, "-", c.seq, vis);
+      return true;
+    };
+    const applyDelete = (c) => {
+      removeConceptFile(root, c.key);
+      ledger.set(c.key, "-", c.seq, c.visibility === "team" ? "team" : "private");
+      ledger.inboxDrop("", c.key);
+      nowGone(c.key);
+      records.deletedLocal += 1;
+      touchedLocal = true;
+    };
+
+    /**
+     * Applies one of this account's own records to the bundle (Appendix B, "Applying a pulled change").
+     * @returns {string | null} Why it was refused, or `"wait"` for a delete that waits for the whole pull.
+     */
+    const applyConcept = (c) => {
+      const problem = c.deleted === true ? (c.hash !== "-" || kindForKey(c.key) !== c.kind ? "invalid" : null) : pulledConceptProblem(c);
+      if (problem) return problem;
+      const place = pathProblem(root, c.key);
+      if (place) return place;
+      if (c.deleted === true) return settleDelete(c) ? null : "wait";
+      if (collisionsOf(c.key).length > 0) return "collision";
+      if (parentBlocked(root, c.key)) return "blocked";
+      const abs = /** @type {string} */ (safeConceptPath(root, c.key));
+      const cur = readConceptFile(abs);
+      if (cur.invalid === "type" || cur.invalid === "unreadable") return cur.invalid;
+      ledger.unhold(c.key);
+      const row = ledger.get(c.key);
+      const base = row && row.baseHash !== "-" ? row.baseHash : null;
+      const exists = cur.text !== null || Boolean(cur.invalid);
+      const curHash = cur.text !== null ? sha256(cur.text) : null;
+      // Unchanged on the server since this device saw it. A file that is missing here was deleted by
+      // the person and that delete is still to be sent, except after a restore, which removes files too.
+      if (base === c.hash && (exists || !reread()?.startsWith("restore "))) agree(c.key, c, c.body);
+      else if (curHash === c.hash) agree(c.key, c, c.body);
+      else if (!exists || (base !== null && curHash === base)) {
+        if (!exists && base !== null && base !== c.hash) records.restored += 1;
+        write(c.key, c.body);
+        agree(c.key, c, c.body);
+        records.pulled += 1;
+      } else settleConflict(c.key, c);
       return null;
     };
 
-    /** Set when the server answers 402 `pro_lapsed` (grace period): pushes stop, the pull below still runs. */
-    let paused = null;
-    const pushOrPause = async (batch) => {
-      try {
-        return await client.push(serverProjectId, batch);
-      } catch (err) {
-        if (!(err instanceof ProError) || err.code !== "pro_lapsed") throw err;
-        paused = { reason: "pro_lapsed", graceUntil: err.graceUntil, count: outgoing.length };
-        return null;
-      }
-    };
-    const runPush = async () => {
-      let pending = outgoing;
-      for (let round = 0; round < 2 && pending.length > 0; round += 1) {
-        /** @type {typeof outgoing} */
-        const retries = [];
-        for (const whole of pushBatches(pending)) {
-          // Once the space is full, only deletes still go out: they free room and are never refused.
-          const batch = quotaExceeded.count > 0 ? whole.filter((c) => c.deleted) : whole;
-          if (batch.length === 0) continue;
-          const res = await pushOrPause(batch);
-          if (!res) break;
-          const sent = new Map(batch.map((c) => [c.key, c]));
-          for (const r of Array.isArray(res.results) ? res.results : []) {
-            const change = typeof r?.key === "string" ? sent.get(r.key) : undefined;
-            if (!change) continue;
-            if (r.status === "ok" && !isSeq(r.seq)) throw malformedSeq("push result");
-            if (r.status === "conflict" && r.server?.hash && !isSeq(r.server.seq)) throw malformedSeq("push conflict");
-            if (r.status === "ok") {
-              ledger.set(change.key, change.deleted ? "-" : change.hash, r.seq, change.visibility === "team" ? "team" : "private");
-              if (change.deleted) records.deletedRemote += 1;
-              else {
-                pushed += 1;
-                if (change.kind !== "hop") records.pushed += 1;
-              }
-            } else if (r.status === "conflict" && r.server?.hash) {
-              if (change.kind === "hop") {
-                // A hop key is its own content hash, so a conflict means the server already holds it.
-                ledger.set(change.key, r.server.hash, r.server.seq);
-              } else {
-                const again = resolvePushConflict(change, r.server);
-                if (again) retries.push(again);
-              }
-            } else {
-              if (r.status === "rejected" && r.code === "quota_exceeded") {
-                rejected += 1;
-                quotaExceeded.count += 1;
-                if (quotaExceeded.keys.length < MAX_QUOTA_KEYS) quotaExceeded.keys.push(change.key);
-              } else reject(change.key, typeof r.code === "string" ? r.code : "rejected");
-            }
-          }
-        }
-        pending = paused ? [] : retries;
-      }
-    };
-
-    let myAccount = null;
-    /** Pulled concept records are applied only when this account wrote them (teams arrive in M3). */
-    const isMine = async (c) => {
-      if (typeof c.author_id !== "string") return false;
-      myAccount ??= String((await client.me())?.account?.id ?? "");
-      return myAccount !== "" && c.author_id === myAccount;
-    };
-
-    const peers = { written: 0, removed: 0, presence: 0, authors: /** @type {Set<string>} */ (new Set()) };
-    /** Fold indexes of what each peer folder already holds, built on first use. */
-    const peerFolds = new Map();
-
-    /**
-     * Writes one record of another team member into the PeerOverlay. Never touches the bundle or the
-     * ledger: the overlay is a read-only cache that is never pushed.
-     */
-    const applyPeer = (c) => {
-      if (!team) return;
-      if (!isSafeId(c.author_id)) {
-        reject(c.key, "author");
-        return;
-      }
-      peers.authors.add(c.author_id);
-      // Another member's status is private by definition.
-      if (c.kind === "status") return;
-      if (c.visibility !== "team") {
-        reject(c.key, "visibility");
-        return;
-      }
-      const dir = ensurePeerDir(team.projectDir, c.author_id);
-      if (!dir) {
-        reject(c.key, "overlay");
-        return;
-      }
-      if (c.kind === "presence") {
-        applyPeerPresence(dir, c);
-        return;
-      }
-      if (c.kind === "hop") {
-        if (c.deleted === true) {
-          // A retraction can name a hop this device never held: that is a no-op, and never a mass delete.
-          if (c.hash !== "-") reject(c.key, "invalid");
-          else if (removeHop(dir, c.key)) peers.removed += 1;
-          return;
-        }
-        if (typeof c.body !== "string") return;
-        if (c.key !== c.hash || sha256(c.body) !== c.hash || Buffer.byteLength(c.body) > MAX_HOP_BYTES) {
-          reject(c.key, "invalid");
-          return;
-        }
-        try {
-          safeMkdirs(dir, ["journal"]);
-        } catch {
-          reject(c.key, "overlay");
-          return;
-        }
-        const r = insertHop(dir, c.body);
-        if (r.invalid) reject(c.key, "invalid");
-        else if (r.added) peers.written += 1;
-        return;
-      }
-      if (c.kind !== "decision" && c.kind !== "attention" && c.kind !== "note") return;
-      if (c.deleted === true) {
-        if (c.hash !== "-" || kindForKey(c.key) !== c.kind) {
-          reject(c.key, "invalid");
-          return;
-        }
-        if (removePeerFile(dir, c.key)) peers.removed += 1;
-        return;
-      }
-      const problem = pulledConceptProblem(c);
-      if (problem) {
-        reject(c.key, problem);
-        return;
-      }
-      const abs = safeConceptPath(dir, c.key);
-      if (!abs) {
-        reject(c.key, "key");
-        return;
-      }
-      if (portabilityProblem(c.key) || Buffer.byteLength(abs) > MAX_PATH_BYTES) {
-        reject(c.key, "portability");
-        return;
-      }
-      let folds = peerFolds.get(c.author_id);
-      if (!folds) {
-        folds = new Map();
-        for (const k of listPeerKeys(dir)) folds.set(foldKey(k), k);
-        peerFolds.set(c.author_id, folds);
-      }
-      const held = folds.get(foldKey(c.key));
-      if (held !== undefined && held !== c.key) {
-        reject(c.key, "collision");
-        return;
-      }
-      if (parentBlocked(dir, c.key)) {
-        reject(c.key, "blocked");
-        return;
-      }
-      // A record that asks for privacy in its own text never lands here, whatever the server labelled it.
-      if (visibilityOf(c.key, c.body) !== "team") {
-        reject(c.key, "private");
-        return;
-      }
-      const cur = readConceptFile(abs);
-      if (cur.invalid === "type") {
-        reject(c.key, "type");
-        return;
-      }
-      folds.set(foldKey(c.key), c.key);
-      if (cur.text === c.body) return;
-      writeConceptFile(dir, c.key, c.body);
-      peers.written += 1;
-    };
-
-    /**
-     * Stores a teammate's presence as `presence.json` in their overlay folder: the strictly validated
-     * body plus the server's own timestamp and hash (the author's `updatedAt` is only a claim).
-     */
-    const applyPeerPresence = (dir, c) => {
-      // One file per device (`presence/<deviceId>.json`); the legacy account-wide key keeps `presence.json`.
-      const pk = parsePresenceKey(c.key);
-      if (!pk) {
-        reject(c.key, "key");
-        return;
-      }
-      const file = pk.deviceId ? join(dir, "presence", `${pk.deviceId}.json`) : join(dir, "presence.json");
-      if (c.deleted === true) {
-        try {
-          unlinkSync(file);
-          peers.presence += 1;
-        } catch {
-          // none stored
-        }
-        return;
-      }
-      if (typeof c.body !== "string" || sha256(c.body) !== c.hash) {
-        reject(c.key, "invalid");
-        return;
-      }
-      const presence = validatePresence(c.body);
-      if (!presence) {
-        reject(c.key, "invalid");
-        return;
-      }
-      if (pk.deviceId) {
-        try {
-          safeMkdirs(dir, ["presence"]);
-        } catch {
-          reject(c.key, "overlay");
-          return;
-        }
-      }
-      try {
-        if (JSON.parse(readFileSync(file, "utf8"))?.hash === c.hash) return;
-      } catch {
-        // not stored yet
-      }
-      const at = Number.isFinite(c.updated_at) && c.updated_at > 0 ? Math.min(c.updated_at, Date.now()) : Date.now();
-      writeAtomic(file, `${JSON.stringify({ hash: c.hash, at, presence })}\n`);
-      peers.presence += 1;
-    };
-
-    /** Deletes from other devices, held back until the whole pull is known (see the end of the loop). */
-    let pendingDeletes = [];
-
-    /** Applies one pulled concept record to the bundle (Appendix B, "Applying a pulled change"). */
-    const applyPulledConcept = async (c) => {
-      if (!(await isMine(c))) return;
-      const vis = c.visibility === "team" ? "team" : "private";
-      if (c.deleted === true) {
-        if (c.hash !== "-" || kindForKey(c.key) !== c.kind) {
-          reject(c.key, "invalid");
-          return;
-        }
-      } else {
-        const problem = pulledConceptProblem(c);
-        if (problem) {
-          reject(c.key, problem);
-          return;
-        }
-      }
-      const abs = safeConceptPath(root, c.key);
-      if (!abs) {
-        reject(c.key, "key");
-        return;
-      }
-      if (portabilityProblem(c.key) || Buffer.byteLength(abs) > MAX_PATH_BYTES) {
-        reject(c.key, "portability");
-        return;
-      }
-      if (collides(c.key)) {
-        reject(c.key, "collision");
-        return;
-      }
-      if (parentBlocked(root, c.key)) {
-        reject(c.key, "blocked");
-        return;
-      }
-      remember(c.key);
-      if (c.deleted !== true && heldKeys.delete(c.key)) ledger.unhold(c.key);
-      const row = ledger.get(c.key);
-      const base = row ? row.baseHash : null;
-      const cur = readConceptFile(abs);
-      if (cur.invalid === "type") {
-        reject(c.key, "type");
-        return;
-      }
-      const exists = cur.text !== null || Boolean(cur.invalid);
-      const curHash = cur.text !== null ? sha256(cur.text) : cur.invalid ? `!${cur.invalid}` : null;
-      if (c.deleted === true) {
-        if (exists && curHash === base) {
-          pendingDeletes.push({ key: c.key, seq: c.seq, vis });
-          return;
-        }
-        // A restored file the server deleted is never re-created on its own (Appendix F4).
-        if (reconcile && exists) {
-          settleRestored(c.key, c.seq, vis);
-          return;
-        }
-        // A changed local file stays. The ledger now says "tombstoned", so the next push recreates it.
-        ledger.set(c.key, "-", c.seq, vis);
-        return;
-      }
-      if (row && base === c.hash) {
-        ledger.set(c.key, base, c.seq, vis);
-        return;
-      }
-      if (exists && curHash === c.hash) {
-        ledger.set(c.key, c.hash, c.seq, vis);
-        return;
-      }
-      if (!exists || curHash === base) {
-        writeConceptFile(root, c.key, c.body);
-        ledger.set(c.key, c.hash, c.seq, vis);
-        records.pulled += 1;
+    const applyHop = (c) => {
+      if (c.deleted === true || typeof c.body !== "string") return null;
+      if (c.key !== c.hash || sha256(c.body) !== c.hash || Buffer.byteLength(c.body) > MAX_HOP_BYTES) return "invalid";
+      const r = insertHop(root, c.body);
+      if (r.invalid) return "invalid";
+      if (r.added) {
+        pulledHops += 1;
         touchedLocal = true;
-        return;
       }
-      settleConflict(c.key, { hash: c.hash, body: c.body, seq: c.seq });
+      const was = ledger.get(c.key);
+      if (c.visibility === "team") ledger.set(c.key, c.hash, c.seq, "team");
+      else ledger.set(c.key, c.hash, c.seq, "private", was?.visibility === "private" ? was.history : r.asks !== "team");
+      return null;
     };
 
-    /** One full pull from the stored cursor. Reconcile mode runs it twice: before and after the push. */
+    /**
+     * Applies one record, new or from the inbox. One record that cannot be applied is named and never
+     * stops the others: letting it throw would leave the cursor behind it for good.
+     * @param {any} c @param {{ settling?: boolean, mine?: boolean }} [opts] `settling`: the deletes of this pull
+     * were applied already. Before that a name clash only waits: a rename that changes case is a
+     * delete and a create of what one disk may hold as a single file.
+     */
+    const apply = (c, { settling = false, mine = overlay ? isMine(c) : !isStranger(c) } = {}) => {
+      const author = mine ? "" : String(c.author_id);
+      ledger.inboxDrop(author, c.key);
+      if (mine && reread()) ledger.markSeen(c.key);
+      let reason = null;
+      try {
+        if (!mine) reason = overlay ? overlay.apply(c) : null;
+        else if (c.kind === "hop") reason = applyHop(c);
+        else if (c.key === PRESENCE_KEY) ledger.set(c.key, c.deleted === true ? "-" : String(c.hash), c.seq, "team");
+        else if (conceptsOn && CONCEPT_KINDS.has(c.kind) && (accountId === null || isMine(c))) reason = applyConcept(c);
+      } catch (err) {
+        // A broken cache is not this record's fault: stop, so the cursor stays put.
+        if (err instanceof ProError) throw err;
+        reason = "error";
+      }
+      if (reason === null) return;
+      if (reason === "collision" && mine && !settling) reason = "wait";
+      if (reason === "wait") ledger.inboxPut(author, c, reason);
+      else {
+        reject(c.key, reason);
+        if (LOCAL_REASONS.has(reason)) ledger.inboxPut(author, c, reason);
+      }
+    };
+
+    /** @returns {Promise<any>} One page, asked for again with a smaller limit when it was too much. */
+    let limit = Math.max(1, pageLimit);
+    const fetchPage = async (since) => {
+      for (;;) {
+        try {
+          return await client.changes(serverProjectId, since, limit);
+        } catch (err) {
+          const tooMuch = err instanceof ProError && (err.status === 500 || err.code === "response_too_large" || isTimeout(err));
+          if (!tooMuch || limit <= PULL_LIMIT_FLOOR) throw err;
+          // A timeout costs many seconds, so the next try is the last one.
+          limit = isTimeout(err) ? PULL_LIMIT_FLOOR : Math.max(PULL_LIMIT_FLOOR, Math.floor(limit / 4));
+        }
+      }
+    };
+
+    /** One pull from the stored cursor to the end. @returns {Promise<"stalled" | "limit" | null>} */
     const runPull = async () => {
-      pullDeletesHeld = 0;
-      pendingDeletes = [];
-      let since = ledger.lastSeq();
-      let pulled = 0;
-      let limit = Math.max(1, pageLimit);
       let pages = 0;
       let bytes = 0;
-      /** @type {"stalled" | "limit" | null} */
-      let partial = null;
       for (;;) {
-        if (pages >= MAX_PULL_PAGES || bytes >= MAX_PULL_BYTES) {
-          partial = "limit";
-          break;
-        }
+        if (pages >= MAX_PULL_PAGES || bytes >= MAX_PULL_BYTES) return "limit";
         pages += 1;
-        let res;
-        try {
-          res = await client.changes(serverProjectId, since, limit);
-        } catch (err) {
-          // One retry with a smaller page: a server that 500s on a big page often copes with half.
-          if (!(err instanceof ProError) || err.status !== 500) throw err;
-          limit = Math.max(PULL_LIMIT_FLOOR, Math.floor(limit / 2));
-          res = await client.changes(serverProjectId, since, limit);
-        }
+        const since = ledger.lastSeq();
+        const res = await fetchPage(since);
+        lock?.check();
         const changes = Array.isArray(res.changes) ? res.changes : [];
         // Checked before anything is applied, so one bad page changes neither the cursor nor the ledger.
         if (!isSeq(res.last_seq)) throw malformedSeq("last_seq");
         for (const c of changes) if (!isSeq(c?.seq)) throw malformedSeq("change seq");
-        const before = since;
+        if (!(await meet(res))) continue;
+        if (conceptsOn && since === 0 && isSeq(res.purged_seq)) ledger.setInfo("purged", String(res.purged_seq));
+        if (conceptsOn && since > 0) {
+          // The server has forgotten deletes this device never heard of. Only a full read shows them,
+          // and a full read that already began after that purge is the one that shows them.
+          if (isSeq(res.purged_seq) && since < res.purged_seq && (!reread() || res.purged_seq > Number(ledger.info("purged") ?? 0))) {
+            startReread(reread() ?? "away");
+            continue;
+          }
+          if (!res.more && changes.length === 0 && res.last_seq < since) {
+            startReread("reset");
+            continue;
+          }
+        }
         for (const c of changes) {
-          since = Math.max(since, c.seq);
+          if (typeof c.key !== "string") {
+            reject("", "key");
+            continue;
+          }
           if (typeof c.body === "string") bytes += Buffer.byteLength(c.body);
-          // One record that cannot be applied is named and skipped. Letting it throw would leave the
-          // cursor behind it, and the same record would stop every later sync.
-          try {
-            if (team && !(await isMine(c))) {
-              applyPeer(c);
-              continue;
-            }
-            if (conceptsOn && (c.kind === "decision" || c.kind === "attention" || c.kind === "note" || c.kind === "status")) {
-              await applyPulledConcept(c);
-              continue;
-            }
-            if (c.kind !== "hop" || c.deleted || typeof c.body !== "string") continue;
-            if (c.key !== c.hash || sha256(c.body) !== c.hash || Buffer.byteLength(c.body) > MAX_HOP_BYTES) {
-              reject(c.key, "invalid");
-              continue;
-            }
-            const r = insertHop(root, c.body);
-            if (r.invalid) {
-              reject(c.key, "invalid");
-              continue;
-            }
-            if (r.added) {
-              pulled += 1;
-              touchedLocal = true;
-            }
-            ledger.set(c.key, c.hash, c.seq);
-          } catch (err) {
-            // A broken connection or cache is not this record's fault: stop, so the cursor stays put.
-            if (err instanceof ProError || err?.code === "ERR_SQLITE_ERROR") throw err;
-            reject(c.key, "error");
-          }
+          apply(c);
         }
-        if (!res.more || changes.length === 0) {
-          since = Math.max(since, res.last_seq);
-          break;
-        }
-        if (since <= before) {
-          partial = "stalled";
-          break;
-        }
+        const at = changes.reduce((max, c) => Math.max(max, c.seq), since);
+        ledger.setLastSeq(res.more ? at : Math.max(at, res.last_seq));
+        ledger.checkpoint();
+        if (!res.more) return null;
+        if (at <= since) return "stalled";
       }
-      let storedSince = since;
-      if (pendingDeletes.length > 0) {
-        const live = [...ledger.all()].filter(([key, r]) => r.baseHash !== "-" && isConceptKey(key)).length;
-        if (!concepts?.confirmDeletes && deletesNeedConfirmation(pendingDeletes.length, live)) {
-          pullDeletesHeld = pendingDeletes.length;
-          // The held tombstones must come again on the next pull, so the cursor stops just before the first.
-          storedSince = Math.max(0, Math.min(since, ...pendingDeletes.map((d) => d.seq)) - 1);
-        } else {
-          for (const d of pendingDeletes) {
-            removeConceptFile(root, d.key);
-            ledger.set(d.key, "-", d.seq, d.vis);
-            records.deletedLocal += 1;
-            touchedLocal = true;
-          }
-        }
-      }
-      ledger.setLastSeq(storedSince);
-      return { pulled, partial, storedSince };
     };
 
-    let pulled = 0;
-    if (reconcile) pulled += (await runPull()).pulled;
-    buildOutgoing();
-    await runPush();
-    const tail = await runPull();
-    pulled += tail.pulled;
-    const { partial, storedSince } = tail;
-    // A pull that stopped early has not seen every tombstone, so reconcile mode must run again.
-    if (conceptsOn && partial === null) ledger.markCompleted(new Date().toISOString());
+    /** Live concept records, as both sides last agreed. */
+    const liveConcepts = () => [...ledger.all()].filter(([key, r]) => r.baseHash !== "-" && isConceptKey(key)).length;
+    /** Before this run added anything: new records must not make a mass delete look small. */
+    const liveAtStart = Math.min(liveConcepts(), Number(ledger.info("guard") ?? Infinity));
+    /** Deletes that are held stay held on the next run, also when the project grew meanwhile. */
+    const mustConfirm = (deletes) => {
+      if (concepts?.confirmDeletes || !deletesNeedConfirmation(deletes, liveAtStart)) return false;
+      ledger.setInfo("guard", String(liveAtStart));
+      return true;
+    };
+
+    /** Applies what waited for the whole pull: first deletes, then records that had no room before. */
+    const settleInbox = (before) => {
+      const deletes = [];
+      const writes = [];
+      for (const item of ledger.inboxAll()) {
+        // Records refused in this same run were just tried.
+        if (item.reason !== "wait") {
+          if (before.has(item)) writes.push(item);
+        } else if (item.change.deleted !== true) writes.push(item);
+        else if (settleDelete(item.change)) ledger.inboxDrop("", item.key);
+        else deletes.push(item.change);
+      }
+      pullDeletesHeld = mustConfirm(deletes.length) ? deletes.length : 0;
+      for (const c of pullDeletesHeld > 0 ? [] : deletes) {
+        try {
+          applyDelete(c);
+        } catch (err) {
+          if (err instanceof ProError) throw err;
+          reject(c.key, "error");
+        }
+      }
+      for (const item of writes) if (pullDeletesHeld === 0 || item.reason !== "wait") apply(item.change, { settling: true, mine: item.author === "" });
+    };
+
+    /**
+     * Ends a re-read that saw everything. Rows the server did not mention are records it no longer
+     * has; what that means depends on why the project was read again.
+     */
+    const finishReread = () => {
+      const why = reread();
+      if (!why) return;
+      const met = ledger.seen();
+      const walked = walkConcepts(root);
+      for (const [key, row] of ledger.all()) {
+        if (met.has(key) || ledger.inboxHas("", key) || ledger.isHeld(key)) continue;
+        const abs = isConceptKey(key) ? safeConceptPath(root, key) : null;
+        if (!abs) {
+          // A hop: sent again. Presence and unknown kinds: nothing depends on the row.
+          ledger.drop(key);
+          continue;
+        }
+        const cur = hasEntry(root, key) ? readConceptFile(abs) : { text: null };
+        const unchanged = cur.text !== null && sha256(cur.text) === row.baseHash;
+        if (cur.text === null && isGone(walked, root, key)) ledger.drop(key);
+        else if (why.startsWith("restore ") && cur.text !== null) settleRestored(key, row.seq, row.visibility);
+        else if (why === "away" && unchanged) ledger.inboxPut("", { key, kind: kindForKey(key), visibility: row.visibility, hash: "-", body: null, deleted: true, seq: row.seq }, "wait");
+        else if (cur.text !== null) ledger.drop(key);
+      }
+      if (why.startsWith("restore ")) ledger.setInfo("restored", why.slice("restore ".length));
+      ledger.setInfo("reconcile", null);
+      ledger.clearSeen();
+      ledger.markCompleted(new Date().toISOString());
+    };
+
+    // ------------------------------------------------------------------ push
+
+    /** Whether a hop's record must be sent. */
+    const hopNeedsPush = (hop, asks) => {
+      const row = ledger.get(hop.key);
+      if (!row) return true;
+      if (team === null) return false;
+      // Only what the file says outright changes a hop that is already stored: another device of
+      // this person may have joined the team at another time and classify the same hop differently.
+      // Two devices can say opposite things, so private always wins and team is asked for once.
+      if (row.visibility === "team") return asks === "private";
+      if (asks === "team") return row.history !== false;
+      if (row.history === false) ledger.set(hop.key, row.baseHash, row.seq, "private");
+      return false;
+    };
+
+    /** @returns {Change[]} Everything that must be sent. Deletes come first, so a full space cannot starve them. */
+    const collectChanges = () => {
+      if (folder !== null && !sameFolder(folder, folderId(root))) {
+        throw new ProError("local_error", "The project folder was moved or replaced during the sync. Nothing was deleted; the next sync reads the project again.");
+      }
+      /** @type {Change[]} */
+      const out = [];
+      const cache = full ? { fileFacts: () => null, lastFacts: ledger.lastFacts, setFileFacts: ledger.setFileFacts } : ledger;
+      const { hops, bad } = hopsToSend(root, cache, hopNeedsPush);
+      for (const hop of hops) {
+        const edited = hop.asks !== "team" && hop.replaces.some((key) => ledger.get(key)?.visibility === "private");
+        const visibility = !team || edited ? "private" : hopVisibility(hop, hop.asks, linkedAt);
+        if (visibility === "private") keptHops.add(hop.key);
+        const found = scan(hop.text);
+        // The title can carry the secret, so a held hop is named by date and time only.
+        if (found.hit) held.push({ date: hop.date, time: headingTime(hop.heading), kinds: found.kinds });
+        else out.push({ key: hop.key, kind: "hop", visibility, base: ledger.get(hop.key)?.baseHash ?? null, hash: hop.key, body: hop.wire });
+      }
+      held.push(...bad);
+      if (!conceptsOn) return out;
+
+      const local = listLocalConcepts(root, cache);
+      const skip = new Set(ledger.heldAll().map((h) => h.key));
+      for (const f of local.files) {
+        const row = ledger.get(f.key);
+        if ((row && row.baseHash === f.hash) || skip.has(f.key) || ledger.inboxHas("", f.key)) continue;
+        const got = readConceptFile(/** @type {string} */ (safeConceptPath(root, f.key)));
+        // Edited since it was listed: the next sync takes the whole edit.
+        if (got.text === null || sha256(got.text) !== f.hash) continue;
+        // The key is sent too, so it is scanned with the body.
+        const found = scan(`${f.key}\n${got.text}`);
+        if (found.hit) {
+          heldRecords.push({ path: f.key, kinds: found.kinds });
+          continue;
+        }
+        const history = team !== null && isHistory(f, linkedAt, row);
+        if (history && f.own === "team" && row && row.baseHash !== "-") keptPrivate += 1;
+        out.push({
+          key: f.key, kind: f.kind, visibility: !team || history ? "private" : f.own, base: row ? row.baseHash : null, hash: f.hash, body: got.text,
+          // An account project keeps everything private; if it moves to a team later, that is history.
+          history: team ? history : true,
+        });
+      }
+      for (const u of local.unsendable) heldRecords.push({ path: u.key, kinds: [u.reason] });
+      /** @type {Change[]} */
+      const deletes = [];
+      for (const [key, row] of ledger.all()) {
+        if (row.baseHash === "-" || !isConceptKey(key) || skip.has(key) || ledger.inboxHas("", key) || !isGone(local.walked, root, key)) continue;
+        deletes.push({ key, kind: /** @type {string} */ (kindForKey(key)), visibility: row.visibility, base: row.baseHash, hash: "-", deleted: true });
+      }
+      if (mustConfirm(deletes.length)) deletesHeld = deletes.length;
+      else out.unshift(...deletes);
+      if (local.walked.complete) {
+        const days = new Set(journalFiles(root));
+        ledger.pruneFiles((path) => (path.startsWith("journal/") ? days.has(path.slice("journal/".length)) : local.walked.keys.has(path)));
+      }
+      return out;
+    };
+
+    /** Settles a push the server refused because it holds something else. @returns {Change | null} The change to send again. */
+    const resolveConflict = (change, server) => {
+      if (!server.hash) {
+        // The server has no such record: its tombstone was purged, or it never had one.
+        ledger.drop(change.key);
+        return change.deleted || change.base === null ? null : { ...change, base: null };
+      }
+      if (change.kind === "hop") {
+        // A hop key is its own content hash, so the server already holds this hop.
+        ledger.set(change.key, server.hash, server.seq, server.visibility === "team" ? "team" : "private", server.visibility !== "team" && change.visibility === "team" ? false : null);
+        return null;
+      }
+      if (server.deleted === true) {
+        ledger.set(change.key, "-", server.seq, change.visibility);
+        return change.deleted ? null : { ...change, base: "-" };
+      }
+      // Too many conflicts for one answer: the body comes with the pull that follows.
+      if (typeof server.body !== "string") return null;
+      // The same as when it had come with a pull. An edit elsewhere wins over a delete here.
+      const { hash, seq, visibility, body } = server;
+      apply({ key: change.key, kind: change.kind, author_id: accountId, hash, seq, visibility, body }, { settling: true, mine: true });
+      return null;
+    };
+
+    const quotaExceeded = { count: 0, keys: /** @type {string[]} */ ([]) };
+    /** Set when the server answers 402 `pro_lapsed` (grace period): pushes stop, pulls still work. */
+    let paused = null;
+    /** Sequence numbers this run's own push created. */
+    const ownSeqs = new Set();
+    let conflicted = false;
+    let maxBytes = PUSH_BATCH_BYTES;
+
+    const takeResult = (change, r) => {
+      if (r.status === "ok") {
+        if (!isSeq(r.seq)) throw malformedSeq("push result");
+        ownSeqs.add(r.seq);
+        ledger.set(change.key, change.hash, r.seq, change.visibility, change.kind === "hop" || change.deleted ? null : change.history);
+        if (change.deleted) records.deletedRemote += 1;
+        else {
+          pushed += 1;
+          if (change.kind !== "hop") records.pushed += 1;
+        }
+        return null;
+      }
+      if (r.status === "conflict" && r.server) {
+        if (r.server.hash && !isSeq(r.server.seq)) throw malformedSeq("push conflict");
+        conflicted = true;
+        return resolveConflict(change, r.server);
+      }
+      if (r.status === "rejected" && r.code === "quota_exceeded") {
+        rejected += 1;
+        quotaExceeded.count += 1;
+        if (quotaExceeded.keys.length < MAX_QUOTA_KEYS) quotaExceeded.keys.push(change.key);
+      } else reject(change.key, typeof r.code === "string" ? r.code : "rejected");
+      return null;
+    };
+
+    /** @param {Change[]} batch @returns {Promise<Change[]>} Changes to send again. */
+    const sendBatch = async (batch) => {
+      let res;
+      try {
+        res = await client.push(serverProjectId, batch.map(wireChange));
+      } catch (err) {
+        if (err instanceof ProError && err.code === "pro_lapsed") {
+          paused = { reason: "pro_lapsed", graceUntil: err.graceUntil, count: 0 };
+          return [];
+        }
+        // Too slow for this much at once. A batch that did arrive is answered as unchanged next time.
+        if (!isTimeout(err) || maxBytes <= PUSH_BATCH_BYTES_FLOOR || batch.length === 1) throw err;
+        maxBytes = Math.max(PUSH_BATCH_BYTES_FLOOR, Math.floor(maxBytes / 4));
+        return send(batch);
+      }
+      lock?.check();
+      const sent = new Map(batch.map((c) => [c.key, c]));
+      const again = [];
+      for (const r of Array.isArray(res.results) ? res.results : []) {
+        const change = typeof r?.key === "string" ? sent.get(r.key) : undefined;
+        if (!change) continue;
+        sent.delete(r.key);
+        const retry = takeResult(change, r);
+        if (retry) again.push(retry);
+      }
+      ledger.flush();
+      await meet(res);
+      return again;
+    };
+
+    /** @param {Change[]} changes @returns {Promise<Change[]>} */
+    const send = async (changes) => {
+      const again = [];
+      for (const whole of pushBatches(changes, () => maxBytes)) {
+        if (paused) break;
+        // Once the space is full, only deletes still go out: they free room and are never refused.
+        const batch = quotaExceeded.count > 0 ? whole.filter((c) => c.deleted) : whole;
+        if (batch.length > 0) again.push(...(await sendBatch(batch)));
+      }
+      return again;
+    };
+
+    /**
+     * Moves the cursor over this run's own records when nobody else wrote in between, so they are
+     * not downloaded again. @returns {boolean} False when a second pull is needed.
+     */
+    const skipOwnEcho = () => {
+      const from = ledger.lastSeq();
+      const fresh = [...ownSeqs].filter((s) => s > from).sort((a, b) => a - b);
+      if (conflicted || fresh.some((s, i) => s !== from + 1 + i)) return false;
+      if (fresh.length > 0) ledger.setLastSeq(fresh[fresh.length - 1]);
+      return true;
+    };
+
+    // ------------------------------------------------------------------ the run
+
+    const earlier = new Set(ledger.inboxAll());
+    let partial = await runPull();
+    if (reread() === "first" && conceptsOn && walkConcepts(root).keys.size > 0) reconciled = true;
+    // Until a re-read has seen everything, a file here may be one that was deleted elsewhere.
+    if (partial === null || !reread()) {
+      if (conceptsOn && partial === null) {
+        finishReread();
+        settleInbox(earlier);
+      }
+      const changes = collectChanges();
+      if (changes.length > 0) {
+        lock?.check();
+        const again = await send(changes);
+        if (again.length > 0 && !paused) await send(again);
+        if (paused) paused.count = changes.length;
+        if (partial === null && !skipOwnEcho()) {
+          partial = await runPull();
+          if (conceptsOn && partial === null) {
+            finishReread();
+            settleInbox(new Set());
+          }
+        }
+      }
+    }
+    if (partial === null && deletesHeld + pullDeletesHeld === 0) ledger.setInfo("guard", null);
+    if (conceptsOn && folder === null) ledger.setInfo("root", folderId(root));
+    ledger.flush();
     for (const h of ledger.heldAll()) heldRecords.push({ path: h.key, kinds: [RESTORED_DELETED] });
-    if (touchedLocal && !personal) reindexBundle({ root, id: localId, home, env });
+    if (touchedLocal && !concepts?.personal) reindexBundle({ root, id: localId, home, env });
     return {
-      pushed, pulled: pulled + records.pulled, rejected, rejectedRecords, held, heldRecords, deletesHeld, pullDeletesHeld, reconcile, records, lastSeq: storedSince, quotaExceeded, partial, paused,
-      peers: { written: peers.written, removed: peers.removed, presence: peers.presence, authors: [...peers.authors] },
+      pushed, pulled: pulledHops + records.pulled, rejected, rejectedRecords, held, heldRecords, deletesHeld, pullDeletesHeld,
+      reconcile: Boolean(reconciled) || ledger.heldAll().length > 0, records, lastSeq: ledger.lastSeq(), quotaExceeded, partial, paused, keptPrivate, accountId, deviceId, linkedAt,
+      // After a run that did not see everything, a hop without a row may be one that is private elsewhere.
+      storedVisibility: (key) => ledger.get(key)?.visibility ?? (keptHops.has(key) || partial !== null || reread() ? "private" : null),
+      peers: overlay ? { ...overlay.counts, authors: [...overlay.counts.authors] } : { written: 0, removed: 0, presence: 0, authors: [] },
     };
   } finally {
     ledger.close();
-  }
-}
-
-/**
- * Takes the per-project background lock. Returns a release function, or null when another
- * run holds it.
- * @param {string} home @param {string} id @param {NodeJS.ProcessEnv} env
- * @returns {(() => void) | null}
- */
-export function acquireBackgroundLock(home, id, env) {
-  const lock = cachePath(home, id, env, "lock");
-  mkdirSync(dirname(lock), { recursive: true });
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      const fd = openSync(lock, "wx");
-      writeFileSync(fd, `${process.pid}\n`);
-      closeSync(fd);
-      return () => {
-        try {
-          unlinkSync(lock);
-        } catch {
-          // already gone
-        }
-      };
-    } catch (err) {
-      if (err?.code !== "EEXIST") return null;
-      try {
-        if (Date.now() - statSync(lock).mtimeMs < LOCK_STALE_MS) return null;
-        unlinkSync(lock);
-      } catch {
-        return null;
-      }
+    // What a teammate took back must not stay readable in the search index either.
+    if (overlay && (overlay.counts.cleared || overlay.counts.removed > 0)) {
+      clearTeamIndex(home, localId, env);
+      dropPeerIndex(team.projectDir);
     }
-  }
-  return null;
-}
-
-/**
- * What a sync run works on: a git-bound project, or the non-git personal bundle.
- * @typedef {{
- *   where: import("./resolve.mjs").WhereData,
- *   localId: string,
- *   name: string,
- *   origin: string | null,
- *   serverProjectId: string | null,
- *   personal: boolean,
- *   teamLinkedAt?: string | null,
- *   purgedFrom?: string | null,
- *   proProfile?: string | null,
- *   restoredAt?: string | null,
- * }} ProTarget
- */
-
-/** Id used for the personal bundle's cache files. A UUID binding can never equal it. */
-export const PERSONAL_LOCAL_ID = "personal";
-
-/**
- * Resolves the bundle for a Pro command.
- * @param {{ cwd: string, home: string, env: NodeJS.ProcessEnv, dir?: string | null, write?: boolean }} ctx
- * @returns {{ ok: true, data: ProTarget } | { ok: false, error: { code: string, message: string, hint?: string } }}
- */
-export function resolveProTarget({ cwd, home, env, dir = null, write = false }) {
-  const resolved = resolveBundle({ cwd, home, env, dir, write });
-  if (!resolved.ok) return resolved;
-  const where = resolved.data;
-  if (where.id) {
-    const binding = loadBindings(home).bindings.find((b) => b.id === where.id);
-    if (binding) {
-      return { ok: true, data: { where, localId: where.id, name: binding.name, origin: binding.origins?.[0] ?? null, serverProjectId: binding.serverProjectId ?? null, personal: false, teamLinkedAt: binding.teamLinkedAt ?? null, purgedFrom: binding.purgedFrom ?? null, proProfile: binding.proProfile ?? null, restoredAt: binding.restoredAt ?? null } };
-    }
-  } else if (where.mode === "personal") {
-    return { ok: true, data: { where, localId: PERSONAL_LOCAL_ID, name: "personal", origin: null, serverProjectId: getPersonalServerProject(home), personal: true, proProfile: loadBindings(home).personal?.proProfile ?? null, restoredAt: getPersonalRestoredAt(home) } };
-  }
-  return { ok: false, error: { code: "no-project", message: "This directory is not bound to a Mental project.", hint: "Run `mental where` inside a git repository first." } };
-}
-
-/**
- * Stores or clears the link from a target to a Pro project.
- * @param {string} home @param {ProTarget} target @param {string | null} serverProjectId
- */
-export function setTargetLink(home, target, serverProjectId) {
-  if (target.personal) setPersonalServerProject(home, serverProjectId);
-  else setBindingServerProject(home, target.localId, serverProjectId);
-}
-
-/** Removes the last-run state file of a project. @param {string} home @param {string} id @param {NodeJS.ProcessEnv} env */
-export function clearSyncState(home, id, env) {
-  try {
-    unlinkSync(cachePath(home, id, env, "json"));
-  } catch {
-    // none recorded
-  }
-}
-
-/**
- * Starts a detached `mental sync --background` after a successful command, at most once per
- * 60 s per project. Does nothing without valid credentials and a linked project. Never throws
- * and never waits: the calling command's output and exit code are not affected.
- * `force` skips the 60 s gap (`mental focus` wants its claim out now) but keeps a 10 s floor and never starts while a run holds the lock.
- * @param {{ cwd: string, home: string | null, env: NodeJS.ProcessEnv, dir?: string | null, force?: boolean }} ctx
- * @returns {boolean} Whether a process was spawned.
- */
-export function maybeStartBackgroundSync({ cwd, home, env, dir = null, force = false }) {
-  try {
-    if (!home || env.MENTAL_PRO_BACKGROUND === "0") return false;
-    const target = resolveProTarget({ cwd, home, env, dir });
-    if (!target.ok || !target.data.serverProjectId) return false;
-    // Only the pinned profile counts: a project pinned to a missing profile never syncs as another.
-    if (!chooseProfile(home, { pinned: target.data.proProfile }).ok) return false;
-    const id = target.data.localId;
-    const stamp = cachePath(home, id, env, "stamp");
-    if (!force && existsSync(stamp) && Date.now() - statSync(stamp).mtimeMs < BACKGROUND_INTERVAL_MS) return false;
-    if (force) {
-      // A forced start still has a floor: a loop of `mental focus` must not spawn a process per call.
-      // The run that holds the lock, or the next trigger after the floor, carries the change.
-      const forced = cachePath(home, id, env, "forced");
-      if (existsSync(forced) && Date.now() - statSync(forced).mtimeMs < FORCED_FLOOR_MS) return false;
-      const lock = cachePath(home, id, env, "lock");
-      if (existsSync(lock) && Date.now() - statSync(lock).mtimeMs < LOCK_STALE_MS) return false;
-      mkdirSync(dirname(forced), { recursive: true });
-      writeFileSync(forced, `${new Date().toISOString()}\n`);
-    }
-    mkdirSync(dirname(stamp), { recursive: true });
-    writeFileSync(stamp, `${new Date().toISOString()}\n`);
-    utimesSync(stamp, new Date(), new Date());
-    const cli = fileURLToPath(new URL("../cli.mjs", import.meta.url));
-    const args = [cli, "sync", "--background"];
-    if (dir) args.push("--dir", dir);
-    spawn(process.execPath, args, { cwd, env, detached: true, stdio: "ignore", windowsHide: true }).unref();
-    return true;
-  } catch {
-    return false;
   }
 }

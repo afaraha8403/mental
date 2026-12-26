@@ -13,7 +13,7 @@ describe("push outcomes", () => {
     const { device, project } = await setup();
     const r = await push(device.token, project, [await change({ key: "a", body: "hello" })]);
     expect(r.status).toBe(200);
-    expect(r.body).toEqual({ ok: true, results: [{ key: "a", status: "ok", seq: 1 }], last_seq: 1 });
+    expect(r.body).toMatchObject({ ok: true, results: [{ key: "a", status: "ok", seq: 1 }], last_seq: 1 });
     const g = await pull(device.token, project);
     expect(g.body.changes).toHaveLength(1);
     expect(g.body.changes[0]).toMatchObject({ key: "a", kind: "hop", visibility: "team", body: "hello", deleted: false, seq: 1 });
@@ -63,7 +63,7 @@ describe("push outcomes", () => {
     await push(device.token, project, [v1]);
     const stale = await change({ key: "a", body: "mine", base: "f".repeat(64) });
     const r = res0(await push(device.token, project, [stale]));
-    expect(r).toEqual({ key: "a", status: "conflict", server: { hash: v1.hash, body: "one", deleted: false, seq: 1 } });
+    expect(r).toEqual({ key: "a", status: "conflict", server: { hash: v1.hash, body: "one", deleted: false, seq: 1, visibility: "team" } });
     expect((await pull(device.token, project)).body.changes[0].body).toBe("one");
   });
 
@@ -78,7 +78,7 @@ describe("push outcomes", () => {
   it("conflicts when base names a record that does not exist", async () => {
     const { device, project } = await setup();
     const r = res0(await push(device.token, project, [await change({ key: "ghost", body: "x", base: "a".repeat(64) })]));
-    expect(r).toEqual({ key: "ghost", status: "conflict", server: { hash: null, body: null, deleted: false, seq: 0 } });
+    expect(r).toEqual({ key: "ghost", status: "conflict", server: { hash: null, body: null, deleted: false, seq: 0, visibility: null } });
   });
 
   it("deletes with a '-' tombstone, serves it, and refuses a recreate with base null", async () => {
@@ -92,7 +92,7 @@ describe("push outcomes", () => {
     expect(g.body.changes[0]).toMatchObject({ key: "a", hash: "-", body: null, deleted: true, seq: 2 });
 
     const naive = res0(await push(device.token, project, [await change({ key: "a", body: "again", base: null })]));
-    expect(naive).toEqual({ key: "a", status: "conflict", server: { hash: "-", body: null, deleted: true, seq: 2 } });
+    expect(naive).toEqual({ key: "a", status: "conflict", server: { hash: "-", body: null, deleted: true, seq: 2, visibility: "team" } });
   });
 
   it("recreates after a tombstone with base '-'", async () => {
@@ -280,7 +280,7 @@ describe("changes", () => {
     const since = await pull(device.token, project, "?since=2");
     expect(since.body.changes.map((c: any) => c.key)).toEqual(["c", "a"]);
     const caughtUp = await pull(device.token, project, "?since=4");
-    expect(caughtUp.body).toEqual({ ok: true, changes: [], last_seq: 4, more: false });
+    expect(caughtUp.body).toMatchObject({ ok: true, changes: [], last_seq: 4, more: false });
   });
 
   it("pages with limit and more, and a client following last_seq sees every record once", async () => {
@@ -441,7 +441,7 @@ describe("visibility", () => {
     await push(owner.device.token, project, [v]);
     // The mate's "k" is their own record (author-scoped): base mismatch reports an empty server side.
     const r = res0(await push(mate.device.token, project, [await change({ key: "k", deleted: true, base: v.hash })]));
-    expect(r).toEqual({ key: "k", status: "conflict", server: { hash: null, body: null, deleted: false, seq: 0 } });
+    expect(r).toEqual({ key: "k", status: "conflict", server: { hash: null, body: null, deleted: false, seq: 0, visibility: null } });
     expect((await pull(owner.device.token, project)).body.changes[0].deleted).toBe(false);
   });
 

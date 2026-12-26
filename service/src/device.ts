@@ -97,9 +97,9 @@ export async function pollToken(ctx: Ctx): Promise<Response> {
 
   // Approved: the status flip is the single-use gate, so a parallel poll gets nothing.
   const claimed = await ctx.env.DB.prepare(
-    // A locked account (being merged away or deleted) gets no new device from a code approved before the lock.
+    // An account that is being deleted gets no new device from a code approved before the lock.
     `UPDATE device_codes SET status = 'used' WHERE device_code_hash = ?1 AND status = 'approved'
-       AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = device_codes.account_id AND a.deleted_at IS NULL AND a.merging_at IS NULL)
+       AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = device_codes.account_id AND a.deleted_at IS NULL)
      RETURNING account_id, join_ticket_id, approver_device_id`,
   )
     .bind(hash)
@@ -247,6 +247,7 @@ async function decide(
   input: unknown,
   status: "approved" | "denied",
   approver: { deviceId: string; name: string } | null = null,
+  sessionHash: string | null = null,
 ): Promise<Response> {
   await shield(ctx.env, `uc:${accountId}`);
   const code = userCodeFrom(input);
@@ -266,7 +267,7 @@ async function decide(
     await announceNewDevice(ctx.env, accountId, approver, { name: request.name, platform: request.platform }, {
       network: approver ? null : ipPrefix(clientIp(ctx.request)),
       country,
-    });
+    }, sessionHash);
   }
   return ok();
 }
@@ -275,7 +276,7 @@ async function decide(
 export async function dashApprove(ctx: Ctx): Promise<Response> {
   const session = await requireSession(ctx);
   const body = await readJson(ctx.request);
-  return decide(ctx, session.accountId, body.user_code, "approved");
+  return decide(ctx, session.accountId, body.user_code, "approved", null, session.sessionHash);
 }
 
 /** POST /v1/dash/device/deny: denies a pending request. */

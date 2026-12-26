@@ -1,6 +1,8 @@
 import { type Ctx, requireDevice, requireSession } from "./auth";
 import { newId } from "./crypto";
 import { ApiError, ok, readJson, requireString } from "./http";
+import { github } from "./platform-github";
+import { linkProjects } from "./repo-access";
 import { authorizeProject, spaceStub } from "./spaces";
 import { deleteTeamProject, managedProject, renameTeamProject, teamHandles } from "./teams";
 
@@ -18,10 +20,15 @@ interface ProjectRow {
 }
 
 // A project is visible to its account owner and to active members (team projects).
+// Written as a list of ids, so the database looks up this account's projects instead of testing every one.
 const ACCESSIBLE = `(
-  p.deleted_at IS NULL AND (
-    (p.owner_type = 'account' AND p.owner_id = ?1)
-    OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.account_id = ?1 AND m.status = 'active')
+  p.deleted_at IS NULL AND p.id IN (
+    SELECT id FROM projects WHERE owner_type = 'account' AND owner_id = ?1
+    UNION ALL
+    SELECT m.project_id FROM project_members m
+      JOIN projects q ON q.id = m.project_id AND q.owner_type = 'team'
+      JOIN team_members t ON t.team_id = q.owner_id AND t.account_id = m.account_id AND t.status = 'active'
+    WHERE m.account_id = ?1 AND m.status = 'active'
   )
 )`;
 
@@ -67,6 +74,7 @@ export async function insertProject(
       env.DB.prepare(
         "INSERT INTO project_origins (project_id, origin_norm) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM projects WHERE id = ?1)",
       ).bind(id, origin),
+      linkProjects(env, github(env), accountId),
     );
   }
   try {
@@ -167,6 +175,9 @@ export async function dashRenameProject(ctx: Ctx): Promise<Response> {
  *    was authorized before the lock and reaches the space only now.
  * 3. Remove: the D1 rows go (origins, members and tickets cascade).
  *
+ * With `personal: true` the call deletes only a project of the account itself: a page that was opened
+ * before the project moved to a team must not delete the notes of the whole team.
+ *
  * A failed wipe unlocks the project so the call can be retried. A crash
  * between 1 and 3 leaves a locked project that the hourly cleanup finishes
  * (and keeps locked while it keeps failing). A team project goes through
@@ -175,7 +186,7 @@ export async function dashRenameProject(ctx: Ctx): Promise<Response> {
 export async function dashDeleteProject(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireSession(ctx);
   const body = await readJson(ctx.request);
-  if (await isTeamProject(ctx.env, ctx.params.id)) return deleteTeamProject(ctx, accountId, body);
+  if (body.personal !== true && (await isTeamProject(ctx.env, ctx.params.id))) return deleteTeamProject(ctx, accountId, body);
   const project = await ownedProject(ctx.env, accountId, ctx.params.id, true);
   if (typeof body.confirm !== "string" || body.confirm !== project.name) {
     throw new ApiError(400, "bad_request", "confirm must be the exact project name");
@@ -246,15 +257,15 @@ export async function addOrigin(ctx: Ctx): Promise<Response> {
   const origin = validOrigin((await readJson(ctx.request)).origin);
   await originManager(ctx, accountId);
   // Cap and insert in one statement, like project creation.
-  const res = await ctx.env.DB.prepare(
+  const insert = ctx.env.DB.prepare(
     `INSERT INTO project_origins (project_id, origin_norm)
      SELECT ?1, ?2
      WHERE (SELECT COUNT(*) FROM project_origins WHERE project_id = ?1) < ?3
        AND EXISTS (SELECT 1 FROM projects WHERE id = ?1 AND deleted_at IS NULL)
      ON CONFLICT DO NOTHING`,
   )
-    .bind(ctx.params.id, origin, MAX_ORIGINS_PER_PROJECT)
-    .run();
+    .bind(ctx.params.id, origin, MAX_ORIGINS_PER_PROJECT);
+  const [res] = await ctx.env.DB.batch([insert, linkProjects(ctx.env, github(ctx.env), accountId)]);
   if (res.meta.changes === 0) {
     const has = await ctx.env.DB.prepare(
       "SELECT 1 AS yes FROM project_origins WHERE project_id = ? AND origin_norm = ?",
@@ -274,32 +285,57 @@ export async function removeOrigin(ctx: Ctx): Promise<Response> {
   const origin = ctx.url.searchParams.get("origin");
   if (!origin) throw new ApiError(400, "bad_request", "origin is required");
   await originManager(ctx, accountId);
-  await ctx.env.DB.prepare("DELETE FROM project_origins WHERE project_id = ? AND origin_norm = ?")
-    .bind(ctx.params.id, origin.trim())
-    .run();
+  await ctx.env.DB.batch([
+    ctx.env.DB.prepare("UPDATE projects SET repository_id = NULL, repository_origin = NULL WHERE id = ? AND repository_origin = ?").bind(ctx.params.id, origin.trim()),
+    ctx.env.DB.prepare("DELETE FROM project_origins WHERE project_id = ? AND origin_norm = ?").bind(ctx.params.id, origin.trim()),
+  ]);
   return ok();
 }
 
-/** GET /v1/dash/projects: projects of the signed-in account with their origins. */
+/**
+ * GET /v1/dash/projects: every project the signed-in account can see, with its origins. That is
+ * its own account projects, the team projects it is an active member of, and every project of a
+ * team it owns or administers. Each row says whose it is (`team`, null for a personal project), how
+ * many people are in it (`member_count`), the account's own standing (`my_role` in the project,
+ * `team_role` in the team) and the join policy. The API keeps no activity time per project.
+ */
 export async function dashProjects(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireSession(ctx);
+  const visible = `(
+    p.deleted_at IS NULL AND (
+      (p.owner_type = 'account' AND p.owner_id = ?1)
+      OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.account_id = ?1 AND m.status = 'active')
+      OR (p.owner_type = 'team' AND EXISTS (SELECT 1 FROM team_members a WHERE a.team_id = p.owner_id AND a.account_id = ?1 AND a.status = 'active' AND a.role != 'member'))
+    )
+  )`;
   const [projects, origins] = await ctx.env.DB.batch([
     ctx.env.DB.prepare(
-      `SELECT p.id, p.name, p.kind, p.owner_type, p.created_at FROM projects p
-       WHERE ${ACCESSIBLE} ORDER BY p.created_at, p.id`,
+      `SELECT p.id, p.name, p.kind, p.owner_type, p.created_at, p.join_policy,
+         CASE WHEN p.owner_type = 'team' THEN p.owner_id END AS team_id,
+         t.name AS team_name,
+         (SELECT a.role FROM team_members a WHERE a.team_id = p.owner_id AND a.account_id = ?1 AND a.status = 'active') AS team_role,
+         (SELECT m.role FROM project_members m WHERE m.project_id = p.id AND m.account_id = ?1 AND m.status = 'active') AS my_role,
+         CASE WHEN p.owner_type = 'team'
+           THEN (SELECT COUNT(*) FROM project_members m JOIN team_members a ON a.team_id = p.owner_id AND a.account_id = m.account_id AND a.status = 'active'
+                 WHERE m.project_id = p.id AND m.status = 'active')
+           ELSE 1 END AS member_count
+       FROM projects p LEFT JOIN teams t ON p.owner_type = 'team' AND t.id = p.owner_id
+       WHERE ${visible} ORDER BY p.created_at, p.id`,
     ).bind(accountId),
     ctx.env.DB.prepare(
       `SELECT o.project_id, o.origin_norm FROM project_origins o JOIN projects p ON p.id = o.project_id
-       WHERE ${ACCESSIBLE} ORDER BY o.origin_norm`,
+       WHERE ${visible} ORDER BY o.origin_norm`,
     ).bind(accountId),
   ]);
   const byProject = new Map<string, string[]>();
   for (const row of origins.results as { project_id: string; origin_norm: string }[]) {
     byProject.set(row.project_id, [...(byProject.get(row.project_id) ?? []), row.origin_norm]);
   }
+  type Row = ProjectRow & { join_policy: string; team_id: string | null; team_name: string | null; team_role: string | null; my_role: string | null; member_count: number };
   return ok({
-    projects: (projects.results as unknown as ProjectRow[]).map((p) => ({
+    projects: (projects.results as unknown as Row[]).map(({ team_id, team_name, ...p }) => ({
       ...p,
+      team: team_id ? { id: team_id, name: team_name } : null,
       origins: byProject.get(p.id) ?? [],
     })),
   });

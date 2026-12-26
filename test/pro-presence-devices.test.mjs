@@ -30,10 +30,11 @@ async function secondDevice(t) {
 const livePresence = (t, account) => serverRecords(t.fake, t.pid).filter((r) => r.kind === "presence" && r.author_id === account && !r.deleted);
 const presenceFiles = (viewer, who) => walkFiles(viewer.overlay(who)).filter((f) => f.startsWith("presence"));
 
-test("two devices of one account publish distinct presence keys; the legacy key is tombstoned once per device", async () => {
+test("two devices of one account publish distinct presence keys; a legacy record is tombstoned once", async () => {
   const t = await m4Team();
   try {
     const ali2 = await secondDevice(t);
+    t.fake.inject(t.pid, { author_id: t.ali.account, key: "presence", kind: "presence", body: JSON.stringify({ v: 1, branch: "from-old-cli" }) });
     await t.ali.publish();
     await ali2.publish();
     const live = livePresence(t, t.ali.account);
@@ -42,10 +43,10 @@ test("two devices of one account publish distinct presence keys; the legacy key 
     for (const r of live) assert.match(r.key, /^presence\/dev_[A-Za-z0-9]+$/);
     assert.equal(serverRecords(t.fake, t.pid).find((r) => r.key === "presence" && r.author_id === t.ali.account)?.deleted, true, "the legacy key is a tombstone");
     const tombstones = () => pushedChanges(t.fake).filter((c) => c.key === "presence" && c.deleted).length;
-    assert.equal(tombstones(), 2);
+    assert.equal(tombstones(), 1);
     await t.ali.focus("Another task", ["--path", "x.ts"]);
     await t.ali.publish();
-    assert.equal(tombstones(), 2, "a later publish never tombstones the legacy key again");
+    assert.equal(tombstones(), 1, "a later publish never tombstones the legacy key again");
   } finally {
     await t.close();
   }

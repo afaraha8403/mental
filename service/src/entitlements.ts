@@ -4,11 +4,14 @@ import { ApiError } from "./http";
 export const GRACE_DAYS = 14;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** Days after the grace period during which the team notes of a repository can still be exported. */
+export const EXPORT_DAYS = 30;
+
 /**
- * Where an active Pro comes from: the account's own row, the team's own row,
- * or the row of an active owner of the team (`owner`, inherited).
+ * Where an active Pro comes from: the account's own row, the team's own row, the
+ * row of an active owner of the team (`owner`, inherited), or the row of the repository.
  */
-export type ProSource = "account" | "team" | "owner";
+export type ProSource = "account" | "team" | "owner" | "repository";
 
 /**
  * Pro state as the API shows it.
@@ -27,7 +30,7 @@ export interface ProState {
 }
 
 interface Row {
-  owner_type: "account" | "team";
+  owner_type: "account" | "team" | "repository";
   ends_at: number | null;
   /** True for an account row that counts only because its account owns the team. */
   inherited?: boolean;
@@ -38,7 +41,7 @@ const NONE: ProState = { active: false, source: null, ends_at: null, grace_until
 /** Picks the state from candidate rows: an active row wins; otherwise the latest-ended row decides grace. */
 function resolve(rows: Row[], now: number): ProState {
   const sourceOf = (r: Row, inherited: boolean | undefined): ProSource =>
-    r.owner_type === "team" ? "team" : inherited ? "owner" : "account";
+    r.owner_type !== "account" ? r.owner_type : inherited ? "owner" : "account";
   const active = rows.filter((r) => r.ends_at === null || r.ends_at > now);
   if (active.length > 0) {
     // Prefer the open-ended row, then the one that lasts longest, then the team's own over an inherited one.
@@ -88,9 +91,44 @@ export async function teamPro(env: Env, teamId: string, now = Date.now()): Promi
   );
 }
 
-/** Pro state for the owner of a project. */
-export function ownerPro(env: Env, ownerType: "account" | "team", ownerId: string): Promise<ProState> {
-  return ownerType === "team" ? teamPro(env, ownerId) : accountPro(env, ownerId);
+/**
+ * Pro state for the owner of a project, by the rules of {@link accountPro} and {@link teamPro}, as
+ * a statement that a caller can put in a batch with its own. `JOIN` keeps SQLite's join order as
+ * written; without statistics it would read the entitlements of every account first.
+ */
+export function projectPro(env: Env, projectId: string, now = Date.now()): { statement: D1PreparedStatement; state: (rows: unknown[]) => ProState } {
+  return {
+    statement: env.DB.prepare(
+      `SELECT e.owner_type, e.ends_at, 0 AS inherited FROM projects p
+         CROSS JOIN entitlements e ON e.owner_type = p.owner_type AND e.owner_id = p.owner_id AND e.feature = 'pro' AND e.starts_at <= ?2
+       WHERE p.id = ?1
+       UNION ALL
+       SELECT e.owner_type, e.ends_at, 1 AS inherited FROM projects p
+         CROSS JOIN team_members m ON m.team_id = p.owner_id AND m.role = 'owner' AND m.status = 'active'
+         CROSS JOIN entitlements e ON e.owner_type = 'account' AND e.owner_id = m.account_id AND e.feature = 'pro' AND e.starts_at <= ?2
+       WHERE p.id = ?1 AND p.owner_type = 'team'`,
+    ).bind(projectId, now),
+    state: (rows) =>
+      resolve(
+        (rows as { owner_type: "account" | "team"; ends_at: number | null; inherited: number }[]).map((r) => ({ ...r, inherited: r.inherited === 1 })),
+        now,
+      ),
+  };
+}
+
+/** Pro state of a repository, by its own rows, as a statement for a batch like {@link projectPro}. */
+export function repositoryPro(env: Env, repositoryId: string, now = Date.now()): { statement: D1PreparedStatement; state: (rows: unknown[]) => ProState } {
+  return {
+    statement: env.DB.prepare(
+      "SELECT owner_type, ends_at FROM entitlements WHERE owner_type = 'repository' AND owner_id = ?1 AND feature = 'pro' AND starts_at <= ?2",
+    ).bind(repositoryId, now),
+    state: (rows) => resolve(rows as Row[], now),
+  };
+}
+
+/** Whether the team notes of a repository can be exported: from the start of its plan until {@link EXPORT_DAYS} after the grace period. */
+export function canExport(state: ProState, now = Date.now()): boolean {
+  return state.active || (state.ends_at !== null && now < state.ends_at + (GRACE_DAYS + EXPORT_DAYS) * DAY_MS);
 }
 
 /** Returns true when the account holds Pro right now. */

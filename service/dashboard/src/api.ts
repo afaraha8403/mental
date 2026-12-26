@@ -6,6 +6,8 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    /** Extra fields of the error envelope, such as the `project` an `origin_conflict` names. */
+    readonly extra: Record<string, unknown> = {},
   ) {
     super(message);
     this.name = 'ApiError';
@@ -27,6 +29,14 @@ export interface Notice {
   at: number;
   detail: Record<string, unknown>;
   read: boolean;
+  /** True when this browser session caused the notice (for example it approved the device). */
+  by_this_session: boolean;
+}
+
+/** An open "Request access" ask for Pro. */
+export interface AccessRequest {
+  created_at: number;
+  message: string | null;
 }
 
 export interface Me {
@@ -37,8 +47,12 @@ export interface Me {
   };
   entitlements: { feature: string; source: string; starts_at: number; ends_at: number | null }[];
   pro: ProState;
-  has_recovery_code: boolean;
+  /** Teams the account is in that have active Pro, also when the account has no Pro of its own. */
+  team_pro: { id: string; name: string }[];
   notices: Notice[];
+  access_request: AccessRequest | null;
+  /** The GitHub user that signs in to this account. */
+  github: { login: string } | null;
 }
 
 export interface DeviceRequest {
@@ -81,6 +95,11 @@ export interface Device {
   cloned_at: number | null;
 }
 
+export type TeamRole = 'owner' | 'admin' | 'member';
+export type ProjectRole = 'maintainer' | 'member';
+export type JoinPolicy = 'admin' | 'request';
+
+/** One row of the Projects list: a personal project (`team` null) or a team project. */
 export interface Project {
   id: string;
   name: string;
@@ -88,11 +107,39 @@ export interface Project {
   owner_type: string;
   origins: string[];
   created_at: number;
+  team: { id: string; name: string } | null;
+  /** People in the project. A personal project has one. */
+  member_count: number;
+  /** The viewer's role in the project; null for a personal project and for a team admin who has not joined it. */
+  my_role: ProjectRole | null;
+  team_role: TeamRole | null;
+  join_policy: JoinPolicy;
 }
 
-export type TeamRole = 'owner' | 'admin' | 'member';
-export type ProjectRole = 'maintainer' | 'member';
-export type JoinPolicy = 'admin' | 'request';
+/** The project page: the project, the viewer's standing in it and the members the viewer may see. */
+export interface ProjectDetail {
+  project: {
+    id: string;
+    name: string;
+    kind: string;
+    owner_type: string;
+    join_policy: JoinPolicy;
+    created_at: number;
+    origins: string[];
+    team: { id: string; name: string; pro: boolean } | null;
+  };
+  me: {
+    project_role: ProjectRole | null;
+    project_status: 'active' | 'requested' | 'removed' | null;
+    team_role: TeamRole | null;
+    /** May rename, change the join policy and add or remove members. */
+    can_manage: boolean;
+    can_delete: boolean;
+    /** The owner of a personal repository project may move it to a team. */
+    can_move: boolean;
+  };
+  members: { account_id: string; handle: string; email?: string; role: ProjectRole; status: string }[];
+}
 
 export interface TeamSummary {
   id: string;
@@ -131,6 +178,8 @@ export interface TeamInvite {
   role: 'admin' | 'member';
   status: InviteStatus;
   projects: string[];
+  /** Ids of the team projects the invite also admits the person to. */
+  project_ids: string[];
   expires_at: number | null;
 }
 
@@ -161,12 +210,6 @@ export interface ProjectMember {
   status: 'active' | 'requested' | string;
 }
 
-/** Project → Members. Not in Appendix C: `GET /v1/dash/projects/:id/members`. */
-export interface ProjectMembers {
-  project: { id: string; name: string; team_id: string; join_policy: JoinPolicy };
-  members: ProjectMember[];
-}
-
 export interface InviteSummary {
   team_name: string;
   inviter_handle: string;
@@ -181,6 +224,48 @@ export interface AcceptResult {
   projects: JoinTarget[];
   /** Ticket expiry in ms. Appendix C says 30 minutes but does not return it; the page assumes now + 30 minutes. */
   expires_at: number | null;
+}
+
+/** An organization whose repositories GitHub does not show Mental now. */
+export interface RepositoryProblem {
+  owner: string;
+  reason: 'suspended' | 'sign_in';
+  /** For `sign_in`: the organization's single sign-on page. */
+  url: string | null;
+}
+
+/** One repository with the Mental app, or one own project. */
+export interface Repository {
+  /** Null while the repository is known only from an own project. */
+  id: string | null;
+  name: string;
+  /** Null when the project is not a repository on GitHub. */
+  app: 'installed' | 'suspended' | 'not_installed' | null;
+  permission: 'read' | 'push' | 'admin' | null;
+  archived: boolean;
+  /** Why team sync is stopped; null when it is not. */
+  frozen: 'new_owner' | 'app_removed' | 'deleted' | null;
+  /** The viewer's own synced notes of this repository. */
+  project: { id: string; name: string } | null;
+}
+
+export interface RepositoryList {
+  /** `sign_in_again` and `unavailable` answer what Mental knew at `checked_at`. */
+  status: 'current' | 'sign_in_again' | 'unavailable';
+  checked_at: number | null;
+  problems: RepositoryProblem[];
+  /** True when GitHub has more repositories than Mental reads. */
+  truncated: boolean;
+  repositories: Repository[];
+}
+
+/** One line of the note list. `at` is an ISO time, or only a day (YYYY-MM-DD) for a journal entry. */
+export interface NoteRow {
+  key: string;
+  kind: 'hop' | 'decision' | 'attention' | 'note';
+  title: string;
+  status: string | null;
+  at: string;
 }
 
 async function request<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<T> {
@@ -203,13 +288,14 @@ async function request<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?
   } catch {
     // Non-JSON body: handled below as a bad response.
   }
-  const envelope = data as { ok?: boolean; error?: { code?: unknown; message?: unknown } } | null;
+  const envelope = data as { ok?: boolean; error?: Record<string, unknown> } | null;
   if (!res.ok || envelope?.ok !== true) {
-    const e = envelope?.error;
+    const { code, message, ...extra } = envelope?.error ?? {};
     throw new ApiError(
       res.status,
-      typeof e?.code === 'string' ? e.code : 'bad_response',
-      typeof e?.message === 'string' ? e.message : `Request failed (${res.status}).`,
+      typeof code === 'string' ? code : 'bad_response',
+      typeof message === 'string' ? message : `Request failed (${res.status}).`,
+      extra,
     );
   }
   return data as T;
@@ -219,12 +305,6 @@ const post = (path: string, body?: unknown) => request<{ ok: true }>('POST', pat
 const enc = encodeURIComponent;
 /** A raw JSON envelope. Each mapper below narrows it into the typed shapes above. */
 type Raw = Record<string, any>;
-
-
-function recoveryCode(r: Raw): string | null {
-  const c = r.recovery_code ?? r.account?.recovery_code;
-  return typeof c === 'string' && c ? c : null;
-}
 
 function toNotice(n: Raw): Notice {
   let detail: unknown = n.detail ?? n.detail_json ?? {};
@@ -241,6 +321,7 @@ function toNotice(n: Raw): Notice {
     at: n.at ?? n.created_at ?? 0,
     detail: detail && typeof detail === 'object' ? (detail as Record<string, unknown>) : {},
     read: n.read_at != null || n.read === true,
+    by_this_session: n.by_this_session === true,
   };
 }
 
@@ -273,26 +354,18 @@ async function toMe(): Promise<Me> {
     account: r.account,
     entitlements,
     pro,
-    has_recovery_code: Boolean(r.has_recovery_code),
+    team_pro: Array.isArray(r.team_pro) ? (r.team_pro as Me['team_pro']) : [],
     notices: ((r.notices ?? []) as Raw[]).map(toNotice),
+    access_request: r.access_request ?? null,
+    github: r.github && typeof r.github.login === 'string' ? { login: r.github.login as string } : null,
   };
 }
 
 const core = {
   me: toMe,
-  login: (email: string) => post('/auth/login', { email }),
-  /** `recovery_code` is set once, when the sign-in created the account. */
-  verify: async (token: string) => {
-    const r = await request<Raw>('POST', '/auth/verify', { token });
-    return { account: r.account as { id: string; email: string; created: boolean }, recovery_code: recoveryCode(r) };
-  },
-  /** `same_account`: null = this browser has no session, false = a different account, true = the same account. */
-  linkInfo: (token: string) =>
-    request<{ ok: true; email_masked: string; same_account: boolean | null }>(
-      'GET',
-      `/auth/link-info?token=${enc(token)}`,
-    ),
   logout: () => post('/auth/logout'),
+  /** Asks the maintainer for Pro. A repeat returns the request that is already open. */
+  requestAccess: async (): Promise<AccessRequest> => (await request<Raw>('POST', '/v1/pro/access-request', {})).request as AccessRequest,
   revokeAllSessions: () => post('/v1/dash/sessions/revoke-all'),
   deviceRequest: async (userCode: string): Promise<DeviceRequestResponse> => {
     const r = await request<Raw>('GET', `/v1/dash/device?user_code=${enc(userCode)}`);
@@ -325,7 +398,37 @@ const core = {
   revokeDevice: (id: string, also: string[] = []) => post(`/v1/dash/devices/${encodeURIComponent(id)}/revoke`, { also }),
   revokeAllDevices: () => post('/v1/dash/devices/revoke-all', {}),
   renameDevice: (id: string, name: string) => post(`/v1/dash/devices/${encodeURIComponent(id)}/rename`, { name }),
-  projects: () => request<{ ok: true; projects: Project[] }>('GET', '/v1/dash/projects'),
+  repositories: () => request<RepositoryList>('GET', '/v1/dash/repositories'),
+  /** Asks GitHub now, also when the stored list is fresh. */
+  refreshRepositories: () => request<RepositoryList>('POST', '/v1/dash/repositories/refresh', {}),
+  /** Plain link, not fetch: it goes on to GitHub's install page, with the repository of `project` selected. */
+  installUrl: (project?: string) => `/v1/dash/repositories/install${project ? `?project=${enc(project)}` : ''}`,
+  notes: (project: string, before?: number) =>
+    request<{ notes: NoteRow[]; next: number | null }>('GET', `/v1/dash/projects/${enc(project)}/notes${before ? `?before=${before}` : ''}`),
+  projects: async (): Promise<{ projects: Project[] }> => {
+    const r = await request<Raw>('GET', '/v1/dash/projects');
+    return {
+      projects: ((r.projects ?? []) as Raw[]).map((p) => ({
+        id: p.id,
+        name: p.name,
+        kind: p.kind,
+        owner_type: p.owner_type,
+        origins: p.origins ?? [],
+        created_at: p.created_at,
+        team: p.team ?? null,
+        member_count: typeof p.member_count === 'number' ? p.member_count : 1,
+        my_role: p.my_role ?? null,
+        team_role: p.team_role ?? null,
+        join_policy: p.join_policy ?? 'admin',
+      })),
+    };
+  },
+  project: async (id: string): Promise<ProjectDetail> => {
+    const r = await request<Raw>('GET', `/v1/dash/projects/${encodeURIComponent(id)}`);
+    return { project: r.project, me: r.me, members: (r.members ?? []) as ProjectDetail['members'] };
+  },
+  /** Moves a personal repository project to a team. The project keeps its id and its synced data. */
+  moveProject: (id: string, team_id: string) => post(`/v1/dash/projects/${encodeURIComponent(id)}/move`, { team_id }),
   createProject: (name: string, kind: 'repo' | 'personal') =>
     request<{ ok: true; project: { id: string; name: string; kind: string; owner_type: string } }>(
       'POST',
@@ -333,20 +436,16 @@ const core = {
       { name, kind },
     ),
   renameProject: (id: string, name: string) => post(`/v1/dash/projects/${encodeURIComponent(id)}/rename`, { name }),
-  deleteProject: (id: string, confirm: string) =>
-    post(`/v1/dash/projects/${encodeURIComponent(id)}/delete`, { confirm }),
+  /** With `personal`, the server refuses when the project belongs to a team by now. */
+  deleteProject: (id: string, confirm: string, personal: boolean) =>
+    post(`/v1/dash/projects/${encodeURIComponent(id)}/delete`, { confirm, personal }),
+  markNoticeRead: (id: string) => post(`/v1/dash/notices/${enc(id)}/read`, {}),
   /** Plain link, not fetch: the browser streams a large export straight to disk. */
   exportUrl: '/v1/dash/export',
   deleteAccount: () => post('/v1/dash/account/delete', { confirm: 'DELETE' }),
 };
 
 // --- M3: teams, invites, admission (plan Appendix C) ---
-
-/** Clipboard-safe sign-in link. Appendix C does not name the field; `link` matches the invite response, `url` is accepted too. */
-async function loginLink(): Promise<{ link: string; expires_at: number | null }> {
-  const r = await request<Raw>('POST', '/v1/dash/login-link', {});
-  return { link: String(r.link ?? r.url ?? ''), expires_at: r.expires_at ?? null };
-}
 
 async function teamDetail(id: string): Promise<TeamDetail> {
   const r = await request<Raw>('GET', `/v1/dash/teams/${enc(id)}`);
@@ -378,6 +477,7 @@ function toInvite(i: Raw, projectNames: Map<string, string> = new Map()): TeamIn
     status: i.status,
     // The server sends project_ids; show names when the team page knows them.
     projects: (i.projects ?? ((i.project_ids ?? []) as string[]).map((id) => projectNames.get(id) ?? id)) as string[],
+    project_ids: (i.project_ids ?? []) as string[],
     expires_at: i.expires_at ?? null,
   };
 }
@@ -388,27 +488,8 @@ async function inviteAction(id: string, action: 'revoke' | 'resend'): Promise<{ 
   return { link: (r.invite?.link ?? r.link ?? null) as string | null };
 }
 
-/** Builds the Project → Members view for someone who may only see their own row. Rethrows `denied` when no team lists the project. */
-async function plainMemberView(id: string, denied: ApiError): Promise<ProjectMembers> {
-  const [me, teams] = await Promise.all([
-    request<Raw>('GET', '/v1/dash/me'),
-    request<{ teams: TeamSummary[] }>('GET', '/v1/dash/teams'),
-  ]);
-  for (const t of teams.teams) {
-    const r = await request<Raw>('GET', `/v1/dash/teams/${enc(t.id)}`);
-    const p = ((r.projects ?? []) as Raw[]).find((x) => x.id === id);
-    if (!p) continue;
-    return {
-      project: { id, name: p.name, team_id: t.id, join_policy: p.join_policy ?? 'admin' },
-      members: p.my_status ? [{ account_id: me.account.id, handle: '', role: p.my_role ?? 'member', status: p.my_status }] : [],
-    };
-  }
-  throw denied;
-}
-
 const teamApi = {
   setDisplayName: (display_name: string) => post('/v1/dash/account/name', { display_name }),
-  loginLink,
   teams: async (): Promise<{ teams: TeamSummary[] }> => {
     const r = await request<Raw>('GET', '/v1/dash/teams');
     return {
@@ -446,18 +527,6 @@ const teamApi = {
   },
   revokeInvite: (id: string) => inviteAction(id, 'revoke'),
   resendInvite: (id: string) => inviteAction(id, 'resend'),
-  projectMembers: async (id: string): Promise<ProjectMembers> => {
-    let r: Raw;
-    try {
-      r = await request<Raw>('GET', `/v1/dash/projects/${enc(id)}/members`);
-    } catch (e) {
-      // The members route is for maintainers, admins and owners (Appendix C). A plain team member
-      // learns their own standing from the team page's project rows instead.
-      if (!(e instanceof ApiError) || e.status !== 403) throw e;
-      return plainMemberView(id, e);
-    }
-    return { project: r.project, members: r.members ?? [] };
-  },
   admitProjectMember: (project: string, account_id: string, role: ProjectRole) =>
     post(`/v1/dash/projects/${enc(project)}/members`, { account_id, role }),
   removeProjectMember: (project: string, account: string) =>
@@ -484,99 +553,5 @@ const teamApi = {
   },
 };
 
-// --- Appendix F: emails, recovery code, notices ---
-
-const identityApi = {
-  /** Same answer whether or not the address belongs to someone else, so the page never learns which. */
-  addEmail: (email: string) => post('/v1/dash/account/emails', { email }),
-  makePrimary: (email: string) => post('/v1/dash/account/emails/primary', { email }),
-  removeEmail: (email: string) => request<{ ok: true }>('DELETE', `/v1/dash/account/emails?email=${enc(email)}`),
-  verifyEmail: (token: string) => post('/auth/verify-email', { token }),
-  regenerateRecoveryCode: async (): Promise<string> => {
-    const code = recoveryCode(await request<Raw>('POST', '/v1/dash/account/recovery-code', {}));
-    if (!code) throw new ApiError(200, 'bad_response', 'The server did not return a recovery code.');
-    return code;
-  },
-  /** Signs in with the code and returns the replacement code, which the user must save. */
-  recover: async (code: string): Promise<string> => {
-    const next = recoveryCode(await request<Raw>('POST', '/auth/recover', { code }));
-    if (!next) throw new ApiError(200, 'bad_response', 'The server did not return a new recovery code.');
-    return next;
-  },
-  markNoticeRead: (id: string) => post(`/v1/dash/notices/${enc(id)}/read`, {}),
-};
-
-// --- Appendix F8: passkeys ---
-
-/** A registered passkey. The server never returns the public key. */
-export interface Passkey {
-  id: string;
-  name: string;
-  created_at: number;
-  last_used_at: number | null;
-}
-
-const passkeyApi = {
-  passkeys: async (): Promise<Passkey[]> => {
-    const r = await request<Raw>('GET', '/v1/dash/passkeys');
-    return ((r.passkeys ?? []) as Raw[]).map((p) => ({
-      id: p.id,
-      name: p.name,
-      created_at: p.created_at,
-      last_used_at: p.last_used_at ?? null,
-    }));
-  },
-  /** Registration options for `navigator.credentials.create`, as WebAuthn JSON. */
-  passkeyRegisterOptions: async (): Promise<unknown> => (await request<Raw>('POST', '/v1/dash/passkeys/register/options', {})).options,
-  passkeyRegisterVerify: (name: string, response: unknown) => post('/v1/dash/passkeys/register/verify', { name, response }),
-  renamePasskey: (id: string, name: string) => post(`/v1/dash/passkeys/${enc(id)}/rename`, { name }),
-  removePasskey: (id: string) => request<{ ok: true }>('DELETE', `/v1/dash/passkeys/${enc(id)}`),
-  /** Usernameless sign-in options plus the id of the challenge they carry. */
-  passkeySignInOptions: async (): Promise<{ challengeId: string; options: unknown }> => {
-    const r = await request<Raw>('POST', '/auth/passkey/options', {});
-    return { challengeId: String(r.challengeId), options: r.options };
-  },
-  passkeySignInVerify: (challengeId: string, response: unknown) => post('/auth/passkey/verify', { challengeId, response }),
-};
-
-// --- Appendix F9: account merge ---
-
-/** What a merge would move (`GET /v1/dash/account/merge/preview`). */
-export interface MergePreview {
-  from: {
-    emails: { email: string; verified_at: number | null }[];
-    devices: { id: string; name: string; platform: string | null; revoked: boolean }[];
-    projects: { id: string; name: string; kind: string }[];
-    /** `role` is the other account's role, `becomes` the role the merged account holds. */
-    teams: { id: string; name: string; role: TeamRole; becomes: TeamRole; already_member: boolean }[];
-    entitlements: number;
-    invites_revoked: number;
-    display_name: string | null;
-  };
-  into: { emails: string[] };
-}
-
-const mergeApi = {
-  /** Same answer whether or not the address belongs to another account, so the page never learns which. */
-  startMerge: (email: string) => post('/v1/dash/account/merge/start', { email }),
-  mergePreview: async (token: string): Promise<MergePreview> => {
-    const r = await request<Raw>('GET', `/v1/dash/account/merge/preview?token=${enc(token)}`);
-    return { from: r.from, into: r.into } as MergePreview;
-  },
-  confirmMerge: async (token: string) => {
-    const r = await request<Raw>('POST', '/auth/merge/confirm', { token });
-    const m = (r.merged ?? {}) as Raw;
-    return {
-      account: r.account as { id: string },
-      merged: {
-        emails: Array.isArray(m.emails) ? (m.emails as unknown[]).length : Number(m.emails ?? 0),
-        devices: Number(m.devices ?? 0),
-        projects: Number(m.projects ?? 0),
-        teams: Number(m.teams ?? 0),
-      },
-    };
-  },
-};
-
 /** Every dashboard API call. */
-export const api = { ...core, ...teamApi, ...identityApi, ...passkeyApi, ...mergeApi };
+export const api = { ...core, ...teamApi };

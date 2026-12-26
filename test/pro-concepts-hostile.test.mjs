@@ -76,9 +76,9 @@ test("pulled records without an author, from another author, or of an unknown ki
   assert.equal(client.calls.me, 1, "the account id is asked for once, and only when a concept arrives");
 });
 
-test("no records pulled means no account lookup at all", async () => {
+test("a server that names the account is not asked who it is", async () => {
   const b = bundle();
-  const client = stubClient();
+  const client = stubClient({ changes: () => ({ ok: true, last_seq: 0, more: false, changes: [], account_id: ME, device_id: "dev_1", owner_type: "account" }) });
   await run(b, client);
   assert.equal(client.calls.me, 0);
 });

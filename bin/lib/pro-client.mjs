@@ -1,6 +1,6 @@
 /**
  * Mental Pro HTTP client. The only module that talks to the Pro server.
- * Every request has a 5 s timeout and never throws anything but `ProError`.
+ * Every request ends in bounded time and never throws anything but `ProError`.
  */
 import { VERSION } from "./pkg.mjs";
 
@@ -8,8 +8,14 @@ import { VERSION } from "./pkg.mjs";
 export const DEFAULT_PRO_SERVER = "https://app.getmental.dev";
 /** Wire protocol version sent in `X-Mental-Protocol`. */
 export const PRO_PROTOCOL = "1";
-/** Per-request timeout. */
-export const PRO_TIMEOUT_MS = 5000;
+/** How long the server may take to start an answer, on top of the time the request takes to send. */
+const ANSWER_MS = 10_000;
+/** Longest silence in the middle of an answer. A slow line that keeps moving is not a failure. */
+const STALL_MS = 10_000;
+/** Slowest line that a request is still sized for, in bytes per second. */
+const SLOW_UPLOAD_BPS = 24 * 1024;
+/** No request runs longer than this, however slowly it moves. */
+const REQUEST_MAX_MS = 5 * 60_000;
 /** A response body larger than this is cut off. */
 export const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 
@@ -39,6 +45,8 @@ const HINTS = {
   rate_limited: "Too many requests. Try again in a minute.",
   project_unknown: "Check the link with `mental project link --project <id>`, or update the CLI. It will not sync until the server knows the project.",
   network: "The Mental Pro server is unreachable. Local files are untouched; retry later.",
+  sync_busy: "Run the command again in a moment.",
+  cache_error: "Check free disk space and that no other program holds the files in the Mental cache folder.",
 };
 
 /** Formats a grace deadline (epoch ms) as `YYYY-MM-DD UTC`. @param {number} ms */
@@ -55,14 +63,16 @@ export class ProError extends Error {
   /**
    * @param {string} code
    * @param {string} message
-   * @param {{ status?: number }} [extra]
+   * @param {{ status?: number, purge?: boolean, graceUntil?: number, timedOut?: boolean }} [extra]
    */
-  constructor(code, message, { status, purge, graceUntil } = {}) {
+  constructor(code, message, { status, purge, graceUntil, timedOut } = {}) {
     super(message);
     this.name = "ProError";
     this.code = code;
     this.status = status ?? null;
     this.hint = HINTS[code] ?? null;
+    /** True for a `network` error that was a timeout: the same request in smaller parts may work. */
+    this.timedOut = timedOut === true;
     /** True when the server says this account was removed from the project: delete what it left here. */
     this.purge = purge === true;
     /** Epoch ms when the grace period ends (`pro_lapsed` only), else null. */
@@ -145,10 +155,11 @@ export function scaledSleep(ms, env) {
 /**
  * Reads a response body, stopping as soon as it passes `MAX_RESPONSE_BYTES`.
  * @param {Response} res
+ * @param {() => void} [moved] Called for every part that arrives.
  * @returns {Promise<string>}
  * @throws {ProError} `response_too_large`.
  */
-async function readCapped(res) {
+async function readCapped(res, moved = () => {}) {
   const tooLarge = () => new ProError("response_too_large", "The Mental Pro server sent more data than the CLI accepts.", { status: res.status });
   if (Number(res.headers.get("content-length")) > MAX_RESPONSE_BYTES) {
     await res.body?.cancel().catch(() => {});
@@ -158,6 +169,7 @@ async function readCapped(res) {
   const chunks = [];
   let total = 0;
   for await (const chunk of res.body) {
+    moved();
     total += chunk.length;
     if (total > MAX_RESPONSE_BYTES) {
       await res.body.cancel().catch(() => {});
@@ -168,6 +180,9 @@ async function readCapped(res) {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+/** After a pause this long between two requests, the stored token is read again. */
+const TOKEN_RECHECK_MS = 5 * 60_000;
+
 /** Socket errors that mean a reused connection was closed before the request was handled. */
 const RESET_CODES = new Set(["ECONNRESET", "EPIPE", "UND_ERR_SOCKET", "ECONNABORTED"]);
 
@@ -177,6 +192,16 @@ const RESET_CODES = new Set(["ECONNRESET", "EPIPE", "UND_ERR_SOCKET", "ECONNABOR
  * while this one held the old one, so the request runs once more with the stored token when it differs.
  */
 export function createProClient({ server, token = null, reloadToken = undefined }) {
+  let usedAt = Date.now();
+  const stored = () => {
+    try {
+      const fresh = reloadToken?.();
+      return typeof fresh === "string" && fresh !== "" ? fresh : null;
+    } catch {
+      return null;
+    }
+  };
+
   /**
    * @param {string} method
    * @param {string} path
@@ -185,17 +210,16 @@ export function createProClient({ server, token = null, reloadToken = undefined 
    * @throws {ProError}
    */
   async function request(method, path, opts = {}) {
+    // A laptop can sleep in the middle of a sync. By now another process may have renewed the token,
+    // and a server that sees the retired one again much later takes the device for a clone.
+    if (opts.auth !== false && Math.abs(Date.now() - usedAt) > TOKEN_RECHECK_MS) token = stored() ?? token;
+    usedAt = Date.now();
     try {
       return await requestOnce(method, path, opts);
     } catch (err) {
-      if (!(err instanceof ProError) || err.code !== "token_rotated" || opts.auth === false || !reloadToken) throw err;
-      let fresh = null;
-      try {
-        fresh = reloadToken();
-      } catch {
-        fresh = null;
-      }
-      if (typeof fresh !== "string" || fresh === "" || fresh === token) throw err;
+      if (!(err instanceof ProError) || err.code !== "token_rotated" || opts.auth === false) throw err;
+      const fresh = stored();
+      if (fresh === null || fresh === token) throw err;
       token = fresh;
       return requestOnce(method, path, opts);
     }
@@ -215,24 +239,37 @@ export function createProClient({ server, token = null, reloadToken = undefined 
     let res;
     let text;
     for (let attempt = 1; ; attempt += 1) {
+      const abort = new AbortController();
+      const stop = () => abort.abort(new DOMException("timed out", "TimeoutError"));
+      const total = setTimeout(stop, REQUEST_MAX_MS);
+      let timer = setTimeout(stop, ANSWER_MS + (payload ? (Buffer.byteLength(payload) / SLOW_UPLOAD_BPS) * 1000 : 0));
+      const moved = () => {
+        clearTimeout(timer);
+        timer = setTimeout(stop, STALL_MS);
+      };
       try {
         res = await fetch(`${server}${path}`, {
           method,
           headers,
           body: payload,
-          signal: AbortSignal.timeout(PRO_TIMEOUT_MS),
+          signal: abort.signal,
           redirect: "error",
         });
-        text = await readCapped(res);
+        moved();
+        text = await readCapped(res, moved);
         break;
       } catch (err) {
         if (err instanceof ProError) throw err;
-        const why = err?.name === "TimeoutError" ? "timed out" : (err?.cause?.code ?? err?.message ?? "failed");
+        const timedOut = err?.name === "TimeoutError";
+        const why = timedOut ? "timed out" : (err?.cause?.code ?? err?.message ?? "failed");
         // A server or proxy may close an idle keep-alive socket just as fetch reuses it. The
         // request then never reached a handler, so one retry on a fresh socket is safe. Every
         // write endpoint is idempotent or guarded by a base hash, so a rare double send is harmless.
         if (attempt === 1 && RESET_CODES.has(err?.cause?.code)) continue;
-        throw new ProError("network", `Could not reach ${server} (${why}).`);
+        throw new ProError("network", `Could not reach ${server} (${why}).`, { timedOut });
+      } finally {
+        clearTimeout(timer);
+        clearTimeout(total);
       }
     }
     /** @type {any} */

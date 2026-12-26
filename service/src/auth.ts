@@ -86,22 +86,12 @@ export async function requireSession(ctx: Ctx): Promise<SessionPrincipal> {
   if (!isToken(token, "mtl_ses_")) throw new ApiError(401, "unauthorized");
   const sessionHash = await sha256Hex(token);
   const row = await ctx.env.DB.prepare(
-    "SELECT s.account_id FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.id_hash = ? AND s.expires_at > ? AND a.deleted_at IS NULL AND a.merging_at IS NULL",
+    "SELECT s.account_id FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.id_hash = ? AND s.expires_at > ? AND a.deleted_at IS NULL",
   )
     .bind(sessionHash, Date.now())
     .first<{ account_id: string }>();
   if (!row) throw new ApiError(401, "unauthorized");
   return { accountId: row.account_id, sessionHash };
-}
-
-/** Like {@link requireSession}, but returns null instead of throwing when there is no valid session. */
-export async function optionalSession(ctx: Ctx): Promise<SessionPrincipal | null> {
-  try {
-    return await requireSession(ctx);
-  } catch (error) {
-    if (error instanceof ApiError) return null;
-    throw error;
-  }
 }
 
 /** Reads and validates the Bearer device token without touching D1. */
@@ -121,7 +111,7 @@ export function readBearer(request: Request): string {
 export async function requireDevice(ctx: Ctx): Promise<DevicePrincipal> {
   const hash = await sha256Hex(readBearer(ctx.request));
   const row = await ctx.env.DB.prepare(
-    "SELECT d.id, d.account_id, d.name, d.token_hash, d.prev_token_hash FROM devices d JOIN accounts a ON a.id = d.account_id WHERE (d.token_hash = ?1 OR d.prev_token_hash = ?1) AND d.revoked_at IS NULL AND a.deleted_at IS NULL AND a.merging_at IS NULL",
+    "SELECT d.id, d.account_id, d.name, d.token_hash, d.prev_token_hash FROM devices d JOIN accounts a ON a.id = d.account_id WHERE (d.token_hash = ?1 OR d.prev_token_hash = ?1) AND d.revoked_at IS NULL AND a.deleted_at IS NULL",
   )
     .bind(hash)
     .first<{ id: string; account_id: string; name: string; token_hash: string; prev_token_hash: string | null }>();
@@ -153,4 +143,15 @@ export async function shield(env: Env, key: string): Promise<void> {
 /** Shorthand for an `{ ok: true }` response that also sets a cookie. */
 export function okWithCookie(cookie: string, fields: Record<string, unknown> = {}): Response {
   return ok(fields, { headers: { "Set-Cookie": cookie } });
+}
+
+/** POST /auth/logout: deletes the session row and clears the cookie. */
+export async function logout(ctx: Ctx): Promise<Response> {
+  const token = readSessionCookie(ctx.request);
+  if (isToken(token, "mtl_ses_")) {
+    await ctx.env.DB.prepare("DELETE FROM sessions WHERE id_hash = ?")
+      .bind(await sha256Hex(token))
+      .run();
+  }
+  return okWithCookie(clearedSessionCookie());
 }

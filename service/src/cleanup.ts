@@ -1,6 +1,5 @@
 import { deleteAccountData } from "./dash";
 import { SECURITY_KINDS_SQL } from "./identity";
-import { finishStuckMerges } from "./merge";
 import { deleteProjectData } from "./projects";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -10,21 +9,18 @@ const FAILED_LOOKUP_KEEP_MS = DAY_MS;
 const NOTICE_KEEP_MS = 90 * DAY_MS;
 
 /**
- * Deletes rows that can no longer be used: login links, device codes and
+ * Deletes rows that can no longer be used: device codes and
  * sessions that expired more than a day ago, and old failed-lookup counters.
  * The day of grace keeps recent rows around for support questions.
  */
 export async function purgeExpired(env: Env, now = Date.now()): Promise<void> {
   const cutoff = now - DAY_MS;
   await env.DB.batch([
-    env.DB.prepare("DELETE FROM login_links WHERE expires_at < ?").bind(cutoff),
     env.DB.prepare("DELETE FROM device_codes WHERE expires_at < ?").bind(cutoff),
     env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(cutoff),
     env.DB.prepare("DELETE FROM join_tickets WHERE expires_at < ?").bind(cutoff),
     env.DB.prepare("DELETE FROM invites WHERE expires_at < ?").bind(now - 30 * DAY_MS),
-    // Verification links live 15 minutes, so a used or expired one has no use left: no day of grace.
-    env.DB.prepare("DELETE FROM login_links WHERE purpose IN ('verify_email', 'merge') AND (used_at IS NOT NULL OR expires_at < ?)").bind(now),
-    env.DB.prepare("DELETE FROM webauthn_challenges WHERE expires_at < ?").bind(now),
+    env.DB.prepare("DELETE FROM sign_in_states WHERE expires_at < ?").bind(now),
     env.DB.prepare("DELETE FROM account_notices WHERE read_at IS NOT NULL AND read_at < ?").bind(now - NOTICE_KEEP_MS),
     env.DB.prepare(`DELETE FROM account_notices WHERE read_at IS NULL AND created_at < ? AND kind NOT IN (${SECURITY_KINDS_SQL})`).bind(now - NOTICE_KEEP_MS),
   ]);
@@ -55,7 +51,6 @@ export async function runCleanup(env: Env, now = Date.now()): Promise<void> {
     ["purge token history", () => purgeTokenHistory(env, now)],
     ["finish stuck project deletes", () => finishStuckDeletes(env, now)],
     ["finish stuck account deletes", () => finishStuckAccountDeletes(env, now)],
-    ["finish stuck account merges", () => finishStuckMerges(env, now)],
   ];
   for (const [name, step] of steps) {
     try {

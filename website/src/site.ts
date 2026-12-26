@@ -13,6 +13,8 @@ export const INSTALL_OPTIONS = [
 export const GITHUB_URL = 'https://github.com/afaraha8403/mental';
 export const NPM_URL = 'https://www.npmjs.com/package/@balacode/mental';
 export const DOCS_URL = '/docs';
+/** The Mental Pro dashboard: sign in, approve devices, manage teams. */
+export const APP_URL = 'https://app.getmental.dev';
 
 /** Sidebar on /docs. `id` matches the markdown file name. */
 export const DOC_NAV = [

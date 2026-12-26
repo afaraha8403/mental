@@ -3,11 +3,18 @@ import { api, type Notice } from '../api';
 import { formatTime, useAction } from '../hooks';
 import { Link } from '../router';
 import { useSession } from '../session';
+import { Badge, LiveNotice, Section } from '../ui';
 
 /** Kinds that may mean someone else got in. They stand out until read. */
-const SECURITY_KINDS = new Set(['device.approved_by_device', 'device.approved_in_browser', 'account.recovered', 'device.cloned', 'passkey.counter_regression', 'account.merge_requested', 'account.merged']);
+const SECURITY_KINDS = new Set(['device.approved_by_device', 'device.approved_in_browser', 'device.cloned']);
 
 export const isSecurityNotice = (n: Notice) => SECURITY_KINDS.has(n.kind);
+
+/**
+ * A device this very browser session approved. The person who did it already knows, so it is shown as
+ * information, not as an alarm. A device approved by another device or another browser session is not.
+ */
+export const isOwnApproval = (n: Notice) => n.kind === 'device.approved_in_browser' && n.by_this_session;
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
@@ -27,24 +34,8 @@ export function noticeText(n: Notice): string {
     }
     case 'device.revoked_all':
       return 'Every device on your account was revoked. Each machine must run mental login again.';
-    case 'account.recovered':
-      return 'Someone signed in with your recovery code.';
-    case 'email.added':
-      return `${str(d.email) ? `The address ${str(d.email)} was` : 'An email address was'} added to your account.`;
-    case 'email.claim_attempt':
-      return `${str(d.email) ? `Someone tried to add ${str(d.email)}` : 'Someone tried to add an address'}, which already belongs to your account.`;
     case 'device.cloned':
       return `${device ? `“${device}”: ` : ''}This device's credentials were copied to another machine; both were signed out. Run mental login on your devices.`;
-    case 'passkey.added':
-      return `${str(d.name) ? `The passkey “${str(d.name)}” was` : 'A passkey was'} added to your account.`;
-    case 'passkey.removed':
-      return `${str(d.name) ? `The passkey “${str(d.name)}” was` : 'A passkey was'} removed from your account.`;
-    case 'passkey.counter_regression':
-      return `A sign-in with ${str(d.name) ? `your passkey “${str(d.name)}”` : 'one of your passkeys'} was refused because its counter went backwards. The passkey may have been copied.`;
-    case 'account.merge_requested':
-      return `${str(d.requested_by) ? `The account ${str(d.requested_by)}` : 'Another account'} asked to merge this account into it. Nothing changes unless someone confirms the link that was mailed to you.`;
-    case 'account.merged':
-      return `${str(d.merged_account_id) ? 'Another account was' : 'An account was'} merged into this one: ${Number(d.devices ?? 0)} device(s), ${Number(d.projects ?? 0)} project(s) and ${Array.isArray(d.emails) ? d.emails.length : 0} address(es) now belong here.`;
     case 'pro.lapsed':
       return 'Pro ended on your account. Syncing is read-only for a limited time.';
     default:
@@ -58,35 +49,39 @@ function securityAdvice(n: Notice) {
     return (
       <>
         Run <code>mental login</code> on each of your devices. If you did not copy the credentials yourself, treat the
-        other machine as hostile and generate a new recovery code on this page.
+        other machine as hostile and check your GitHub account, because it signs in to Mental.
       </>
     );
-  if (n.kind === 'account.merged')
-    return (
-      <>
-        If you did not merge these accounts, sign out of every browser, <Link to="/">revoke your devices</Link> and generate a new recovery code on this page.
-      </>
-    );
-  if (n.kind === 'account.merge_requested')
-    return <>If you did not expect this, ignore the mail: nothing changes unless its link is confirmed by someone signed in to the other account.</>;
-  if (n.kind === 'passkey.counter_regression')
-    return <>Remove that passkey below and add a new one. If you did not copy it, generate a new recovery code on this page too.</>;
   return (
     <>
-      If this wasn’t you, <Link to="/">revoke the device</Link> and generate a new recovery code on this page.
+      If this wasn’t you, <Link to="/devices">revoke the device</Link> and sign out of every browser in Settings → Sign-in & security. Then check your GitHub account, because it signs in to Mental.
     </>
   );
 }
 
-/** Shown under the header on every page while an unread security notice exists. */
+/**
+ * One row of the status area while an unread security notice exists. It is the red alarm, unless every
+ * unread security notice is a device this browser session approved: then it is a calm line with a review link.
+ */
 export function SecurityNoticeBanner({ notices }: { notices: Notice[] }) {
   const open = notices.filter((n) => !n.read && isSecurityNotice(n));
   if (open.length === 0) return null;
+  if (open.every(isOwnApproval)) {
+    const names = open.map((n) => str(n.detail.device_name) || str(n.detail.name)).filter(Boolean);
+    const what = open.length === 1 ? (names[0] ? `New computer ${names[0]} connected` : 'A new computer connected') : `${open.length} new computers connected`;
+    return (
+      <section className="calm" aria-label="New computer">
+        <p>
+          {what} from this browser. Not you? <Link to="/settings/security#notices">Review</Link>
+        </p>
+      </section>
+    );
+  }
   return (
     <section className="prominent" aria-label="Security notices">
       <p>
         <strong>{open.length === 1 ? 'A security notice needs your attention.' : `${open.length} security notices need your attention.`}</strong>{' '}
-        <Link to="/account#notices">Review it on your account page</Link>
+        <Link to="/settings/security#notices">Review it in Settings</Link>
       </p>
     </section>
   );
@@ -107,11 +102,8 @@ export function NoticeList({ notices }: { notices: Notice[] }) {
   }
 
   return (
-    <div className="item" id="notices" aria-labelledby="notices-heading">
-      <h2 id="notices-heading">Notices</h2>
-      <p role="status" className={done ? 'notice' : 'sr-only'}>
-        {done}
-      </p>
+    <Section title="Notices" id="notices">
+      <LiveNotice message={done} />
       {error && (
         <p role="alert" className="error">
           {error}
@@ -122,11 +114,11 @@ export function NoticeList({ notices }: { notices: Notice[] }) {
       ) : (
         <ul className="list">
           {notices.map((n) => (
-            <li key={n.id} className={`item${isSecurityNotice(n) && !n.read ? ' security' : ''}`}>
+            <li key={n.id} className={`item${isSecurityNotice(n) && !n.read && !isOwnApproval(n) ? ' security' : ''}`}>
               <p>
-                {isSecurityNotice(n) && !n.read && <span className="badge off">Security</span>} {noticeText(n)}
+                {isSecurityNotice(n) && !n.read && (isOwnApproval(n) ? <Badge>From this browser</Badge> : <Badge tone="danger">Security</Badge>)} {noticeText(n)}
               </p>
-              {isSecurityNotice(n) && !n.read && (
+              {isSecurityNotice(n) && !n.read && !isOwnApproval(n) && (
                 <p role="note" className="warning">
                   {securityAdvice(n)}
                 </p>
@@ -150,6 +142,6 @@ export function NoticeList({ notices }: { notices: Notice[] }) {
           ))}
         </ul>
       )}
-    </div>
+    </Section>
   );
 }

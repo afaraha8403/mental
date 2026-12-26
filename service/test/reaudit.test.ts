@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import headersFile from "../dashboard/public/_headers?raw";
 import { finishStuckAccountDeletes, purgeFailedLookups } from "../src/cleanup";
 import { MAX_SPACE_ROWS, TOMBSTONE_TTL_MS, type SyncSpace } from "../src/sync-space";
-import { account, call, change, db, envWith, freshIp, newProject, pull, push, signIn, unique, lastMail } from "./helpers";
+import { account, call, change, db, envWith, freshIp, newProject, pull, push, signIn, unique } from "./helpers";
 
 const spaceOf = (id: string) =>
   (env.SYNC_SPACE as DurableObjectNamespace<SyncSpace>).get(env.SYNC_SPACE.idFromName(id));
@@ -160,44 +160,18 @@ describe("N1: tombstones and key bytes count toward the space quota", () => {
     await push(device.token, project, [await change({ key: "kk", body: "12345" }), await change({ key: "gone", deleted: true })]);
     await runInDurableObject(spaceOf(project), (inst, s) => {
       s.storage.sql.exec("DELETE FROM meta WHERE k = 'total_rows'");
+      s.storage.sql.exec("DROP INDEX records_shared");
+      for (const table of ["records", "retractions"]) s.storage.sql.exec(`ALTER TABLE ${table} DROP COLUMN shared_hash`);
       s.storage.sql.exec("UPDATE meta SET v = '5' WHERE k = 'stored_bytes'");
       s.storage.sql.exec("UPDATE meta SET v = '2' WHERE k = 'schema_version'");
       (inst as unknown as { migrate(): void }).migrate();
     });
     expect(await meta(project, "total_rows")).toBe("2");
     expect(await meta(project, "stored_bytes")).toBe(String(5 + 2 + 64 + 4 + 64));
-    expect(await meta(project, "schema_version")).toBe("4");
+    expect(await meta(project, "schema_version")).toBe("6");
   });
 });
 
-describe("N3: +tag variants share one per-address mail budget", () => {
-  it("mails at most 5 links across a+1..a+9 and the bare address, and keeps the typed identity", async () => {
-    const base = `plus${unique()}`;
-    const variants = [`${base}@example.com`, ...Array.from({ length: 9 }, (_, i) => `${base}+t${i}@example.com`)];
-    for (const email of variants) expect((await call("/auth/login", { json: { email } })).status).toBe(200);
-    let mails = 0;
-    for (const email of variants) {
-      const res = await call<{ messages: unknown[] }>(`/v1/dev/outbox?to=${encodeURIComponent(email)}`);
-      mails += res.body.messages.length;
-    }
-    expect(mails).toBe(5);
-    // The stored email is the tagged address as typed.
-    const tagged = variants[1];
-    const first = await call("/auth/login", { json: { email: `Other${base}+Tag@Example.com` } });
-    expect(first.status).toBe(200);
-    expect((await lastMail(`other${base}+tag@example.com`)).text).toContain("token=");
-    expect(tagged).toContain("+");
-  });
-
-  it("does not mix different addresses", async () => {
-    const a = `solo${unique()}@example.com`;
-    const b = `solo${unique()}+x@other.example.com`;
-    await call("/auth/login", { json: { email: a } });
-    await call("/auth/login", { json: { email: b } });
-    expect((await lastMail(a)).text).toContain("token=");
-    expect((await lastMail(b)).text).toContain("token=");
-  });
-});
 
 describe("N4: account deletion", () => {
   /** Env whose D1 batch throws when it would delete the accounts row. */

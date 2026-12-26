@@ -8,13 +8,20 @@ The draft [Privacy](https://getmental.dev/privacy) and [Terms](https://getmental
 
 ## Quick start
 
+The npm package does not contain Mental Pro yet. Install the preview from GitHub. It replaces the npm version on this computer and keeps your records.
+
 ```bash
+npm i -g github:afaraha8403/mental
 mental login          # pair this machine with your Pro account
 mental sync           # link this repo and sync it now
 mental pro status     # show the last result; no network
 ```
 
 During the preview, a new account has no Pro. Sync works only when the owner of the project holds Pro. See [Pro grants (preview)](#pro-grants-preview).
+
+You can also start in the dashboard. Sign in at <https://app.getmental.dev> with GitHub. The start page lists your repositories: the ones with the Mental GitHub App, and everything you sync. Until your first sync it also shows a short checklist: install Mental, connect this computer and sync a repository. A new account asks for Pro there with the Request access button.
+
+Open a repository to see the list of your notes, your plan, and its settings. These notes are not shared with anyone. Personal sync works without the GitHub App. To read a note, run `mental dashboard` on your computer.
 
 ## Pair a device
 
@@ -23,7 +30,7 @@ mental login
 ```
 
 1. Mental prints a device code (`XXXX-XXXX`) and a URL. It opens your browser when it can. `--no-open` only prints them. `--name` sets the device name in the dashboard.
-2. Sign in at <https://app.getmental.dev> with your email. Mental sends a one-time link.
+2. Sign in at <https://app.getmental.dev> with GitHub. GitHub is the only way to sign in. Your account belongs to your GitHub user, so a new GitHub name or email address changes nothing. Mental uses your primary, verified GitHub email for notices and invites. If you have none, or it is a noreply address, you can still sign in, and notices show only in the dashboard.
 3. Open `/device`. Check the device name and place, then approve the code.
 4. `mental login` finishes and saves `~/.mental/pro.json` (mode `0600`).
 
@@ -105,7 +112,13 @@ mental pro status           # no network; shows the last result and the cached P
 
 To choose the project yourself, use `mental project link`, `mental project link --create --name "…"` or `mental project link --project <prj_id>`. `mental project unlink` forgets the link on this machine. It never deletes server data.
 
-After the first sync, Mental starts a quiet background sync after a write, a [heartbeat](./why.md#heartbeat "A quick read of where this repo stands: next step, last outcome, git, open items."), a [brief](./why.md#brief "One packet you paste into a new chat so it can continue the work.") or `status`. This happens at most once a minute per project. The background sync never waits for the network, so it never slows down your AI coding agent (the AI assistant that edits code for you). Set `MENTAL_PRO_BACKGROUND=0` to turn background sync off. `mental sync` still works by hand.
+After the first sync, Mental starts a quiet background sync after a write, a [heartbeat](./why.md#heartbeat "A quick read of where this repo stands: next step, last outcome, git, open items."), a [brief](./why.md#brief "One packet you paste into a new chat so it can continue the work.") or `status`. After a read this happens at most once a minute per project, and after a write at most every 15 seconds. The last write of a session is always sent. The background sync never waits for the network, so it never slows down your AI coding agent (the AI assistant that edits code for you). Set `MENTAL_PRO_BACKGROUND=0` to turn background sync off. `mental sync` still works by hand.
+
+A background sync reads only the files that changed since the last one. Once a day, and when you run `mental sync`, Mental reads every file.
+
+**When sync cannot work.** After a failure, background syncs pause: one minute at first, then longer, up to 15 minutes. A failure that only you can fix, such as an ended login, pauses them for an hour. `mental heartbeat` and `mental doctor` then show the reason. `mental sync` always tries at once, and `mental login` ends the pause.
+
+**Two syncs at once.** Only one sync of a project runs at a time. A second `mental sync` waits up to 10 seconds, then stops with `sync_busy`.
 
 ### What syncs
 
@@ -140,7 +153,8 @@ A conflict on `status/` takes the server version and keeps no copy. Mental deriv
 A sync holds its deletes when they pass one of these limits:
 
 - more than 20 records, or
-- at least 5 records and more than 25% of your concept records.
+- at least 5 records and more than 25% of your concept records, or
+- all of your concept records, when there are at least 3.
 
 This protects you from a stray `rm` or a bulk move. Nothing is deleted until you check the list and run:
 
@@ -149,6 +163,14 @@ mental sync --confirm-deletes
 ```
 
 The same rule holds pulled deletes. A background sync never confirms deletes. When another device deletes a record, the local file moves to `conflicts/deleted/<path>`. Mental does not unlink it.
+
+Mental sends a delete only when it can read the folder and sees that the file is gone. A missing or unreadable project folder never counts as a delete.
+
+If you delete, move or replace the whole project folder, the next sync downloads your records from the server again. To delete records, delete the files and leave the folder in place.
+
+### A computer that was away for a long time
+
+The server forgets a delete after 30 days. A computer that was away for longer reads the whole project again on its next sync. It moves records that are gone to `conflicts/deleted/`, and it keeps every file you edited there.
 
 ### After a restore
 
@@ -202,8 +224,11 @@ Pro stores every record on the server so that your devices can sync. In a team p
 - a record written with `--no-redact`
 - the derived `status`
 - any record whose frontmatter Mental cannot read. Visibility fails closed.
+- a journal day whose file asks for privacy in its frontmatter, for example with `visibility: private`. When your computers mark the same day differently, private wins.
 
-**Team-visible.** In a team project, every other record written after you linked the project to the team is team-visible. Your history from before you joined stays private. An older record goes to the team only when its frontmatter says `visibility: team`.
+**Team-visible.** In a team project, every other record written after you linked the project to the team is team-visible. Your history from before you joined stays private. An older record stays private when you edit it, and `mental sync` says how many did. It goes to the team only when its frontmatter says `visibility: team`.
+
+**T3 Code thread links stay with you.** In a T3 Code thread, Mental adds a link to that thread to your journal entries and to an attention item from `mental park`. The link names your computer, and only you can open it. Your own devices get it. The server takes it out of what teammates get. A link that you write into the text of a note or an entry yourself is sent as you wrote it. In the frontmatter of a note, every such link is taken out.
 
 Teammates' records never enter your Mental files. Mental keeps them in a read-only cache outside your project.
 
@@ -236,7 +261,7 @@ Mental keeps presence per device (`presence/<deviceId>`), so two devices of one 
 - the union of changed paths
 - the newest device decides whether the person looks stale.
 
-`mental team show` lists the branch of each device. The first publish of the per-device key retires the older one-per-account `presence` record.
+`mental team show` lists the branch of each device. If the server still has the older one-per-account `presence` record, the next publish removes it. A journal day marked `visibility: private` never appears in presence.
 
 ### Related work
 
@@ -276,22 +301,32 @@ A team has an owner, admins and members. Create a team in the dashboard at <http
 | Admin | Manages admins, members, invites and team projects |
 | Member | Sees the team and the projects they are admitted to |
 
+There are two levels of membership. Team members can see the team. Project members get the notes of that project. When you join a team, you do not join any project.
+
 Each team project has maintainers and members. Owners and admins admit people to a project. A maintainer admits members to their own project. The join policy of a project is `admin` (people are added) or `request` (members ask, and a maintainer approves).
+
+Open a team in **Teams** and then one of its projects for the project page: **Overview** (repositories, how to connect a computer), **Members** (who is in the project, add from the team, invite by email, change roles, remove) and **Settings** (rename, join policy, move to a team, delete). The **Teams** page has **Members** (the people on the team and pending invites in one list), **Projects** and **Settings** (the audit log, and leaving the team).
+
+### Move a personal project to a team
+
+A repository you sync alone is a personal project. If you later work with a team on it, open the project, then Settings → Move to a team. You must own the project and be an owner or admin of a team that has Pro. The project keeps its id, repository and everything already synced, so your computers keep syncing with no action on your side. You become its first and only member (maintainer); other team members are added when you admit them or invite them. The move is refused when the team already has a project for the same repository (nothing is merged), and the project of notes that belong to no repository cannot move. The team's audit log records the move.
+
+What was synced before the move stays private to you, as history does when you join a team project (see Visibility). A computer notices the change within 5 minutes, because it re-reads a project's owner at that interval.
 
 ### Invites
 
-An owner or admin invites a person by email, and picks a role and the projects. The invite has these limits:
+An owner or admin invites a person by email, and picks a role and the projects. Use Invite on the Members tab of the team. Or use Invite by email on the Members tab of a project, which also admits the person to that project. The invite has these limits:
 
 - It works once.
 - It expires in 7 days.
-- It works only for the invited address. A forwarded email does not work.
+- It works only for the invited address: the person signs in with the GitHub user that has it as primary email. A forwarded email does not work.
 
 The dashboard also shows the link with a copy button, in case the email does not arrive.
 
 The person opens the link, signs in as the invited address and accepts. The page then shows a join ticket (`mtl_join_…`, valid 30 minutes) and three ways to connect:
 
 1. **I have Mental.** In the project's repository, run `mental join mtl_join_…`.
-2. **I don't have Mental.** Check `node -v` (22.13 or newer). Run `npx -y @balacode/mental@latest join mtl_join_…`. Or install with `npm i -g @balacode/mental`, then run `mental join mtl_join_…`. The first command sets up the skill and rule.
+2. **I don't have Mental.** Check `node -v` (22.13 or newer). Run `npx -y github:afaraha8403/mental join mtl_join_…`. Or install with `npm i -g github:afaraha8403/mental`, then run `mental join mtl_join_…`. The first command sets up the skill and rule.
 3. **Let my agent do it.** Copy the prompt from the page.
 
 `mental join` does three things:
@@ -324,11 +359,12 @@ A new account has no Pro. While Mental Pro is a preview, the maintainer grants P
 - An account holds Pro when it has an active `pro` grant.
 - A team holds Pro when it has its own active grant, or when an active owner of the team holds account Pro.
 - The grant of an admin or a member never counts for the team.
+- A repository on GitHub holds Pro when it has its own active grant. That grant covers the private sync of this repository for everyone who can push to it. The server asks GitHub for the push right, and uses the answer for 10 minutes. While GitHub does not answer, the last answer counts for up to an hour. For each person, the grant covers one project of the repository: the oldest one.
 - If the owner is demoted or removed, the team loses that Pro.
 
 **What needs Pro.**
 
-- Sync of a project (push and pull) needs the Pro of the project owner: the account for an account project, the team for a team project.
+- Sync of a project (push and pull) needs the Pro of the project owner: the account for an account project, the team for a team project. For an account project of a GitHub repository, a grant of that repository is enough.
 - To create a team, your account must hold Pro.
 - To send or resend an invite, the team must hold Pro.
 - Without Pro, the server answers 402 `pro_required`.
@@ -344,42 +380,33 @@ A new account has no Pro. While Mental Pro is a preview, the maintainer grants P
 - After grace, or when no owner holds Pro, `mental sync` exits 1 with `pro_required`: "Pro is not active for this project's owner."
 - `mental pro status` shows the account's Pro state as of the last foreground sync. It makes no network call.
 
-**Where you see it.** `GET /v1/me` (the CLI) and `GET /v1/dash/me` return `pro: { active, source, ends_at, grace_until }`. `source` is `account`, `team` or `owner`. `grace_until` is set only while grace runs. `GET /v1/dash/teams/:id` returns the same object for the team.
+**Where you see it.** `GET /v1/me` (the CLI) and `GET /v1/dash/me` return `pro: { active, source, ends_at, grace_until }`. `GET /v1/dash/me` also returns `team_pro: [{ id, name }]`, the teams you are in that have active Pro. `source` is `account`, `team` or `owner`. `grace_until` is set only while grace runs. `GET /v1/dash/teams/:id` returns the same object for the team.
+
+If you have no Pro of your own but your team has it, the dashboard shows "Pro through Acme" and no Request access button. Your team projects sync. Your own projects still need Pro on your account.
 
 The maintainer runs the operator script from `service/`. Use `--remote` for production, or `--local --persist-to <dir>` for a local database.
 
 ```bash
+node scripts/pro.mjs requests --remote                          # who asked for access
+node scripts/pro.mjs grant  --account acc_... --remote           # the account id from the request
+node scripts/pro.mjs grant  --github ada --remote               # the account of this GitHub user
 node scripts/pro.mjs grant  --email ada@example.com --until 2027-03-31 --note "pilot, renew in March" --remote
 node scripts/pro.mjs grant  --team acme-robotics --remote       # open-ended
+node scripts/pro.mjs grant  --repo acme/app --remote            # everyone who can push to this repository
 node scripts/pro.mjs revoke --email ada@example.com --remote    # ends the grant now; grace starts
+node scripts/pro.mjs revoke --repo repo_... --remote            # by the id from `list`, when two repositories had the same name
 node scripts/pro.mjs list --remote                              # every grant, with its status
+node scripts/pro.mjs link --account acc_... --github ada --remote
 ```
+
+`link` connects an account from before GitHub sign-in to a GitHub user. That person can then sign in to the account. It never replaces an existing connection.
 
 ## Your data
 
-- **Export.** In the dashboard, open Account and click "Export my data". You get a JSON file of every project you own, plus your own records in the team projects you belong to. Export does not need an active Pro entitlement.
-- **Delete a project.** In the dashboard, open Projects and type the project name to confirm. Mental wipes the server data. Your local files stay.
-- **Delete your account.** In the dashboard, open Account. This deletes your devices, sessions and projects on the server. If you are the only owner of a team that others still use, transfer ownership first.
+- **Export.** In the dashboard, open Settings → Data and click "Export my data". You get a JSON file of every project you own, plus your own records in the team projects you belong to. Export does not need an active Pro entitlement.
+- **Delete a project.** In the dashboard, open the repository, choose Settings, then Delete synced notes, and type the project name to confirm. For a team project, use the Settings tab of its project page. Mental wipes the server data. Your local files stay.
+- **Delete your account.** In the dashboard, open Settings → Data. This deletes your devices, sessions and projects on the server. If you are the only owner of a team that others still use, transfer ownership first.
 - **Local files.** Mental Pro never deletes your local [OKF](./why.md#okf "The file format Mental writes: plain Markdown files with a short YAML header.") files. `mental logout` and `mental project unlink` leave them in place.
-
-### Merge two accounts
-
-1. Sign in to the account you want to keep.
-2. In the dashboard, open Account and click "Merge another account into this one".
-3. Enter an address of the other account. Mental sends a link to that inbox.
-4. Open the link in the same browser, while you are still signed in to the account you keep.
-5. Check the list of what moves, then type MERGE.
-
-After the merge, the other account is deleted:
-
-- Its addresses sign in to the kept account.
-- Its devices keep working as the kept account.
-- Its projects, plan entitlements and team memberships move over. Where both accounts are members of a team, the higher role stays.
-- Its recovery code stops working.
-
-Records that exist under both accounts are kept once. A file with the same name and different content in both is kept twice. The other account's version gets the name `<name>.merged-<6 letters>.md`.
-
-A merge that stops midway finishes when you confirm again with the same link, or at the hourly cleanup. A device of the merged-away account notices on its next `mental sync`. It updates its profile and reads its linked projects again once. A local file that differs from the server's copy is kept under `conflicts/`. Then it prints one line about the merge.
 
 ## Check what is on
 

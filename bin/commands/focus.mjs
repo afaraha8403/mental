@@ -6,7 +6,7 @@
  */
 import { gitSnapshot } from "../lib/git.mjs";
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
-import { maybeStartBackgroundSync } from "../lib/pro-sync.mjs";
+import { maybeStartBackgroundSync } from "../lib/pro-run.mjs";
 import { resolveBundle } from "../lib/resolve.mjs";
 import { sanitizeVia } from "../lib/via.mjs";
 import { normalizeTags, porcelainPaths, safeRepoPath, storeFocus } from "../lib/team-presence.mjs";

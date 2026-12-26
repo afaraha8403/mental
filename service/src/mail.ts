@@ -5,7 +5,8 @@ export interface Mail {
   to: string;
   subject: string;
   text: string;
-  html: string;
+  /** Omit for a plain-text message. */
+  html?: string;
 }
 
 /** A row of the development outbox. */
@@ -35,7 +36,7 @@ export async function sendMail(env: Env, mail: Mail): Promise<void> {
     await env.DB.prepare(
       "INSERT INTO dev_outbox (to_email, subject, text, html, created_at) VALUES (?, ?, ?, ?, ?)",
     )
-      .bind(mail.to, mail.subject, mail.text, mail.html, Date.now())
+      .bind(mail.to, mail.subject, mail.text, mail.html ?? "", Date.now())
       .run();
     return;
   }
@@ -44,7 +45,7 @@ export async function sendMail(env: Env, mail: Mail): Promise<void> {
     to: mail.to,
     subject: mail.subject,
     text: mail.text,
-    html: mail.html,
+    ...(mail.html === undefined ? {} : { html: mail.html }),
   });
 }
 

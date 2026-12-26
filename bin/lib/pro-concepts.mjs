@@ -9,6 +9,7 @@
  */
 import { createHash } from "node:crypto";
 import {
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -16,10 +17,12 @@ import {
   readFileSync,
   renameSync,
   rmdirSync,
+  statSync,
 } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
-import { writeAtomic } from "./atomic.mjs";
-import { findAttention, parseFrontmatter, slugify, updateAttention, writeAttention } from "./okf.mjs";
+import { retryTransient, writeAtomic } from "./atomic.mjs";
+import { fileStamp } from "./file-stamp.mjs";
+import { classifyText, findAttention, frontmatterPairs, parseFrontmatter, slugify, updateAttention, writeAttention } from "./okf.mjs";
 import { isTimeSidecarName } from "./time.mjs";
 
 /** A body larger than this is refused by the server, so the client never sends or applies one. */
@@ -81,71 +84,33 @@ export function isSyncConflictItem(key, text) {
 }
 
 /**
- * Frontmatter lines of a record, or null when it has none that parse. A UTF-8 BOM and leading blank
- * lines are skipped first, because editors add them and a parser that trips on them would let a
- * private record look public. Only used to classify; the stored bytes are never changed.
- * @param {string} text
- * @returns {string[] | null}
+ * Whether a record that could be shared stays private because it is older than the team link
+ * (Appendix C addendum 1). `row` is what the ledger knows: a record that was history once stays
+ * history when it is edited, because an edit renews its timestamp but not the person's intent.
+ * Only `visibility: team` in its own text shares it. A record that asks for privacy itself can be
+ * history too: it stays private when that mark is taken out later.
+ * @param {ReturnType<typeof classifyText>} facts
+ * @param {string | null} teamLinkedAt ISO time.
+ * @param {{ baseHash: string, visibility: string, history: boolean | null } | null} [row]
  */
-function frontmatterLines(text) {
-  const m = String(text).replace(/^\uFEFF/, "").replace(/^(?:[ \t]*\r?\n)+/, "").match(/^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/);
-  return m ? m[1].split(/\r?\n/) : null;
-}
-
-/** `Visibility: "Private" # note` → `private`. */
-const normalizeValue = (raw) =>
-  raw.replace(/\s+#.*$/, "").trim().replace(/^[\s[\]"']+|[\s[\]"']+$/g, "").trim().toLowerCase();
-
-/**
- * Every `key: value` line of the frontmatter, in order, with the key lowercased and the value
- * normalized. Duplicate keys are all kept. Null when there is no parseable frontmatter.
- * @param {string} text
- * @returns {Array<[string, string]> | null}
- */
-function frontmatterPairs(text) {
-  const lines = frontmatterLines(text);
-  if (!lines) return null;
-  const out = [];
-  for (const line of lines) {
-    const kv = line.match(/^\s*([A-Za-z0-9_]+)\s*:(.*)$/);
-    if (kv) out.push([kv[1].toLowerCase(), normalizeValue(kv[2])]);
-  }
-  return out;
+export function isHistory(facts, teamLinkedAt, row = null) {
+  if (!teamLinkedAt || facts.explicit) return false;
+  const cutoff = Date.parse(teamLinkedAt);
+  if (!Number.isFinite(cutoff) || facts.at === null || facts.at < cutoff) return true;
+  return row !== null && row.baseHash !== "-" && row.visibility === "private" && row.history !== false;
 }
 
 /**
- * `team` or `private` for one record (Appendix B). Fails closed: a record is `team` only when its
- * frontmatter parses and nothing in it asks for privacy, with keys and values compared without
- * regard to case or surrounding whitespace, and any duplicate key able to make it private.
- * A personal project is always private, and so is `status/current.md`, which lists the titles of
- * private records.
- *
- * `teamLinkedAt` (ISO time, team projects only) keeps history private (Appendix C addendum 1): a
- * record whose frontmatter `timestamp` is missing, unreadable or before that moment stays
- * `private` unless its frontmatter says `visibility: team`.
+ * `team` or `private` for one record (Appendix B). A personal project is always private.
+ * `teamLinkedAt` (ISO time, team projects only) keeps records older than the link private.
  * @param {string} key @param {string} text
  * @param {{ personal?: boolean, teamLinkedAt?: string | null }} [opts]
  * @returns {"team" | "private"}
  */
 export function visibilityOf(key, text, { personal = false, teamLinkedAt = null } = {}) {
-  if (personal || key === STATUS_KEY) return "private";
-  const pairs = frontmatterPairs(text);
-  if (!pairs) return "private";
-  if (teamLinkedAt) {
-    const cutoff = Date.parse(teamLinkedAt);
-    const explicit = pairs.some(([k, v]) => k === "visibility" && v === "team");
-    const stamp = pairs.find(([k]) => k === "timestamp")?.[1] ?? "";
-    // normalizeValue lowercases, which is harmless for an ISO timestamp.
-    const at = Date.parse(stamp.toUpperCase());
-    if (!explicit && (!Number.isFinite(cutoff) || !Number.isFinite(at) || at < cutoff)) return "private";
-  }
-  for (const [k, v] of pairs) {
-    if (k === "visibility" && v !== "team") return "private";
-    if (k === "kind" && key.startsWith("attention/") && (v === "direction" || v === "concern")) return "private";
-    if (k === "from") return "private";
-    if (k === "redact" && ["false", "no", "off", "0"].includes(v)) return "private";
-  }
-  return "team";
+  if (personal) return "private";
+  const facts = classifyText(key, text);
+  return isHistory(facts, teamLinkedAt) ? "private" : facts.own;
 }
 
 /**
@@ -179,7 +144,7 @@ const WINDOWS_RESERVED = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
  * @param {string} key
  * @returns {"portability" | null}
  */
-export function portabilityProblem(key) {
+function portabilityProblem(key) {
   for (const part of key.split("/")) {
     if (Buffer.byteLength(part) > 255) return "portability";
     if (part.endsWith(".") || part.endsWith(" ")) return "portability";
@@ -211,6 +176,20 @@ export function safeConceptPath(root, key) {
   return abs;
 }
 
+/** Longest absolute path a pulled record may be written to. */
+const MAX_PATH_BYTES = 1024;
+
+/**
+ * Why a pulled key cannot be a file under `root`, or null.
+ * @param {string} root @param {string} key
+ * @returns {"key" | "portability" | null}
+ */
+export function pathProblem(root, key) {
+  const abs = safeConceptPath(root, key);
+  if (!abs) return "key";
+  return portabilityProblem(key) || Buffer.byteLength(abs) > MAX_PATH_BYTES ? "portability" : null;
+}
+
 /**
  * Whether a parent directory of `key` exists as something other than a directory, which would
  * make writing the key fail. Only looks at what is on disk now.
@@ -230,74 +209,188 @@ export function parentBlocked(root, key) {
   return false;
 }
 
+/** True when an error says that nothing is at the path, as opposed to "could not look". */
+export const isAbsent = (err) => err?.code === "ENOENT" || err?.code === "ENOTDIR";
+
 /**
- * Reads a synced file. `text` is null when the file is absent; `invalid` is set for a file that
- * is not valid UTF-8 or is too large to send. A directory or link at the path counts as invalid.
+ * Reads a synced file. `text` is null and `invalid` unset only when the file is absent; `invalid` is
+ * set for a file that is not valid UTF-8, is too large to send or could not be read. A directory
+ * or link at the path counts as invalid.
  * @param {string} abs
- * @returns {{ text: string | null, invalid?: "encoding" | "size" | "type" }}
+ * @returns {{ text: string | null, invalid?: "encoding" | "size" | "type" | "unreadable" }}
  */
 export function readConceptFile(abs) {
-  let st;
+  let buf;
   try {
-    st = lstatSync(abs);
-  } catch {
-    return { text: null };
+    const st = lstatSync(abs);
+    if (!st.isFile()) return { text: null, invalid: "type" };
+    if (st.size > MAX_CONCEPT_BYTES) return { text: null, invalid: "size" };
+    buf = retryTransient(() => readFileSync(abs));
+  } catch (err) {
+    return isAbsent(err) ? { text: null } : { text: null, invalid: "unreadable" };
   }
-  if (!st.isFile()) return { text: null, invalid: "type" };
-  if (st.size > MAX_CONCEPT_BYTES) return { text: null, invalid: "size" };
-  const buf = readFileSync(abs);
   const text = buf.toString("utf8");
   if (!Buffer.from(text, "utf8").equals(buf)) return { text: null, invalid: "encoding" };
   return { text };
 }
 
+/** `lstat` of a path; null when nothing is there, false when it could not be read. @param {string} abs */
+function readStat(abs) {
+  try {
+    return lstatSync(abs);
+  } catch (err) {
+    return isAbsent(err) ? null : false;
+  }
+}
+
 /**
- * Every syncable file in the bundle, hashed. `present` holds every key that exists on disk,
- * including files that cannot be sent, so a file that cannot be read never turns into a delete.
- * `complete` is false when a directory could not be listed; deletes are skipped then.
+ * Every synced path that exists on disk right now, from the directories alone. This walk is the only
+ * answer to "is the file gone?", so everything it cannot be sure about counts as present: a link, a
+ * folder or a device with a record's name is in `keys`, and a folder it could not look into (or
+ * that became a link) is in `hidden`. `complete` is false when the bundle folder itself is missing:
+ * an unmounted disk or a moved folder is not a person deleting every record.
  * @param {string} root
- * @returns {{ files: Array<{ key: string, kind: string, text: string, hash: string }>, present: Set<string>, unsendable: Array<{ key: string, reason: string }>, complete: boolean }}
+ * @returns {{ keys: Set<string>, files: Set<string>, hidden: string[], complete: boolean }}
  */
-export function listLocalConcepts(root) {
-  const files = [];
-  const present = new Set();
-  const unsendable = [];
-  let complete = true;
-  const visit = (key) => {
-    const abs = safeConceptPath(root, key);
-    if (!abs) return;
-    const got = readConceptFile(abs);
-    present.add(key);
-    if (got.text === null) {
-      if (got.invalid) unsendable.push({ key, reason: got.invalid });
-      return;
-    }
-    if (key === STATUS_KEY && isUnderivedStatus(got.text)) return;
-    if (isLocalOnly(key, got.text)) return;
-    if (BAD_CONTROL.test(got.text)) {
-      unsendable.push({ key, reason: "control" });
-      return;
-    }
-    files.push({ key, kind: kindForKey(key), text: got.text, hash: sha256(got.text) });
-  };
+export function walkConcepts(root) {
+  const keys = new Set();
+  const files = new Set();
+  const hidden = [];
+  try {
+    if (!statSync(root).isDirectory()) return { keys, files, hidden, complete: false };
+  } catch {
+    return { keys, files, hidden, complete: false };
+  }
   const walk = (rel) => {
     let entries;
     try {
       entries = readdirSync(join(root, ...rel.split("/")), { withFileTypes: true });
     } catch (err) {
-      if (err?.code !== "ENOENT") complete = false;
+      if (!isAbsent(err)) hidden.push(rel);
       return;
     }
     for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       if (e.name.startsWith(".") || isTimeSidecarName(e.name)) continue;
       const next = `${rel}/${e.name}`;
+      if (isConceptKey(next)) {
+        keys.add(next);
+        if (e.isFile()) files.add(next);
+      }
       if (e.isDirectory()) walk(next);
-      else if (e.isFile() && isConceptKey(next)) visit(next);
+      else if (!e.isFile()) hidden.push(next);
     }
   };
-  for (const dir of Object.keys(KIND_BY_DIR)) walk(dir);
-  if (existsSync(join(root, "status", "current.md"))) visit(STATUS_KEY);
-  return { files, present, unsendable, complete };
+  for (const dir of [...Object.keys(KIND_BY_DIR), "status"]) {
+    const st = readStat(join(root, dir));
+    if (st === null) continue;
+    if (!st || !st.isDirectory()) hidden.push(dir);
+    else if (dir !== "status") walk(dir);
+    else {
+      const current = readStat(join(root, "status", "current.md"));
+      if (current !== null) keys.add(STATUS_KEY);
+      if (current && current.isFile()) files.add(STATUS_KEY);
+    }
+  }
+  return { keys, files, hidden, complete: true };
+}
+
+/**
+ * Which folder is at `root` right now, or null when there is none. A folder that was moved away and
+ * made again has the same path but another identity.
+ * @param {string} root @returns {string | null}
+ */
+export function folderId(root) {
+  try {
+    const st = statSync(root, { bigint: true });
+    // Disks without a creation time report the change time instead, which says nothing.
+    return st.isDirectory() ? `${st.ino} ${st.birthtimeNs > 0n && st.birthtimeNs !== st.ctimeNs ? st.birthtimeNs : "-"}` : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether two answers of {@link folderId} are the same folder. @param {string | null} a @param {string | null} b */
+export function sameFolder(a, b) {
+  if (a === null || b === null) return false;
+  const [inoA, bornA] = a.split(" ");
+  const [inoB, bornB] = b.split(" ");
+  return inoA === inoB && (bornA === "-" || bornB === "-" || bornA === bornB);
+}
+
+/**
+ * Whether the bundle holds exactly this path. On a disk that ignores case, opening `sub/foo.md` also
+ * finds `Sub/Foo.md`, which is another record. A folder that cannot be listed counts as yes.
+ * @param {string} root @param {string} key
+ */
+export function hasEntry(root, key) {
+  const parts = key.split("/");
+  try {
+    return parts.every((name, i) => readdirSync(join(root, ...parts.slice(0, i))).includes(name));
+  } catch (err) {
+    return !isAbsent(err);
+  }
+}
+
+/**
+ * Whether a key that the walk did not list is really gone, so its record may be deleted.
+ * @param {ReturnType<typeof walkConcepts>} walked @param {string} root @param {string} key
+ */
+export function isGone(walked, root, key) {
+  if (!walked.complete || walked.keys.has(key)) return false;
+  if (walked.hidden.some((dir) => key === dir || key.startsWith(`${dir}/`))) return false;
+  // Looked at again at the last moment, because the file may have been created since the walk.
+  return !hasEntry(root, key);
+}
+
+/**
+ * What a sync needs to know about one file, read from its text.
+ * @param {string} key @param {ReturnType<typeof readConceptFile>} got
+ * @returns {{ skip?: true, reason?: string, hash?: string } & Partial<ReturnType<typeof classifyText>>}
+ * `skip`: never synced. `reason`: cannot be sent, and why.
+ */
+function conceptFacts(key, got) {
+  if (got.text === null) return got.invalid ? { reason: got.invalid } : { skip: true };
+  if ((key === STATUS_KEY && isUnderivedStatus(got.text)) || isLocalOnly(key, got.text)) return { skip: true };
+  if (BAD_CONTROL.test(got.text)) return { reason: "control" };
+  return { hash: sha256(got.text), ...classifyText(key, got.text) };
+}
+
+/**
+ * @typedef {{
+ *   fileFacts: (path: string, stamp: [number, number, number]) => any,
+ *   setFileFacts: (path: string, stamp: [number, number, number], facts: any) => void,
+ *   lastFacts: (path: string) => any,
+ * }} FileCache What is known about unchanged files (the sync ledger).
+ */
+
+/**
+ * Every syncable file in the bundle with its hash and classification. A file whose stamp the cache
+ * knows is not read. Which files exist always comes from the walk, never from the cache.
+ * @param {string} root
+ * @param {FileCache | null} [cache] Without one, every file is read.
+ * @returns {{ files: Array<{ key: string, kind: string, hash: string } & ReturnType<typeof classifyText>>, unsendable: Array<{ key: string, reason: string }>, walked: ReturnType<typeof walkConcepts> }}
+ */
+export function listLocalConcepts(root, cache = null) {
+  const walked = walkConcepts(root);
+  const files = [];
+  const unsendable = [];
+  for (const key of walked.keys) if (!walked.files.has(key)) unsendable.push({ key, reason: "type" });
+  for (const key of walked.files) {
+    const abs = join(root, ...key.split("/"));
+    // Taken before the read, so an edit in between makes the stored stamp stale, never wrong.
+    const st = readStat(abs);
+    if (st === null) continue;
+    const stamp = st ? fileStamp(st) : null;
+    let facts = stamp && cache ? cache.fileFacts(key, stamp) : null;
+    if (!facts) {
+      const got = readConceptFile(abs);
+      facts = conceptFacts(key, got);
+      if (stamp && got.invalid !== "unreadable") cache?.setFileFacts(key, stamp, facts);
+    }
+    if (facts.reason) unsendable.push({ key, reason: facts.reason });
+    else if (!facts.skip) files.push({ key, kind: kindForKey(key), hash: facts.hash, own: facts.own, explicit: facts.explicit, at: facts.at });
+  }
+  return { files, unsendable, walked };
 }
 
 /**
@@ -316,19 +409,29 @@ export function pulledConceptProblem(c) {
 }
 
 /**
- * Moves the local version to `conflicts/<key>`. An existing copy is never overwritten: a numeric
+ * Free path for a copy of `key` under `dir`. An existing copy is never overwritten: a numeric
  * suffix is added before `.md`, so a second conflict on one file keeps both copies.
- * @param {string} root @param {string} key @param {string} abs
- * @param {string} [dir] Folder under the bundle that receives the copy.
- * @returns {string} The bundle-relative path of the copy.
+ * @param {string} root @param {string} key @param {string} dir Folder under the bundle.
+ * @returns {{ rel: string, dest: string }} Bundle-relative and absolute path; its folder exists.
  */
-export function moveToConflicts(root, key, abs, dir = CONFLICTS_DIR) {
+function freeCopyPath(root, key, dir) {
   const stem = key.slice(0, -3);
   let rel = `${dir}/${key}`;
   for (let n = 2; existsSync(join(root, ...rel.split("/"))); n += 1) rel = `${dir}/${stem}-${n}.md`;
   const dest = join(root, ...rel.split("/"));
   mkdirSync(dirname(dest), { recursive: true });
-  renameSync(abs, dest);
+  return { rel, dest };
+}
+
+/**
+ * Copies the local version to `conflicts/<key>`. It is a copy and not a move, so a write that
+ * fails afterwards (a full disk) never leaves the record missing, which would read as a delete.
+ * @param {string} root @param {string} key @param {string} abs
+ * @returns {string} The bundle-relative path of the copy.
+ */
+export function copyToConflicts(root, key, abs) {
+  const { rel, dest } = freeCopyPath(root, key, CONFLICTS_DIR);
+  retryTransient(() => copyFileSync(abs, dest));
   return rel;
 }
 
@@ -353,7 +456,8 @@ export function writeConceptFile(root, key, text) {
 export function removeConceptFile(root, key) {
   const abs = safeConceptPath(root, key);
   if (!abs) return null;
-  const copy = moveToConflicts(root, key, abs, DELETED_DIR);
+  const { rel: copy, dest } = freeCopyPath(root, key, DELETED_DIR);
+  retryTransient(() => renameSync(abs, dest));
   const parts = key.split("/");
   for (let n = parts.length - 1; n > 1; n -= 1) {
     try {

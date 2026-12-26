@@ -27,29 +27,15 @@ describe('api client', () => {
     expect(m.calls[0]!.init.credentials).toBe('same-origin');
   });
 
-  it('projectMembers: a plain team member (403 on the members route) gets their own row from the team page', async () => {
-    mockApi({
-      'GET /v1/dash/projects/prj_x/members': fail(403, 'forbidden', 'forbidden'),
-      'GET /v1/dash/me': ok({ account: { id: 'acc_me', emails: [], display_name: null }, entitlements: [] }),
-      'GET /v1/dash/teams': ok({ teams: [{ id: 'team_a', name: 'A', slug: 'a', role: 'member' }] }),
-      'GET /v1/dash/teams/team_a': ok({
-        team: { id: 'team_a', name: 'A', slug: 'a', role: 'member', pro: true },
-        members: [],
-        projects: [{ id: 'prj_x', name: 'App', join_policy: 'request', origins: [], my_role: null, my_status: null, can_manage: false }],
-      }),
-    });
-    expect(await api.projectMembers('prj_x')).toEqual({
-      project: { id: 'prj_x', name: 'App', team_id: 'team_a', join_policy: 'request' },
-      members: [],
-    });
+  it('projects: fills in the fields an older server does not send', async () => {
+    mockApi({ 'GET /v1/dash/projects': ok({ projects: [{ id: 'prj_x', name: 'App', kind: 'repo', owner_type: 'account', created_at: 1 }] }) });
+    expect((await api.projects()).projects).toEqual([
+      { id: 'prj_x', name: 'App', kind: 'repo', owner_type: 'account', origins: [], created_at: 1, team: null, member_count: 1, my_role: null, team_role: null, join_policy: 'admin' },
+    ]);
   });
 
-  it('projectMembers: a 403 for a project no team lists stays a 403', async () => {
-    mockApi({
-      'GET /v1/dash/projects/prj_x/members': fail(403, 'forbidden', 'forbidden'),
-      'GET /v1/dash/me': ok({ account: { id: 'acc_me' } }),
-      'GET /v1/dash/teams': ok({ teams: [] }),
-    });
-    await expect(api.projectMembers('prj_x')).rejects.toMatchObject({ status: 403 });
+  it('error envelopes keep their extra fields, such as the project an origin_conflict names', async () => {
+    mockApi({ 'POST /v1/dash/projects/prj_x/move': { status: 409, body: { ok: false, error: { code: 'origin_conflict', message: 'taken', project: { id: 'prj_y', name: 'Y' } } } } });
+    await expect(api.moveProject('prj_x', 'team_a')).rejects.toMatchObject({ status: 409, code: 'origin_conflict', extra: { project: { id: 'prj_y', name: 'Y' } } });
   });
 });

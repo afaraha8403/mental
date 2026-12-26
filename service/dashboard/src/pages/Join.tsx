@@ -1,11 +1,24 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { api, ApiError, type AcceptResult, type InviteSummary, type JoinTarget } from '../api';
-import { describeError, formatTime, setReturnTo, useAction, usePageHeading } from '../hooks';
+import { describeError, formatTime, useAction } from '../hooks';
 import { Link } from '../router';
-import { useSession } from '../session';
-import { CopyBlock, Tabs } from '../widgets';
+import { accountLabel, useSession } from '../session';
+import { CopyBlock, LoadError, Notice, PageHeader, Steps } from '../ui';
+import { MENTAL_PACKAGE, Tabs } from '../widgets';
+import { GitHubSignIn } from './Auth';
 
 const TICKET_MINUTES = 30;
+
+/** The four stages of joining a team's project; `JoinSteps` marks the current one. */
+function JoinSteps({ current }: { current: number }) {
+  return (
+    <Steps
+      label="Joining steps"
+      current={current}
+      steps={['Sign in', 'Accept', 'Install Mental', <>Run <code>mental join</code> in the repository</>]}
+    />
+  );
+}
 
 // A normalized origin as the server stores it: host/path, nothing else. Anything
 // looser (spaces, quotes, backticks, schemes, userinfo) is admin-chosen text that
@@ -28,29 +41,25 @@ export function cloneCommand(origin: string): string | null {
  * The prompt never contains a project name (an admin chooses it); it names an origin only when it is a strict host/path.
  */
 export function joinCommands(ticket: string, origins: string[]) {
-  const npx = `npx -y @balacode/mental@latest join ${ticket}`;
+  const npx = `npx -y ${MENTAL_PACKAGE} join ${ticket}`;
   const origin = origins.map(safeOrigin).find((o): o is string => o !== null);
   const where = origin ? `a clone of the repository at ${origin}` : "the project's repository";
   return {
     have: `mental join ${ticket}`,
     nodeCheck: 'node -v',
     npx,
-    install: ['npm i -g @balacode/mental', 'mental install', `mental join ${ticket}`],
+    install: [`npm i -g ${MENTAL_PACKAGE}`, 'mental install', `mental join ${ticket}`],
     prompt: `In ${where}, run \`${npx}\` and follow its instructions.`,
   };
 }
 
 function ConnectComputer({ result, expiresAt }: { result: AcceptResult; expiresAt: number }) {
-  const heading = usePageHeading('Connect your computer');
   const c = joinCommands(result.join_ticket, result.projects.flatMap((p) => p.origins));
   return (
     <section className="card">
-      <h1 ref={heading} tabIndex={-1}>
-        Connect your computer
-      </h1>
-      <p role="status">
-        You joined {result.team.name ?? 'the team'}.
-      </p>
+      <PageHeader title="Connect your computer" />
+      <JoinSteps current={3} />
+      <Notice tone="success">You joined {result.team.name ?? 'the team'}.</Notice>
       {result.projects.length === 0 ? (
         <p>No projects were shared with this invite yet. A team admin can admit you to one.</p>
       ) : (
@@ -65,7 +74,7 @@ function ConnectComputer({ result, expiresAt }: { result: AcceptResult; expiresA
               <ProjectOrigin key={p.id} project={p} />
             ))}
           </ul>
-          <p>Pick the option that matches your computer.</p>
+          <p>Install Mental if you do not have it, then run <code>mental join</code> in the project&apos;s repository. Pick the option that matches your computer.</p>
           <Tabs
             label="How to connect"
             tabs={[
@@ -116,11 +125,11 @@ function ConnectComputer({ result, expiresAt }: { result: AcceptResult; expiresA
           />
         </>
       )}
-      <p>
+      <div className="actions">
         <Link to="/" className="btn secondary">
           Go to the dashboard
         </Link>
-      </p>
+      </div>
     </section>
   );
 }
@@ -173,11 +182,8 @@ export function JoinPage({ code }: { code: string }) {
     code ? { kind: 'loading' } : { kind: 'unknown' },
   );
   const [stage, setStage] = useState<Stage>({ step: 'summary' });
-  const [email, setEmail] = useState('');
-  const [sent, setSent] = useState(false);
   const [tick, setTick] = useState(0);
   const accept = useAction();
-  const signIn = useAction();
   const leave = useAction();
 
   useEffect(() => {
@@ -206,17 +212,10 @@ export function JoinPage({ code }: { code: string }) {
           ? 'Invite not available'
           : invite && invite.status !== 'pending'
             ? 'Invite not available'
-            : sent
-              ? 'Check your email'
-              : invite
-                ? `Join ${invite.team_name}`
-                : 'Team invite';
-  const heading = usePageHeading(title);
-  const h1 = (
-    <h1 ref={heading} tabIndex={-1}>
-      {title}
-    </h1>
-  );
+            : invite
+              ? `Join ${invite.team_name}`
+              : 'Team invite';
+  const h1 = <PageHeader title={title} />;
 
   if (stage.step === 'done') return <ConnectComputer result={stage.result} expiresAt={stage.expiresAt} />;
 
@@ -232,9 +231,11 @@ export function JoinPage({ code }: { code: string }) {
       <section className="card narrow">
         {h1}
         <p role="alert">This invite link is not valid. Check that you copied the whole link, or ask for a new invite.</p>
-        <Link to="/" className="btn secondary">
-          Go to the dashboard
-        </Link>
+        <div className="actions">
+          <Link to="/" className="btn secondary">
+            Go to the dashboard
+          </Link>
+        </div>
       </section>
     );
 
@@ -242,12 +243,7 @@ export function JoinPage({ code }: { code: string }) {
     return (
       <section className="card narrow">
         {h1}
-        <p role="alert" className="error">
-          {load.message}
-        </p>
-        <button type="button" className="btn" onClick={() => setTick((n) => n + 1)}>
-          Try again
-        </button>
+        <LoadError message={load.message} onRetry={() => setTick((n) => n + 1)} />
       </section>
     );
 
@@ -258,9 +254,11 @@ export function JoinPage({ code }: { code: string }) {
       <p role="alert">
         {why} Ask {inv.inviter_handle} for a new invite.
       </p>
-      <Link to="/" className="btn secondary">
-        Go to the dashboard
-      </Link>
+      <div className="actions">
+        <Link to="/" className="btn secondary">
+          Go to the dashboard
+        </Link>
+      </div>
     </section>
   );
 
@@ -282,8 +280,7 @@ export function JoinPage({ code }: { code: string }) {
   }
 
   if (stage.step === 'mismatch') {
-    const signedInAs =
-      state.status === 'in' ? (state.me.account.emails.find((m) => m.is_primary) ?? state.me.account.emails[0])?.email : undefined;
+    const signedInAs = accountLabel(state);
     return (
       <section className="card narrow">
         {h1}
@@ -294,16 +291,18 @@ export function JoinPage({ code }: { code: string }) {
               , but you are signed in as <strong>{signedInAs}</strong>
             </>
           ) : null}
-          . An invite only works for the address it was sent to. Sign out, then sign in with that address.
+          . An invite only works for the address it was sent to. Sign out, then sign in with the GitHub user that has that primary email, or ask {inv.inviter_handle} for a new invite.
         </p>
         {leave.error && (
           <p role="alert" className="error">
             {leave.error}
           </p>
         )}
-        <button type="button" className="btn" disabled={leave.busy} onClick={() => void signOut()}>
-          Sign out
-        </button>
+        <div className="actions">
+          <button type="button" className="btn" disabled={leave.busy} onClick={() => void signOut()}>
+            Sign out
+          </button>
+        </div>
       </section>
     );
   }
@@ -332,24 +331,12 @@ export function JoinPage({ code }: { code: string }) {
     }
   }
 
-  async function sendLink(e: FormEvent) {
-    e.preventDefault();
-    const value = email.trim();
-    if (!value) {
-      signIn.setError('Enter the email address this invite was sent to.');
-      return;
-    }
-    setReturnTo(`/join/${code}`);
-    if (await signIn.run(() => api.login(value), (err) => (err instanceof ApiError && err.status === 400 ? 'Enter a valid email address.' : describeError(err, 'Something went wrong. Try again in a moment.')))) {
-      setSent(true);
-    }
-  }
-
   if (state.status === 'in') {
-    const signedInAs = (state.me.account.emails.find((m) => m.is_primary) ?? state.me.account.emails[0])?.email;
+    const signedInAs = accountLabel(state);
     return (
       <section className="card narrow">
         {h1}
+        <JoinSteps current={2} />
         <Summary invite={inv} />
         {signedInAs && (
           <p>
@@ -361,9 +348,11 @@ export function JoinPage({ code }: { code: string }) {
             {accept.error}
           </p>
         )}
-        <button type="button" className="btn" disabled={accept.busy} onClick={() => void doAccept()}>
-          {accept.busy ? 'Accepting…' : 'Accept invite'}
-        </button>
+        <div className="actions">
+          <button type="button" className="btn" disabled={accept.busy} onClick={() => void doAccept()}>
+            {accept.busy ? 'Accepting…' : 'Accept invite'}
+          </button>
+        </div>
       </section>
     );
   }
@@ -372,59 +361,19 @@ export function JoinPage({ code }: { code: string }) {
     return (
       <section className="card narrow">
         {h1}
-        <p role="alert" className="error">
-          {state.message}
-        </p>
-        <button type="button" className="btn" onClick={() => void refresh()}>
-          Try again
-        </button>
-      </section>
-    );
-
-  if (sent)
-    return (
-      <section className="card narrow">
-        {h1}
-        <p role="status">
-          If that is the address on this invite, a sign-in link is on its way. It works once and expires in 15 minutes.
-          Open it in this browser, and you will come back to this invite.
-        </p>
-        <button type="button" className="btn secondary" onClick={() => setSent(false)}>
-          Use a different email
-        </button>
+        <LoadError message={state.message} onRetry={() => void refresh()} />
       </section>
     );
 
   return (
     <section className="card narrow">
       {h1}
+      <JoinSteps current={1} />
       <Summary invite={inv} />
       <p className="muted">
-        This invite works only for {inv.email_masked}. A different address cannot accept it.
+        This invite works only for {inv.email_masked}. Sign in with the GitHub user that has it as primary email.
       </p>
-      <form onSubmit={sendLink} noValidate>
-        <div className="field">
-          <label htmlFor="join-email">Email address</label>
-          <input
-            id="join-email"
-            type="email"
-            autoComplete="email"
-            inputMode="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            aria-invalid={signIn.error ? true : undefined}
-            aria-describedby={signIn.error ? 'join-email-error' : undefined}
-          />
-        </div>
-        {signIn.error && (
-          <p id="join-email-error" role="alert" className="error">
-            {signIn.error}
-          </p>
-        )}
-        <button type="submit" className="btn" disabled={signIn.busy}>
-          {signIn.busy ? 'Sending…' : `Sign in as ${inv.email_masked}`}
-        </button>
-      </form>
+      <GitHubSignIn returnTo={`/join/${code}`} />
     </section>
   );
 }

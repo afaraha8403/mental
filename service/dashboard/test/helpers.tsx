@@ -56,12 +56,21 @@ export const PROJECTS = [
   { id: 'prj_bbbbbbbbbbbbbbbbbbbb', name: 'Personal', kind: 'personal', owner_type: 'account', origins: [], created_at: NOW - 86_400_000 },
 ];
 
+/** `GET /v1/dash/repositories`: two repositories, the first with synced notes. */
+export const REPOSITORIES = [
+  { id: 'repo_aaaaaaaaaaaaaaaaaaaa', name: 'balacode/mental', app: 'installed', permission: 'admin', archived: false, frozen: null, project: { id: PROJECTS[0]!.id, name: 'mental' } },
+  { id: 'repo_bbbbbbbbbbbbbbbbbbbb', name: 'acme/app', app: 'installed', permission: 'push', archived: false, frozen: null, project: null },
+];
+export const repositoryList = (repositories: object[] = REPOSITORIES, extra: object = {}) =>
+  ok({ status: 'current', checked_at: NOW - 60_000, problems: [], truncated: false, repositories, ...extra });
+
 /** Signed-in routes. Spread into `mockApi` and override per test. */
 export const signedIn: Record<string, Handler> = {
   'GET /v1/dash/me': ok(ME),
   'GET /v1/dash/devices': ok({ devices: DEVICES }),
   'GET /v1/dash/projects': ok({ projects: PROJECTS }),
-  'GET /v1/dash/passkeys': ok({ passkeys: [] }),
+  'GET /v1/dash/repositories': repositoryList(),
+  'GET /v1/dash/teams': ok({ teams: [] }),
 };
 
 /** Replaces global fetch with a route table keyed `"METHOD /path?query"`. Unmatched calls fail the test. */
@@ -134,4 +143,66 @@ export function stubClipboard(fail = false) {
   });
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
   return writeText;
+}
+
+export interface PM {
+  account_id: string;
+  handle: string;
+  email?: string;
+  role: 'maintainer' | 'member';
+  status: string;
+}
+
+/**
+ * `GET /v1/dash/projects/:id` for a team project as `viewer` (ada's team role) sees it. `projectRole`
+ * is ada's own project role (null: not in the project). Managers (owner, admin, maintainer) get all
+ * non-removed rows with emails; others only the active rows without emails.
+ */
+export function projectDetail(
+  viewer: Role,
+  o: { projectRole?: 'maintainer' | 'member' | null; status?: 'active' | 'requested' | null; members?: PM[]; join_policy?: 'admin' | 'request'; origins?: string[]; pro?: boolean } = {},
+) {
+  const projectRole = o.projectRole === undefined ? null : o.projectRole;
+  const status = o.status === undefined ? (projectRole ? 'active' : null) : o.status;
+  const manage = viewer !== 'member' || (projectRole === 'maintainer' && status === 'active');
+  const members = o.members ?? [];
+  return ok({
+    project: {
+      id: TEAM_PROJECT_ID,
+      name: 'acme-app',
+      kind: 'repo',
+      owner_type: 'team',
+      join_policy: o.join_policy ?? 'admin',
+      created_at: NOW - 86_400_000,
+      origins: o.origins ?? ['github.com/acme/app'],
+      team: { id: TEAM_ID, name: 'Acme', pro: o.pro ?? true },
+    },
+    me: {
+      project_role: projectRole,
+      project_status: status,
+      team_role: viewer,
+      can_manage: manage,
+      can_delete: viewer !== 'member',
+      can_move: false,
+    },
+    members: members.filter((m) => (manage ? m.status !== 'removed' : status === 'active' && m.status === 'active')).map((m) => (manage ? m : { ...m, email: undefined })),
+  });
+}
+
+/** `GET /v1/dash/projects/:id` for ada's own project (personal when `kind` is repo, a repository project). */
+export function personalProjectDetail(kind: 'repo' | 'personal' = 'repo') {
+  return ok({
+    project: {
+      id: 'prj_aaaaaaaaaaaaaaaaaaaa',
+      name: kind === 'repo' ? 'mental' : 'Personal',
+      kind,
+      owner_type: 'account',
+      join_policy: 'admin',
+      created_at: NOW - 5 * 86_400_000,
+      origins: kind === 'repo' ? ['github.com/balacode/mental'] : [],
+      team: null,
+    },
+    me: { project_role: null, project_status: null, team_role: null, can_manage: true, can_delete: true, can_move: kind === 'repo' },
+    members: [],
+  });
 }

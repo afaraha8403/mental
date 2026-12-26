@@ -1,18 +1,21 @@
-import { type Ctx, checkOrigin } from "./auth";
+import { requestAccess } from "./access";
+import { type Ctx, checkOrigin, logout } from "./auth";
 import { runCleanup } from "./cleanup";
 import * as dash from "./dash";
 import { dashExport } from "./export";
 import * as device from "./device";
+import { githubWebhook } from "./github-webhook";
 import * as invites from "./invites";
 import * as teams from "./teams";
 import { ApiError, failure, ok } from "./http";
-import { confirmMerge, previewMerge, startMerge } from "./merge";
-import { addEmail, deleteEmail, dashRevokeAllDevices, deviceRevokeAll, markNoticeRead, recover, regenerateRecoveryCode, setPrimaryEmail, verifyEmail } from "./identity";
-import { linkInfo, login, logout, verify } from "./login";
+import { dashRevokeAllDevices, deviceRevokeAll, markNoticeRead } from "./identity";
 import { isDevMode, readOutbox } from "./mail";
-import * as passkeys from "./passkeys";
+import { github } from "./platform-github";
+import { dashNotes } from "./notes";
 import * as projects from "./projects";
+import { dashRepositories, installApp, refreshRepositories } from "./repositories";
 import { rotate } from "./rotation";
+import { finishSignIn, startSignIn } from "./sign-in";
 import * as spaces from "./spaces";
 import { SyncSpace } from "./sync-space";
 
@@ -29,17 +32,12 @@ interface Route {
 }
 
 const ROUTES: Route[] = [
-  { method: "POST", pattern: "/auth/login", handler: login },
-  { method: "GET", pattern: "/auth/link-info", handler: linkInfo },
-  { method: "POST", pattern: "/auth/verify", handler: verify },
   { method: "POST", pattern: "/auth/logout", handler: logout },
-  { method: "POST", pattern: "/auth/verify-email", handler: verifyEmail },
-  { method: "POST", pattern: "/auth/recover", handler: recover },
-  { method: "POST", pattern: "/auth/merge/confirm", handler: confirmMerge },
-  { method: "POST", pattern: "/auth/passkey/options", handler: passkeys.signInOptions },
-  { method: "POST", pattern: "/auth/passkey/verify", handler: passkeys.signInVerify },
+  { method: "GET", pattern: "/auth/github/start", handler: (ctx) => startSignIn(ctx, github(ctx.env)) },
+  { method: "GET", pattern: "/auth/github/callback", handler: (ctx) => finishSignIn(ctx, github(ctx.env)) },
 
   { method: "GET", pattern: "/v1/dash/me", handler: dash.dashMe },
+  { method: "POST", pattern: "/v1/pro/access-request", handler: requestAccess },
   { method: "GET", pattern: "/v1/dash/device", handler: device.dashDevice },
   { method: "POST", pattern: "/v1/dash/device/approve", handler: device.dashApprove },
   { method: "POST", pattern: "/v1/dash/device/deny", handler: device.dashDeny },
@@ -47,27 +45,21 @@ const ROUTES: Route[] = [
   { method: "POST", pattern: "/v1/dash/devices/revoke-all", handler: dashRevokeAllDevices },
   { method: "POST", pattern: "/v1/dash/devices/:id/revoke", handler: dash.dashRevoke },
   { method: "POST", pattern: "/v1/dash/devices/:id/rename", handler: dash.dashRename },
+  { method: "GET", pattern: "/v1/dash/repositories", handler: (ctx) => dashRepositories(ctx, github(ctx.env)) },
+  { method: "POST", pattern: "/v1/dash/repositories/refresh", handler: (ctx) => refreshRepositories(ctx, github(ctx.env)) },
+  { method: "GET", pattern: "/v1/dash/repositories/install", handler: (ctx) => installApp(ctx, github(ctx.env)) },
   { method: "GET", pattern: "/v1/dash/projects", handler: projects.dashProjects },
   { method: "POST", pattern: "/v1/dash/projects", handler: projects.dashCreateProject },
+  { method: "GET", pattern: "/v1/dash/projects/:id", handler: teams.dashProject },
+  { method: "GET", pattern: "/v1/dash/projects/:id/notes", handler: dashNotes },
   { method: "POST", pattern: "/v1/dash/projects/:id/rename", handler: projects.dashRenameProject },
+  { method: "POST", pattern: "/v1/dash/projects/:id/move", handler: teams.moveProject },
   { method: "POST", pattern: "/v1/dash/projects/:id/delete", handler: projects.dashDeleteProject },
   { method: "GET", pattern: "/v1/dash/export", handler: dashExport },
   { method: "POST", pattern: "/v1/dash/account/delete", handler: dash.dashDeleteAccount },
   { method: "POST", pattern: "/v1/dash/sessions/revoke-all", handler: dash.dashRevokeAllSessions },
   { method: "POST", pattern: "/v1/dash/account/name", handler: dash.dashSetName },
-  { method: "POST", pattern: "/v1/dash/login-link", handler: dash.dashLoginLink },
-  { method: "POST", pattern: "/v1/dash/account/emails", handler: addEmail },
-  { method: "POST", pattern: "/v1/dash/account/emails/primary", handler: setPrimaryEmail },
-  { method: "DELETE", pattern: "/v1/dash/account/emails", handler: deleteEmail },
-  { method: "POST", pattern: "/v1/dash/account/recovery-code", handler: regenerateRecoveryCode },
   { method: "POST", pattern: "/v1/dash/notices/:id/read", handler: markNoticeRead },
-  { method: "POST", pattern: "/v1/dash/account/merge/start", handler: startMerge },
-  { method: "GET", pattern: "/v1/dash/account/merge/preview", handler: previewMerge },
-  { method: "POST", pattern: "/v1/dash/passkeys/register/options", handler: passkeys.registerOptions },
-  { method: "POST", pattern: "/v1/dash/passkeys/register/verify", handler: passkeys.registerVerify },
-  { method: "GET", pattern: "/v1/dash/passkeys", handler: passkeys.listPasskeys },
-  { method: "POST", pattern: "/v1/dash/passkeys/:id/rename", handler: passkeys.renamePasskey },
-  { method: "DELETE", pattern: "/v1/dash/passkeys/:id", handler: passkeys.deletePasskey },
 
   { method: "POST", pattern: "/v1/dash/teams", handler: teams.createTeam },
   { method: "GET", pattern: "/v1/dash/teams", handler: teams.listTeams },
@@ -107,6 +99,8 @@ const ROUTES: Route[] = [
   { method: "DELETE", pattern: "/v1/projects/:id/origins", handler: projects.removeOrigin },
   { method: "POST", pattern: "/v1/spaces/:projectId/push", handler: spaces.push },
   { method: "GET", pattern: "/v1/spaces/:projectId/changes", handler: spaces.changes },
+
+  { method: "POST", pattern: "/v1/webhooks/github", handler: githubWebhook },
 
   { method: "GET", pattern: "/v1/health", handler: async () => ok({ service: "mental-pro", protocol: 1 }) },
   { method: "GET", pattern: "/v1/dev/outbox", handler: devOutbox },
@@ -172,7 +166,7 @@ async function spa(request: Request, env: Env): Promise<Response> {
 }
 
 function isBrowserPage(path: string): boolean {
-  return path === "/device" || path === "/merge" || path.startsWith("/auth/") || path.startsWith("/join/");
+  return path === "/device" || path.startsWith("/auth/") || path.startsWith("/join/");
 }
 
 async function handle(request: Request, env: Env): Promise<Response> {
@@ -196,7 +190,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
       `Supported protocol versions: ${SUPPORTED_PROTOCOLS.join(", ")}. Update Mental.`,
     );
   }
-  if (path.startsWith("/auth/") || path.startsWith("/v1/dash/")) checkOrigin(request, url);
+  if (path.startsWith("/auth/") || path.startsWith("/v1/dash/") || path.startsWith("/v1/pro/")) checkOrigin(request, url);
 
   const method = request.method === "HEAD" ? "GET" : request.method;
   for (const route of ROUTES) {

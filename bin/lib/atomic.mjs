@@ -2,7 +2,7 @@
  * Crash-safe writes and an exclusive lock for read-modify-write.
  * A crash mid-write leaves the previous file. Two agents serialize on the lock.
  */
-import { closeSync, constants, mkdirSync, openSync, renameSync, unlinkSync, writeFileSync, statSync } from "node:fs";
+import { closeSync, constants, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 
@@ -75,6 +75,18 @@ export function writeAtomic(file, contents, opts = {}) {
   }
 }
 
+/** Whether the process that wrote its id into the lock still runs. @param {string} lockPath */
+function holderRuns(lockPath) {
+  const pid = Number(readFileSync(lockPath, "utf8"));
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === "EPERM";
+  }
+}
+
 /**
  * Takes the lock file and returns its descriptor. A lock older than 30 s is replaced.
  * @param {string} lockPath
@@ -99,7 +111,9 @@ function acquire(lockPath, waitMs, deniedMs = TRANSIENT_WAIT_MS) {
       } else if (code === "EEXIST") {
         deniedSince = 0;
         try {
-          if (Date.now() - statSync(lockPath).mtimeMs > STALE_MS) unlinkSync(lockPath);
+          const age = Date.now() - statSync(lockPath).mtimeMs;
+          // A lock from the future is one from before the clock was set back. Its holder may still be at work.
+          if (age > STALE_MS || (age < -STALE_MS && !holderRuns(lockPath))) unlinkSync(lockPath);
         } catch {
           // released since the open above, or not deletable yet: the next round decides
         }

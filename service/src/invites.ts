@@ -1,7 +1,7 @@
 import { type Ctx, requireDevice, requireSession, shield } from "./auth";
 import { isToken, newId, newToken, sha256Hex } from "./crypto";
 import { ApiError, ipKey, ok, readJson, requireString } from "./http";
-import { normalizeEmail, rateKey } from "./login";
+import { normalizeEmail, rateKey } from "./email";
 import { sendMail } from "./mail";
 import { allocateCode } from "./device";
 import { requireActivePro, teamPro } from "./entitlements";
