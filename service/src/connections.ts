@@ -12,6 +12,8 @@ const SAVE_RETRY_MS = [100, 500, 1500];
 /** How long a request waits for another request's refresh. */
 const WAIT_MS = 15_000;
 const POLL_MS = 150;
+/** How many tokens of one person a platform call is tried with, when each was replaced in the meantime. */
+const MAX_CALLS = 3;
 
 type Field = "access" | "refresh";
 /** Identifies one stored connection. */
@@ -95,6 +97,7 @@ interface TokenRow {
   refresh_enc: string | null;
   refresh_expires_at: number | null;
   token_version: number;
+  refresh_lease_until: number | null;
 }
 
 /**
@@ -109,12 +112,17 @@ interface TokenRow {
  * @throws PlatformError when the platform cannot be reached. The stored pair is kept.
  */
 export async function userToken(env: Env, platform: CodePlatform, accountId: string): Promise<string> {
+  return (await currentToken(env, platform, accountId)).token;
+}
+
+/** {@link userToken} with the `token_version` of its pair. */
+async function currentToken(env: Env, platform: CodePlatform, accountId: string): Promise<{ token: string; version: number }> {
   const { provider, host } = platform;
   const key: Key = { accountId, provider, host };
   const giveUpAt = Date.now() + WAIT_MS;
   for (;;) {
     const row = await env.DB.prepare(
-      `SELECT access_enc, access_expires_at, refresh_enc, refresh_expires_at, token_version
+      `SELECT access_enc, access_expires_at, refresh_enc, refresh_expires_at, token_version, refresh_lease_until
        FROM connections WHERE account_id = ? AND provider = ? AND host = ?
          AND EXISTS (SELECT 1 FROM accounts WHERE id = account_id AND deleted_at IS NULL)`,
     )
@@ -123,24 +131,34 @@ export async function userToken(env: Env, platform: CodePlatform, accountId: str
     if (!row) throw new ApiError(403, "platform_not_connected", "Sign in with your code platform first");
     if (!row.access_enc) throw signInAgain();
     const now = Date.now();
-    if (row.access_expires_at === null || row.access_expires_at - REFRESH_MARGIN_MS > now) return decryptToken(env, key, "access", row.access_enc);
+    // While another request refreshes, the stored pair can be dead already. The clocks of two machines
+    // differ, so its expiry does not show that.
+    if (row.refresh_lease_until !== null && row.refresh_lease_until > now) {
+      if (now >= giveUpAt) throw new PlatformError("refresh", 0);
+      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+      continue;
+    }
+    if (row.access_expires_at === null || row.access_expires_at - REFRESH_MARGIN_MS > now) {
+      return { token: await decryptToken(env, key, "access", row.access_enc), version: row.token_version };
+    }
     if (!row.refresh_enc || (row.refresh_expires_at !== null && row.refresh_expires_at <= now)) throw signInAgain();
 
     const lease = now + LEASE_MS;
     const claim = await env.DB.prepare(
-      `UPDATE connections SET refresh_lease_until = ? WHERE account_id = ? AND provider = ? AND host = ? AND token_version = ?
+      `UPDATE connections SET refresh_lease_until = ? WHERE account_id = ? AND provider = ? AND host = ? AND token_version = ? AND refresh_enc IS NOT NULL
          AND (refresh_lease_until IS NULL OR refresh_lease_until <= ?)`,
     )
       .bind(lease, accountId, provider, host, row.token_version, now)
       .run();
     if (claim.meta.changes === 1 && lease - Date.now() < REFRESH_MS) {
       await releaseLease(env, key, lease);
+      if (Date.now() >= giveUpAt) throw new PlatformError("refresh", 0);
     } else if (claim.meta.changes === 1) {
       const job = refreshUnderLease(env, platform, key, row.refresh_enc, row.token_version, lease);
       // The old pair is dead once the platform answers, so the save must finish even when the caller goes away.
       waitUntil(job.catch(() => {}));
       const fresh = await job;
-      if (fresh !== null) return fresh;
+      if (fresh !== null) return { token: fresh, version: row.token_version + 1 };
     } else if (now >= giveUpAt) {
       throw new PlatformError("refresh", 0);
     } else {
@@ -150,26 +168,36 @@ export async function userToken(env: Env, platform: CodePlatform, accountId: str
 }
 
 /**
- * Runs a platform call with the account's token. A 401 can also mean that another request refreshed the
- * pair while this call was on its way, so the call runs once more when the stored token has changed.
+ * Runs a platform call with the account's token. A 401 can also mean that another request replaced the
+ * pair while this call was on its way, so the call runs again when the stored token has changed.
+ *
+ * A refused token is deleted: it ends every right of the person at once, and a list that is still on
+ * its way is not stored.
  *
  * @throws ApiError 403 `platform_sign_in_again` when the platform refuses the token that is stored now.
+ * @throws PlatformError 401 when each of a few tokens was replaced before it could be deleted.
  * @throws ApiError, PlatformError as {@link userToken} and `call` do.
  */
 export async function withUserToken<T>(env: Env, platform: CodePlatform, accountId: string, call: (token: string) => Promise<T>): Promise<T> {
-  const refused = (error: unknown) => error instanceof PlatformError && error.status === 401;
-  const token = await userToken(env, platform, accountId);
-  try {
-    return await call(token);
-  } catch (error) {
-    if (!refused(error)) throw error;
-  }
-  const current = await userToken(env, platform, accountId);
-  if (current === token) throw signInAgain();
-  try {
-    return await call(current);
-  } catch (error) {
-    throw refused(error) ? signInAgain() : error;
+  let refused: number | null = null;
+  for (let calls = 1; ; ) {
+    const { token, version } = await currentToken(env, platform, accountId);
+    if (version === refused) {
+      const deleted = await env.DB.prepare(
+        `UPDATE connections SET access_enc = NULL, access_expires_at = NULL, refresh_enc = NULL, refresh_expires_at = NULL,
+           repositories_at = NULL, repositories_void_at = ?1, updated_at = ?1 WHERE account_id = ?2 AND provider = ?3 AND host = ?4 AND token_version = ?5`,
+      )
+        .bind(Date.now(), accountId, platform.provider, platform.host, version)
+        .run();
+      if (deleted.meta.changes === 1) throw signInAgain();
+      continue;
+    }
+    try {
+      return await call(token);
+    } catch (error) {
+      if (!(error instanceof PlatformError && error.status === 401) || calls++ === MAX_CALLS) throw error;
+      refused = version;
+    }
   }
 }
 
@@ -211,14 +239,15 @@ async function refreshUnderLease(env: Env, platform: CodePlatform, key: Key, ref
       // token_version stays: when a slow holder of an earlier lease is what spent the token, its save still goes through.
       const cleared = await env.DB.prepare(
         `UPDATE connections SET access_enc = NULL, access_expires_at = NULL, refresh_enc = NULL, refresh_expires_at = NULL,
-           refresh_lease_until = NULL, updated_at = ? ${where}`,
+           refresh_lease_until = NULL, repositories_at = NULL, repositories_void_at = ?, updated_at = ? ${where}`,
       )
-        .bind(Date.now(), ...row)
+        .bind(Date.now(), Date.now(), ...row)
         .run();
       if (cleared.meta.changes === 1) throw signInAgain();
       return null;
     }
-    await releaseLease(env, key, lease);
+    // The lease ends by itself. The caller must hear about the platform, not about this write.
+    await releaseLease(env, key, lease).catch(() => {});
     throw error;
   }
 }

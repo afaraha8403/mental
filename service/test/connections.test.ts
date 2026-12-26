@@ -156,7 +156,10 @@ describe("stored tokens", () => {
     const p = await dueForRefresh("octo-spent");
     await userToken(env, platform, p.id);
     await p.store({ ...p.tokens, accessExpiresAt: 1 });
+    await db().prepare("UPDATE connections SET repositories_at = ? WHERE account_id = ?").bind(Date.now(), p.id).run();
     await expect(userToken(env, platform, p.id)).rejects.toMatchObject({ status: 403, code: "platform_sign_in_again" });
+    // The repository list says so too, and one that is on its way is not stored.
+    expect(await db().prepare("SELECT repositories_at, repositories_void_at > 0 AS void FROM connections WHERE account_id = ?").bind(p.id).first()).toEqual({ repositories_at: null, void: 1 });
     expect(await stored(p.id)).toEqual({ login: "octo-spent", access_enc: null, refresh_enc: null, refresh_lease_until: null });
     const before = gh.requests.length;
     await expect(userToken(env, platform, p.id)).rejects.toMatchObject({ code: "platform_sign_in_again" });
@@ -169,6 +172,47 @@ describe("stored tokens", () => {
     await expect(userToken(env, platform, p.id)).rejects.toBeInstanceOf(PlatformError);
     await expect(userToken(env, github(envWith({ GITHUB_APP_CLIENT_SECRET: "wrong" })), p.id)).rejects.toBeInstanceOf(PlatformError);
     expect(await userToken(env, platform, p.id)).toMatch(/^ghu_/);
+  });
+
+  it("waits for a refresh that another machine started, also when its own clock says the pair is still good", async () => {
+    const p = await dueForRefresh("octo-skew");
+    await p.store({ ...p.tokens, accessExpiresAt: Date.now() + 5 * 60_000 + 10_000 });
+    await db().prepare("UPDATE connections SET refresh_lease_until = ? WHERE account_id = ?").bind(Date.now() + 5000, p.id).run();
+    let writes = 0;
+    const DB = brokenDb(() => void writes++);
+    const waiting = userToken(envWith({ DB }), platform, p.id);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const { tokens } = await finish("octo-skew");
+    await p.store(tokens);
+    expect(await waiting).toBe(tokens.access);
+    expect(writes).toBe(0);
+  });
+
+  it("gives up when the database stays too slow to start a refresh", async () => {
+    const p = await dueForRefresh("octo-crawl");
+    const realNow = Date.now.bind(Date);
+    let claims = 0;
+    const DB = brokenDb((sql) => {
+      if (!sql.includes("SET refresh_lease_until = ? WHERE")) return;
+      if (++claims > 5) throw new Error("never gives up");
+    });
+    vi.spyOn(Date, "now").mockImplementation(() => realNow() + claims * 25_000);
+    await expect(userToken(envWith({ DB }), platform, p.id)).rejects.toBeInstanceOf(PlatformError);
+    expect(p.refreshes()).toBe(0);
+  });
+
+  it("says that GitHub is down, also when the lease cannot be given back", async () => {
+    const p = await dueForRefresh("octo-both");
+    gh.failNext(TOKEN_PATH, 503);
+    const DB = brokenDb((sql) => {
+      if (sql.includes("SET refresh_lease_until = NULL WHERE")) throw new Error("D1_ERROR: storage reset");
+    });
+    await expect(userToken(envWith({ DB }), platform, p.id)).rejects.toMatchObject({ name: "PlatformError", status: 503 });
+  });
+
+  it.each(["<html>Unicorn!</html>", "null"])("reads the answer %s to a refresh as an outage, not as a refusal", async (body) => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(body));
+    await expect(platform.refresh("ghr_x")).rejects.toMatchObject({ name: "PlatformError", status: 502, tokenRefused: false });
   });
 
   it("takes over a lease whose holder died", async () => {

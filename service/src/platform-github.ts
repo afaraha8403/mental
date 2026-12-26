@@ -50,7 +50,9 @@ async function tokenRequest(env: Env, op: "exchange" | "refresh", fields: Record
   });
   if (!res.ok) throw new PlatformError(op, res.status);
   // GitHub answers a bad code, verifier or refresh token with HTTP 200 and an `error` field.
-  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  // Anything that is not its JSON says nothing about the token: a cut-off answer or an outage page.
+  const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  if (body === null) throw new PlatformError(op, 502);
   if (typeof body.access_token !== "string" || !body.access_token) throw new PlatformError(op, 400, body.error === "bad_refresh_token");
   const now = Date.now();
   const seconds = (v: unknown) => (typeof v === "number" && v > 0 ? now + v * 1000 : null);
@@ -201,7 +203,8 @@ async function installPage(env: Env, token: string | null, fullName: string | nu
   if (!env.GITHUB_APP_SLUG) throw new ApiError(503, "platform_not_configured", "The install link is not configured");
   const page = `${githubBases(env).web}/apps/${encodeURIComponent(env.GITHUB_APP_SLUG)}/installations/new`;
   const [owner, name, more] = (fullName ?? "").split("/");
-  if (!token || !owner || !name || more !== undefined) return page;
+  const dots = [owner, name].some((part) => part === "." || part === "..");
+  if (!token || !owner || !name || more !== undefined || dots) return page;
   try {
     const repo = (await apiGet(env, "repository", `repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`, token)) as any;
     if (!Number.isSafeInteger(repo?.id) || !Number.isSafeInteger(repo.owner?.id)) return page;

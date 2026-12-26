@@ -217,7 +217,8 @@ export async function deleteAccountData(env: Env, accountId: string, options: De
     }
   }
 
-  // An invite this account accepted can carry an address it had before.
+  // An invite this account accepted can carry an address it had before. When that address now belongs
+  // to somebody else, only the teams where this account used it forget it.
   const emails = await env.DB.prepare(
     "SELECT email_norm FROM account_emails WHERE account_id = ?1 UNION SELECT email_norm FROM invites WHERE accepted_by = ?1",
   )
@@ -235,8 +236,10 @@ export async function deleteAccountData(env: Env, accountId: string, options: De
     ).bind(Date.now(), accountId),
     ...emails.results.map((e) =>
       env.DB.prepare(
-        `UPDATE audit_log SET detail = REPLACE(detail, ?1, '[deleted address]') WHERE detail LIKE '%' || ?2 || '%' ESCAPE '\\'`,
-      ).bind(e.email_norm, e.email_norm.replace(/[\\%_]/g, (c) => `\\${c}`)),
+        `UPDATE audit_log SET detail = REPLACE(detail, ?1, '[deleted address]') WHERE detail LIKE '%' || ?2 || '%' ESCAPE '\\'
+           AND (NOT EXISTS (SELECT 1 FROM account_emails WHERE email_norm = ?1 AND account_id != ?3)
+             OR team_id IN (SELECT team_id FROM invites WHERE accepted_by = ?3 AND email_norm = ?1))`,
+      ).bind(e.email_norm, e.email_norm.replace(/[\\%_]/g, (c) => `\\${c}`), accountId),
     ),
     env.DB.prepare("DELETE FROM projects WHERE owner_type = 'account' AND owner_id = ?").bind(accountId),
     env.DB.prepare("DELETE FROM entitlements WHERE owner_type = 'account' AND owner_id = ?").bind(accountId),

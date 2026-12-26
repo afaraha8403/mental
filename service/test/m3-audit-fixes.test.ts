@@ -196,6 +196,24 @@ describe("item 6: erasing records", () => {
     expect(entries.some((e) => e.action === "invite.accept")).toBe(true);
   });
 
+  it("account deletion keeps an address in other teams' audit detail when it now belongs to another person", async () => {
+    const [first, second] = [await account(), await account()];
+    const [teamA, teamB] = [await createTeam(first.session), await createTeam(second.session)];
+    const to = `shared-${unique()}@example.com`;
+    const invite = (teamId: string, cookie: string) => call(`/v1/dash/teams/${teamId}/invites`, { json: { email: to, role: "member" }, cookie });
+    const inv = await invite(teamA, first.session.cookie);
+    const s = await signIn(to);
+    await call(`/v1/dash/invites/${codeOf(inv.body.invite.link)}/accept`, { json: {}, cookie: s.cookie });
+    // The address moves to another person, whom a second team then invites.
+    const heir = await account();
+    await db().prepare("UPDATE account_emails SET account_id = ?, is_primary = 0 WHERE email_norm = ?").bind(heir.session.accountId, to).run();
+    expect((await invite(teamB, second.session.cookie)).status).toBe(200);
+    await del(s.cookie);
+    const named = (teamId: string) => count("SELECT COUNT(*) AS n FROM audit_log WHERE team_id = ? AND detail LIKE ?", teamId, `%${to}%`);
+    expect(await named(teamA)).toBe(0);
+    expect(await named(teamB)).toBeGreaterThan(0);
+  });
+
   it("removing a member keeps their team records; erase-records tombstones them", async () => {
     const { owner, project, member, peer } = await teamWithMember();
     await call(`/v1/dash/projects/${project}/members/${member.session.accountId}/remove`, { json: {}, cookie: owner.session.cookie });

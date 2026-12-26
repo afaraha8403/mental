@@ -1,7 +1,8 @@
 import { env as cfEnv } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FakeGitHub } from "../e2e/fake-github-core.mjs";
-import { userToken } from "../src/connections";
+import { userToken, withUserToken } from "../src/connections";
+import { PlatformError } from "../src/platform";
 import { github } from "../src/platform-github";
 import { type RepositoryRow, saveList } from "../src/repositories";
 import { useFakeGitHub } from "./github-fake";
@@ -346,11 +347,13 @@ describe("GET /v1/dash/repositories", () => {
   });
 
   it("uses the new token when another request refreshed the pair during the call", async () => {
-    const p = await person();
-    // A 401 for the token that is still the stored one is an answer.
+    // A 401 for the token that is still the stored one is an answer, and that token is deleted.
+    const refused = await person();
     gh.failNext("/user/installations", 401);
-    expect((await list(p.session)).status).toBe("sign_in_again");
+    expect((await list(refused.session)).status).toBe("sign_in_again");
+    expect(await db().prepare("SELECT access_enc, refresh_enc FROM connections WHERE account_id = ?").bind(refused.session.accountId).first()).toEqual({ access_enc: null, refresh_enc: null });
 
+    const p = await person();
     gh.failNext("/user/installations", 401);
     const original = gh.handle;
     let raced = false;
@@ -364,6 +367,38 @@ describe("GET /v1/dash/repositories", () => {
       return res;
     };
     expect((await list(p.session)).status).toBe("current");
+    expect(raced).toBe(true);
+  });
+
+  it("uses the pair that another request stored just before the refused one is deleted", async () => {
+    const p = await person();
+    const good = await userToken(env, github(env), p.session.accountId);
+    let raced = false;
+    // The database of the request whose token is refused: a sign-in is stored right before its delete.
+    const DB = new Proxy(env.DB, {
+      get(target, key) {
+        if (key !== "prepare") return Reflect.get(target, key).bind(target);
+        return (sql: string) => {
+          const statement = target.prepare(sql);
+          if (raced || !sql.includes("SET access_enc = NULL")) return statement;
+          return {
+            bind: (...values: unknown[]) => ({
+              run: async () => {
+                raced = true;
+                await target.prepare("UPDATE connections SET token_version = token_version + 1 WHERE account_id = ?").bind(p.session.accountId).run();
+                return statement.bind(...values).run();
+              },
+            }),
+          };
+        };
+      },
+    });
+    let calls = 0;
+    const answer = withUserToken({ ...env, DB } as Env, github(env), p.session.accountId, async (token) => {
+      if (++calls === 1) throw new PlatformError("repositories", 401);
+      return token;
+    });
+    expect(await answer).toBe(good);
     expect(raced).toBe(true);
   });
 });

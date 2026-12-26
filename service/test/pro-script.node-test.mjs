@@ -197,6 +197,12 @@ describe("scripts/pro.mjs", () => {
     assert.match((await link("acc_none", "octo-link")).stderr, /no such account/);
     assert.match((await link("acc_l", "nobody-here")).stderr, /GitHub has no user/);
     assert.match((await link("acc_l'; --", "octo-link")).stderr, /account id/);
+    // Somebody else takes the GitHub user between the check and the write.
+    sql("CREATE TRIGGER lost_race BEFORE INSERT ON connections BEGIN SELECT RAISE(IGNORE); END");
+    const lost = await link("acc_l", "octo-link");
+    assert.equal(lost.status, 1, lost.stdout);
+    assert.match(lost.stderr, /nothing changed/);
+    sql("DROP TRIGGER lost_race");
     const linked = await link("acc_l", "octo-link");
     assert.equal(linked.status, 0, linked.stderr);
     assert.match((await link("acc_l", other.login)).stderr, /already has a GitHub user/);
@@ -214,5 +220,12 @@ describe("scripts/pro.mjs", () => {
     assert.equal(rows("--account", "acc_m").length, 1);
     assert.match(pro("grant", "--account", "acc_none", ...local()).stderr, /no such account/);
     assert.match((await proGitHub("grant", "--github", other.login, ...local())).stderr, /no such account for this GitHub user/);
+
+    sql("INSERT INTO account_emails (email_norm, account_id, verified_at, is_primary) VALUES ('leaving@example.com', 'acc_l', 1, 1)");
+    sql("UPDATE accounts SET deleted_at = 1 WHERE id = 'acc_l'");
+    const before = sql("SELECT * FROM entitlements");
+    assert.match((await proGitHub("grant", "--github", "octo-renamed", ...local())).stderr, /no such account for this GitHub user/);
+    assert.match(pro("grant", "--email", "leaving@example.com", ...local()).stderr, /no such verified account email/);
+    assert.deepEqual(sql("SELECT * FROM entitlements"), before);
   });
 });

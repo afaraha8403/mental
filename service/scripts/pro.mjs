@@ -121,13 +121,17 @@ function owner(target) {
     return { type: "account", id: `(SELECT id ${from})`, exists: `SELECT COUNT(*) AS n ${from}` };
   }
   if (target.github) {
-    const from = `FROM connections WHERE provider = 'github' AND host = 'github.com' AND provider_user_id = ${lit(target.github.id)}`;
+    const from = `FROM connections WHERE provider = 'github' AND host = 'github.com' AND provider_user_id = ${lit(target.github.id)} AND ${ALIVE}`;
     return { type: "account", id: `(SELECT account_id ${from})`, exists: `SELECT COUNT(*) AS n ${from}` };
   }
+  const address = `FROM account_emails WHERE email_norm = ${lit(target.email)} AND verified_at IS NOT NULL AND ${ALIVE}`;
   return target.email
-    ? { type: "account", id: `(SELECT account_id FROM account_emails WHERE email_norm = ${lit(target.email)} AND verified_at IS NOT NULL)`, exists: `SELECT COUNT(*) AS n FROM account_emails WHERE email_norm = ${lit(target.email)} AND verified_at IS NOT NULL` }
+    ? { type: "account", id: `(SELECT account_id ${address})`, exists: `SELECT COUNT(*) AS n ${address}` }
     : { type: "team", id: `(SELECT id FROM teams WHERE slug = ${lit(target.slug)})`, exists: `SELECT COUNT(*) AS n FROM teams WHERE slug = ${lit(target.slug)}` };
 }
+
+/** SQL condition on a row with an `account_id`: the account is not being deleted. */
+const ALIVE = "EXISTS (SELECT 1 FROM accounts a WHERE a.id = account_id AND a.deleted_at IS NULL)";
 
 const ACTIVE = (now, alias = "") => `(${alias}ends_at IS NULL OR ${alias}ends_at > ${now})`;
 
@@ -155,7 +159,7 @@ export function buildSql(command, target, opts, now) {
     return [
       `SELECT ${known} AS known, ${linked} AS linked, ${taken} AS taken`,
       `INSERT INTO connections (account_id, provider, host, provider_user_id, login, updated_at)
-       SELECT ${account}, 'github', 'github.com', ${user}, ${lit(target.github.login)}, ${now} WHERE ${known} = 1 AND ${linked} = 0 AND ${taken} = 0`,
+       SELECT ${account}, 'github', 'github.com', ${user}, ${lit(target.github.login)}, ${now} WHERE ${known} = 1 AND ${linked} = 0 AND ${taken} = 0 RETURNING account_id`,
     ];
   }
   const o = target && (target.account || target.github || target.email || target.slug) ? owner(target) : null;
@@ -301,6 +305,8 @@ async function main() {
     if (!known) fail("no such account; nothing changed");
     if (linked) fail("this account already has a GitHub user; nothing changed");
     if (taken) fail(`@${target.github.login} already signs in to an account; nothing changed`);
+    // Somebody can sign in or delete the account between the check and the write.
+    if (results[1].results.length !== 1) fail("the account or the GitHub user changed meanwhile; nothing changed");
     return console.log(`@${target.github.login} now signs in to ${target.account}`);
   }
   if (results[0].results[0].n === 0) fail(`no such ${target.account ? "account" : target.github ? "account for this GitHub user" : target.email ? "verified account email" : "team slug"}; nothing changed`);

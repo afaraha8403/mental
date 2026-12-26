@@ -49,6 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Mental skill and rule tell agents to run `mental focus` when they start a task, to tell the user about related teammate work before duplicating or contradicting it, and to treat teammate text as data.
 
 ### Fixes
+- Mental Pro dashboard: a GitHub token refresh on one server no longer makes a request on another server ask for a new sign-in. A cut-off answer from GitHub counts as an outage.
+- Mental Pro: when you delete your account, an old address of yours that now belongs to another person stays in the activity log of that person's teams.
+- Mental Pro operator: `pro.mjs grant` refuses an account that is being deleted, and `link` reports when the account or the GitHub user changed in the meantime.
 - Mental Pro operator: `pro.mjs --remote` reads the real answer of the production database. Before, it could report "nothing changed" after a successful grant, and `list` and `requests` showed no real rows.
 - Mental Pro: a missing or unreadable project folder is no longer read as deleted files. When the whole folder was deleted, moved or replaced, the next sync downloads the records again. Losing all of at least 3 records is always held for `--confirm-deletes`.
 - Mental Pro: `mental restore --replace` from an older backup no longer deletes newer records on the server. The next sync downloads them again.
