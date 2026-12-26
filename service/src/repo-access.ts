@@ -359,7 +359,8 @@ export async function repositoryStanding(env: Env, platform: CodePlatform, accou
   };
 }
 
-const MESSAGE: Record<TeamRefusal, string> = {
+/** What a person reads about a {@link TeamRefusal}. */
+export const REFUSED: Record<TeamRefusal, string> = {
   off: "Team sync is not on for this repository",
   not_joined: "You have not joined the team sync of this repository",
   removed: "An admin of the repository removed you from its team sync",
@@ -377,7 +378,7 @@ const MESSAGE: Record<TeamRefusal, string> = {
 /** The error an API call answers with for a {@link TeamRefusal}. */
 export function refused(reason: TeamRefusal, url?: string): ApiError {
   const status = reason === "no_plan" || reason === "read_only" ? 402 : reason === "unavailable" ? 503 : 403;
-  return new ApiError(status, `team_${reason}`, MESSAGE[reason], url ? { url } : {});
+  return new ApiError(status, `team_${reason}`, REFUSED[reason], url ? { url } : {});
 }
 
 /**

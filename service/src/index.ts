@@ -108,6 +108,8 @@ const ROUTES: Route[] = [
   { method: "DELETE", pattern: "/v1/projects/:id/origins", handler: projects.removeOrigin },
   { method: "POST", pattern: "/v1/spaces/:projectId/push", handler: spaces.push },
   { method: "GET", pattern: "/v1/spaces/:projectId/changes", handler: spaces.changes },
+  { method: "POST", pattern: "/v1/spaces/:projectId/share", handler: spaces.share },
+  { method: "POST", pattern: "/v1/spaces/:projectId/presence", handler: spaces.presence },
 
   { method: "POST", pattern: "/v1/webhooks/github", handler: githubWebhook },
 

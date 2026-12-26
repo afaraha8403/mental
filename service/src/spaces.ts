@@ -3,12 +3,15 @@ import { sha256Hex } from "./crypto";
 import { projectPro, requireSpacePro } from "./entitlements";
 import { ApiError, ok, readText } from "./http";
 import { github } from "./platform-github";
-import { planFor } from "./repo-access";
+import { planFor, REFUSED, refused, type TeamRefusal, teamAccess } from "./repo-access";
 import { rejectToken, retirePreviousToken } from "./rotation";
-import { RETIRED, type Principal, type SyncSpace } from "./sync-space";
+import { ANSWER_BYTE_BUDGET, type ChangeRecord, jsonBytes, RETIRED, type Principal, type ShareRefusal, type SyncSpace, type Waiting } from "./sync-space";
+import { teamSpace } from "./team-sync";
 
 const MAX_PUSH_BYTES = 4 * 1024 * 1024;
 const MAX_PUSH_CHANGES = 500;
+const MAX_SHARE_BYTES = 512 * 1024;
+const MAX_PRESENCE_BYTES = 256 * 1024;
 const DEFAULT_LIMIT = 500;
 const MAX_LIMIT = 1000;
 
@@ -31,7 +34,30 @@ export async function liveSpace<T>(call: Promise<T>): Promise<T> {
 export interface ProjectGrant extends Principal {
   projectId: string;
   ownerType: "account" | "team";
+  repository: RepositoryTeam | null;
 }
+
+/** The team sync of the repository that a person's own project belongs to. */
+interface RepositoryTeam {
+  id: string;
+  name: string;
+  on: boolean;
+  /** The join that is in force: the notes that are written now belong to it. */
+  join: number | null;
+  status: "joined" | "left" | "removed" | null;
+}
+
+/**
+ * The team part of an answer to `changes`. `cursor` says where the next read goes on, and only this
+ * server reads it. `reset`: the notes start from the beginning, so the client drops what it had first.
+ */
+type TeamPart = { repository: string; join: number | null } & (
+  | { state: "on"; cursor: string; reset: boolean; more: boolean; changes: ChangeRecord[]; waiting: Waiting }
+  /** The client keeps the notes of the others that it has. */
+  | { state: "paused"; reason: TeamRefusal; message: string; url?: string; waiting: Waiting }
+  /** The client deletes the notes of the others. */
+  | { state: "none"; reason: TeamRefusal; message: string }
+);
 
 /**
  * Authorizes a device for one project with a single batched D1 read.
@@ -60,6 +86,7 @@ export async function authorizeProject(
   const [found, entitled] = await ctx.env.DB.batch([
     ctx.env.DB.prepare(
       `SELECT d.id AS device_id, d.account_id, d.token_hash, d.prev_token_hash, p.id AS project_id, p.owner_type, p.repository_id,
+       r.full_name AS repository, t.disabled_at IS NULL AS sync_on, m.status, m.generation, t.repository_id IS NOT NULL AS has_sync,
        (p.owner_type = 'account' AND p.owner_id = d.account_id)
          OR (p.owner_type = 'team'
            AND EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.account_id = d.account_id AND m.status = 'active')
@@ -70,6 +97,9 @@ export async function authorizeProject(
      FROM devices d
      JOIN accounts a ON a.id = d.account_id AND a.deleted_at IS NULL
      LEFT JOIN projects p ON p.id = ?2 AND p.deleted_at IS NULL
+     LEFT JOIN repositories r ON r.id = p.repository_id AND p.owner_type = 'account'
+     LEFT JOIN team_syncs t ON t.repository_id = r.id
+     LEFT JOIN memberships m ON m.repository_id = r.id AND m.account_id = d.account_id
      WHERE (d.token_hash = ?1 OR d.prev_token_hash = ?1) AND d.revoked_at IS NULL`,
     ).bind(tokenHash, projectId),
     ...(pro ? [pro.statement] : []),
@@ -83,6 +113,11 @@ export async function authorizeProject(
         project_id: string | null;
         owner_type: "account" | "team" | null;
         repository_id: string | null;
+        repository: string | null;
+        has_sync: number;
+        sync_on: number;
+        status: RepositoryTeam["status"];
+        generation: number | null;
         allowed: number | null;
         removed: number | null;
       }
@@ -101,7 +136,9 @@ export async function authorizeProject(
     if (!plan.active && row.owner_type === "account" && row.repository_id) plan = await planFor(ctx.env, github(ctx.env), row.account_id, row.repository_id, plan, requirePro === "write");
     requireSpacePro(plan, requirePro === "write");
   }
-  return { accountId: row.account_id, deviceId: row.device_id, projectId: row.project_id, ownerType: row.owner_type };
+  const on = row.sync_on === 1;
+  const repository = row.has_sync ? { id: row.repository_id!, name: row.repository!, on, status: row.status, join: on && row.status === "joined" ? row.generation : null } : null;
+  return { accountId: row.account_id, deviceId: row.device_id, projectId: row.project_id, ownerType: row.owner_type, repository };
 }
 
 const principalOf = (g: ProjectGrant): Principal => ({ accountId: g.accountId, deviceId: g.deviceId });
@@ -116,17 +153,90 @@ export async function push(ctx: Ctx): Promise<Response> {
   if (body.changes.length > MAX_PUSH_CHANGES) {
     throw new ApiError(400, "bad_request", `At most ${MAX_PUSH_CHANGES} changes per push`);
   }
-  const result = await liveSpace(spaceStub(ctx.env, ctx.params.projectId).push(principalOf(grant), body.changes));
+  const result = await liveSpace(spaceStub(ctx.env, ctx.params.projectId).push(principalOf(grant), body.changes, ownSpace(grant)));
   return ok({ ...result, ...caller(grant) });
 }
 
-/** GET /v1/spaces/:projectId/changes. */
+/** How the space of a person treats a push. Null for a project of the old team model. */
+const ownSpace = (g: ProjectGrant) => (g.ownerType === "account" ? { projectId: g.projectId, join: g.repository?.join ?? null } : null);
+
+/**
+ * GET /v1/spaces/:projectId/changes?since=&limit=&team_since=: the person's own records, and in `team` the notes that
+ * others shared in the repository. `team_since` is the last `team.cursor`, or empty for a first read.
+ * Without it the answer has no team part. When there are more own records, the team part waits.
+ */
 export async function changes(ctx: Ctx): Promise<Response> {
   const grant = await authorizeProject(ctx, ctx.params.projectId, "read");
   const since = integerParam(ctx.url, "since", 0, 0);
   const limit = Math.min(integerParam(ctx.url, "limit", DEFAULT_LIMIT, 1), MAX_LIMIT);
-  const result = await liveSpace(spaceStub(ctx.env, ctx.params.projectId).changes(principalOf(grant), since, limit));
-  return ok({ ...result, ...caller(grant) });
+  const cursor = ctx.url.searchParams.get("team_since");
+  const { waiting, ...result } = await liveSpace(spaceStub(ctx.env, ctx.params.projectId).changes(principalOf(grant), since, limit));
+  const team = cursor === null || !grant.repository ? null : await teamPart(ctx.env, grant, grant.repository, cursor, limit, result, waiting);
+  return ok({ ...result, ...(team ? { team } : {}), ...caller(grant) });
+}
+
+async function teamPart(env: Env, grant: ProjectGrant, repository: RepositoryTeam, cursor: string, limit: number, own: { changes: ChangeRecord[]; more: boolean }, waiting: Waiting): Promise<TeamPart> {
+  const about = { repository: repository.name, join: repository.join };
+  const access = await teamAccess(env, github(env), grant.accountId, repository.id, "read");
+  if (!access.allowed) {
+    const { reason, url } = access;
+    const why = { ...about, reason, message: REFUSED[reason] };
+    return access.purge ? { ...why, state: "none" } : { ...why, state: "paused", waiting, ...(url ? { url } : {}) };
+  }
+  // What stopped the copies can be over since the last try.
+  if (waiting.copies + waiting.withdrawals > 0 && waiting.reason && waiting.reason !== "read_only") await spaceStub(env, grant.projectId).retryOutbox();
+  const [, space, seq] = /^(\d{1,9})\.(\d{1,15})$/.exec(cursor) ?? [];
+  let reset = Number(space) !== access.spaceGeneration;
+  const used = own.changes.reduce((sum, c) => sum + jsonBytes(c.body), 0);
+  if (own.more) return { ...about, state: "on", cursor, reset: false, more: true, changes: [], waiting };
+  const read = (from: number) => teamSpace(env, repository.id, access.spaceGeneration).teamChanges(grant.accountId, from, limit, ANSWER_BYTE_BUDGET - used, used === 0);
+  const since = reset ? 0 : Number(seq);
+  let page = await read(since);
+  // The space has forgotten deletes that this computer never heard of.
+  if (since > 0 && since < page.purged_seq) {
+    reset = true;
+    page = await read(0);
+  }
+  return { ...about, state: "on", cursor: `${access.spaceGeneration}.${page.last_seq}`, reset, more: page.more, changes: page.changes, waiting };
+}
+
+/**
+ * POST /v1/spaces/:projectId/share `{ keys }`: shares notes that were there before the person joined.
+ *
+ * @throws ApiError 409 `team_not_joined` when no join is in force.
+ */
+export async function share(ctx: Ctx): Promise<Response> {
+  const grant = await authorizeProject(ctx, ctx.params.projectId, "write");
+  return ok(await shareNotes(ctx, grant.projectId, principalOf(grant), grant.repository?.join ?? null));
+}
+
+/**
+ * POST /v1/spaces/:projectId/presence `{ hash, body }`: what the person works on now, on this computer. It goes
+ * to the team space only.
+ *
+ * @throws ApiError `team_<reason>` when the person may not share now.
+ */
+export async function presence(ctx: Ctx): Promise<Response> {
+  const grant = await authorizeProject(ctx, ctx.params.projectId, "write");
+  const { hash, body } = parseObject(await readText(ctx.request, MAX_PRESENCE_BYTES));
+  if (typeof hash !== "string" || typeof body !== "string") throw new ApiError(400, "bad_request", "hash and body are needed");
+  const access = grant.repository ? await teamAccess(ctx.env, github(ctx.env), grant.accountId, grant.repository.id, "share") : null;
+  if (!access?.allowed) throw refused(access?.reason ?? "off", access?.url);
+  const now = { key: `presence/${grant.deviceId}`, kind: "presence", hash, body, seq: Date.now() };
+  const [result] = await liveSpace(teamSpace(ctx.env, grant.repository!.id, access.spaceGeneration).copyIn(principalOf(grant), access.generation, [now]));
+  if (result === "bad_request") throw new ApiError(400, "bad_request", "The hash does not match the body");
+  if (result !== "ok") throw refused("not_joined");
+  return ok();
+}
+
+/** Shares the records that the body of a request names. Only call it after authorization. */
+export async function shareNotes(ctx: Ctx, projectId: string, principal: Principal, join: number | null): Promise<{ shared: string[]; refused: { key: string; reason: ShareRefusal }[] }> {
+  const { keys } = parseObject(await readText(ctx.request, MAX_SHARE_BYTES));
+  if (!Array.isArray(keys) || keys.length > MAX_PUSH_CHANGES || !keys.every((k) => typeof k === "string")) {
+    throw new ApiError(400, "bad_request", `keys must be a list of at most ${MAX_PUSH_CHANGES} records`);
+  }
+  if (join === null) throw new ApiError(409, "team_not_joined", REFUSED.not_joined);
+  return liveSpace(spaceStub(ctx.env, projectId).share(principal, keys, { projectId, join }));
 }
 
 function parseObject(text: string): Record<string, unknown> {

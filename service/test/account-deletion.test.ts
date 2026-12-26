@@ -63,7 +63,7 @@ describe("POST /v1/dash/account/delete", () => {
     expect(await count("SELECT COUNT(*) AS n FROM entitlements WHERE owner_id = ?", id)).toBe(0);
 
     // Durable Object storage holds only the empty retired schema: no record bodies survive.
-    expect(await userTables(repo)).toEqual(["meta", "records", "retractions", "authors"]);
+    expect(await userTables(repo)).toEqual(["meta", "records", "retractions", "authors", "outbox"]);
     expect(await recordCount(repo)).toBe(0);
     expect(await recordCount(personal)).toBe(0);
 

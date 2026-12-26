@@ -160,8 +160,9 @@ describe("N1: tombstones and key bytes count toward the space quota", () => {
     await push(device.token, project, [await change({ key: "kk", body: "12345" }), await change({ key: "gone", deleted: true })]);
     await runInDurableObject(spaceOf(project), (inst, s) => {
       s.storage.sql.exec("DELETE FROM meta WHERE k = 'total_rows'");
-      s.storage.sql.exec("DROP TABLE authors");
-      s.storage.sql.exec("ALTER TABLE records DROP COLUMN source_seq");
+      for (const table of ["authors", "outbox"]) s.storage.sql.exec(`DROP TABLE ${table}`);
+      for (const column of ["source_generation", "source_seq", "shared_from"]) s.storage.sql.exec(`ALTER TABLE records DROP COLUMN ${column}`);
+      s.storage.sql.exec("DELETE FROM meta WHERE k = 'marks_from'");
       s.storage.sql.exec("DROP INDEX records_shared");
       for (const table of ["records", "retractions"]) s.storage.sql.exec(`ALTER TABLE ${table} DROP COLUMN shared_hash`);
       s.storage.sql.exec("UPDATE meta SET v = '5' WHERE k = 'stored_bytes'");

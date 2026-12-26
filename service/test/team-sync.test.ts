@@ -141,13 +141,13 @@ describe("joining and leaving", () => {
     const t = await joined();
     expect(await copy(t, t.ben, 1, [await note("notes/a.md", "a", 1)])).toEqual(["ok"]);
     expect((await t.act(t.ben, "leave")).status).toBe(200);
-    expect(await copy(t, t.ben, 1, [await note("notes/late.md", "late", 2)])).toBeNull();
+    expect(await copy(t, t.ben, 1, [await note("notes/late.md", "late", 2)])).toEqual(["late"]);
     // What was shared stays for the others.
     expect(await notes(t, t.ada)).toEqual({ "notes/a.md": "a" });
 
     await t.act(t.ben, "join");
     expect(await membership(t, t.ben)).toEqual({ status: "joined", generation: 3 });
-    expect(await copy(t, t.ben, 1, [await note("notes/late.md", "late", 2)])).toBeNull();
+    expect(await copy(t, t.ben, 1, [await note("notes/late.md", "late", 2)])).toEqual(["late"]);
     expect(await copy(t, t.ben, 3, [await note("notes/new.md", "new", 3)])).toEqual(["ok"]);
     expect(await notes(t, t.ada)).toEqual({ "notes/a.md": "a", "notes/new.md": "new" });
   });
@@ -195,7 +195,7 @@ describe("what an admin does", () => {
     await copy(t, t.ben, 1, [await note("notes/ben.md", "ben", 1)]);
     const removed = await t.act(t.ada, `people/${t.ben.id}/remove`);
     expect(removed.body.team.people).toMatchObject([{ id: t.ada.id, status: "joined" }, { id: t.ben.id, status: "removed" }]);
-    expect(await copy(t, t.ben, 1, [await note("notes/late.md", "late", 2)])).toBeNull();
+    expect(await copy(t, t.ben, 1, [await note("notes/late.md", "late", 2)])).toEqual(["late"]);
     expect(await notes(t, t.ada)).toEqual({ "notes/ben.md": "ben" });
     expect(code(await t.act(t.ben, "join"))).toBe("403 team_removed");
     // Leaving is no way around it.

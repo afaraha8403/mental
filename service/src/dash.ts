@@ -6,6 +6,7 @@ import { liveDevicesAmong, parseAlso, revokeDevices, unreadNotices } from "./ide
 import { RETIRED } from "./sync-space";
 import { spaceStub } from "./spaces";
 import type { DeleteOptions } from "./projects";
+import { withdrawAll } from "./team-sync";
 import { deleteTeamData } from "./teams";
 
 /**
@@ -170,7 +171,7 @@ export async function dashDeleteAccount(ctx: Ctx): Promise<Response> {
  *
  * 1. Lock: `deleted_at` is set. Auth for sessions and devices refuses a deleted
  *    account, so nothing can push or create a project during the wipe.
- * 2. Wipe: each owned SyncSpace is retired, so a push that was authorized
+ * 2. Wipe: what the account shared is withdrawn, and each owned SyncSpace is retired, so a push that was authorized
  *    before the lock cannot recreate data.
  * 3. Remove: teams in which this account is the only active member are
  *    deleted with everything in them (a team nobody else uses must not make
@@ -192,6 +193,7 @@ export async function deleteAccountData(env: Env, accountId: string, options: De
   )
     .bind(accountId)
     .all<{ id: string }>();
+  await withdrawAll(env, accountId);
   for (const { id } of owned.results) await spaceStub(env, id).retire();
   const lone = await env.DB.prepare(
     `SELECT me.team_id FROM team_members me WHERE me.account_id = ?1 AND me.status = 'active'

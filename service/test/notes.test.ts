@@ -63,7 +63,7 @@ describe("GET /v1/dash/projects/:id/notes", () => {
 
 describe("noteRow", () => {
   const at = Date.UTC(2026, 0, 5);
-  const row = (head: string, key = "notes/my-file.md", kind = "note") => noteRow({ key, kind, seq: 1, updated_at: at, head });
+  const row = (head: string, key = "notes/my-file.md", kind = "note") => noteRow({ key, kind, seq: 1, updated_at: at, marked_private: 0, shared_from: null, head });
 
   it("falls back to the file name and the time of the sync when a person removed the frontmatter", () => {
     expect(row("# Just text\ntitle: not frontmatter")).toEqual({ key: "notes/my-file.md", kind: "note", title: "my-file", status: null, at: "2026-01-05T00:00:00.000Z" });

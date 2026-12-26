@@ -40,6 +40,25 @@ export async function purgeTokenHistory(env: Env, now = Date.now()): Promise<voi
   await env.DB.prepare("DELETE FROM device_token_history WHERE retired_at < ?").bind(now - TOKEN_HISTORY_KEEP_MS).run();
 }
 
+/** What the platform said about a repository is kept this long after the last time anyone opened it. */
+const REPOSITORY_KEEP_MS = 90 * DAY_MS;
+
+/** Forgets what the platform said about repositories that nobody uses. A new list brings them back. */
+export async function forgetRepositories(env: Env, now = Date.now()): Promise<void> {
+  const cutoff = now - REPOSITORY_KEEP_MS;
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM repo_access WHERE MAX(checked_at, COALESCE(tried_at, 0)) < ? AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.repository_id = repo_access.repository_id AND m.account_id = repo_access.account_id)").bind(cutoff),
+    env.DB.prepare(
+      `DELETE FROM repositories WHERE updated_at < ?1 AND id NOT IN (SELECT repository_id FROM repo_access) AND id NOT IN (SELECT repository_id FROM team_syncs)
+         AND id NOT IN (SELECT repository_id FROM projects WHERE repository_id IS NOT NULL) AND id NOT IN (SELECT owner_id FROM entitlements WHERE owner_type = 'repository')`,
+    ).bind(cutoff),
+    env.DB.prepare(
+      `DELETE FROM installations WHERE MAX(updated_at, COALESCE(void_at, 0)) < ?
+         AND NOT EXISTS (SELECT 1 FROM repositories r WHERE r.provider = installations.provider AND r.installation_id = installations.installation_id)`,
+    ).bind(cutoff),
+  ]);
+}
+
 /**
  * The hourly job. Every step runs in its own try/catch, so one failing step
  * (a locked table, a broken Durable Object) never skips the others. Failures
@@ -53,6 +72,7 @@ export async function runCleanup(env: Env, now = Date.now()): Promise<void> {
     ["finish stuck project deletes", () => finishStuckDeletes(env, now)],
     ["finish stuck account deletes", () => finishStuckAccountDeletes(env, now)],
     ["wipe old team spaces", () => wipeOldSpaces(env)],
+    ["forget unused repositories", () => forgetRepositories(env, now)],
   ];
   for (const [name, step] of steps) {
     try {

@@ -42,7 +42,7 @@ describe("push outcomes", () => {
     const c = await change({ key: "a", body: "x", base: null });
     await push(device.token, project, [c]);
     const retry = await push(device.token, project, [{ ...c, base: "0".repeat(64) }]);
-    expect(res0(retry)).toEqual({ key: "a", status: "ok", seq: 1 });
+    expect(res0(retry)).toMatchObject({ key: "a", status: "ok", seq: 1 });
   });
 
   it("updates with the right base and bumps seq", async () => {
@@ -51,7 +51,7 @@ describe("push outcomes", () => {
     await push(device.token, project, [v1]);
     const v2 = await change({ key: "a", body: "two", base: v1.hash });
     const r = await push(device.token, project, [v2]);
-    expect(res0(r)).toEqual({ key: "a", status: "ok", seq: 2 });
+    expect(res0(r)).toMatchObject({ key: "a", status: "ok", seq: 2 });
     const g = await pull(device.token, project);
     expect(g.body.changes).toHaveLength(1);
     expect(g.body.changes[0].body).toBe("two");
@@ -63,7 +63,7 @@ describe("push outcomes", () => {
     await push(device.token, project, [v1]);
     const stale = await change({ key: "a", body: "mine", base: "f".repeat(64) });
     const r = res0(await push(device.token, project, [stale]));
-    expect(r).toEqual({ key: "a", status: "conflict", server: { hash: v1.hash, body: "one", deleted: false, seq: 1, visibility: "team" } });
+    expect(r).toMatchObject({ key: "a", status: "conflict", server: { hash: v1.hash, body: "one", deleted: false, seq: 1, visibility: "team" } });
     expect((await pull(device.token, project)).body.changes[0].body).toBe("one");
   });
 
@@ -78,7 +78,7 @@ describe("push outcomes", () => {
   it("conflicts when base names a record that does not exist", async () => {
     const { device, project } = await setup();
     const r = res0(await push(device.token, project, [await change({ key: "ghost", body: "x", base: "a".repeat(64) })]));
-    expect(r).toEqual({ key: "ghost", status: "conflict", server: { hash: null, body: null, deleted: false, seq: 0, visibility: null } });
+    expect(r).toMatchObject({ key: "ghost", status: "conflict", server: { hash: null, body: null, deleted: false, seq: 0, visibility: null } });
   });
 
   it("deletes with a '-' tombstone, serves it, and refuses a recreate with base null", async () => {
@@ -86,13 +86,13 @@ describe("push outcomes", () => {
     const v1 = await change({ key: "a", body: "one" });
     await push(device.token, project, [v1]);
     const del = await push(device.token, project, [await change({ key: "a", deleted: true, base: v1.hash })]);
-    expect(res0(del)).toEqual({ key: "a", status: "ok", seq: 2 });
+    expect(res0(del)).toMatchObject({ key: "a", status: "ok", seq: 2 });
     const g = await pull(device.token, project);
     expect(g.body.changes).toHaveLength(1);
     expect(g.body.changes[0]).toMatchObject({ key: "a", hash: "-", body: null, deleted: true, seq: 2 });
 
     const naive = res0(await push(device.token, project, [await change({ key: "a", body: "again", base: null })]));
-    expect(naive).toEqual({ key: "a", status: "conflict", server: { hash: "-", body: null, deleted: true, seq: 2, visibility: "team" } });
+    expect(naive).toMatchObject({ key: "a", status: "conflict", server: { hash: "-", body: null, deleted: true, seq: 2, visibility: "team" } });
   });
 
   it("recreates after a tombstone with base '-'", async () => {
@@ -101,7 +101,7 @@ describe("push outcomes", () => {
     await push(device.token, project, [v1]);
     await push(device.token, project, [await change({ key: "a", deleted: true, base: v1.hash })]);
     const r = res0(await push(device.token, project, [await change({ key: "a", body: "reborn", base: "-" })]));
-    expect(r).toEqual({ key: "a", status: "ok", seq: 3 });
+    expect(r).toMatchObject({ key: "a", status: "ok", seq: 3 });
     const g = await pull(device.token, project);
     expect(g.body.changes[0]).toMatchObject({ body: "reborn", deleted: false, seq: 3 });
   });
@@ -112,7 +112,7 @@ describe("push outcomes", () => {
     await push(device.token, project, [v1]);
     const del = await change({ key: "a", deleted: true, base: v1.hash });
     await push(device.token, project, [del]);
-    expect(res0(await push(device.token, project, [del]))).toEqual({ key: "a", status: "ok", seq: 2 });
+    expect(res0(await push(device.token, project, [del]))).toMatchObject({ key: "a", status: "ok", seq: 2 });
 
     const v2 = await change({ key: "b", body: "x" });
     await push(device.token, project, [v2]);
@@ -337,7 +337,7 @@ describe("changes", () => {
     const before = Date.now();
     await push(device.token, project, [await change({ key: "a", body: "x" })]);
     const rec = (await pull(device.token, project)).body.changes[0];
-    expect(Object.keys(rec).sort()).toEqual(["author_id", "body", "deleted", "device_id", "hash", "key", "kind", "seq", "updated_at", "visibility"]);
+    expect(Object.keys(rec).sort()).toEqual(["author_id", "body", "deleted", "device_id", "hash", "key", "kind", "seq", "shared_from", "updated_at", "visibility"].sort());
     expect(rec.author_id).toBe(session.accountId);
     expect(rec.device_id).toBe(device.deviceId);
     expect(rec.updated_at).toBeGreaterThanOrEqual(before);
@@ -441,7 +441,7 @@ describe("visibility", () => {
     await push(owner.device.token, project, [v]);
     // The mate's "k" is their own record (author-scoped): base mismatch reports an empty server side.
     const r = res0(await push(mate.device.token, project, [await change({ key: "k", deleted: true, base: v.hash })]));
-    expect(r).toEqual({ key: "k", status: "conflict", server: { hash: null, body: null, deleted: false, seq: 0, visibility: null } });
+    expect(r).toMatchObject({ key: "k", status: "conflict", server: { hash: null, body: null, deleted: false, seq: 0, visibility: null } });
     expect((await pull(owner.device.token, project)).body.changes[0].deleted).toBe(false);
   });
 

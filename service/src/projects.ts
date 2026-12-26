@@ -4,6 +4,7 @@ import { ApiError, ok, readJson, requireString } from "./http";
 import { github } from "./platform-github";
 import { linkProjects } from "./repo-access";
 import { authorizeProject, spaceStub } from "./spaces";
+import { withdrawAll } from "./team-sync";
 import { deleteTeamProject, managedProject, renameTeamProject, teamHandles } from "./teams";
 
 /** Most projects one account may own. */
@@ -171,7 +172,7 @@ export async function dashRenameProject(ctx: Ctx): Promise<Response> {
  *
  * 1. Lock: `deleted_at` is set. Space authorization, listings and renames
  *    refuse the project from this moment, so no new push can start.
- * 2. Wipe: the SyncSpace is emptied and retired, which also refuses a push that
+ * 2. Wipe: what the person shared from it is withdrawn, and the SyncSpace is emptied and retired, which also refuses a push that
  *    was authorized before the lock and reaches the space only now.
  * 3. Remove: the D1 rows go (origins, members and tickets cascade).
  *
@@ -213,6 +214,8 @@ export async function deleteProjectData(env: Env, projectId: string, options: De
     .bind(Date.now(), projectId)
     .run();
   try {
+    const own = await env.DB.prepare("SELECT owner_id, repository_id FROM projects WHERE id = ? AND owner_type = 'account' AND repository_id IS NOT NULL").bind(projectId).first<{ owner_id: string; repository_id: string }>();
+    if (own) await withdrawAll(env, own.owner_id, own.repository_id);
     await spaceStub(env, projectId).retire();
   } catch (error) {
     if (options.unlockOnFailure ?? true) {

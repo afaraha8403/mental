@@ -204,10 +204,30 @@ async function endPart(c: Caller, accountId: string, erase: boolean): Promise<bo
     .bind(c.repositoryId, accountId)
     .first<{ space_generation: number; generation: number }>();
   if (!row) return false;
-  const space = teamSpace(c.env, c.repositoryId, row.space_generation);
-  await space.closeAuthor(accountId, row.generation);
-  if (erase) await space.eraseAuthor(accountId);
+  await eraseFrom(c.env, c.repositoryId, row.space_generation, accountId, row.generation, erase);
   return true;
+}
+
+/**
+ * Takes back everything a person shared, and ends their joins. Used when their own notes are deleted: a team
+ * space never holds the only copy of a note. With `repositoryId` only there. A person who was removed stays removed.
+ */
+export async function withdrawAll(env: Env, accountId: string, repositoryId: string | null = null): Promise<void> {
+  await env.DB.prepare("UPDATE memberships SET status = 'left', generation = generation + 1, changed_by = ?1 WHERE account_id = ?1 AND (?2 IS NULL OR repository_id = ?2) AND status = 'joined'")
+    .bind(accountId, repositoryId)
+    .run();
+  const { results } = await env.DB.prepare(
+    "SELECT m.repository_id, t.space_generation, m.generation FROM memberships m JOIN team_syncs t ON t.repository_id = m.repository_id WHERE m.account_id = ?1 AND (?2 IS NULL OR m.repository_id = ?2)",
+  )
+    .bind(accountId, repositoryId)
+    .all<{ repository_id: string; space_generation: number; generation: number }>();
+  for (const r of results) await eraseFrom(env, r.repository_id, r.space_generation, accountId, r.generation, true);
+}
+
+async function eraseFrom(env: Env, repositoryId: string, spaceGeneration: number, accountId: string, generation: number, erase: boolean): Promise<void> {
+  const space = teamSpace(env, repositoryId, spaceGeneration);
+  await space.closeAuthor(accountId, generation);
+  if (erase) await space.eraseAuthor(accountId);
 }
 
 /**
