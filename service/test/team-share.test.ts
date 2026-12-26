@@ -496,6 +496,25 @@ describe("delivery", () => {
     expect(await ben.sees()).toEqual({ "notes/new.md": body });
   });
 
+  it("does not let a share request of an older join take the place of a newer one", async () => {
+    const { ada, ben } = await pair();
+    await ada.note("notes/a.md", "a");
+    await ada.act("leave");
+    await ada.act("join");
+    expect((await ada.share("notes/a.md")).body.shared).toEqual(["notes/a.md"]);
+    expect(await ada.own.share(ada.id, ["notes/a.md"], { projectId: ada.project, join: 1 })).toEqual({ shared: ["notes/a.md"], refused: [] });
+    await ada.deliver();
+    expect(await ben.sees()).toEqual({ "notes/a.md": "a" });
+  });
+
+  it("keeps the repository of a project while the team can have notes of it", async () => {
+    const { name, ada } = await pair();
+    const remove = () => call(`/v1/projects/${ada.project}/origins?origin=${encodeURIComponent(`github.com/${name}`)}`, { method: "DELETE", bearer: ada.device.token });
+    const refused = await remove();
+    expect(refused.status).toBe(409);
+    expect((await ada.sync()).state).toBe("on");
+  });
+
   it("drops the copies of a join that is over", async () => {
     const { id, ada } = await pair();
     await ada.note("notes/a.md", "a", { join: 1 });
@@ -670,20 +689,49 @@ describe("a leave that finishes late", () => {
     expect((await live(id)).sort()).toEqual(["notes/new.md", "presence/dev"]);
   });
 
-  it("still withdraws when the person has joined again by then", async () => {
+  it("ends only its own join when the person joined, shared and left again meanwhile", async () => {
     const { id, ada } = await pair();
     await ada.note("notes/old.md", "old", { join: 1 });
     await ada.deliver();
-    const prepare = env.DB.prepare.bind(env.DB);
-    let joined = false;
+    const real = SyncSpace.prototype.closeAuthor;
+    vi.spyOn(SyncSpace.prototype, "closeAuthor").mockImplementationOnce(async function (this: SyncSpace, ...args) {
+      expect((await ada.act("join")).status).toBe(200);
+      await ada.note("notes/new.md", "new", { join: 3 });
+      await ada.deliver();
+      expect((await ada.act("leave")).status).toBe(200);
+      await real.apply(this, args);
+    });
+    expect((await ada.act("leave", { withdraw: true })).status).toBe(200);
+    expect(await live(id)).toEqual(["notes/new.md"]);
+  });
+
+  it("reads its own join together with the change", async () => {
+    const { id, ada } = await pair();
+    await ada.note("notes/old.md", "old", { join: 1 });
+    await ada.deliver();
+    // Everything that this request asks the database after its change comes after the second leave.
+    let changed = false;
+    const later = async () => {
+      changed = true;
+      await ada.act("join");
+      await ada.note("notes/new.md", "new", { join: 3 });
+      await ada.deliver();
+      await ada.act("leave");
+    };
+    const isChange = (sql: string) => sql.startsWith("UPDATE memberships SET status = 'left'");
     const slow = new Proxy(env.DB, {
       get(t, p) {
         if (p === "prepare")
           return (sql: string) => {
-            const statement = prepare(sql);
-            if (joined || !sql.startsWith("SELECT t.space_generation, m.generation")) return statement;
-            joined = true;
-            return { bind: (...v: unknown[]) => ({ first: async () => (await ada.act("join"), statement.bind(...v).first()) }) };
+            const statement = t.prepare(sql);
+            if (changed || !isChange(sql)) return statement;
+            return { bind: (...v: unknown[]) => Object.assign(statement.bind(...v), { run: async () => (await statement.bind(...v).run(), await later()) }) };
+          };
+        if (p === "batch")
+          return async (statements: D1PreparedStatement[]) => {
+            const results = await t.batch(statements);
+            if (!changed) await later();
+            return results;
           };
         const v = Reflect.get(t, p, t);
         return typeof v === "function" ? v.bind(t) : v;
@@ -691,7 +739,7 @@ describe("a leave that finishes late", () => {
     });
     const res = await call(`/v1/dash/repositories/${id}/team/leave`, { json: { withdraw: true }, cookie: ada.session.cookie, env: { ...env, DB: slow } as Env });
     expect(res.status).toBe(200);
-    expect(joined).toBe(true);
-    expect(await live(id)).toEqual([]);
+    expect(changed).toBe(true);
+    expect(await live(id)).toEqual(["notes/new.md"]);
   });
 });

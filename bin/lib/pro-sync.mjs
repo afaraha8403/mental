@@ -623,7 +623,8 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
         for (const c of Array.isArray(res.team?.changes) ? res.team.changes : []) if (typeof c.body === "string") bytes += Buffer.byteLength(c.body);
         const moreTeam = takeTeam(res.team, res.more === true);
         ledger.checkpoint();
-        if (!res.more && !moreTeam) return res.team?.more === true && overlay ? "stalled" : null;
+        // The own records can fill the answer, so that nothing of the team fits. The next page has room for it.
+        if (!res.more && !moreTeam && !(res.team?.more === true && ledger.lastSeq() > since)) return res.team?.more === true && overlay ? "stalled" : null;
         if (res.more && at <= since) return "stalled";
       }
     };

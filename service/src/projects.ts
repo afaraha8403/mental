@@ -11,6 +11,9 @@ export const MAX_PROJECTS_PER_ACCOUNT = 50;
 /** Longest project name, in characters. */
 const MAX_NAME = 100;
 
+/** SQL: an origin `o` is the address `?2`. GitHub does not tell upper and lower case apart. Another host may. */
+const SAME_ORIGIN = "(o.origin_norm = ?2 OR (?2 LIKE 'github.com/%' AND lower(o.origin_norm) = lower(?2)))";
+
 /** GET /v1/projects: the projects of the account, optionally only those with one origin. */
 export async function listProjects(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireDevice(ctx);
@@ -18,7 +21,7 @@ export async function listProjects(ctx: Ctx): Promise<Response> {
   const { results } = await ctx.env.DB.prepare(
     `SELECT p.id, p.name, p.kind FROM projects p
      WHERE p.owner_type = 'account' AND p.owner_id = ?1 AND p.deleted_at IS NULL
-       AND (?2 IS NULL OR EXISTS (SELECT 1 FROM project_origins o WHERE o.project_id = p.id AND o.origin_norm = ?2))
+       AND (?2 IS NULL OR EXISTS (SELECT 1 FROM project_origins o WHERE o.project_id = p.id AND ${SAME_ORIGIN}))
      ORDER BY p.created_at, p.id`,
   )
     .bind(accountId, origin)
@@ -42,7 +45,7 @@ export async function insertProject(
 ): Promise<{ id: string; name: string; existing: boolean }> {
   const id = newId("prj_");
   const same = `SELECT p.id, p.name FROM projects p JOIN project_origins o ON o.project_id = p.id
-     WHERE p.owner_type = 'account' AND p.owner_id = ?1 AND p.kind = 'repo' AND p.deleted_at IS NULL AND o.origin_norm = ?2 ORDER BY p.created_at, p.id LIMIT 1`;
+     WHERE p.owner_type = 'account' AND p.owner_id = ?1 AND p.kind = 'repo' AND p.deleted_at IS NULL AND ${SAME_ORIGIN} ORDER BY p.created_at, p.id LIMIT 1`;
   // The checks and the insert are one statement so parallel creates cannot
   // all pass them. The origin row only follows a project that was created.
   const statements = [
@@ -229,12 +232,21 @@ export async function addOrigin(ctx: Ctx): Promise<Response> {
   return ok();
 }
 
-/** DELETE /v1/projects/:id/origins?origin=. Idempotent for an origin the project does not have. */
+/**
+ * DELETE /v1/projects/:id/origins?origin=. Idempotent for an origin the project does not have.
+ *
+ * @throws 409 `conflict` for the address of the repository when its team can have notes of this project: without the
+ * repository they could not be taken back.
+ */
 export async function removeOrigin(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireDevice(ctx);
   const origin = ctx.url.searchParams.get("origin");
   if (!origin) throw new ApiError(400, "bad_request", "origin is required");
   await ownedProject(ctx.env, accountId, ctx.params.id);
+  const shared = await ctx.env.DB.prepare("SELECT 1 FROM projects p JOIN memberships m ON m.repository_id = p.repository_id AND m.account_id = p.owner_id WHERE p.id = ? AND p.repository_origin = ?")
+    .bind(ctx.params.id, origin.trim())
+    .first();
+  if (shared) throw new ApiError(409, "conflict", "You joined the team sync of this repository, so the project keeps its address");
   await ctx.env.DB.batch([
     ctx.env.DB.prepare("UPDATE projects SET repository_id = NULL, repository_origin = NULL WHERE id = ? AND repository_origin = ?").bind(ctx.params.id, origin.trim()),
     ctx.env.DB.prepare("DELETE FROM project_origins WHERE project_id = ? AND origin_norm = ?").bind(ctx.params.id, origin.trim()),

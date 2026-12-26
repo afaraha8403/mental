@@ -78,6 +78,11 @@ describe("projects API", () => {
     expect(rs.map((r) => r.status)).toEqual([200, 200, 200]);
     expect(new Set(rs.map((r) => r.body.project.id)).size).toBe(1);
     expect(rs.filter((r) => r.body.existing)).toHaveLength(2);
+    // GitHub does not tell upper and lower case apart. Another host may.
+    expect((await create({ origin: origin.replace("acme", "Acme") })).body).toMatchObject({ existing: true, project: { id: rs[0].body.project.id } });
+    expect((await call(`/v1/projects?origin=${origin.replace("acme", "ACME")}`, { bearer: device.token })).body.projects).toHaveLength(1);
+    const git = await create({ origin: "git.example.com/acme/app" });
+    expect((await create({ origin: "git.example.com/Acme/app" })).body.project.id).not.toBe(git.body.project.id);
     // Another account gets its own, and a person can still ask for a second one.
     const other = await account();
     const theirs = await call("/v1/projects", { json: { name: "app", kind: "repo", origin, reuse: true }, bearer: other.device.token });

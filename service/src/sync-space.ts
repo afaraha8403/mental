@@ -507,7 +507,8 @@ export class SyncSpace extends DurableObject<Env> {
         else if (row.visibility === "private" && !(row.kind === "hop" && row.seq <= marksFrom)) refused.push({ key, reason: "private" });
         else {
           shared.push(key);
-          if (row.shared_from === own.join) continue;
+          // A request that was on its way since an earlier join changes nothing.
+          if ((row.shared_from ?? REPLACED) >= own.join) continue;
           this.ctx.storage.sql.exec("UPDATE records SET visibility = 'team', shared_from = ?, seq = ? WHERE author_id = ? AND key = ?", own.join, (n.last_seq += 1), accountId, key);
           this.note(key, n.last_seq, false);
         }

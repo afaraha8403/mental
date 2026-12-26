@@ -238,7 +238,7 @@ export async function startFakeProServer(opts = {}) {
   }
 
   /** The `team` part of an answer to `changes`, as `teamPart` in the service gives it. */
-  function teamPart(p, accountId, cursor, ownMore) {
+  function teamPart(p, accountId, cursor, ownMore, noRoom = false) {
     const { team, member, join } = teamOf(p, accountId);
     if (cursor === null || !team) return null;
     const sp = space(p.id);
@@ -247,7 +247,7 @@ export async function startFakeProServer(opts = {}) {
     const why = !team.on ? "off" : member?.status === "removed" ? "removed" : member?.status !== "joined" ? "not_joined" : null;
     if (why) return { ...about, state: "none", reason: why, message: `refused: ${why}` };
     if (team.paused) return { ...about, state: "paused", message: `stopped: ${team.paused.reason}`, ...team.paused, waiting };
-    if (ownMore) return { ...about, state: "on", cursor, reset: false, more: true, changes: [], people: [], waiting };
+    if (ownMore || noRoom) return { ...about, state: "on", cursor, reset: false, more: true, changes: [], people: [], waiting };
     const [, gen, seq] = /^(\d+)\.(\d+)$/.exec(cursor) ?? [];
     const reset = Number(gen) !== team.spaceGeneration || (Number(seq) > 0 && Number(seq) < team.purgedSeq);
     const since = reset ? 0 : Number(seq);
@@ -412,7 +412,7 @@ export async function startFakeProServer(opts = {}) {
           if (bytes >= state.changesByteBudget) break;
         }
         const more = visible.length > page.length;
-        const team = teamPart(p, dev.accountId, url.searchParams.get("team_since"), more);
+        const team = teamPart(p, dev.accountId, url.searchParams.get("team_since"), more, state.fullOwnPages && page.length > 0);
         state.onChanges?.();
         return respond(res, 200, { ok: true, changes: page, last_seq: more ? page[page.length - 1].seq : sp.lastSeq, more, purged_seq: sp.purgedSeq ?? 0, ...(team ? { team } : {}), ...caller });
       }

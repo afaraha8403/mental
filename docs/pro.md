@@ -253,7 +253,7 @@ mental team share decisions/use-sqlite.md 2026-03-01   # files, or whole journal
 
 **Take a note back.** Mark it `visibility: private` or delete it. The next sync removes the copy from the team. Your teammates' computers remove it on their next sync.
 
-**Take a journal entry back.** Mark the journal day `visibility: private`, or change the text of the entry. When you change it, the team gets the new text in place of the old. It is not enough to delete the entry or the file of the day: the server and the team keep an entry that was synced before.
+**Take a journal entry back.** Mark the journal day `visibility: private`, or change the text of the entry. When you change it, the team gets the new text in place of the old. If you left and joined again since you shared the entry, the team only loses the old text, until you share the new one with `mental team share`. It is not enough to delete the entry or the file of the day: the server and the team keep an entry that was synced before.
 
 **T3 Code thread links stay with you.** In a T3 Code thread, Mental adds a link to that thread to your journal entries and to an attention item from `mental park`. The link names your computer, and only you can open it. Your own devices get it. The server takes it out of what teammates get. A link that you write into the text of a note or an entry yourself is sent as you wrote it. In the frontmatter of a note, every such link is taken out.
 

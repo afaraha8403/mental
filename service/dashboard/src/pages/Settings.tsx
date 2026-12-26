@@ -145,7 +145,7 @@ function DeleteAccount() {
       navigate(finished ? '/?deleted=1' : '/?deleted=soon', { replace: true });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) expire();
-      else setError(describeError(err, 'We could not delete your account. Nothing was deleted. Try again.'));
+      else setError(describeError(err, 'We could not confirm that your account is deleted. Try again.'));
       setBusy(false);
     }
   }

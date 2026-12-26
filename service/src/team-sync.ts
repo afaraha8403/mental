@@ -203,21 +203,26 @@ export async function join(ctx: Ctx, platform: CodePlatform): Promise<Response> 
   return done(c);
 }
 
+/** The part of one person in a team space, up to a `generation` of their membership. */
+interface Part {
+  accountId: string;
+  spaceGeneration: number;
+  generation: number;
+}
+
 /**
- * Ends a person's part in the team space: later copies are refused, and with `erase` the notes that are there go.
- * When the person has joined again by now, that applies to the joins before.
+ * Runs `change`, which ends the join of a person. What it ended is read in the same transaction, so that the
+ * clean-up after it never touches a join that comes later.
  *
- * @returns False when the person never joined.
+ * @returns Null when the person never joined.
  */
-async function endPart(c: Caller, accountId: string, erase: boolean): Promise<boolean> {
-  const row = await c.env.DB.prepare(
-    "SELECT t.space_generation, m.generation FROM memberships m JOIN team_syncs t ON t.repository_id = m.repository_id WHERE m.repository_id = ? AND m.account_id = ?",
-  )
-    .bind(c.repositoryId, accountId)
-    .first<{ space_generation: number; generation: number }>();
-  if (!row) return false;
-  await eraseFrom(c.env, c.repositoryId, row.space_generation, accountId, row.generation, erase);
-  return true;
+async function endJoin(c: Caller, accountId: string, change: D1PreparedStatement): Promise<(Part & { changed: boolean }) | null> {
+  const [done, found] = await c.env.DB.batch([
+    change,
+    c.env.DB.prepare("SELECT t.space_generation, m.generation FROM memberships m JOIN team_syncs t ON t.repository_id = m.repository_id WHERE m.repository_id = ? AND m.account_id = ?").bind(c.repositoryId, accountId),
+  ]);
+  const row = found.results[0] as { space_generation: number; generation: number } | undefined;
+  return row ? { accountId, spaceGeneration: row.space_generation, generation: row.generation, changed: changed(done) } : null;
 }
 
 /**
@@ -233,10 +238,11 @@ export async function withdrawAll(env: Env, accountId: string, repositoryId: str
   )
     .bind(accountId, repositoryId)
     .all<{ repository_id: string; space_generation: number; generation: number }>();
-  for (const r of results) await eraseFrom(env, r.repository_id, r.space_generation, accountId, r.generation, true);
+  for (const r of results) await endPart(env, r.repository_id, { accountId, spaceGeneration: r.space_generation, generation: r.generation }, true);
 }
 
-async function eraseFrom(env: Env, repositoryId: string, spaceGeneration: number, accountId: string, generation: number, erase: boolean): Promise<void> {
+/** The team space refuses later copies of this part, and with `erase` the notes that are there go. */
+async function endPart(env: Env, repositoryId: string, { accountId, spaceGeneration, generation }: Part, erase: boolean): Promise<void> {
   const space = teamSpace(env, repositoryId, spaceGeneration);
   await space.closeAuthor(accountId, generation);
   if (erase) await space.eraseAuthor(accountId, generation);
@@ -250,10 +256,9 @@ async function eraseFrom(env: Env, repositoryId: string, spaceGeneration: number
 export async function leave(ctx: Ctx, platform: CodePlatform): Promise<Response> {
   const c = await caller(ctx, platform);
   const { withdraw } = await readJson(ctx.request);
-  await c.env.DB.prepare("UPDATE memberships SET status = 'left', generation = generation + 1, changed_by = ?2 WHERE repository_id = ?1 AND account_id = ?2 AND status = 'joined'")
-    .bind(c.repositoryId, c.accountId)
-    .run();
-  await endPart(c, c.accountId, withdraw === true);
+  const left = c.env.DB.prepare("UPDATE memberships SET status = 'left', generation = generation + 1, changed_by = ?2 WHERE repository_id = ?1 AND account_id = ?2 AND status = 'joined'").bind(c.repositoryId, c.accountId);
+  const part = await endJoin(c, c.accountId, left);
+  if (part) await endPart(c.env, c.repositoryId, part, withdraw === true);
   return ok();
 }
 
@@ -268,13 +273,13 @@ export async function removePerson(ctx: Ctx, platform: CodePlatform): Promise<Re
   const person = ctx.params.acc;
   if (person === c.accountId) throw new ApiError(400, "bad_request", "Use leave for yourself");
   const s = await admin(c);
-  const removed = await c.env.DB.prepare(
+  const remove = c.env.DB.prepare(
     "UPDATE memberships SET status = 'removed', generation = generation + 1, changed_by = ?3 WHERE repository_id = ?1 AND account_id = ?2 AND status != 'removed'",
-  )
-    .bind(c.repositoryId, person, c.accountId)
-    .run();
-  if (changed(removed)) await noticeStatement(c.env, person, "team.removed", { repository: s.name, repository_id: c.repositoryId }).run();
-  if (!(await endPart(c, person, erase === true))) throw new ApiError(404, "not_found", "This person never joined");
+  ).bind(c.repositoryId, person, c.accountId);
+  const part = await endJoin(c, person, remove);
+  if (!part) throw new ApiError(404, "not_found", "This person never joined");
+  if (part.changed) await noticeStatement(c.env, person, "team.removed", { repository: s.name, repository_id: c.repositoryId }).run();
+  await endPart(c.env, c.repositoryId, part, erase === true);
   return done(c);
 }
 

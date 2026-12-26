@@ -41,6 +41,22 @@ test("a teammate's decision reaches the others' copies, never their bundle, sear
   assert.equal((await ali.ok()).peers.written, 0, "a second sync writes nothing again");
 }));
 
+test("own records that fill a page do not look like a sync that is stuck", withTeam(TWO, async (t) => {
+  const { ali, paul } = t;
+  const second = t.secondComputer(ali);
+  await paul.decide("First of Paul");
+  await paul.ok();
+  await second.ok();
+  await paul.decide("Second of Paul");
+  await paul.ok();
+  await ali.note("Ali knows");
+  await ali.ok();
+  t.fake.state.fullOwnPages = true;
+  const r = await second.ok();
+  assert.equal(r.partial, null);
+  assert.equal(r.peers.written, 1);
+}));
+
 test("the copies are never pushed: a viewer sends only their own notes", withTeam(THREE, async (t) => {
   const { ali, paul, sam } = t;
   await paul.decide("Paul's rule");

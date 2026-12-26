@@ -144,12 +144,12 @@ describe('account', () => {
     expect(screen.getByRole('status')).toHaveTextContent(/account is closed.*within a few hours/);
   });
 
-  it('keeps the account screen and says nothing was deleted when the call fails', async () => {
+  it('keeps the account screen and promises nothing when the call fails', async () => {
     mockApi({ ...signedIn, 'POST /v1/dash/account/delete': fail(500, 'internal') });
     renderAt('/settings/data');
     await userEvent.type(await screen.findByLabelText('Type DELETE to confirm'), 'DELETE');
     await userEvent.click(screen.getByRole('button', { name: 'Delete my account' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Nothing was deleted');
+    expect(await screen.findByRole('alert')).toHaveTextContent('We could not confirm that your account is deleted');
   });
 });
 
