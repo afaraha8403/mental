@@ -1,0 +1,33 @@
+---
+import {getCollection, render} from 'astro:content';
+import {DocsFrame} from '../../components/DocsFrame';
+import Layout from '../../layouts/Layout.astro';
+import {DOC_PAGES, SITE_URL, docHref} from '../../site';
+
+export async function getStaticPaths() {
+  const docs = await getCollection('docs');
+  return docs.map((entry) => ({
+    params: {slug: entry.id === 'readme' ? undefined : entry.id},
+    props: {entry},
+  }));
+}
+
+const {entry} = Astro.props;
+const {Content, headings} = await render(entry);
+const meta = DOC_PAGES.find((page) => page.id === entry.id);
+if (!meta) throw new Error(`docs/${entry.id}.md has no place in DOC_GROUPS (src/site.ts)`);
+const heading = headings.find(({depth}) => depth === 1)?.text ?? meta.label;
+const canonical = `${SITE_URL}${docHref(entry.id)}`;
+---
+
+<Layout title={`${heading} · Mental CLI`} description={meta.description} canonical={canonical}>
+  <DocsFrame client:load current={entry.id} headings={headings}>
+    <article
+      class="docs-prose"
+      data-pagefind-body
+      data-pagefind-meta={`group:${meta.parent ? `${meta.parent.label}, ${meta.label}` : meta.label}`}
+    >
+      <Content />
+    </article>
+  </DocsFrame>
+</Layout>

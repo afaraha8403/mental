@@ -1,132 +1,64 @@
-# Install Mental CLI
+# Install Mental
 
-Install Mental CLI once on each computer. After that, your AI coding agents write down where you left off, and you type `mental` to read it.
+Install the `mental` command with one line. Run `mental doctor` to set up Mental for your AI coding agents and check the install.
 
-An AI coding agent is an assistant, in an app such as Claude Code or Cursor, that reads and changes the code in your repo. This page calls that app the [host](./why.md#host "The app that runs your AI coding agent, such as Claude Code or Cursor.").
+You need [Node.js](https://nodejs.org) `>= 22.13` with npm, and Git on your `PATH`. Mental has no runtime npm dependencies.
 
-Before you start:
+<!-- tabs -->
 
-- Mental CLI is `@balacode/mental` on npm. The command is `mental`.
-- The unscoped package [`mental`](https://www.npmjs.com/package/mental) is a **different project**. Do not install that one.
-- You need Node.js **>= 22.13**. Mental has zero runtime npm dependencies.
+**macOS and Linux**
 
-## Fast path
-
-Run one command. The script checks for Node.js 22.13 or newer. Then it runs `npm i -g @balacode/mental` and `mental doctor`.
-
-macOS and Linux:
-
-```text
+```bash
 curl -fsSL https://getmental.dev/install.sh | sh
 ```
 
-Windows (PowerShell):
+Read [install.sh](https://getmental.dev/install.sh) before running it. The script checks Node.js `>= 22.13`, runs `npm i -g @balacode/mental`, and runs `mental doctor`. Set `MENTAL_PACKAGE` to install another npm spec, such as `@balacode/mental@0.15.0`.
 
-```text
+**Windows**
+
+```powershell
 irm https://getmental.dev/install.ps1 | iex
 ```
 
-Read a script before you pipe it to a shell: [install.sh](https://getmental.dev/install.sh), [install.ps1](https://getmental.dev/install.ps1). They run npm and `mental` only. To install another npm spec, set `MENTAL_PACKAGE`, for example `@balacode/mental@0.15.0`. On Windows, the script also runs `mental-repair.cmd`. It is safe to run that again.
+Read [install.ps1](https://getmental.dev/install.ps1) before running it. The script calls `npm.cmd` and `mental.cmd`, runs `mental-repair.cmd` if present, and runs `mental doctor`.
 
-Or install with npm. This works in PowerShell, cmd.exe, Windows Terminal, Git Bash, macOS and Linux:
-
-```text
-npm i -g @balacode/mental
-mental doctor
-```
-
-Under a PowerShell policy that blocks npm-generated `.ps1` launchers, type `npm.cmd` and `mental.cmd` instead.
-
-## What the first run sets up
-
-npm puts `mental` on your PATH. The first `mental` command sets up this machine. Each new CLI version runs the setup once more. The setup does not reinstall or rewrite the CLI. It does three things:
-
-1. It tells git to ignore `.mental/` and `.mental-id` in every repo.
-2. It copies the Mental skill and a tiny always-on rule into the documented path of each host.
-3. It creates a `~/.mental` skeleton.
-
-The skill is what makes agents write the [journal](./why.md#journal "A dated Markdown file. Each hop adds one section with what changed and the next step."), record each [decision](./why.md#decision "A choice that limits later work, saved with the reason for it.") and save [residue](./why.md#residue "Loose ends that are not finished, such as a concern or a result nobody has checked.") **for you**. You do not keep the log by hand. The setup does **not** turn on hooks or MCP, and it does not delete journals.
-
-Each copy names the [via](./why.md#via "The host that wrote a record, passed as --via.") token of its host. A copy that several hosts share says `--via <host>`.
-
-| Host | What the setup writes | `--via` |
-| --- | --- | --- |
-| Claude Code | Skill in `~/.claude/skills/mental`, rule in `~/.claude/rules/mental.md`, a managed block in `~/.claude/CLAUDE.md` | `claude-code` |
-| Claude Code secondary profiles (`CLAUDE_CONFIG_DIR`, `--claude-dir`, `~/.claude-profiles/*`, or `~/.claude-*` with Claude markers) | The same skill, rule, managed `CLAUDE.md` block, `settings.json` hooks, and `<profile>/.claude.json` MCP entry (remembered in `~/.mental/claude-profiles.json`) | `claude-code` |
-| Cursor | Skill in `~/.cursor/skills/mental`, rule in `~/.cursor/rules/mental.mdc` | `cursor` |
-| Codex | A managed block in `~/.codex/AGENTS.md` | `codex` |
-| OpenCode | Skill in `~/.config/opencode/skills/mental`, and a block in `~/.config/opencode/AGENTS.md` only when that file already exists | `opencode` |
-| Antigravity | Skill in `~/.gemini/config/skills/mental` | `antigravity` |
-| Shared by several hosts | `~/.agents/skills/mental`, `~/.agents/rules/mental.md`, `~/.agents/AGENTS.md` | `<host>` |
-| One repo (`mental install --project`) | Skill in `.github/skills/mental` and rule in `.cursor/rules/mental.mdc` only | `<host>` (skill), `cursor` (rule) |
-
-Two special cases:
-
-- **Cursor plugin.** The Cursor plugin already ships the rule. When the plugin is installed, `install` skips `~/.cursor/rules/mental.mdc` and removes an old copy, so Cursor does not load the rule twice.
-- **OpenCode `AGENTS.md`.** `install` never creates `~/.config/opencode/AGENTS.md`. While that file is absent, OpenCode reads `~/.claude/CLAUDE.md`. If Mental created the file, OpenCode would stop reading whatever else is in `CLAUDE.md`. To get a separate OpenCode block, create the file yourself and run `mental install`.
-
-### Control the setup
-
-`mental install` runs the same setup on demand. It accepts `--force`, `--project` and the optional flags in [What `mental install` does](#what-mental-install-does).
-
-- After `mental uninstall`, the first-run setup stays off until you run `mental install` again.
-- To turn the setup off for one shell, set `MENTAL_AUTO_SETUP=off`. A shared CI image is one example.
-- The setup stamp is `${XDG_CACHE_HOME:-~/.cache}/mental/setup.json`. It is outside `~/.mental`, so a restored backup does not mark a new machine as set up.
-
-While no key is set, `mental install` and `mental doctor` show a box about the [decision model](./why.md#decision-model "An optional AI model, with your own key, that improves search and suggestions."). The box says what the model adds, and it gives the commands for the free Cloudflare tier. JSON output never shows the box. `mental option decide off` hides it. See [Decision models](./decide.md).
-
-## Upgrade (already installed)
-
-An upgrade keeps your journals, decisions, notes, identity and time data.
-
-**Existing Windows installs from Mental 0.8.1 or older** run the repair once:
-
-```bat
-npm i -g @balacode/mental
-mental-repair.cmd
-mental doctor
-```
-
-`mental-repair.cmd` has its own npm bin name, so the old `mental` launcher cannot hide it. The repair does these steps:
-
-1. It fingerprints old launchers that Mental wrote under `~/.local/bin`.
-2. It moves them to quarantine under `~/.mental/migrations/cli-shims`.
-3. It verifies the current npm launcher.
-4. If the verification fails, it puts the old launchers back.
-
-The repair keeps files that it does not recognize. If PowerShell blocks `.ps1`, type `npm.cmd` and `mental.cmd` for the other lines.
-
-**macOS, Linux, Git Bash and Windows installs that are already migrated:**
+**npm**
 
 ```bash
 npm i -g @balacode/mental
 mental doctor
-mental --version
 ```
 
-For a published install, `mental --version` must match `npm view @balacode/mental version` (no leading `v`).
+This works in PowerShell, Command Prompt, Windows Terminal, Git Bash, macOS, and Linux. If PowerShell blocks `.ps1` launchers, type `npm.cmd` and `mental.cmd` instead.
 
-What the upgrade does:
+<!-- /tabs -->
 
-1. `npm i -g` updates the executable and launchers that npm owns.
-2. Existing Windows users run `mental-repair.cmd` once. It removes the second launcher source from Mental 0.7 and 0.8.
-3. The first `mental` command on the new version copies the skill and the always-on rule again, so agents match this CLI. `mental install` does the same on demand.
-4. The derived search index (`${XDG_CACHE_HOME:-~/.cache}/mental/<uuid>.index-v7.sqlite`) rebuilds at the next search or write when the index version changes. `mental reindex` is optional.
-5. `mental doctor` reports PATH problems, and an npm, copied skill or host plugin that is behind the CLI.
+> [!NOTE]
+> Install `@balacode/mental`. The unscoped [`mental`](https://www.npmjs.com/package/mental) package on npm is a different project.
 
-Step 3 does **not** update the executable itself. It does not turn on hooks, MCP or time tracking, and it does not refresh the host plugin cache.
+Check that Mental works:
 
-To upgrade from a git checkout, see [From a git checkout](#from-a-git-checkout).
+```bash
+mental --version
+mental doctor
+```
 
-**What agents see after this upgrade:**
+```text
+0.17.2
+OK home: /home/ada
+OK git: git on PATH
+…
+OK skills: skill present in a user agent dir
+…
+[mental] doctor clean
+…
+```
 
-- To create a decision, `mental decide --title` requires `--body`.
-- Search JSON includes `tokens` and `op`.
-- Journal [hops](./why.md#hop "One stretch of work on a task, from start to the next stopping point.") may appear as `journal/YYYY-MM-DD.md#HH:MM`.
-- The [heartbeat](./why.md#heartbeat "A quick read of where this repo stands: next step, last outcome, git, open items.") lists [Later](./why.md#needs-eyes-in-the-air-later "Heartbeat groups: items a person must check, other open items, and items saved for later.") for residue saved with `--status later`.
-- Decision files that are already on disk do not change.
+Inside a repository without `.cursor/rules/mental.mdc`, `mental doctor` shows one optional warning for `rule-cursor-project`. That warning is normal unless you want repository copies for a team. If any check fails, see [Troubleshooting](troubleshooting.md).
 
-**Plugin:** after a release, also update the host plugin. Use the marketplace update in Claude or Copilot, or reload Cursor. `mental install` does not refresh that cache. `mental doctor` lists every copy of the Claude Code plugin (each scope and each profile) and gives the update command for an old one. An old plugin keeps running its own old CLI, whatever version is installed globally.
+To verify your agent, restart the app, open a new chat in a repository, and ask "Where did I leave off?". The agent runs `mental heartbeat` and ends its reply with a Mental receipt.
+
+The npm package does not include Mental Pro yet. Install the preview with `npm i -g github:afaraha8403/mental` and see [Set up sync](pro/start.md).
 
 ## Paste this into your agent
 
@@ -162,88 +94,120 @@ After doctor, ask whether I want optional hooks or time tracking, and whether MC
 - time tracking: optional automated project record — wall/billable, private + customer-ready descriptions, dated client export (default off)
 ```
 
-## Install as a plugin (you, this host)
+## What the first run writes and how to control it
 
-These steps are for a **person in that host**. Do not paste this whole list into an agent, because the agent will run the commands for the wrong host. The agent paste above stays limited to this host only, then `mental doctor`.
+Installing `@balacode/mental` puts `mental` in npm's global command folder without running an install script. That folder must be on your `PATH`. The first eligible `mental` command on each CLI version runs automatic setup before executing your command.
 
-A plugin install loads the setup skill from a git clone that the host caches. It does **not** start MCP. Install the CLI with npm, then run `mental doctor`. The first run puts the full procedure and the tiny always-on rule on this machine.
-
-An upgrade of the CLI does **not** refresh the plugin cache. After a release, update the plugin in the host. `mental doctor` warns when a host plugin or a copied skill is behind the CLI.
-
-### Cursor
-
-Open [Customize](https://cursor.com/docs/plugins) → Plugins → install. To install from GitHub today, use **+ Add** (install from source) with `https://github.com/afaraha8403/mental`. To load a local copy, make a symlink:
-
-```bash
-mkdir -p ~/.cursor/plugins/local
-ln -sfn /path/to/mental ~/.cursor/plugins/local/mental
+```mermaid
+flowchart LR
+  accTitle: What npm installs and what the first mental command sets up.
+  accDescr: Installing @balacode/mental adds the command. Running mental doctor then writes agent skills and rules, creates the ~/.mental folder, and updates global git ignores.
+  A[Install npm package] --> B[Run mental doctor]
+  B --> C[Write skills and rules]
+  B --> D[Create ~/.mental folder]
+  B --> E[Set global git ignore]
 ```
 
-Then reload the window.
+Automatic setup skips `install`, `uninstall`, `serve`, `completion`, `schema`, `help`, `--help`, and `--version`. It never stops a command from succeeding, and it writes all home copies whether or not every app is installed.
 
-- `/add-plugin mental` is the marketplace slash command. It works only **after** Mental CLI is listed on [cursor.com/marketplace](https://cursor.com/marketplace). It does not install from a GitHub URL.
-- Cursor CLI has no marketplace install. It has `--plugin-dir` only.
-- Teams and Enterprise: Dashboard → Plugins → Import from Repo.
+| Host | Paths written | `--via` token |
+| --- | --- | --- |
+| Claude Code | `~/.claude/skills/mental/`, `~/.claude/rules/mental.md`, block in `~/.claude/CLAUDE.md` | `claude-code` |
+| Extra Claude profiles | Same files in `CLAUDE_CONFIG_DIR`, `--claude-dir`, and detected profiles under `~/.claude-profiles/` and `~/.claude-*` | `claude-code` |
+| Cursor | `~/.cursor/skills/mental/`, `~/.cursor/rules/mental.mdc` | `cursor` |
+| Codex | Managed block in `~/.codex/AGENTS.md` | `codex` |
+| OpenCode | `~/.config/opencode/skills/mental/`, block in `~/.config/opencode/AGENTS.md` if present | `opencode` |
+| Antigravity | `~/.gemini/config/skills/mental/` | `antigravity` |
+| Shared across hosts | `~/.agents/skills/mental/`, `~/.agents/rules/mental.md`, `~/.agents/AGENTS.md` | `<host>` |
+
+First-run setup also creates `~/.mental/index.md` and `~/.mental/status/current.md`, adds `.mental/` and `.mental-id` to your global git ignore file, and writes a version stamp to `${XDG_CACHE_HOME:-~/.cache}/mental/setup.json`. If git has no global `core.excludesfile`, Mental sets it to `${XDG_CONFIG_HOME:-~/.config}/git/ignore`.
+
+Inside `CLAUDE.md` and `AGENTS.md`, Mental edits only text between `<!-- BEGIN mental ... -->` and `<!-- END mental -->`. Everything you write outside those markers stays untouched.
+
+Two host rules work differently:
+
+- **Cursor plugin:** when the Cursor plugin is installed, `mental install` and `mental doctor --fix` remove `~/.cursor/rules/mental.mdc` so Cursor does not load the rule twice.
+- **OpenCode `AGENTS.md`:** Mental never creates `~/.config/opencode/AGENTS.md`, because creating it stops OpenCode from reading `~/.claude/CLAUDE.md`. Create that file yourself and run `mental install` if you want a separate OpenCode block.
+
+### Control automatic setup and optional features
+
+Use `mental install` to run setup on demand or register the current repository as a project. It also repairs some missing hooks and MCP entries for enabled features and removes old Balakit copies:
+
+```bash
+mental install
+```
+
+- Pass `--force` to rewrite skill and rule copies that already match this version.
+- Pass `--claude-dir <path>` to register an extra Claude Code profile folder.
+- Set `MENTAL_AUTO_SETUP=off` to skip automatic first-run setup in a shell or CI image.
+- After `mental uninstall`, automatic setup stays off until you run `mental install`.
+
+Optional features stay off until you turn them on. View their state with `mental option`:
+
+- **Hooks:** run `mental hooks on` to inject Mental status at session start in Claude Code and Cursor. Prefer `mental hooks on` over `mental install --hooks`, because `mental hooks on` reports JSON syntax errors in host files. See [Hooks](agents/hooks.md).
+- **MCP server:** run `mental option mcp on` (or `mental install --mcp`) only for clients that cannot run shell commands. See [MCP server](agents/mcp.md).
+- **Time tracking:** run `mental option track on` (or `mental install --track`) inside a repository. See [Track your time](track.md).
+- **Decision model prompt:** run `mental option decide off` to hide the setup box when you do not want a decision model. See [Decision models](decide.md).
+
+See [Setup and maintenance commands](cli/setup.md) and [Files and format](files.md) for every flag and path.
+
+## Install for a team in a repository
+
+To check Mental instructions into a shared repository for teammates or cloud agents, run this command from the repository root:
+
+```bash
+mental install --project
+```
+
+This writes `.github/skills/mental` and `.cursor/rules/mental.mdc` inside your current directory. Always run it from the repository root, because `--project` writes to the current folder rather than searching upward for the git root.
+
+`mental install --project` ignores `--hooks`, `--mcp`, and `--track`. Commit the two generated paths if you want every clone to receive them.
+
+## Install as a plugin (you, this host)
+
+The npm package owns the `mental` command and the full skill. A host plugin adds marketplace discovery and, in Claude Code, the in-session `/mental` panel.
+
+Do not paste every host's plugin commands into an agent, because it may run commands for the wrong app. Run only the steps for the app you use, then keep the CLI up to date with npm.
 
 ### Claude Code
 
-In a session, type these commands. The first one opens the plugin panel:
+Inside a Claude Code session, run:
 
 ```text
 /plugin marketplace add afaraha8403/mental
 /plugin install mental@mental
 ```
 
-From a terminal, with no TUI (use this in scripts):
+From a terminal, run:
 
 ```bash
 claude plugin marketplace add afaraha8403/mental
 claude plugin install mental@mental
 ```
 
-After a release, run `claude plugin marketplace update mental`, then `claude plugin update mental@mental`, then restart.
+After a CLI release, update the plugin and restart Claude Code:
 
-### In-session panel (Claude Desktop and Claude Code 2.1.287+)
+```bash
+claude plugin marketplace update mental
+claude plugin update mental@mental
+```
 
-The Claude plugin also ships a [Claude Code mod](https://code.claude.com/docs/en/plugins/mods) that shows Mental inside the session. In the Claude Desktop app, it works in the **Code** tab for local sessions. It does not work in WSL or cloud sessions. To check the version, type `/status`.
+See [Claude Code and Desktop](agents/claude-code.md) for the `/mental` panel, Claude Desktop Code tab, and multiple profiles.
 
-- **Band** (terminal). Two rows above the prompt. They show the [resume](./why.md#resume "The exact next step, written so the next chat can start on it at once.") point and a live status while the agent works. They also show the number of open attention items and decisions, and a short receipt each time Mental writes ([park](./why.md#park "Save your place when something interrupts you."), [handoff](./why.md#handoff "A planned stop: write the journal entry, then show where things stand."), decision, attention). The band steps aside while a survey shows. It drops to one row when the prompt area is short.
-- **Claude Desktop.** A **Mental** button with the brain logo sits in the prompt footer. It shows the status: Idle, Working, or how many items need you. Click it, or type `/mental`, to open the side panel. The panel shows:
-  - The resume point.
-  - This session's elapsed time, turns, files and context.
-  - The [attention items](./why.md#attention-item "One saved loose end, with a kind and a status (open, later or resolved).") that need you.
-  - The files that this session touched.
-  - What Mental recorded.
-  - Recent guardrail decisions.
+### Cursor
 
-  **Park**, **Hand off**, **Ask Claude** and **Refresh** send a real message to Claude. The Dashboard card opens the full dashboard in your browser.
+Open [Customize](https://cursor.com/docs/plugins), select **Plugins**, choose **+ Add** (install from source), and enter `https://github.com/afaraha8403/mental`. To load a local checkout instead, create a symlink and reload the window:
 
-  The panel updates itself about every 20 seconds while it is open, and about every minute while it is closed. It slows down when the session is quiet: after 5 minutes without a turn, and again after 30. A new turn, a Mental write or opening the panel refreshes it at once. When the plugin is older than the released version, the panel says so and shows the update command. Cards animate in when the panel opens. Their order follows the session: what needs you first, the way out near the context limit, and live numbers while Claude works. The panel opens again if you left it open.
+```bash
+mkdir -p ~/.cursor/plugins/local
+ln -sfn /path/to/mental ~/.cursor/plugins/local/mental
+```
 
-  A **Browse** row opens your Journals, Decisions, Notes, Threads or the last hand-off as a list. Click an item to read it. **Back** steps out, as in the dashboard. A concern in the footer has a **Hide** button. It hides the concern in the footer only. The concern stays in the panel and in Mental.
-- **`/mental`** (terminal). This command opens or closes a pane with five tabs:
-  - **Now** (`n`)
-  - **Residue** (`r`)
-  - **Decisions** (`d`)
-  - **Session** (`s`): files touched, turns and context
-  - **Time** (`t`): Track [intervals](./why.md#interval "One run of the Track clock, from start to stop."), when Track is on
-
-  **Park** (`p`) and **Handoff** (`h`) put the request in the prompt, so the agent records it through the skill. The panel itself never writes. In Claude Desktop, it docks as a side panel beside the chat. In a terminal, it docks in fullscreen at 110 or more columns, and it opens as a dialog otherwise.
-
-The panel reads `mental heartbeat --json --passive`. `--passive` does not ping a running Track timer. Older Claude builds ignore the mod, and the rest of the plugin still works. `mental doctor` reports `claude-panel` with the Claude Code version that it found on PATH. Claude Desktop bundles its own version, so type `/status` there.
-
-To try the panel from a checkout:
-
-- In a terminal, run `claude --plugin-dir /path/to/mental`.
-- In Claude Desktop, add `"env": { "CLAUDE_CODE_PLUGIN_DIRS": "/path/to/mental" }` to `~/.claude/settings.json`, then restart the app.
-
-Then type `/mental`.
-
-For the panel contract and the Cursor sidebar, see [Host UIs](./hosts.md). For the localhost page, see [Dashboard](./dashboard.md). For decision-model keys, see [Decision models](./decide.md).
+See [Cursor](agents/cursor.md) for the Cursor sidebar extension and workspace rules.
 
 ### VS Code
 
-Open the Command Palette → **Chat: Install Plugin From Source**. Then enter `https://github.com/afaraha8403/mental`.
+Open the Command Palette, run **Chat: Install Plugin from Source**, and enter `https://github.com/afaraha8403/mental`.
 
 ### GitHub Copilot CLI
 
@@ -252,97 +216,96 @@ copilot plugin marketplace add afaraha8403/mental
 copilot plugin install mental@mental
 ```
 
-After a release, run `copilot plugin marketplace update`, then `copilot plugin update mental`.
+After a CLI release, run:
 
-### Plugin format
+```bash
+copilot plugin marketplace update
+copilot plugin update mental
+```
 
-Mental CLI is packaged as a portable [Agent Plugins 1.0.0](https://agent-plugins.org/specification) plugin. That is the vendor-neutral format from Amazon, Cursor, Microsoft, OpenAI and Vercel. Compatible hosts load the same directory.
+See [Copilot and VS Code](agents/copilot.md). For apps that read the CLI skill directly without a plugin, see [Codex](agents/codex.md) and [OpenCode and others](agents/opencode.md).
 
-| Piece | Where | Role |
-| --- | --- | --- |
-| `plugin.json` | repo root | Manifest (`$schema` + `name`). The portable schema has no icon field. |
-| `skills/mental-setup/` | Agent Skills | Bootstrap: install the CLI |
-| `skill/mental/` | first `mental` command, or `mental install` | Full procedure (not plugin-discovered) |
+## Upgrade (already installed)
 
-Cursor extras live in `.cursor-plugin/plugin.json` (the logo). Claude Code extras live in `.claude-plugin/plugin.json` (`displayName: Mental`) and `.claude-plugin/marketplace.json`. Rules and hooks are **not** portable v1 components. They still come from `mental install` and `mental hooks on`.
+Upgrading preserves your journals, decisions, attention items, notes, bindings, and time records.
 
-## From a git checkout
+```bash
+npm i -g @balacode/mental
+mental doctor
+mental --version
+```
 
-Use this for unpublished commits on this tree (for developers). Agents must use `npm i -g @balacode/mental`, not a clone.
+With automatic setup on, the first eligible command on the new version refreshes the copied skills and rules. `mental --version` skips setup. The search index rebuilds when needed. Compare `mental --version` against `npm view @balacode/mental version` to confirm you run the latest release.
+
+Run `mental install` after upgrading to remove old Balakit copies. To refresh enabled hooks or MCP entries, run `mental hooks on` or `mental option mcp on`, respectively. Upgrading the npm package does not update host plugins, so update your Claude Code or Copilot plugin after each release.
+
+To stop background npm update checks, set `MENTAL_SKIP_UPDATE_CHECK=1`.
+
+### Old Windows installs (0.8.1 or older)
+
+Mental 0.8.1 and older installed standalone launchers that can shadow the npm command on Windows. Run this one-time migration:
+
+```bat
+npm i -g @balacode/mental
+mental-repair.cmd
+mental doctor
+```
+
+If PowerShell blocks `.ps1` scripts, type `npm.cmd` and `mental.cmd` for the first and third lines. On macOS and Linux, the repair command is `mental-repair`.
+
+`mental-repair` moves old Mental launchers into `~/.mental/migrations/cli-shims/`, verifies the npm `mental` command, restores the old launchers if verification fails, and leaves unknown files alone.
+
+## Uninstall
+
+Remove Mental's skills, rules, hooks, and MCP entries while keeping your records:
+
+```bash
+mental uninstall
+```
+
+```text
+removed 11 skill/rule path(s)
+OKF left in place (~/.mental)
+```
+
+Then run `npm rm -g @balacode/mental` to remove the command.
+
+| Removed by `mental uninstall` | Kept on disk |
+| --- | --- |
+| Skill copies, rule files, and Track skill copies | `~/.mental` with all journals, decisions, notes, and hours |
+| Managed Mental blocks in `CLAUDE.md` and `AGENTS.md` | Global git ignore lines and `core.excludesfile` |
+| Empty `CLAUDE.md` or `AGENTS.md` left after block removal | Saved options in `~/.mental/config.json` |
+| Mental hook entries and MCP entries in host files | Empty JSON shells such as `{"mcpServers":{}}` in host files |
+| Commit trailer hook in the current repository | Trailer hooks in other repositories |
+| Automatic first-run setup (marked off in `setup.json`) | Host plugins, Cursor extension, `.mental/`, and `MENTAL_DIR` folders |
+
+Because `~/.mental/config.json` keeps your saved options, a later `mental install` restores enabled hooks and MCP entries automatically. Run `mental hooks off` and `mental option mcp off` before uninstalling if you do not want that.
+
+To remove only repository copies (`.github/skills/mental`, `.cursor/rules/mental.mdc`, and this repository's trailer hook), run from the repository root:
+
+```bash
+mental uninstall --project
+```
+
+### Delete your records too
+
+> [!WARNING]
+> This permanently deletes all journals, decisions, attention items, notes, and time records in `~/.mental`. There is no undo.
+
+```bash
+mental uninstall --delete-data --confirm DELETE
+npm rm -g @balacode/mental
+```
+
+Passing `--delete-data` without `--confirm DELETE` fails and removes nothing. This command does not delete project-local `.mental/` folders created with `mental local` or custom `MENTAL_DIR` folders.
+
+## Work from a git checkout
+
+Use this only when developing Mental from a local clone. Agents should install from npm, not from a git clone.
 
 ```bash
 cd /path/to/mental
 npm run mental -- install --json
 ```
 
-`npm run mental -- install` without `--json` also works. `npm run mental` always launches Node. Never run a `.mjs` file as a command. Windows ignores the shebang and asks "how do you want to open this file?".
-
-The checkout is the source of truth until you publish. A checkout install uses that tree. It does not replace it with an older build from the npm registry.
-
-## What `mental install` does
-
-npm owns and upgrades the global `mental` executable. `mental install` never installs or updates the executable. It refreshes the procedure, the rule and the config. It also **removes old Balakit copies of the Mental skill and rule**. Those copies point to `npx balakit doctor` and conflict with the new rule. If Mental is already installed, see [Upgrade](#upgrade-already-installed).
-
-Optional commands:
-
-```bash
-mental install --mcp    # register `mental serve` in ~/.cursor/mcp.json + ~/.claude.json (+ ~/.codex/config.toml if present)
-mental hooks on         # session-start and Track activity hooks (Cursor + Claude Code); default off
-mental option track on  # per-UUID sit-down clock; never from install paste unless the user asked
-mental doctor           # PATH, bindings, ignore, skills, npm update, host plugin lag, optionals[]
-mental doctor --fix     # safe repairs: home install + git excludes, and redacts credential shapes in bundle Markdown (never --project)
-mental doctor --fix-ignore   # add .mental/ and .mental-id to your global git excludes
-```
-
-Notes on these commands:
-
-- `mental install --mcp` also writes the T3 Code MCP config when T3 Code has run on this machine. It writes `~/.codex/config.toml` only when `~/.codex` exists.
-- `mental doctor --fix` redacts credential shapes in every Markdown file of the project [bundle](./why.md#bundle "Your Mental folder for one project, usually ~/.mental/projects/<id>/."), except `status/`.
-
-### Hooks
-
-`mental hooks on` writes a session-start command for each host. While Track is on for at least one project, it also writes a set of activity commands:
-
-| Host | File | Session-start command | Activity commands |
-| --- | --- | --- | --- |
-| Cursor | `~/.cursor/hooks.json` | `mental hooks session-start cursor` | `mental hooks activity cursor <prompt\|tool\|subagent_end\|stop>` |
-| Claude Code | `~/.claude/settings.json` | `mental hooks session-start claude-code` | `mental hooks activity claude-code <prompt\|tool\|subagent_start\|subagent_end\|stop>` |
-| Copilot | `~/.copilot/hooks/mental-track.json` | none | `mental hooks activity copilot <prompt\|tool\|subagent_start\|subagent_end\|stop>` |
-| Antigravity | `~/.gemini/config/hooks.json` (entry `mental-track`) | none | `mental hooks activity antigravity <tool\|stop>` |
-| OpenCode | `~/.config/opencode/plugins/mental-track.js` (a plugin) | none | `mental hooks activity opencode <source>` |
-
-The activity commands add events to a running Track clock. Each one starts a short `mental` process on every prompt or tool call, so Mental writes them only while Track is on somewhere. `mental option track on` adds them when hooks are on, and `mental option track off` removes them once Track is off for every project. Track never writes a hook file on its own. See [What time tracking can and cannot do](./track.md#hooks-and-activity-events).
-
-On Windows, the command starts with `mental.cmd`. The command resolves through PATH, so it still works after a Node reinstall. It prints the shape that each host injects: `additional_context` for Cursor and `hookSpecificOutput.additionalContext` for Claude Code. The output is valid JSON of at most 4,000 characters.
-
-Hooks from 0.12.1 and older point to an absolute `hooks/session-start.sh`. That script still works. When the activity commands do not match Track (missing while Track is on, or left behind while Track is off everywhere), `mental doctor` warns. When hooks are on, `mental install` rewrites both kinds of old entry, and `mental hooks on` does the same. Your own hooks stay.
-
-### Optional features need consent
-
-Install and doctor JSON include `optionals[]` (`id`, `enabled`, `scope`, `command`, `isNew`, `needsConsent: true`). An agent follows these steps:
-
-1. After doctor, run `mental doctor --json` again.
-2. If `--fix` can repair the remaining errors, run `mental doctor --fix --json` once.
-3. Ask about hooks and time tracking, and whether MCP is needed, with one line each.
-4. Do not pass `--hooks`, `--mcp` or `--track` until the user says yes in this turn.
-
-### Time tracking
-
-Time tracking is off by default. When you turn it on, agents do the work below:
-
-- They write private and customer-ready descriptions from the current work.
-- They clock [wall time](./why.md#wall-time "Time from the start of a clock to its last activity.") and [billable](./why.md#billable "Wall time by default; a project can switch to active time.") time.
-- They refresh the record at park, journal or handoff.
-
-Billable time defaults to the wall time. A project can bill your own active time instead with `mental option track-billable active`. That setting never bills the agent's unattended runtime. When the right choice is unclear, the agent asks one plain-text draft question with short single-select options. It uses the host's own question UI, or the same choices as a numbered text list. `--new` starts another clock.
-
-Customer exports contain dated work descriptions and hours, never private detail. Track does **not** rebuild hours from git, guess a duration or print hours in the terminal heartbeat. Hours live in `time.sqlite` in the bundle, never in git. The track skill comes from `optional/mental-track/`, and Mental copies it only when Track is on, not from the plugin `skills/`. For the full contract, see [What time tracking can and cannot do](./track.md).
-
-## Uninstall
-
-```bash
-mental uninstall
-mental uninstall --delete-data --confirm DELETE
-```
-
-`mental uninstall` removes the skill, rule, hooks, MCP and mental-track copies. `~/.mental` stays unless you type `DELETE`. `time.sqlite` stays with the [OKF](./why.md#okf "The file format Mental writes: plain Markdown files with a short YAML header.") files.
+`npm run mental -- install` without `--json` also works. Use `npm run mental` in a source checkout. Opening a `.mjs` file directly on Windows can show a file picker instead of running Node.

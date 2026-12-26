@@ -160,7 +160,7 @@ const GLANCE: readonly GlanceRow[] = [
   {label: 'Version', value: `v${VERSION}`},
 ];
 
-/** Hover text for Mental's own words. Each key is an anchor in the docs glossary (docs/why.md). */
+/** Hover text for Mental's own words. Each key is an anchor in the docs glossary (docs/glossary.md). */
 const GLOSSARY = {
   hop: 'One stretch of work on a task, from start to the next stopping point.',
   journal: 'A dated Markdown file. Each hop adds one section with what changed and the next step.',
@@ -179,7 +179,7 @@ const GLOSSARY = {
 function Term({id, children}: {id: keyof typeof GLOSSARY; children: ReactNode}) {
   return (
     <Tooltip content={GLOSSARY[id]}>
-      <Link href={`${DOCS_URL}/why#${id}`}>{children}</Link>
+      <Link href={`${DOCS_URL}/glossary#${id}`}>{children}</Link>
     </Tooltip>
   );
 }
@@ -601,7 +601,7 @@ export function Landing() {
                   </VStack>
                 ))}
               </Grid>
-              <Link href="/docs/hosts" isStandalone>
+              <Link href="/docs/agents" isStandalone>
                 How to set up the panels
               </Link>
             </Chapter>

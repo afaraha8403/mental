@@ -13,9 +13,9 @@ const read = (path) => readFileSync(join(dist, path), 'utf8');
 for (const page of ['privacy', 'terms']) {
   let html;
   try {
-    html = read(`${page}/index.html`);
+    html = read(`${page}.html`);
   } catch {
-    failures.push(`dist/${page}/index.html is missing`);
+    failures.push(`dist/${page}.html is missing`);
     continue;
   }
   if (!html.includes('Draft — not legal advice. Pending review.')) failures.push(`/${page} has no draft banner`);

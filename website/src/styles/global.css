@@ -995,45 +995,171 @@ button, [role='banner'] a, .site-footer a {
 
 .docs-nav {
   width: 15rem;
+  padding-bottom: var(--spacing-6);
+}
+
+.docs-nav > :first-child {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--color-background-body);
+}
+
+/* A slow scroll through a long page ends in the wrong place when something above the section still loads. */
+html:has(.docs-body) {
+  scroll-behavior: auto;
+}
+
+@media (hover: none) {
+  .docs-search kbd {
+    display: none;
+  }
+}
+
+.docs-search {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  width: 100%;
+  min-height: 2.5rem;
+  padding: var(--spacing-2) var(--spacing-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background-card);
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+  transition: border-color 0.2s var(--ease-out);
+}
+
+.docs-search:hover {
+  border-color: var(--color-border-emphasized);
+}
+
+.docs-search > span:first-of-type {
+  flex: 1;
+  text-align: left;
+}
+
+.astryx-command-palette-input input:focus-visible {
+  outline: none; /* The only field of the dialog. The caret shows the focus. */
+}
+
+/* Enter opens the first result, so it looks chosen until an arrow key or the mouse chooses another. */
+dialog:has(.docs-hit):has(input:not([aria-activedescendant])) [role='option'][id$='-item-0'] {
+  background: var(--color-background-muted);
+  border-radius: var(--radius-md);
+}
+
+.docs-hit-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--color-text-secondary);
+}
+
+.docs-hit-text mark {
+  background: none;
+  color: var(--color-text-accent);
+  font-weight: 600;
 }
 
 .docs-nav-heading {
-  font-family: var(--font-family-code);
+  margin: 0;
+  font-family: var(--font-family-heading);
+  font-size: 0.8125rem;
+  font-weight: 650;
+  color: var(--color-text-primary);
+}
+
+.docs-badge {
+  margin-left: var(--spacing-2);
+  padding: 0.1rem 0.4rem;
+  border-radius: var(--radius-full);
+  background: var(--accent-wash);
+  color: var(--color-text-accent);
   font-size: 0.6875rem;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--color-text-tertiary);
+  font-weight: 600;
+}
+
+.docs-nav-groups {
+  display: grid;
+  gap: var(--spacing-6);
+}
+
+.docs-nav-groups ul {
+  margin: var(--spacing-2) 0 0;
+  padding: 0;
+  list-style: none;
 }
 
 .docs-nav-item {
-  padding: var(--spacing-2) var(--spacing-3);
-  border-radius: var(--radius-md);
-  font-size: 0.9375rem;
-  transition: background 0.2s var(--ease-out);
+  display: block;
+  padding: 0.3rem var(--spacing-3);
+  border-left: 1px solid var(--hairline);
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
+  line-height: 1.45;
+  text-decoration: none;
+  transition: color 0.2s var(--ease-out);
 }
 
 .docs-nav-item:hover {
-  background: var(--color-tint-hover);
+  border-left-color: var(--color-border-emphasized);
+  color: var(--color-text-primary);
 }
 
-.docs-nav-item {
-  position: relative;
+.docs-nav-current,
+.docs-nav-current:hover {
+  border-left-color: var(--color-accent);
+  color: var(--color-text-accent);
+  font-weight: 600;
 }
 
-.docs-nav-item a {
+.docs-nav-groups .docs-nav-children {
+  margin: 0;
+}
+
+.docs-nav-children .docs-nav-item {
+  padding-left: var(--spacing-6);
+}
+
+.docs-nav-small {
+  display: none;
+}
+
+.docs-top {
+  margin-bottom: calc(var(--spacing-4) - var(--spacing-10));
+}
+
+.docs-top a {
+  color: inherit;
+}
+
+.docs-actions {
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
+}
+
+.docs-actions button {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.docs-actions a {
   text-decoration: none;
 }
 
-.docs-nav-item a::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-}
-
-.docs-nav-current {
-  background: var(--accent-wash);
-  box-shadow: inset 2px 0 0 var(--color-accent);
-  font-weight: 600;
+.docs-actions :is(a, button):hover {
+  color: var(--color-text-accent);
 }
 
 .docs-toc {
@@ -1060,6 +1186,10 @@ button, [role='banner'] a, .site-footer a {
   color: var(--color-text-primary);
 }
 
+.docs-toc-deep {
+  padding-left: calc(var(--spacing-4) + var(--spacing-3));
+}
+
 .docs-toc-active {
   border-left-color: var(--color-accent);
   color: var(--color-text-accent);
@@ -1071,12 +1201,8 @@ button, [role='banner'] a, .site-footer a {
 }
 
 .docs-eyebrow {
-  margin-bottom: calc(var(--spacing-4) - var(--spacing-10));
-  font-family: var(--font-family-code);
-  font-size: 0.75rem;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--color-text-tertiary);
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
 }
 
 .docs-pager {
@@ -1125,7 +1251,7 @@ button, [role='banner'] a, .site-footer a {
   width: 100%;
   min-width: 0;
   font-size: 1rem;
-  line-height: 1.75;
+  line-height: 1.7;
   color: color-mix(in oklab, var(--color-text-primary) 88%, var(--color-text-secondary));
 }
 
@@ -1179,6 +1305,8 @@ button, [role='banner'] a, .site-footer a {
 .docs-prose ul,
 .docs-prose ol {
   margin-block: var(--spacing-4);
+  font-size: inherit;
+  line-height: inherit;
 }
 
 .docs-prose :where(ul, ol) {
@@ -1191,6 +1319,7 @@ button, [role='banner'] a, .site-footer a {
 
 .docs-prose ol {
   list-style: decimal;
+  padding-left: 1.9rem;
 }
 
 .docs-prose li::marker {
@@ -1226,6 +1355,7 @@ button, [role='banner'] a, .site-footer a {
 .docs-prose code {
   font-family: var(--font-family-code);
   font-size: 0.875em;
+  font-variant-ligatures: none;
 }
 
 .docs-prose :not(pre) > code {
@@ -1234,6 +1364,20 @@ button, [role='banner'] a, .site-footer a {
   border-radius: var(--radius-sm);
   background: var(--surface-raised);
   color: var(--color-text-primary);
+}
+
+.docs-prose {
+  --astro-code-foreground: var(--color-text-primary);
+  --astro-code-background: var(--color-background-card);
+  --astro-code-token-constant: var(--color-syntax-constant);
+  --astro-code-token-string: var(--color-syntax-string);
+  --astro-code-token-string-expression: var(--color-syntax-string);
+  --astro-code-token-comment: var(--color-syntax-comment);
+  --astro-code-token-keyword: var(--color-syntax-keyword);
+  --astro-code-token-parameter: var(--color-syntax-variable);
+  --astro-code-token-function: var(--color-syntax-function);
+  --astro-code-token-punctuation: var(--color-syntax-punctuation);
+  --astro-code-token-link: var(--color-text-accent);
 }
 
 .docs-prose pre {
@@ -1249,13 +1393,198 @@ button, [role='banner'] a, .site-footer a {
   line-height: 1.65;
 }
 
+.docs-prose .code-frame {
+  position: relative;
+  margin-block: var(--spacing-6);
+}
+
+.docs-prose .code-frame > pre {
+  margin: 0;
+}
+
+/* A command and what it prints are one card. */
+.docs-prose .code-frame:has(> pre:is([data-language='bash'], [data-language='powershell'])):has(+ .code-frame > pre:is([data-language='text'], [data-language='json'])) {
+  margin-bottom: 0;
+}
+
+.docs-prose .code-frame:has(+ .code-frame > pre:is([data-language='text'], [data-language='json'])) > pre:is([data-language='bash'], [data-language='powershell']) {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.docs-prose .code-frame:has(> pre:is([data-language='bash'], [data-language='powershell'])) + .code-frame:has(> pre:is([data-language='text'], [data-language='json'])) {
+  margin-top: -1px;
+}
+
+.docs-prose .code-frame:has(> pre:is([data-language='bash'], [data-language='powershell'])) + .code-frame > pre:is([data-language='text'], [data-language='json']) {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.docs-prose .code-frame > pre:not([data-language='text']) {
+  padding-right: 5rem;
+}
+
+.code-frame > .code-copy {
+  min-height: 0;
+  position: absolute;
+  top: var(--spacing-2);
+  right: var(--spacing-2);
+  padding: 0.2rem 0.55rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-background-card);
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.code-frame > .code-copy:hover {
+  border-color: var(--color-border-emphasized);
+  color: var(--color-text-primary);
+}
+
+/* What a command prints, next to what you type. */
+.docs-prose pre[data-language='text'] {
+  background: var(--surface-raised) !important; /* Shiki sets the background on the element. */
+}
+
+.docs-prose .heading-link {
+  margin-left: 0.35em;
+  color: var(--color-text-secondary);
+  font-weight: 400;
+  text-decoration: none;
+  opacity: 0;
+}
+
+.docs-prose :is(h2, h3):hover .heading-link,
+.docs-prose .heading-link:focus-visible {
+  opacity: 1;
+}
+
+.docs-prose .tabs {
+  margin-block: var(--spacing-6);
+}
+
+.docs-prose [role='tablist'] {
+  display: flex;
+  gap: var(--spacing-5);
+  border-bottom: 1px solid var(--color-border);
+  overflow-x: auto;
+}
+
+.docs-prose [role='tab'] {
+  padding: var(--spacing-2) 0;
+  margin-bottom: -1px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 0.9375rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.docs-prose [role='tab'][aria-selected='true'] {
+  border-bottom-color: var(--color-accent);
+  color: var(--color-text-primary);
+  font-weight: 600;
+}
+
+.docs-prose [role='tabpanel'] > .code-frame:first-child {
+  margin-top: var(--spacing-4);
+}
+
+.docs-prose .diagram {
+  margin: var(--spacing-8) 0;
+}
+
+.docs-prose .diagram-scroll {
+  overflow-x: auto;
+  padding: var(--spacing-5);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  background: var(--color-background-card);
+}
+
+/* A wide diagram shrinks until its text gets hard to read. Then it scrolls. */
+.docs-prose .diagram svg {
+  display: block;
+  max-width: 100%;
+  min-width: min(var(--natural-width, 100%), 34rem);
+  height: auto;
+  margin-inline: auto;
+}
+
+.docs-prose figcaption {
+  margin-top: var(--spacing-3);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+}
+
+.docs-prose img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-block: var(--spacing-6);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+
+html[data-theme='dark'] .docs-prose .only-light,
+html:not([data-theme='dark']) .docs-prose .only-dark {
+  display: none;
+}
+
+.docs-prose .callout {
+  --callout: var(--color-accent);
+  margin-block: var(--spacing-6);
+  padding: var(--spacing-4) var(--spacing-5);
+  border-radius: var(--radius-lg);
+  background: color-mix(in oklab, var(--callout) 8%, transparent);
+}
+
+.docs-prose .callout-tip {
+  --callout: var(--color-success);
+}
+
+.docs-prose :is(.callout-warning, .callout-important) {
+  --callout: var(--color-warning);
+}
+
+.docs-prose .callout-caution {
+  --callout: var(--color-error);
+}
+
+.docs-prose .callout > * {
+  margin-block: var(--spacing-2);
+}
+
+.docs-prose .callout > :first-child {
+  margin-top: 0;
+}
+
+.docs-prose .callout > :last-child {
+  margin-bottom: 0;
+}
+
+.docs-prose .callout-title {
+  color: var(--callout);
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+
 .docs-prose blockquote {
   margin-block: var(--spacing-6);
   padding: var(--spacing-4) var(--spacing-5);
-  border: 1px solid color-mix(in oklab, var(--color-accent) 25%, transparent);
-  border-left: 3px solid var(--color-accent);
+  border: 1px solid var(--hairline);
+  border-left: 3px solid var(--color-border-emphasized);
   border-radius: var(--radius-md);
-  background: var(--accent-wash);
+  background: var(--surface-raised);
 }
 
 .docs-prose blockquote > :first-child {
@@ -1287,7 +1616,14 @@ button, [role='banner'] a, .site-footer a {
   padding: var(--spacing-3) var(--spacing-4);
   text-align: left;
   vertical-align: top;
+}
+
+.docs-prose td code {
   overflow-wrap: anywhere;
+}
+
+.docs-prose code.short {
+  white-space: nowrap;
 }
 
 .docs-prose tr + tr td,
@@ -1326,44 +1662,41 @@ button, [role='banner'] a, .site-footer a {
     position: static;
     width: 100%;
     max-height: none;
-    flex-direction: row;
-    gap: var(--spacing-2);
-    overflow-x: auto;
-    padding-bottom: var(--spacing-3);
-    border-bottom: 1px solid var(--hairline);
-    mask-image: linear-gradient(90deg, black 85%, transparent);
-    -webkit-mask-image: linear-gradient(90deg, black 85%, transparent);
+    padding-bottom: 0;
   }
 
-  .docs-nav-group {
-    flex: 0 0 auto;
-  }
-
-  .docs-nav-group > .docs-nav-heading {
+  .docs-nav-wide {
     display: none;
   }
 
-  .docs-nav-list {
-    flex-direction: row;
-    flex-wrap: nowrap;
-    gap: var(--spacing-2);
+  .docs-nav-small {
+    display: block;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+  }
+
+  .docs-nav-small summary {
+    padding: var(--spacing-3);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .docs-nav-small > nav {
+    padding: var(--spacing-3);
   }
 
   .docs-nav-item {
-    flex: 0 0 auto;
-    border: 1px solid var(--hairline);
-    border-radius: var(--radius-full);
-    font-size: 0.875rem;
-  }
-
-  .docs-nav-current {
-    box-shadow: none;
-    border-color: color-mix(in oklab, var(--color-accent) 50%, transparent);
+    padding-block: var(--spacing-2);
   }
 
   .docs-prose table {
     display: block;
     overflow-x: auto;
+  }
+
+  .docs-prose td {
+    min-width: 9rem;
   }
 
   .docs-prose td code {
@@ -1410,6 +1743,13 @@ button, [role='banner'] a, .site-footer a {
 #install,
 #faq {
   scroll-margin-top: 5.5rem;
+}
+
+@media (max-width: 30rem) {
+  /* The menu and the footer link to GitHub, too. The name of the product needs the room. */
+  [role='banner'] a[aria-label='GitHub'] {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

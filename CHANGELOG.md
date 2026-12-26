@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Features
+- The documentation is new, on getmental.dev/docs and in `docs/`. It starts with a five-minute quickstart, has one page for each task, a page for each agent app, a full guide to Mental Pro (sync, team sync, the web app, GitHub, plans, privacy), and lists symptoms with their fixes. Diagrams show how things fit together.
+- The docs site has a search (Ctrl K or `/`), copy buttons, tabs for each system, pictures in light and dark, and a Markdown version of each page for agents (`llms.txt`, `llms-full.txt`).
+- `mental <command> --help` and `mental schema` describe every flag. Before, about 40 flags had no description. The help example of `heartbeat --fields` works now; it named a field that does not exist.
 - Mental Pro team sync belongs to a GitHub repository now. There are no teams, invites or join tickets: whoever can push to the repository can turn it on, and each person joins for themselves on the Team page in the dashboard. Joining shares nothing that already exists, not even an old note that is edited or renamed later or that says `visibility: team`. Only what you write from then on goes to your teammates, and only when nothing in it asks for privacy. After a restore, a lost cache or a second join, Mental shares nothing on a guess.
 - Mental Pro dashboard: the Team page of a repository. Turn team sync on or off, join, leave (and choose whether your notes stay), pick older notes to share, read what the team shares, and see who takes part. An admin can remove a person and let them back, and decides what happens when the repository gets a new owner.
 - Mental Pro: `mental team join` opens the Team page of this repository. `mental team share <file|day>…` shares notes or journal days from before you joined, by name. `mental join` is gone.

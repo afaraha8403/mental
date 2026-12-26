@@ -167,12 +167,12 @@ Everything is plain Markdown in `~/.mental`. A SQLite index speeds up search, bu
 
 | Host | How Mental connects |
 | --- | --- |
-| Claude Code | Skill + rule, optional plugin and [mod](docs/hosts.md) |
-| Cursor | Skill + rule, optional plugin and [sidebar](docs/hosts.md) |
-| GitHub Copilot | Skill + rule, optional plugin |
+| Claude Code | Skill + rule, optional plugin and [mod](docs/agents/claude-code.md) |
+| Cursor | Skill + rule, optional plugin and [sidebar](docs/agents/cursor.md) |
+| GitHub Copilot | Skill, optional plugin |
 | Codex | Skill + rule, optional plugin |
 | OpenCode | Skill + rule |
-| T3 Code | Reads thread links and projects, no plugin needed ([details](docs/hosts.md#t3-code)) |
+| T3 Code | Reads thread links and projects, no plugin needed ([details](docs/agents/t3-code.md)) |
 | Agents with no shell | `mental serve` (MCP over stdio, off by default) |
 
 ## Everyday commands
@@ -214,7 +214,7 @@ Free Mental has **no account, no telemetry, and no Mental server**. Your data st
 | Core CLI, skill, rule, hooks, dashboard, MCP | Nothing | — |
 | Time tracking | Nothing (local SQLite, never git) | `mental option track off` |
 | Update check | The package name, to `npm view` | `MENTAL_SKIP_UPDATE_CHECK=1` |
-| Decision model | Redacted text, only after you set a key | `mental option decide off` |
+| Decision model | Text from your records, only after you set a key ([what exactly](docs/decide.md)) | `mental option decide off` |
 | Mental Pro (preview) | Records of the projects you link, only after `mental login` | `mental logout` |
 
 - Never commit `~/.mental`. A project-level `.mental/` folder is opt-in and git ignores it.
@@ -233,7 +233,7 @@ mental login     # pair this computer; approve the code at app.getmental.dev
 mental sync      # link this repository and sync it
 ```
 
-Team sync, and what Pro sends and never sends: [Mental Pro guide](docs/pro.md).
+Start here: [Set up sync](docs/pro/start.md). For a team: [Share with your team](docs/pro/team.md). What Pro sends and never sends: [Privacy and security](docs/pro/privacy.md).
 
 ## Why this exists
 
@@ -275,27 +275,28 @@ Agents continue the coding task and tell you how to install it. Mental never blo
 In `~/.mental`. Each repository is tied to a UUID, not to its folder path, so moving a repository keeps its history. [Identity](docs/identity.md).
 
 **How do I move to another computer?**
-Run `mental backup --out ~/mental-backup`, copy the folder, then run `mental restore --from ~/mental-backup` on the other computer. Add `--dry-run` to see what would change first. Do not sync `~/.mental` with Dropbox or Syncthing.
+Run `mental backup --out ~/mental-backup`, copy the folder, then run `mental restore --from ~/mental-backup` on the other computer. Add `--dry-run` to see what would change first. Do not sync `~/.mental` with Dropbox or Syncthing. All steps: [Back up and move](docs/backup.md).
 
 **How do I turn off the first-run setup?**
 Set `MENTAL_AUTO_SETUP=off`, for example in a CI image. `mental uninstall` also turns it off until you run `mental install` again.
 
 ## Documentation
 
+Read them at [getmental.dev/docs](https://getmental.dev/docs), with search, or here:
+
 | Guide | Topic |
 | --- | --- |
-| [Install](docs/install.md) | Install scripts, npm, plugins, upgrade, doctor, uninstall |
-| [Why Mental](docs/why.md) | The contract, non-goals, and architecture |
-| [CLI reference](docs/cli.md) | Every command, flag, and exit code |
-| [Mental for agents](docs/agents.md) | `--json`, the skill, MCP, and receipts |
-| [Host UIs](docs/hosts.md) | Claude Code mod, Cursor sidebar, T3 Code |
-| [Dashboard](docs/dashboard.md) | The read-only localhost page |
-| [Decision models](docs/decide.md) | Providers, keys, budget, and doctor checks |
-| [Time tracking](docs/track.md) | The optional clock and client export |
-| [Identity](docs/identity.md) | UUIDs, remap, split, and local stores |
-| [Mental Pro](docs/pro.md) | Sync, team sync, and privacy rules |
-| [Benchmarks](docs/benchmarks.md) | p50 and p95, and how to reproduce them |
-| [The research](docs/research.md) | The studies behind the product |
+| [Quickstart](docs/quickstart.md) | From nothing to a chat that knows where you left off |
+| [How Mental works](docs/concepts.md) | The records, where they live, and who writes them |
+| [Install and upgrade](docs/install.md) | Install scripts, npm, plugins, upgrade, uninstall |
+| [A working day](docs/daily.md) | Start, interruption, decision, handoff, next morning |
+| [Back up and move](docs/backup.md) | Backup, restore, a new computer, one project for somebody else |
+| [Agents](docs/agents.md) | What agents read and write, and a page for each app |
+| [Mental Pro](docs/pro.md) | Sync between computers, team sync, the web app |
+| [Command reference](docs/cli.md) | Every command and flag |
+| [Troubleshooting](docs/troubleshooting.md) | Symptoms, causes and fixes |
+| [Why Mental](docs/why.md) | The reasons behind the design |
+| [The research](docs/research.md), [Benchmarks](docs/benchmarks.md) | The studies behind the product, and its speed |
 | [Skill](skill/mental/SKILL.md) | The procedure your agents follow |
 
 ## Contributing

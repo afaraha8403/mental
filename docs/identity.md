@@ -1,107 +1,157 @@
-# Mental CLI identity
+# Repositories and clones
 
-One repo can live in many folders: two clones, a git worktree, a fork. This page explains how Mental picks the [bundle](./why.md#bundle "Your Mental folder for one project, usually ~/.mental/projects/<id>/.") for each folder, so your records land in one place and two projects never mix.
+One repository can live in several folders on your computer: two clones, a git worktree, a fork, or a folder you moved. Mental uses a project ID in `~/.mental/bindings.json` to decide which folders share records.
 
-## Quick start
+## Check which project a folder uses
+
+Run `mental where` inside any folder to see where its records live:
 
 ```bash
-mental where     # which bundle this folder uses (read-only)
-mental remap     # list every binding on this machine
+mental where
 ```
-
-`mental where` reports the active bundle and its mode. It does **not** create an id. The first write (`status`, `journal`, `install`, …) creates it.
-
-Two common fixes:
-
-- This clone should use the bundle of another clone: run `mental link --to <uuid>`.
-- This clone should have its own bundle: run `mental split`.
-
-## How it works
-
-### The id is a UUID, not a folder
-
-Each bundle has a UUID. The [binding](./why.md#binding "The link from a git clone to its Mental folder, kept in ~/.mental/bindings.json.") from a git clone to that UUID lives in `~/.mental/bindings.json`. The folder path is not the id, so you can move or rename a clone.
-
-The git origin is a hint. Mental treats the SSH and HTTPS forms as the same hint: `git@github.com:org/repo` and `https://github.com/org/repo.git` match. Because of this, two clones of the same origin share one bundle until you split them.
-
-`mental remap`, `mental link` and `mental split` also write a `.mental-id` file with the UUID at the git root. Mental reads it as the first hint. Git must ignore this file. `mental doctor --fix-ignore` adds it to your global git excludes.
-
-If several bindings share one origin and none matches this path, Mental does not guess. It stops and asks you to run `mental remap --to <id>`.
-
-### How a bundle is chosen
-
-Mental checks these places in order and uses the first match:
-
-1. `MENTAL_DIR` (or `--dir`), if it is a directory → mode `env`
-2. A `./.mental/` folder found by walking up, **with** the `.mental-local` marker → mode `local`
-3. A git repo → `~/.mental/projects/<uuid>/` → mode `home`
-4. Not a git repo → `~/.mental` → mode `personal`
-
-The modes are exclusive. `status` and `search` never combine the personal tree with a project tree.
-
-Until a write creates a UUID, `search`, `list` and `show` return nothing. They must not walk `~/.mental/projects`, the folder that holds every project bundle. A leftover `./.mental` also stays invisible until that write. For a view across all projects, use [pulse](./why.md#pulse "One short row per project, so you see all your repos at once.") (`mental pulse`).
-
-### Forks, worktrees and monorepos
-
-- **Fork.** A fork has a new origin, and its `upstream` matches an old origin. It does **not** inherit the old bundle silently. Run `mental remap` or `mental split`.
-- **Git worktree.** A worktree shares the UUID of the main worktree.
-- **Monorepo.** Mental binds the git root, not a package folder such as `packages/foo`.
-
-### Leftover project `.mental/`
-
-A leftover Balakit `./.mental` folder has no `.mental-local` marker. Mental imports it into `~/.mental/projects/<uuid>/` on the first **write**. It sorts the files onto the canonical [OKF](./why.md#okf "The file format Mental writes: plain Markdown files with a short YAML header.") paths and normalizes their frontmatter. Mental does not delete the leftover folder. After the import, `mental where` reports **home**, unless you ran `mental local`.
-
-## Commands
-
-| Situation | Command |
-| --- | --- |
-| This clone should use an existing UUID | `mental remap --to <uuid>` (`--from` does the same retarget) or `mental link --to <uuid>` |
-| This clone should diverge | `mental split` (`--copy` keeps the OKF files) |
-| List bindings | `mental remap` |
-| Opt in to `./.mental` in this repo | `mental doctor --fix-ignore`, then `mental local` |
-| Copy the home slice into `./.mental` | `mental local --import` |
-| Same, and mark the binding `store=local` | `mental local --move` (`--delete-home` removes the home slice after the copy) |
-| Carry this HOME to another PC | `mental backup --out <dir>`, then `mental restore --from <dir>` on the other machine |
-| Disaster: replace the packed slices only | `mental restore --from <dir> --replace --confirm REPLACE` |
-
-## Privacy
-
-This page follows the same contract as the [Privacy table in the README](../README.md#privacy).
-
-- The core CLI, the skill, MCP (stdio), the dashboard (loopback), hooks and time tracking send nothing.
-- The update check sends the package name to npm, unless you set `MENTAL_SKIP_UPDATE_CHECK=1`.
-- A [decision model](./why.md#decision-model "An optional AI model, with your own key, that improves search and suggestions.") sends redacted text, and only after you set a key.
-- Free Mental has no account, no telemetry and no Mental server.
-- The optional [Mental Pro preview](./pro.md) sends the records of linked projects to `app.getmental.dev`, only after `mental login`. `mental logout` turns it off.
-- Keys stay in `~/.mental/config.json` with mode 0600. On Windows that mode does nothing, so Mental sets an owner-only ACL when `icacls` is available.
-- `mental doctor --json` repeats the table as `network`.
-
-Rules for your data on disk:
-
-- The default store is `~/.mental/`. Never commit it.
-- A project `.mental/` folder is opt-in, and git must ignore it (`mental doctor --fix-ignore`).
-- Agents must not edit `.gitignore`.
-- Writes redact obvious credentials before they reach the disk. `--no-redact` turns this off, and Mental records each use in the file (`redact: false`).
-- Uninstall does not delete OKF files unless you type `DELETE`.
-- Do not live-sync `~/.mental` with Syncthing, Dropbox or iCloud. Use `mental backup` and `mental restore`.
-
-## On-disk shape
 
 ```text
-~/.mental/
-  bindings.json
-  config.json          # decision-model keys when you opt in
-  dashboard.json       # port file while `mental dashboard` is running
-  projects/<uuid>/
-    journal/YYYY-MM-DD.md
-    decisions/
-    attention/
-    notes/
-    status/current.md
+root:    /home/ada/.mental/projects/944e0033-db79-4823-8f60-7f4f81557918
+id:      944e0033-db79-4823-8f60-7f4f81557918
+mode:    home
+reason:  matched origin github.com/acme/shop at path
+gitRoot: /home/ada/code/shop
 ```
 
-The search cache can be rebuilt at any time. It is never the [source of truth](./why.md#source-of-truth "The Markdown files are the record; Mental can rebuild everything else from them."):
+`mental where` is read-only and never creates a project ID. Your first write in a new repository creates the ID.
+
+```mermaid
+flowchart TD
+  accTitle: How Mental chooses the project for a git folder
+  accDescr: Mental checks for a local .mental folder, then .mental-id, then the git origin, then the saved folder path, and finally checks for an upstream fork before creating a new project.
+  A[Check ./.mental/] -->|has .mental-local| B[Use local store]
+  A -->|no| C[Check .mental-id]
+  C -->|known ID| D[Use that ID]
+  C -->|missing or unknown| E[Match git origin]
+  E -->|one match| D
+  E -->|no match| F[Match saved path]
+  F -->|match| D
+  F -->|no match| G[Check fork or create]
+```
+
+If several projects share one `origin` and the path cannot identify one, Mental asks you to run `mental remap --to <id>`. Outside a git repository, Mental uses your personal folder at `~/.mental/`.
+
+Run `mental remap` to list every project ID, name, origin, and path on this computer:
+
+```bash
+mental remap
+```
 
 ```text
-${XDG_CACHE_HOME:-~/.cache}/mental/<uuid>.index-v7.sqlite
+944e0033-db79-4823-8f60-7f4f81557918  shop
+  origins  github.com/acme/shop
+  paths    /home/ada/code/shop
+
+Point this clone: mental remap --to <id>
 ```
+
+## Clones, renames, worktrees, and monorepos
+
+### Clone of a repository
+
+Mental matches clones by their git `origin` address. SSH (`git@github.com:acme/shop.git`) and HTTPS (`https://github.com/acme/shop.git`) match the same project.
+
+The host part (`github.com`) ignores letter case, and a trailing `.git` is stripped. The path part keeps letter case, so `github.com/ACME/shop` and `github.com/acme/shop` do not match.
+
+### Rename or move a folder
+
+Mental keeps the same project after a move if the `origin` matches one project or `.mental-id` names a known project.
+
+If the repository has neither, Mental treats the moved folder as a new project. Reconnect it in two steps:
+
+1. Run `mental remap` and copy the full project ID.
+2. Run `mental link --to <id>` inside the moved folder.
+
+`mental link --to <id>` and `mental remap --to <id>` do the same job. Both write `.mental-id` at the git root. Run `mental doctor --fix-ignore` so git ignores `.mental-id`.
+
+### Git worktree
+
+When the git `origin` matches one project, worktrees share it by default.
+
+When the repository has no `origin`, each worktree starts a separate project. To share one project across worktrees, run `mental link --to <id>` inside the new worktree or copy `.mental-id` into it.
+
+### Monorepo
+
+Mental binds the git root, not a subfolder or package. Running commands inside `packages/checkout` uses the same project as running them at the repository root.
+
+### Repository with no remote
+
+Mental tracks a repository without a remote by its folder path. When you add a git `origin` later, Mental attaches that address to the same project and keeps your records.
+
+Without a known `.mental-id`, an `origin` that matches another project takes precedence over the saved path. The old records stay in `~/.mental/projects/`. Run `mental remap` and `mental link --to <id>` if you want the old project back.
+
+## Split two clones or handle a fork
+
+### Two clones that should not share records
+
+If you keep two clones of `acme/shop` for separate work, split the second clone:
+
+```bash
+mental split
+```
+
+Pass `--copy` (`mental split --copy`) to copy the existing records into the new project instead of starting empty. `mental new` is an alias for `mental split`.
+
+Mental writes `.mental-id` in the split clone so both clones stay separate. Because two projects now share the `github.com/acme/shop` origin, a third clone stops with an error until you pick one:
+
+```text
+Multiple bindings share origin github.com/acme/shop. Run mental remap --to <id>.
+```
+
+### Fork of a repository
+
+Mental checks for a fork when a new clone has an unmatched `origin` and no matching ID or path. If `upstream` matches exactly one existing project, commands such as `mental where` and `mental split` stop:
+
+```text
+Origin github.com/ada/shop looks like a fork of shop (944e0033-db79-4823-8f60-7f4f81557918). Run mental remap --from 944e0033-db79-4823-8f60-7f4f81557918 or mental split.
+```
+
+Running `mental split` alone fails here because Mental checks for a fork before running the command. To give the fork its own project:
+
+1. Run `mental remap --from <id>` using the ID printed in the message.
+2. Run `mental split` for an empty project, or `mental split --copy` to copy records.
+
+Step 1 also adds the fork's `origin` address to the original project's binding. Without `upstream`, a new clone with an unmatched origin starts a new project.
+
+## Put records inside the repository
+
+By default, records stay outside git in `~/.mental/projects/<id>/`. If you want one clone to keep its records inside `./.mental/` instead, add the ignore rule first and opt in:
+
+```bash
+mental doctor --fix-ignore
+mental local --import
+```
+
+- `mental local` creates or reuses `./.mental/` and switches this clone to local mode without copying home records.
+- Use `mental local --import` on the first switch to copy home records into `./.mental/`.
+- `mental local --move` also copies home records on the first switch. Both commands leave the home copy in place by default.
+
+> [!WARNING]
+> Do not use `--delete-home`. In local mode, `--import` and `--move` skip the copy. `mental local --move --delete-home` can still delete `~/.mental/projects/<id>/`, including records that other clones use. Keep the home copy and check `mental list` for missing records.
+
+Keep three limits in mind when you use local mode:
+
+- Other clones of the same repository stay on `~/.mental/projects/`.
+- `mental backup`, `mental restore`, and `mental handoff --share` do not include `./.mental/` records.
+- `git clean -fdx` removes ignored folders, which deletes `./.mental/`.
+
+To switch back, move `./.mental/` to a safe folder outside the repository. Records written in local mode do not copy back to `~/.mental/` on their own.
+
+### Leftover .mental folder from an older setup
+
+If a repository already has a `./.mental/` folder without a `.mental-local` marker file, Mental leaves it alone on read commands. On your first write, Mental imports recognized files into `~/.mental/projects/<id>/` and leaves the original folder in place.
+
+### Override the folder for one command
+
+Set `MENTAL_DIR` or pass `--dir <path>` to point a single command at an exact folder instead of resolving a git binding.
+
+## Where to go next
+
+- [Back up and move](backup.md): move records to a new computer or hand one project to a teammate.
+- [Identity and backup commands](cli/identity.md): full flag list for `where`, `remap`, `link`, `split`, and `local`.
+- [Troubleshooting](troubleshooting.md): fix binding errors and doctor checks.

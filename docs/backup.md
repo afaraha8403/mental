@@ -1,0 +1,138 @@
+# Back up and move
+
+Back up your home records into one folder, restore them on a new computer, or pack one project for a teammate.
+
+## Back up your records
+
+Run `mental backup --out <dir>` and pick a folder outside any git worktree and outside `~/.mental`:
+
+```bash
+mental backup --out ~/mental-backup
+```
+
+```text
+backup 2 slice(s) (6 files) → /home/ada/mental-backup
+```
+
+Mental prints "slice" for each project. A backup packs all bound home projects, personal records from `~/.mental/`, `conflicts/`, and each project's ID, name, and git origins. The file count excludes personal records and conflict copies.
+
+Target folder rules:
+
+- The target folder must be new, empty, or an earlier Mental backup folder.
+- Running a second backup into the same folder overwrites the previous backup and keeps no history.
+- Backups are not encrypted. They store plain Markdown and JSON files, so protect the copy like your source code.
+
+### What backup leaves out
+
+- Records inside a repository (`./.mental/`). Mental still packs any home copy of that project, which can be empty or out of date.
+- Time tracking hours (`time.sqlite`). Export a report with `mental track export --out ~/hours.csv`. The report does not restore the clock history.
+- Options, decision-model keys (`config.json`), and Mental Pro sign-in (`pro.json`).
+- Local folder paths, generated `status/` files, `index.md`, search caches, and unbound folders in `~/.mental/projects/`.
+
+## Restore from a backup
+
+Preview the restore first with `--dry-run`, then run it without `--dry-run`:
+
+```bash
+mental restore --from ~/mental-backup --dry-run
+```
+
+```text
+restore preview (nothing written) <- /home/ada/mental-backup
+  a73e666a  adopted  4 new/newer
+  bc831ca5  adopted  2 new/newer
+```
+
+`adopted` means that the project is new on this computer. The number is how many files would be written.
+
+```bash
+mental restore --from ~/mental-backup
+```
+
+### How restore merges when both sides changed
+
+- Files that exist only on this computer stay untouched.
+- Files that exist only in the backup copy in.
+- When a decision, attention item, or note exists on both sides, the file with the newer `timestamp` wins and overwrites the older file without warning. On a tie, your local copy stays.
+- When a journal day exists on both sides, Mental merges section by section. If two sections share the same minute and title with different text, Mental keeps both and marks the incoming heading `(from backup)`.
+- Incoming journal sections append to the end of that day's file. If an older backup section lands last on today's journal, it becomes the current resume line. Run `mental park` or `mental handoff` afterward if you want to keep your newer resume.
+
+### When the new computer already has a project for the same origin
+
+If you already wrote records in a clone of `acme/shop` before restoring, `mental restore` leaves the existing origin binding alone. It copies the backup files as a second project and reports `skipped-ambiguous`. Run `mental remap` to inspect both IDs, then run `mental link --to <id>` inside the clone to pick one.
+
+### Replace packed projects completely
+
+To wipe the local copies of the projects inside a backup and replace them with the backup files, pass `--replace --confirm REPLACE`:
+
+```bash
+mental restore --from ~/mental-backup --replace --confirm REPLACE
+```
+
+This action cannot be undone. It replaces only the packed projects and, if included, your personal records. It never deletes `conflicts/`.
+
+## Move to a new computer
+
+Follow these steps to carry Mental from your old computer to a new one:
+
+1. Run `mental backup --out ~/mental-backup` on your old computer.
+2. Copy `~/mental-backup` to your new computer with a drive or encrypted transfer.
+3. Install Mental on the new computer and write no records yet.
+4. Preview with `mental restore --from ~/mental-backup --dry-run`.
+5. Run `mental restore --from ~/mental-backup`.
+6. Clone your repositories. Mental links a clone automatically when its git `origin` matches exactly one restored project.
+7. For a repository with no git `origin`, run `mental remap`, then run `mental link --to <id>` inside it.
+8. Run `mental doctor --fix-ignore` in each clone. Before copying local records, check that `git check-ignore .mental/probe` prints `.mental/probe`.
+9. Copy local `./.mental/` folders with `.mental-local` to the matching clones. Export hours separately and re-enter options with `mental option`.
+
+## Give one project to somebody
+
+Pack one home project at handoff time with `--share <dir>`. Choose a new folder outside the git worktree and `~/.mental`. Reusing a backup folder replaces its project files and can leave personal files in the folder you send.
+
+```bash
+mental handoff \
+  --title "Ready for refund webhook work" \
+  --resume "Add the idempotency key to POST /charges, then run the checkout tests" \
+  --share ~/shop-handoff
+```
+
+Mental writes `HANDOFF.md` (a plain summary readable without Mental), `backup.json`, and `slices/` inside `~/shop-handoff`.
+
+Before you send the folder, check what `--share` packs:
+
+- It packs **every** record in that project: open and resolved attention items, settled and superseded decisions, notes, journal, and records marked `--private`.
+- It never packs your personal records, time tracking hours, or other projects.
+- `--since YYYY-MM-DD` filters journal files by day. `--no-journal` skips those files. Both still include the latest resume and outcome in `HANDOFF.md`.
+- Mental blocks some credential patterns, not every secret. Review the whole folder before sending it. Use `--allow-secrets` only for a verified false positive. Mental writes the handoff journal section before running the share check.
+
+On the receiver's computer, Ben clones `acme/shop`, runs `mental status` once so Mental creates a binding for the clone, and imports the pack:
+
+```bash
+mental import ~/shop-handoff
+```
+
+```text
+imported 4 file(s) into 5b6cbdc0-094a-4a66-82d6-b96d883b947d
+```
+
+Import writes to the first home project with a matching git origin, not necessarily the current clone's project. Check `mental remap` first if several projects share an origin. Importing the same pack again does not duplicate identical journal sections.
+
+## Backup and share vs Mental Pro sync
+
+| What you want | Backup or share | Mental Pro sync |
+| --- | --- | --- |
+| Move to a new computer once | `mental backup` and `mental restore` | Automatic after `mental login` and `mental sync` |
+| Keep two computers in step | Copy and restore by hand each time | Background sync when you use Mental in linked projects |
+| Hand a project to a teammate once | `mental handoff --share` and `mental import` | Ongoing updates with [team sync](pro/team.md) |
+| Keep `--private` records to yourself | Included in `--share` packs | Held back by team sync |
+
+See [How sync works](pro/sync.md) and [Mental Pro](pro.md) for details.
+
+> [!WARNING]
+> Do not put `~/.mental` in Dropbox, iCloud Drive, Google Drive, or Syncthing. Concurrent writes from two computers can corrupt `bindings.json`, break the search cache, and leave conflicted file copies that Mental cannot merge. Use `mental backup` and `mental restore` for point-in-time copies, or [How sync works](pro/sync.md) for continuous sync.
+
+## Where to go next
+
+- [Repositories and clones](identity.md): reconnect moved folders, split clones, and use `./.mental/`.
+- [Identity and backup commands](cli/identity.md): full flag list for `backup`, `restore`, `import`, and `remap`.
+- [How sync works](pro/sync.md): sync records across computers and teams automatically.

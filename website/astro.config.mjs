@@ -3,17 +3,20 @@ import {defineConfig} from 'astro/config';
 import react from '@astrojs/react';
 import sitemap from '@astrojs/sitemap';
 import {satteri} from '@astrojs/markdown-satteri';
-import {docLinksPlugin} from './remark-doc-links.mjs';
+import {docMarkdownPlugin, pictureSizes} from './doc-markdown.mjs';
 import {latestVersion} from './scripts/latest-version.mjs';
 
 // The site shows the latest npm release, resolved once per build.
 const {version: MENTAL_VERSION} = await latestVersion();
+const sizes = await pictureSizes();
 
 export default defineConfig({
   site: 'https://getmental.dev',
   trailingSlash: 'never',
   output: 'static',
   compressHTML: true,
+  // `/docs/install` is served as it is. A folder with an index.html costs a redirect on every link.
+  build: {format: 'file'},
   integrations: [
     react(),
     sitemap({
@@ -22,8 +25,10 @@ export default defineConfig({
     }),
   ],
   markdown: {
+    // Colors come from the theme (`--astro-code-*` in global.css), so code follows light and dark.
+    shikiConfig: {theme: 'css-variables'},
     processor: satteri({
-      mdastPlugins: [docLinksPlugin],
+      mdastPlugins: [() => docMarkdownPlugin(sizes)],
     }),
   },
   vite: {

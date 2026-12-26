@@ -1,119 +1,129 @@
-# Decision models
+# Add a decision model
 
-Plain search finds only the words you type. A [decision model](./why.md#decision-model "An optional AI model, with your own key, that improves search and suggestions.") is an optional AI model, with your own key, that finds what plain search misses and suggests links and tags. Mental works fully without it.
+Mental works offline without an API key. With the key of an optional decision model, it can find records that a word search misses. It can also warn about near-duplicates and vague drafts, and propose links or tags.
 
-## Quick start
+## What gets better with a key
 
-Run these commands in your own terminal, not through an AI coding agent (the AI assistant that edits code in your editor or terminal).
+Plain search matches word prefixes. Say Ada recorded a decision titled `"Use idempotency keys for payments"` in `acme/shop`, and later searches for `"duplicate billing"`.
 
-```bash
-printf '%s' "$KEY" | mental option decide key - --provider typesafe
-mental option decide
-```
-
-The first command stores the key. `key -` reads the key from stdin, so it stays out of your shell history. The second command prints the status and today's token use. It masks the key.
-
-To turn the model off without removing the key, run `mental option decide off`.
-
-## How it works
-
-### It never blocks you
-
-A decision model suggests links, tags and a ranking. It does not block a write. If the model is down, over budget or not configured, the CLI result is the same one you get with no key.
-
-A request times out after 4 seconds by default. `MENTAL_JEV_TIMEOUT_MS` changes this.
-
-### Agents must not set a key
-
-An agent must never store or change a key. MCP refuses `option decide` and `option jev` for this reason. Only you set a key, in your own terminal.
-
-### Names: decision model and Jev
-
-The command is `mental option decide`. `mental option jev` is the same command. There is no `mental jev` command.
-
-**Jev** is the TypeSafe product name. It is also the name of the older files (`jev.mjs`, `jev-usage.json`). New text says decision model.
-
-### What changes when a key is set
-
-| You run | What the model adds |
-| --- | --- |
-| `mental search` with zero hits | `data.recovered` from a broader read. `--rank` reorders hits and does not drop any. |
-| `journal`, `decide`, `note`, `attention`, `park` | Advisory `data.similar`. The write still lands. |
-| `mental show` | `data.suggestedLinks` |
-| `mental brief` | Relevance order. `--no-rank` skips it. |
-| `mental relink` | A dry run of links (`supports`, `supersedes`, `contradicts`, `depends_on`, or plain `related`). `--apply` appends high-confidence links under `## Related`. |
-| `mental retag` | A dry run of one topic tag for untagged files. `--apply` writes the `tags:` line only. |
-| `mental extract <file\|->` | Proposed actions, decisions and concerns. The raw text is not stored. `--apply` needs `--tag`. |
-| `mental doctor` | Warn-only checks. `--apply` can write proposed tags and links (`--limit`, default 10). `--offline` skips the model. |
-
-`data.similar` on a [journal](./why.md#journal "A dated Markdown file. Each hop adds one section with what changed and the next step.") entry, a [decision](./why.md#decision "A choice that limits later work, saved with the reason for it."), a [note](./why.md#note "A hard-to-find fact about the repo that saves a future investigation."), an [attention item](./why.md#attention-item "One saved loose end, with a kind and a status (open, later or resolved).") or a [park](./why.md#park "Save your place when something interrupts you.") is a hint only. `mental extract` turns pasted meeting notes into [residue](./why.md#residue "Loose ends that are not finished, such as a concern or a result nobody has checked.").
-
-### Personal notes stay local
-
-Notes in the personal slice are not sent unless you opt in:
+Without a key:
 
 ```bash
-mental option decide personal on
-mental option decide personal off
+mental search "duplicate billing"
 ```
 
-`personal on` still redacts obvious credentials before each request.
+```text
+no hits for duplicate billing (sqlite)
+```
 
-### Reminders
-
-With no key, the [heartbeat](./why.md#heartbeat "A quick read of where this repo stands: next step, last outcome, git, open items.") and a zero-hit search may attach `data.jev`. Each surface does this at most once every 3 days. That field is a reminder, not a judgment.
-
-Two ways stop the reminder:
-
-- Run `mental option decide off`. This also mutes the model when a key is stored. `mental option decide on` turns it back on.
-- Set `MENTAL_NO_HINTS=1`.
-
-When no key is set, `mental retag` and `mental relink` name Cloudflare as the free tier.
-
-## Reference
-
-### Store and manage a key
-
-Keys live in `~/.mental/config.json` with mode `0600`. Mental does not read `MENTAL_JEV_KEY`, `TYPESAFE_API_KEY` or `MENTAL_JEV_URL`.
+With a key, the model might return this match:
 
 ```bash
-mental option decide
-printf '%s' "$KEY" | mental option decide key - --provider typesafe
-mental option decide provider openai
-mental option decide key clear --provider typesafe
+mental search "duplicate billing"
 ```
 
-`key <KEY>` also works, but the key then shows in your shell history. Prefer stdin.
+```text
+no exact hits; 1 related via jev (broad read of recent files):
+[Decision] Use idempotency keys for payments (decisions/2026-12-26-use-idempotency-keys-for-payments.md)
+```
 
-### Providers
+If the provider times out or you reach your budget, daily commands still work without model suggestions. Three commands require a key: `mental relink`, `mental retag`, and `mental extract`.
 
-| Provider | Flag | Default model | Also set |
+## Add a key and pick a provider
+
+Run key commands in your own terminal, not through an agent. MCP refuses `mental option decide`.
+
+| Provider | Flag value | Default model | Extra setting |
 | --- | --- | --- | --- |
-| TypeSafe Jev | `typesafe` | `jev-latest` | Key from [typesafe.ai](https://typesafe.ai) |
-| OpenAI Decisions | `openai` | `gpt-6-luna` | Key from the OpenAI API keys page |
-| Cloudflare Clef | `cloudflare` | `clef` or `clef-flash` | Key and `account <ID>` |
-| Custom | `custom` | `default`, at the endpoint you set | `url` and a key |
+| TypeSafe | `typesafe` | `jev-latest` | None (default provider) |
+| OpenAI | `openai` | `gpt-6-luna` | None |
+| Cloudflare | `cloudflare` | `clef` (or `clef-flash`) | Account ID (`mental option decide account <id> --provider cloudflare`) |
+| Custom | `custom` | `default` | Endpoint URL (`mental option decide url <url> --provider custom`) |
 
-### Other settings
+A custom endpoint must speak the TypeSafe JSON request and response format.
+
+Pipe your key over stdin so it stays out of shell history:
 
 ```bash
-mental option decide account <ACCOUNT> --provider cloudflare
-mental option decide model clef-flash --provider cloudflare
-mental option decide url https://example.test/v1 --provider custom
-mental option decide fallback openai
-mental option decide fallback off
-mental option decide budget 20000
-mental option decide budget off
+printf '%s' "$API_KEY" | mental option decide key - --provider typesafe
 ```
 
-- `fallback <provider>` names a second provider. Mental asks it when the first provider fails. A spent budget does not move to the fallback.
-- `budget <tokens>` caps the input tokens per day.
-- All providers share one spend ledger: `${XDG_CACHE_HOME:-~/.cache}/mental/jev-usage.json`.
+```text
+option decide typesafe key saved (****-key). Active provider: typesafe.
+```
 
-| Setting | Default | Change it with |
+Saving a key selects that provider if the active provider has no key. Otherwise, switch with `mental option decide provider <name>`. Override a provider's model with `mental option decide model <model> --provider <name>`.
+
+Check status and today's usage. Before the first request, the counts are zero:
+
+```bash
+mental option decide
+```
+
+```text
+decide on: typesafe (key ****-key); today 0 requests, 0 input tokens
+  personal notes: allowed (secrets are redacted)
+  * typesafe   key ****-key  model jev-latest
+```
+
+Keys live in `~/.mental/config.json` (mode `0600` on POSIX). Mental ignores environment variables for decision model keys.
+
+To pause all decision model calls without deleting your keys (and stop the 3-day tip), run `mental option decide off`. Turn calls back on with `mental option decide on`, or delete a stored key with `mental option decide key clear --provider <name>`.
+
+## Cap daily cost and set a fallback
+
+Set a daily input-token limit (UTC day) across all providers:
+
+```bash
+mental option decide budget 50000
+```
+
+Mental checks recorded usage before each request, so the last request can exceed the limit. If a provider omits usage, Mental estimates input tokens. Remove the limit with `mental option decide budget off`.
+
+To try a second provider when the active provider fails or times out, set a fallback:
+
+```bash
+mental option decide fallback cloudflare
+```
+
+Clear it with `mental option decide fallback off`. A fallback runs only on errors, never after your daily budget runs out.
+
+Built-in limits apply to every provider:
+
+- Each request times out after 4 seconds (change with `MENTAL_JEV_TIMEOUT_MS`).
+- Mental retries once on HTTP 429 or 5xx errors and caches up to 500 answers locally.
+- `${XDG_CACHE_HOME:-~/.cache}/mental/jev-usage.json` keeps the last 30 days with usage. It stores counts and the model name, not record text.
+
+## What Mental sends to the provider
+
+Mental does not scan your source code for the model. Text you put in records, queries, or files passed to `extract` can reach the provider.
+
+| Command | Sent to provider | Returned |
 | --- | --- | --- |
-| Request timeout | 4 seconds | `MENTAL_JEV_TIMEOUT_MS` |
-| Reminder interval | Once every 3 days per surface | `mental option decide off` or `MENTAL_NO_HINTS=1` |
-| `doctor --apply` file limit | 10 | `--limit` |
+| `mental search` (zero hits) | Query plus title, description, and first 500 characters of up to 12 word-similar records (or 24 newest, no journals) | Related hits |
+| `mental search --rank` | Query, type, title, and snippet for up to 20 hits when more than one matches | Reordered hits (none dropped) |
+| `decide`, `note`, `attention`, `park`, `journal` | Title and up to 500 body characters plus up to 8 similar records. Draft checks use the title, up to 600 characters of description and body combined, and any resume. | Similar-record and draft warnings |
+| `mental handoff` | Title, up to 600 body characters, and resume | Draft warnings |
+| `mental show` | Type, title, description, and up to 500 body characters for the target and up to 10 related files. A local injection match can trigger a separate check of up to 1,800 characters. | Suggested links and warnings |
+| `mental brief` | Branch, up to 12 changed file names, resume, last outcome, and up to 24 titles with kinds and descriptions | Ranked focus list (`--no-rank` skips this request) |
+| `mental relink` | The same link fields as `show` for one file or the 5 newest, with up to 10 candidates each | Proposed links (`--apply` writes strong matches under `## Related`) |
+| `mental retag` | Tag choices, titles, descriptions, and up to 300 body characters per untagged file (default 40 files, `--limit` 1 to 500) | One proposed tag per file (`--apply` writes it) |
+| `mental extract` | Up to 60 lines of 20 to 300 characters from a file up to 256 KB | Proposed attention items and open decisions (`--apply` requires `--tag`) |
+| `mental doctor` | Stale items, decisions, last handoff, possible secrets, and untagged or unlinked files (`--offline` skips model checks) | Extra health warnings |
 
-Each command also has a row in the [CLI reference](./cli.md).
+## What stays private and what does not
+
+Read two limits carefully before storing a key.
+
+> [!WARNING]
+> Never type a secret into a Mental record. The similar-record check can send your title and up to 500 body characters before Mental removes credentials on disk.
+
+**Personal records can leave your computer by default.** Outside git, `mental option decide personal off` blocks model checks on writes, `show`, `brief`, ranking, `retag`, `extract`, and `doctor`. Despite the message `personal notes: never sent`, zero-hit searches and `mental relink` can still send personal records. Run `mental option decide off` to stop model calls.
+
+**Not every request strips credentials before sending.** Mental filters draft text, ranked search hits, `retag` excerpts, `extract` lines, and injection checks. It does not filter the branch name in `brief`, zero-hit queries, or candidate excerpts for similar records and links. Manual edits can leave secrets in those excerpts.
+
+## Where to go next
+
+- [Settings and variables](config.md): `config.json` keys and environment variables.
+- [Find what you wrote](search.md): exact search, ranking, and zero-hit recovery.
+- [Decisions, notes, loose ends](records.md): local redaction and record structure.

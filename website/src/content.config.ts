@@ -3,7 +3,7 @@ import {glob} from 'astro/loaders';
 
 const docs = defineCollection({
   loader: glob({
-    pattern: '*.md',
+    pattern: '**/*.md',
     base: '../docs',
     generateId: ({entry}) => entry.replace(/\.md$/i, '').toLowerCase(),
   }),

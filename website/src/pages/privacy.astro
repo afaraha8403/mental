@@ -36,7 +36,7 @@ import {SITE_URL} from '../site';
         </li>
         <li>
           <strong>Decision models (optional).</strong> Only if you set a provider key, Mental sends
-          redacted text to the provider you chose. Turn it off with
+          text from your records to the provider you chose. Do not write secrets into records. Turn it off with
           <code>mental option decide off</code>.
         </li>
       </ul>
@@ -62,7 +62,13 @@ import {SITE_URL} from '../site';
         <li>
           <strong>Sessions and devices.</strong> Dashboard sessions and each paired device: the
           device name, platform, creation time and revocation status. Sessions also keep a
-          user-agent string and a shortened IP address.
+          user-agent string and a shortened IP address. A <code>mental login</code> request keeps
+          the device name, the shortened IP address and the country, so that you can check it before
+          you approve it.
+        </li>
+        <li>
+          <strong>Plan and notices.</strong> Your access request, the plan of your account or
+          repository, and the notices the dashboard shows you.
         </li>
         <li>
           <strong>Team sync.</strong> For each repository with team sync: who turned it on or off,
@@ -103,10 +109,9 @@ import {SITE_URL} from '../site';
         <li>Time tracking and hours (<code>time.sqlite</code>).</li>
         <li>Your config and API keys (<code>config.json</code>).</li>
         <li>Your Pro login file (<code>pro.json</code>) and your repository bindings (<code>bindings.json</code>).</li>
-        <li>Absolute paths that contain your home folder.</li>
         <li>
-          Any record the pre-upload scan flags as holding a secret. The CLI holds that record back
-          and reports it in <code>mental doctor</code>. It does not rewrite the record to send it.
+          Any record in which the pre-upload scan finds a secret or a path to a home folder. The CLI holds that record back
+          and names it in <code>mental sync</code> and <code>mental pro status</code>. It does not rewrite the record to send it.
         </li>
       </ul>
       <p>
@@ -116,8 +121,9 @@ import {SITE_URL} from '../site';
       <h3 id="pro-visibility">Who can see what</h3>
       <ul>
         <li>
-          <strong>Your own sync.</strong> Only the devices paired to your account. This is so for
-          every record until you join a team sync.
+          <strong>Your own sync.</strong> The computers paired to your account, and a browser that
+          is signed in to it. The web app lists titles, and its export holds the full text. This is
+          so for every record until you join a team sync.
         </li>
         <li>
           <strong>Team sync.</strong> The people who joined the team sync of the repository and can
@@ -126,8 +132,12 @@ import {SITE_URL} from '../site';
           GitHub can remove a person.
         </li>
         <li>
-          <strong>Private records.</strong> Only the devices of the author, even when the author is
-          in a team sync.
+          <strong>Private records.</strong> Only the author, on those computers and in that browser,
+          even when the author is in a team sync.
+        </li>
+        <li>
+          <strong>The server.</strong> Records are stored as readable text. Sync is encrypted in
+          transit, but not end to end.
         </li>
         <li>
           Mental staff do not browse your records as part of normal operation. [Operator access
@@ -139,15 +149,23 @@ import {SITE_URL} from '../site';
       <ul>
         <li>Dashboard sessions last 30 days.</li>
         <li>
-          Expired sign-in attempts, device codes and similar short-lived items are purged hourly.
+          Sign-in attempts are deleted within an hour after they expire. Expired sessions, login codes
+          of the CLI and the record of wrong codes are deleted about a day later.
+        </li>
+        <li>
+          Notices are deleted after 90 days. A security notice stays until you mark it as read.
+          Facts about a repository that nobody uses any more are deleted after 90 days. The hash of
+          a device key that was replaced is kept for 30 days, so that a stolen copy is still
+          noticed.
         </li>
         <li>
           When you delete a record, a deletion marker (a tombstone) is kept for 30 days so your
-          other devices learn about it, then purged.
+          other devices learn about it, then purged. It stays longer while a copy that your team has
+          still waits to be removed.
         </li>
         <li>
           Cloudflare keeps database backups for a limited time. Deleted data can remain in those
-          backups until they expire (up to 30 days). [Backup retention — TBD, verify]
+          backups until they expire, at most 30 days later.
         </li>
       </ul>
 
