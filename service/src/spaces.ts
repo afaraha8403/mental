@@ -51,8 +51,9 @@ interface RepositoryTeam {
  * The team part of an answer to `changes`. `cursor` says where the next read goes on, and only this
  * server reads it. `reset`: the notes start from the beginning, so the client drops what it had first.
  */
-type TeamPart = { repository: string; join: number | null } & (
-  | { state: "on"; cursor: string; reset: boolean; more: boolean; changes: ChangeRecord[]; waiting: Waiting }
+type TeamPart = { repository: string; repository_id: string; join: number | null } & (
+  /** `people`: the names of those who wrote `changes`. */
+  | { state: "on"; cursor: string; reset: boolean; more: boolean; changes: ChangeRecord[]; people: { id: string; name: string }[]; waiting: Waiting }
   /** The client keeps the notes of the others that it has. */
   | { state: "paused"; reason: TeamRefusal; message: string; url?: string; waiting: Waiting }
   /** The client deletes the notes of the others. */
@@ -176,7 +177,7 @@ export async function changes(ctx: Ctx): Promise<Response> {
 }
 
 async function teamPart(env: Env, grant: ProjectGrant, repository: RepositoryTeam, cursor: string, limit: number, own: { changes: ChangeRecord[]; more: boolean }, waiting: Waiting): Promise<TeamPart> {
-  const about = { repository: repository.name, join: repository.join };
+  const about = { repository: repository.name, repository_id: repository.id, join: repository.join };
   const access = await teamAccess(env, github(env), grant.accountId, repository.id, "read");
   if (!access.allowed) {
     const { reason, url } = access;
@@ -188,7 +189,7 @@ async function teamPart(env: Env, grant: ProjectGrant, repository: RepositoryTea
   const [, space, seq] = /^(\d{1,9})\.(\d{1,15})$/.exec(cursor) ?? [];
   let reset = Number(space) !== access.spaceGeneration;
   const used = own.changes.reduce((sum, c) => sum + jsonBytes(c.body), 0);
-  if (own.more) return { ...about, state: "on", cursor, reset: false, more: true, changes: [], waiting };
+  if (own.more) return { ...about, state: "on", cursor, reset: false, more: true, changes: [], people: [], waiting };
   const read = (from: number) => teamSpace(env, repository.id, access.spaceGeneration).teamChanges(grant.accountId, from, limit, ANSWER_BYTE_BUDGET - used, used === 0);
   const since = reset ? 0 : Number(seq);
   let page = await read(since);
@@ -197,7 +198,21 @@ async function teamPart(env: Env, grant: ProjectGrant, repository: RepositoryTea
     reset = true;
     page = await read(0);
   }
-  return { ...about, state: "on", cursor: `${access.spaceGeneration}.${page.last_seq}`, reset, more: page.more, changes: page.changes, waiting };
+  const people = await names(env, repository.id, [...new Set(page.changes.map((c) => c.author_id))]);
+  return { ...about, state: "on", cursor: `${access.spaceGeneration}.${page.last_seq}`, reset, more: page.more, changes: page.changes, people, waiting };
+}
+
+/** What the people of a repository are called: their name on its platform, or else in Mental. */
+async function names(env: Env, repositoryId: string, accountIds: string[]): Promise<{ id: string; name: string }[]> {
+  if (accountIds.length === 0) return [];
+  const { results } = await env.DB.prepare(
+    `SELECT a.id, COALESCE(k.login, a.display_name) AS name FROM accounts a JOIN repositories r ON r.id = ?1
+       LEFT JOIN connections k ON k.account_id = a.id AND k.provider = r.provider AND k.host = r.host
+     WHERE a.id IN (SELECT value FROM json_each(?2)) AND a.deleted_at IS NULL AND COALESCE(k.login, a.display_name) IS NOT NULL`,
+  )
+    .bind(repositoryId, JSON.stringify(accountIds))
+    .all<{ id: string; name: string }>();
+  return results;
 }
 
 /**

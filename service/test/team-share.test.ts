@@ -136,6 +136,14 @@ const live = async (id: string) => (await stored(id)).filter((r) => !r.deleted).
 const outbox = (p: Person) => runInDurableObject(p.own, (_: SyncSpace, s) => s.storage.sql.exec("SELECT key, withdraw, refused FROM outbox ORDER BY seq").toArray());
 
 describe("what is shared", () => {
+  it("comes with the names of the people who wrote it", async () => {
+    const { id, ada, ben } = await pair();
+    await ada.note("notes/a.md", "from ada", { join: 1 });
+    await ada.deliver();
+    expect(await ben.sync()).toMatchObject({ repository_id: id, people: [{ id: ada.id, name: ada.login }] });
+    expect((await ben.sync()).people).toEqual([]);
+  });
+
   it("is only what was written after joining", async () => {
     const { id, ada, ben } = await pair({ join: false });
     await ada.note("notes/old.md", "old");
@@ -464,11 +472,11 @@ describe("delivery", () => {
 
 describe("the team part of an answer", () => {
   it("tells about a team sync that the person has not joined, and nothing where there is none", async () => {
-    const { name, ada, ben } = await pair({ join: false });
+    const { id, name, ada, ben } = await pair({ join: false });
     expect(await ada.sync()).toBeUndefined();
     await ben.act("on");
     await ben.act("join");
-    expect(await ada.sync()).toEqual({ state: "none", reason: "not_joined", repository: name, join: null, message: expect.any(String) });
+    expect(await ada.sync()).toEqual({ state: "none", reason: "not_joined", repository: name, repository_id: id, join: null, message: expect.any(String) });
     const plain = await call(`/v1/spaces/${ada.project}/changes?since=0`, { bearer: ada.device.token });
     expect(plain.body.team).toBeUndefined();
   });
