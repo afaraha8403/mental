@@ -60,13 +60,13 @@ Global flags work before or after the command name. Both `--flag value` and `--f
 | --- | --- |
 | `--json` | Print a result as one UTF-8 JSON object with `ok` and `data` or `error`. |
 | `--dir <path>` | Use an existing folder for commands that resolve the active project. |
-| `--plain` or `--no-color` | Request plain labels such as `[mental]` instead of emoji. |
+| `--plain` or `--no-color` | Print plain labels such as `[mental]` instead of emoji. |
 | `-h`, `--help` | Print help and exit. |
 | `-v`, `--version` | Print the installed version and exit. |
 
 `--dir <path>` overrides `MENTAL_DIR`, a repository-local `./.mental` folder, git repository bindings, and the personal folder under `~/.mental`. See [Repositories and clones](identity.md) for how Mental resolves a repository.
 
-Some commands, including `note` and `show`, still print emoji with `--plain` or `--no-color`. Set `MENTAL_ASCII=1`, `TERM=dumb`, or a non-empty `NO_COLOR` to get the plain labels shown here. See [Settings and variables](config.md).
+For plain labels in every command, set `MENTAL_ASCII=1`, `TERM=dumb`, or a non-empty `NO_COLOR`. The examples here use plain labels. See [Settings and variables](config.md).
 
 ## Standard output, errors, and pipes
 

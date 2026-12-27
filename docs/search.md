@@ -64,7 +64,7 @@ How matching works:
 4. Add `--all-projects` to check every project on this computer.
 5. Run `mental list` to browse records without a search word.
 
-With a [decision model](decide.md), a zero-hit search can send your query and record excerpts to the provider. This includes personal records even with `personal off`. Use `--rank` to sort matches by relevance.
+With a [decision model](decide.md), a zero-hit search can send your query and record excerpts to the provider. `mental option decide personal off` keeps personal records out of it. Use `--rank` to sort matches by relevance.
 
 ## Filter and browse across projects
 

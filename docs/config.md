@@ -70,7 +70,7 @@ mental option decide key clear --provider typesafe
 Use `mental option decide model <name>` to override a provider's default model. Add `--provider <name>` to target another provider. Run `mental option decide budget off` to clear the daily input-token limit.
 
 > [!WARNING]
-> Mental can send personal records by default. Even with `mental option decide personal off`, zero-hit searches and `mental relink` can send them. The similar-record check can send a title and up to 500 body characters before Mental removes credentials.
+> Mental can send personal records by default. Run `mental option decide personal off` to keep them on this computer. Mental removes common credential shapes and `.env` values from every request, but it cannot recognize every secret.
 
 See [Decision models](decide.md) for what each command sends and returns.
 
@@ -136,6 +136,6 @@ Every `mental` command accepts these flags before or after the subcommand name:
 | `--dir <path>` | Targets an explicit bundle directory | Overrides `MENTAL_DIR` and repository detection |
 | `-h`, `--help` | Prints help text and exits `0` | Pass after a subcommand for command-specific help |
 | `-v`, `--version` | Prints the CLI version and exits `0` | Works with or without a subcommand |
-| `--plain`, `--no-color` | Requests plain output | Set `NO_COLOR=1` if a command still prints emoji |
+| `--plain`, `--no-color` | Prints plain labels instead of emoji and color | `NO_COLOR=1` does the same for every command |
 
 See [CLI commands](cli.md) and [JSON and exit codes](json.md).

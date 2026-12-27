@@ -34,7 +34,7 @@ const HTTP_CODES = {
 
 /** Hints shown next to each typed error. */
 const HINTS = {
-  upgrade_required: "Update the CLI: npm i -g @balacode/mental",
+  upgrade_required: "Update the CLI: npm i -g github:afaraha8403/mental",
   unauthorized: "Run `mental login` again.",
   device_cloned: "Run `mental login`.",
   token_rotated: "Run the command again.",

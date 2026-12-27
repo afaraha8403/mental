@@ -150,7 +150,7 @@ mental handoff --title <text> --resume <text>
 | `--no-redact` | Store text as given. Logged on the result. Default redacts obvious credentials locally. |
 | `--share <value>` | After the handoff, pack this one project (never personal or hours) into a directory outside the worktree |
 | `--since <value>` | With `--share`: include journal days on or after YYYY-MM-DD |
-| `--no-journal` | With `--share`: decisions and residue only |
+| `--no-journal` | With `--share`: leave out the journal and the latest entry |
 | `--allow-secrets` | With `--share`: write the pack even if a credential shape is present |
 <!-- /cli -->
 
@@ -176,9 +176,9 @@ Unsettled
 ```
 
 - With Mental Track on, `handoff` stops the focused clock.
-- `--share <dir>` packs the home copy of this project for [`mental import`](identity.md#import), not the repository-local `./.mental` folder. Choose a folder outside git worktrees and `~/.mental`.
-- Check the pack before sharing it. It includes resolved, superseded, and `--private` records. `--no-journal` omits journal entries but still includes notes.
-- `handoff` writes the journal entry before checking the folder and scanning for secrets. Repeating the command adds another entry. `--allow-secrets` overrides the scan.
+- `--share <dir>` packs the records that this clone uses for [`mental import`](identity.md#import), from `~/.mental` or from `./.mental`. Choose a folder outside git worktrees and `~/.mental` that holds no backup.
+- Check the pack before sharing it. It includes resolved, superseded, and `--private` records. `--no-journal` omits journal entries and the latest entry in `HANDOFF.md`, but still includes notes.
+- `handoff --share` checks the folder and scans for secrets first. When it refuses, it writes no entry and stops no clock. `--allow-secrets` overrides the scan.
 
 See [A working day](../daily.md) and [Back up and move](../backup.md).
 
@@ -320,7 +320,7 @@ Checkout retries on gateway timeout can charge a customer twice. Store a client 
 - Within one project, the default order is decisions, notes, attention items, then journal entries. SQLite full-text search gives title matches 10 times the weight of body matches. Superseded and obsolete records rank last within the page.
 - `search` skips `status/`, `index.md`, and `conflicts/`. The default page size is 50 rows.
 - An unknown `--type` or `--status` returns no hits and exits with code `0`. For example, `mental search checkout --type wrong` prints `no hits for checkout (sqlite)` with SQLite.
-- When a search finds nothing, a configured decision model can check related or recent records. This can send personal records to the model even with `mental option decide personal off`.
+- When a search finds nothing, a configured decision model can check related or recent records. With `mental option decide personal off`, it does not do this for personal records.
 
 See [Find what you wrote](../search.md) and [Decision models](../decide.md).
 

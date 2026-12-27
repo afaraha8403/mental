@@ -65,7 +65,7 @@ File sync skips dotfiles, non-Markdown files, and local `Sync conflict` items. P
 | Path | Purpose | Delete and backup | Mental Pro sync |
 | --- | --- | --- | --- |
 | `<repository>/.mental-id` | Pins a clone to one project UUID | Deleting restores origin or path matching; not in backup | Never syncs |
-| `<repository>/.mental/` | Opt-in local bundle with `.mental-local` marker | `git clean -fdx` deletes it. Backup and share read the home copy instead. | Syncs only if linked |
+| `<repository>/.mental/` | Opt-in local bundle with `.mental-local` marker | `git clean -fdx` deletes it. Backup and share include it. | Syncs only if linked |
 | Search, frontmatter, git, pulse, and update caches | Speed up queries and track changes since your last pulse | Rebuildable; deleting the pulse marker loses the comparison point. Not in backup. | Never syncs |
 | Cache folder `<id>.sqlite` | Tracks Mental Pro sync progress per project | Do not delete while syncing; not in backup | Local sync state |
 | Cache folder `pro/<prj_id>/peers/` | Read-only copies of teammates' records | Not in backup. Deleting can leave gaps until a full sync. | Pulled from team sync |
@@ -73,7 +73,7 @@ File sync skips dotfiles, non-Markdown files, and local `Sync conflict` items. P
 > [!WARNING]
 > Never place `~/.mental/` inside Dropbox, iCloud, OneDrive, or Syncthing. File-sync daemons can corrupt `bindings.json` and SQLite databases. Use [Back up and move](backup.md) or [Mental Pro](pro.md) to move records across computers.
 
-To switch to local storage, run `mental local --import` once. Check the records with `mental list` and any hours with `mental track report`. Do not use `--delete-home`. Once a clone uses local storage, `mental local --move --delete-home` skips the copy but can still delete the home records.
+To switch to local storage, run `mental local --import`. The home copy stays. To delete it as well, run `mental local --move --delete-home`. Mental deletes it only when every record and every hour is in `./.mental/` and no other clone on this computer uses it.
 
 Without `node:sqlite` in your Node runtime, Mental Pro syncs journal files only.
 

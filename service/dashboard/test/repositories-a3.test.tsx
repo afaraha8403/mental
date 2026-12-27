@@ -97,7 +97,7 @@ describe('Repositories page', () => {
   });
 
   it.each([
-    ['a new GitHub sign-in', { status: 'sign_in_again' }, /Your GitHub sign-in ended/, 'Sign in with GitHub again', '/auth/github/start?return_to=%2F'],
+    ['a new GitHub sign-in', { status: 'sign_in_again' }, /Your GitHub sign-in ended.*team sync and repositories that a repository plan pays for can stop/s, 'Sign in with GitHub again', '/auth/github/start?return_to=%2F'],
     [
       'a new single sign-on',
       { problems: [{ owner: 'acme', reason: 'sign_in', url: 'https://github.com/orgs/acme/sso?x=1' }] },

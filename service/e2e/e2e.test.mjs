@@ -455,7 +455,7 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
       const { r, env } = await cliJson(s.C, ["sync", "--json"]);
       assert.notEqual(r.status, 0);
       assert.equal(env.error.code, "upgrade_required");
-      assert.match(env.error.hint, /npm i -g @balacode\/mental/);
+      assert.match(env.error.hint, /npm i -g github:afaraha8403\/mental/);
     } finally {
       writeFileSync(credFile, saved, { mode: 0o600 });
       proxy.close();

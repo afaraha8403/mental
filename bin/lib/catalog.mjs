@@ -128,7 +128,7 @@ export const CATALOG = {
       `${CMD} handoff --title "Catalog landed" --resume "Phase A tests — open loops: none"`,
       `${CMD} handoff --title "…" --resume "…" --via cursor --json`,
     ],
-    flags: [v("title", { required: true, summary: "Journal outcome title" }), RESUME, BODY, ...TIME_CAPTURE_FLAGS, AGAINST, VIA, REF, NO_REDACT, v("share", { summary: "After the handoff, pack this one project (never personal or hours) into a directory outside the worktree" }), v("since", { summary: "With --share: include journal days on or after YYYY-MM-DD" }), b("no-journal", { summary: "With --share: decisions and residue only" }), b("allow-secrets", { summary: "With --share: write the pack even if a credential shape is present" })],
+    flags: [v("title", { required: true, summary: "Journal outcome title" }), RESUME, BODY, ...TIME_CAPTURE_FLAGS, AGAINST, VIA, REF, NO_REDACT, v("share", { summary: "After the handoff, pack this one project (never personal or hours) into a directory outside the worktree" }), v("since", { summary: "With --share: include journal days on or after YYYY-MM-DD" }), b("no-journal", { summary: "With --share: leave out the journal and the latest entry" }), b("allow-secrets", { summary: "With --share: write the pack even if a credential shape is present" })],
     effects: "non_idempotent",
     mcp: true,
   },
@@ -435,7 +435,7 @@ export const CATALOG = {
     summary: "Create ./.mental after ignore check. --import copies home; --move switches store.",
     usage: `${CMD} local`,
     examples: [`${CMD} local`, `${CMD} local --import --json`],
-    flags: [b("import", { summary: "Copy the records of this project from ~/.mental into ./.mental" }), b("move", { summary: "Does the same as --import" }), b("delete-home", { summary: "With --move: delete the records in ~/.mental too. Do not use it when ./.mental already exists: nothing is copied then" })],
+    flags: [b("import", { summary: "Copy the records of this project from ~/.mental into ./.mental" }), b("move", { summary: "Does the same as --import" }), b("delete-home", { summary: "With --move: also delete the records in ~/.mental, when all of them arrived and no other clone uses them" })],
     effects: "non_idempotent",
   },
   remap: {
@@ -516,7 +516,7 @@ export const CATALOG = {
     flags: [
       v("from", { required: true, summary: "Backup directory from mental backup --out" }),
       b("dry-run", { summary: "Preview what would be adopted, merged or removed; writes nothing" }),
-      b("replace", { summary: "Replace packed slices only (requires --confirm REPLACE)" }),
+      b("replace", { summary: "Replace the packed projects in ~/.mental (requires --confirm REPLACE). A ./.mental store only gains missing records" }),
       v("confirm", { summary: "Must be REPLACE with --replace" }),
     ],
     effects: "non_idempotent",

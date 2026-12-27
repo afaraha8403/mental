@@ -122,14 +122,15 @@ Pulls still work during those 14 days. Run `mental sync` when a plan returns to 
 | `You have not joined the team sync of this repository.` | You ran `mental team share` before joining | Run `mental team join`, join in the web app, then run `mental sync` before sharing |
 | `This repository has no team sync.` / `Team sync is not on for this repository.` | Team sync is off or the repository is not on `github.com` | Turn team sync on in the **Team** tab (needs a repository plan on `github.com`) |
 | `not shared: notes/the-payment-sandbox-needs-tls-1-2.md (marked private)` | The server record contains a privacy marker | Review [what stays private](team.md#what-stays-private) before changing the marker |
-| `not shared: notes/missing.md (not found on the server)` | Wrong path or the record was held back from sync | Check `mental pro status`, fix any held-back record, and run `mental team share` again |
+| `not shared: notes/missing.md (not found on the server)` | There is no record with this path | Check the path with `mental list` |
+| ``not shared: notes/vendor.md (the text here is not on the server; `mental sync` says why)`` | Your newest edit was held back, refused, or is waiting. Mental does not share an older text instead | Run `mental sync`, fix what it names, and run `mental team share` again |
 | `status/current.md is not a note, a decision, an attention item or a journal day.` | The argument is not a shareable record | Pass a path like `decisions/use-idempotency-keys.md` or a date `YYYY-MM-DD` |
 | `There is no journal for 2026-12-20.` | The journal file is missing for that date | Check `journal/` for the exact date and retry |
 | `1 of your note(s) have not reached the team yet (on their way)` / `1 note(s) that you took back are still with the team (Mental tries again soon)` | A copy or withdrawal is pending | Wait and sync again. Open **Team** if the message says `the team's space is full` or `team sync is stopped` |
 | `team sync of acme/shop: Your GitHub sign-in ended. Sign in again.` | Mental cannot verify GitHub access | Click **Sign in with GitHub again** in the web app |
 | `No team sync here (or not synced yet): nothing to show.` | You have not joined, lost access, or have not synced since joining | Join on the **Team** tab and run `mental sync` |
 | `Nothing from a teammate called ben yet.` | Wrong handle or Ben has not synced presence yet | Check the GitHub handle and run `mental sync` |
-| `Team    your presence is not reaching teammates (mental sync shows why)` | A sync or presence upload failed | Check `data.team.self.lastError` in `mental heartbeat --json`. Foreground `mental sync` does not publish presence |
+| `Team    your teammates do not see what you do now: …` | The last upload of your current work failed. The line ends with the reason | Fix the reason. The next background sync tries again. Your notes are not affected |
 
 ### Web app messages on Repositories, Team, and Data
 
@@ -157,7 +158,7 @@ Pulls still work during those 14 days. Run `mental sync` when a plan returns to 
 | `Check free disk space and that no other program holds the files in the Mental cache folder.` | The sync cache could not be updated | Free disk space and close programs locking files in the Mental cache folder |
 | `Too many requests. Try again in a minute.` | Rate limit hit during login or approval | Wait a minute and try again |
 | `Mental Pro server answered 500.` | Temporary server error | Wait a moment and run `mental sync` again |
-| `Supported protocol versions: 1. Update Mental.` / `Update the CLI: npm i -g @balacode/mental` | The server does not support your CLI's protocol | During the preview, update from GitHub with `npm i -g github:afaraha8403/mental` |
+| `Supported protocol versions: 1. Update Mental.` / `Update the CLI: npm i -g github:afaraha8403/mental` | The server does not support your CLI's protocol | During the preview, update from GitHub with `npm i -g github:afaraha8403/mental` |
 | `Something went wrong` / `We could not load your account. Check your connection and try again.` | The web app could not load your account | Check your connection and click **Try again** |
 
 ## Where to go next

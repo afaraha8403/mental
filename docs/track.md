@@ -44,7 +44,7 @@ Say Ada investigates duplicate checkout charges in `acme/shop` with `track-billa
 
 ### 1. Start a clock
 
-Start a clock before work, or let your agent start one. Set `NO_COLOR=1` for the plain label below. With `--plain` alone, `track start` can still print an emoji.
+Start a clock before work, or let your agent start one. Add `--plain` or set `NO_COLOR=1` for the plain label below.
 
 ```bash
 mental track start --title-internal "Checkout double charge" --project-name "Acme Shop"

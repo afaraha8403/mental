@@ -115,12 +115,9 @@ Mental does not scan your source code for the model. Text you put in records, qu
 
 Read two limits carefully before storing a key.
 
-> [!WARNING]
-> Never type a secret into a Mental record. The similar-record check can send your title and up to 500 body characters before Mental removes credentials on disk.
+**Personal records can leave your computer by default.** Run `mental option decide personal off` to keep the records in `~/.mental/` that belong to no project on this computer. This covers every command, also with `--dir`. Run `mental option decide off` to stop all model calls.
 
-**Personal records can leave your computer by default.** Outside git, `mental option decide personal off` blocks model checks on writes, `show`, `brief`, ranking, `retag`, `extract`, and `doctor`. Despite the message `personal notes: never sent`, zero-hit searches and `mental relink` can still send personal records. Run `mental option decide off` to stop model calls.
-
-**Not every request strips credentials before sending.** Mental filters draft text, ranked search hits, `retag` excerpts, `extract` lines, and injection checks. It does not filter the branch name in `brief`, zero-hit queries, or candidate excerpts for similar records and links. Manual edits can leave secrets in those excerpts.
+**Mental cannot recognize every secret.** Before each request, it replaces common key and token shapes with `[REDACTED]`. It does the same with `.env*` values of 8 or more characters. This covers the current repository and the project that you name with `--project`. A password in a normal sentence can still go out, so never type a secret into a Mental record.
 
 ## Where to go next
 

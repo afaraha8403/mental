@@ -227,7 +227,7 @@ shared with the team of acme/shop: 1
 ```
 
 - `team join` requires a login. It points to the Team page or the repositories list if Mental has no cached repository ID. Join in the web app, then run [`mental sync`](#sync) on each computer. Only records created after that sync share automatically.
-- `team share` syncs first, then shares older non-private records or whole `YYYY-MM-DD` journal days. A partial success exits `0`. If every requested item fails, it exits `1`.
+- `team share` syncs first, then shares older non-private records or whole `YYYY-MM-DD` journal days. It refuses a record whose newest text did not reach the server (`not_sent` in JSON), such as a held-back edit. A partial success exits `0`. If every requested item fails, it exits `1`.
 - `team show [<handle>]` reads your last sync cache offline, marks teammates `fresh`, `stale`, or `dormant`, and fences teammate text as untrusted data. It omits teammate notes, which appear in `search`, `focus`, and `why`.
 
 See [Share with your team](../pro/team.md) and [See what teammates do](../pro/awareness.md).

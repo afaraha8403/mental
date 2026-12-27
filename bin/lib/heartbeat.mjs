@@ -311,7 +311,7 @@ export function formatHeartbeat(data, now = new Date(), env = process.env, args 
   // Structured facts only: a teammate's own words never reach the human heartbeat.
   const teamText = data.team ? hookLine(data.team) : null;
   const syncWarn = data.sync ? `Sync    ${data.sync.message} (${data.sync.code})` : null;
-  const selfWarn = !syncWarn && data.team?.self?.lastPushOk === false ? "Team    your presence is not reaching teammates (mental sync shows why)" : null;
+  const selfWarn = !syncWarn && data.team?.self?.lastPushOk === false ? `Team    your teammates do not see what you do now: ${data.team.self.lastError ?? "the last try failed"}` : null;
   lines.push("", `Now     ${nowLine}`, `Git     ${gitLine}${recent}`, `Hops    ${parks}`, ...(teamText ? [formatTeamLine(teamText)] : []), ...(selfWarn ? [selfWarn] : []), ...(syncWarn ? [syncWarn] : []), ...eyesBlock, "In the air", air, ...laterBlock, "Unsettled", open, ...settled, ...staleBlock);
   return lines.join("\n");
 }

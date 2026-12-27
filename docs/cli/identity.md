@@ -15,7 +15,7 @@ mental local
 | --- | --- |
 | `--import` | Copy the records of this project from ~/.mental into ./.mental |
 | `--move` | Does the same as `--import` |
-| `--delete-home` | With `--move`: delete the records in ~/.mental too. Do not use it when ./.mental already exists: nothing is copied then |
+| `--delete-home` | With `--move`: also delete the records in ~/.mental, when all of them arrived and no other clone uses them |
 <!-- /cli -->
 
 ```bash
@@ -24,15 +24,13 @@ mental local --import
 
 ```text
 created /home/ada/code/shop/.mental
-copied attention, decisions, index.md, journal, notes, time.sqlite
+copied 5 file(s)
 ```
 
 - Git must ignore `./.mental/`. Plain `mental local` uses that folder without copying home records. It keeps files already there.
-- On the first switch, `--import` and `--move` copy the same records into `./.mental`. Neither copies them again once local mode is active.
-- [`backup`](#backup), [`restore`](#restore), [`import`](#import), and [`handoff --share`](daily.md#handoff) use the home folder, not `./.mental`. Back up the local folder separately.
-
-> [!WARNING]
-> Do not run `mental local --move --delete-home` after an earlier `mental local`. When local mode is active, the command deletes your home project folder without copying anything from it.
+- `--import` and `--move` copy the home records into `./.mental`, also when local mode is already active. They never overwrite a record that is there. JSON names the records that differ in `differs`.
+- `--move --delete-home` deletes the home copy only when every record and every hour has arrived and no other clone uses it. JSON names such clones in `usedBy`, and `purged` is the deleted folder or `null`.
+- [`backup`](#backup), [`restore`](#restore), [`import`](#import), and [`handoff --share`](daily.md#handoff) include `./.mental`.
 
 See [Repositories and clones](../identity.md).
 
@@ -86,7 +84,7 @@ split 6d454525-790f-4163-8b5c-93fae4d2f7fc → 60288af6-2bf2-4c04-a814-92ce8e3c7
 ```
 
 - By default, `split` starts the new project empty. Pass `--copy` to copy existing records into the new project.
-- On an unresolved fork, `split` fails until you bind the clone first with `mental remap --from <uuid>`.
+- In a fork, `split` gives the fork its own project. `--copy` needs the records of the original project on this computer. Without them, it stops and creates nothing.
 
 See [Repositories and clones](../identity.md).
 
@@ -142,7 +140,7 @@ See [Repositories and clones](../identity.md).
 
 ## backup
 
-Copy your home projects, personal records, and conflict copies into a backup folder outside git worktrees and `~/.mental`.
+Copy your projects, personal records, and conflict copies into a backup folder outside git worktrees and `~/.mental`.
 
 This example uses Ada's original project before the switch to local storage or the split.
 
@@ -165,8 +163,9 @@ backup 1 slice(s) (5 files) → /home/ada/backups/mental-2026-12-26
 ```
 
 - Use a new or empty folder. Reusing a Mental backup folder replaces the previous backup.
-- For a local project, `backup` counts files in the home copy, which can be empty or out of date.
-- `backup` excludes `./.mental`, Mental Track hours, configuration and model keys, and Mental Pro login tokens.
+- `backup` packs the home copy and the `./.mental` store of each clone together. When they hold different versions of a record, the newest one takes its place in the backup. The other one goes to `other-versions/`, and the command names it.
+- `backup` refuses a folder that holds a pack from `handoff --share`.
+- `backup` excludes Mental Track hours, configuration and model keys, and Mental Pro login tokens.
 
 See [Back up and move](../backup.md).
 
@@ -183,7 +182,7 @@ mental restore --from <dir> [--dry-run]
 | --- | --- |
 | `--from <value>` | Required. Backup directory from mental backup `--out` |
 | `--dry-run` | Preview what would be adopted, merged or removed; writes nothing |
-| `--replace` | Replace packed slices only (requires `--confirm` REPLACE) |
+| `--replace` | Replace the packed projects in ~/.mental (requires `--confirm` REPLACE). A ./.mental store only gains missing records |
 | `--confirm <value>` | Must be REPLACE with `--replace` |
 <!-- /cli -->
 
@@ -197,7 +196,8 @@ restore preview (nothing written) <- /home/ada/backups/mental-2026-12-26
 ```
 
 - By default, `restore` keeps the newer version of each decision, note, or attention item. On a tie, your copy wins. Mental appends missing journal sections, which can change your resume line.
-- `--replace` replaces records in the packed projects and the personal folder if present. It keeps conflict copies. Pass `--confirm REPLACE` unless you use `--dry-run`.
+- In a `./.mental` store, `restore` only adds missing records and journal entries. It never overwrites or deletes a record there, also not with `--replace`, and it lists the ones that differ.
+- `--replace` replaces records of the packed projects in `~/.mental` and the personal folder if present. It keeps conflict copies. Pass `--confirm REPLACE` unless you use `--dry-run`.
 - After restoring a project synced with Mental Pro, previously deleted files stay held until you run [`mental sync --keep-restored`](pro.md#sync) or [`mental sync --accept-deletes`](pro.md#sync).
 
 See [Back up and move](../backup.md).
@@ -224,7 +224,7 @@ mental import ~/transfers/shop-share
 imported 5 file(s) into fa320930-ba6c-444b-9ad8-fa9b2bf1cf70
 ```
 
-- `import` uses the first binding that matches the pack's git origin, not necessarily the current clone. In a fresh clone, run [`mental status`](lookup.md#status) before `mental import` to create a binding.
+- `import` uses the project of the current clone when its git origin matches the pack, and otherwise the only project that matches. With several matches it stops with the code `ambiguous`. In a fresh clone, run [`mental status`](lookup.md#status) before `mental import` to create a binding.
 - `import` refuses packs containing credential shapes unless you pass `--allow-secrets`.
 
 See [Back up and move](../backup.md).

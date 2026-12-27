@@ -105,18 +105,21 @@ Multiple bindings share origin github.com/acme/shop. Run mental remap --to <id>.
 
 ### Fork of a repository
 
-Mental checks for a fork when a new clone has an unmatched `origin` and no matching ID or path. If `upstream` matches exactly one existing project, commands such as `mental where` and `mental split` stop:
+Mental checks for a fork when a new clone has an unmatched `origin` and no matching ID or path. If `upstream` matches exactly one existing project, commands such as `mental where` stop:
 
 ```text
 Origin github.com/ada/shop looks like a fork of shop (944e0033-db79-4823-8f60-7f4f81557918). Run mental remap --from 944e0033-db79-4823-8f60-7f4f81557918 or mental split.
 ```
 
-Running `mental split` alone fails here because Mental checks for a fork before running the command. To give the fork its own project:
+Choose one of these commands:
 
-1. Run `mental remap --from <id>` using the ID printed in the message.
-2. Run `mental split` for an empty project, or `mental split --copy` to copy records.
+| You want | Run |
+| --- | --- |
+| The fork shares the records of the original project | `mental remap --from <id>` with the ID in the message |
+| The fork gets its own, empty project | `mental split` |
+| The fork gets its own project with a copy of the records | `mental split --copy` |
 
-Step 1 also adds the fork's `origin` address to the original project's binding. Without `upstream`, a new clone with an unmatched origin starts a new project.
+`mental remap` also adds the fork's `origin` address to the original project's binding. Without `upstream`, a new clone with an unmatched origin starts a new project.
 
 ## Put records inside the repository
 
@@ -128,16 +131,23 @@ mental local --import
 ```
 
 - `mental local` creates or reuses `./.mental/` and switches this clone to local mode without copying home records.
-- Use `mental local --import` on the first switch to copy home records into `./.mental/`.
-- `mental local --move` also copies home records on the first switch. Both commands leave the home copy in place by default.
+- `mental local --import` copies the home records into `./.mental/`, now or later. It never overwrites a record that is already there, and it merges journal days entry by entry.
+- `mental local --move` does the same. Both commands leave the home copy in place by default.
+- `mental local --move --delete-home` also deletes the home copy, but only when every record and every hour is in `./.mental/`.
 
-> [!WARNING]
-> Do not use `--delete-home`. In local mode, `--import` and `--move` skip the copy. `mental local --move --delete-home` can still delete `~/.mental/projects/<id>/`, including records that other clones use. Keep the home copy and check `mental list` for missing records.
+Mental keeps the home copy when a record differs in the two places, or when another clone uses it. It tells you why:
 
-Keep three limits in mind when you use local mode:
+```text
+already present /home/ada/code/shop/.mental
+kept /home/ada/.mental/projects/6d454525-790f-4163-8b5c-93fae4d2f7fc: these are different there, and nothing was overwritten: notes/vendor.md
+```
+
+Compare the two files, put the right text into both, and run the command again.
+
+Keep these limits in mind when you use local mode:
 
 - Other clones of the same repository stay on `~/.mental/projects/`.
-- `mental backup`, `mental restore`, and `mental handoff --share` do not include `./.mental/` records.
+- `mental backup`, `mental handoff --share`, `mental import` and `mental restore` use `./.mental/`. Restore only adds missing records there and never overwrites one, also not with `--replace`.
 - `git clean -fdx` removes ignored folders, which deletes `./.mental/`.
 
 To switch back, move `./.mental/` to a safe folder outside the repository. Records written in local mode do not copy back to `~/.mental/` on their own.

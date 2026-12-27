@@ -20,7 +20,7 @@ export function ListProblems({ list, returnTo, owner }: { list: RepositoryList; 
     <>
       {list.status === 'sign_in_again' && (
         <Notice>
-          Your GitHub sign-in ended.{known} This does not stop your sync. <a href={githubStartUrl(returnTo)}>Sign in with GitHub again</a>
+          Your GitHub sign-in ended.{known} Until you sign in again, team sync and repositories that a repository plan pays for can stop. A personal plan keeps syncing your own notes. <a href={githubStartUrl(returnTo)}>Sign in with GitHub again</a>
         </Notice>
       )}
       {list.status === 'unavailable' && <Notice>GitHub did not answer.{known} Try Refresh in a minute.</Notice>}

@@ -149,7 +149,7 @@ The CLI never asks interactively. Agents read `review` to decide whether to writ
 `mental track report` accepts `--since YYYY-MM-DD`, `--until YYYY-MM-DD`, `--project <name>` (exact match), and `--all` (projects with Track on). Dates filter the start of each interval. Running clocks count in `wall` totals unless you pass `--external`. They never count in `billable`. Overlapping intervals both count and appear in `overlap`. `unclockedCommitDays` lists commit dates in the current repository when no interval started.
 
 > [!WARNING]
-> With `--all`, reports and exports can skip a project without warning if Mental cannot read its hours. Check that each expected project appears before billing.
+> Before billing with `--all`, look for `skipped` lines (`skipped` in JSON). They name a project whose hours Mental cannot read, and a second clone that keeps its own hours in `./.mental/`. Run the report in that clone too.
 
 `mental track export` writes CSV (default) or Markdown (`--format md`) to `--out <path>`. Choose a path outside all repositories. Mental checks the current worktree and rejects paths containing a `.git` directory. Export overwrites an existing file without asking. CSV prefixes cells starting with `=`, `+`, `-`, `@`, or tab with `'`. A single-project export with no matches still includes the header.
 
@@ -165,7 +165,7 @@ The CLI never asks interactively. Agents read `review` to decide whether to writ
 
 `mental track --json` returns `running`, `stoppedToday`, `overlap`, `taskCount`, `intervalCount`, `runningCount`, `focusedId`, and `truncated`. It shows up to 7 running clocks and 20 stopped today. Add `--history` to include nested `tasks` (active tasks only while a clock runs).
 
-Use `mental track report --json` for full interval fields in `data.rows`. Copy the full `id` for `--id`. The eight characters in plain output do not work.
+Use `mental track report --json` for full interval fields in `data.rows`. `--id` takes the full `id` or the eight characters in plain output.
 
 | Interval field | Meaning |
 | --- | --- |
@@ -194,7 +194,7 @@ While Track is on for a project, `mental heartbeat --json` adds `data.track` wit
 
 Mental stores intervals and activity events in `~/.mental/projects/<id>/time.sqlite` (schema 3) by default. With `mental local`, Track uses `./.mental/time.sqlite` and refuses to run unless git ignores `./.mental/`.
 
-Mental excludes time data from the search index, `mental backup`, and Mental Pro sync. Keep exports out of git. Before `mental option track off --all`, stop clocks in every project. Mental checks for running clocks only in the current project.
+Mental excludes time data from the search index, `mental backup`, and Mental Pro sync. Keep exports out of git. `mental option track off --all` refuses while a clock runs in any project, and names the projects.
 
 ## Errors and fixes
 
@@ -203,7 +203,7 @@ Mental excludes time data from the search index, `mental backup`, and Mental Pro
 | `Time tracking is off for this project.` | 2 | Run `mental option track on` in the repository. |
 | `Time tracking needs a project bundle (git repo after a write, or mental local).` | 2 | Run inside a git repository after `mental install` or one Mental write. |
 | `Time tracking has N running interval(s). Stop or discard them before option track off.` | 2 | Run `mental track stop --all` or `mental track discard --id <id>`, then turn Track off. |
-| `stop without --id hits the focused interval only; none is focused. Pass --id or --all.` | 1 | Use the full ID from `mental track --json`, pass `--all`, or run `mental track focus --id <id>`. |
+| `stop without --id hits the focused interval only; none is focused. Pass --id or --all.` | 1 | Use the ID that `mental track` prints, pass `--all`, or run `mental track focus --id <id>`. |
 | `no interval <id>` | 1 | Check IDs with `mental track --json`. Discarded entries also return this error. |
 | `interval is not running` / `focus requires a running interval` | 1 | Run `mental track` to list clocks that are still running. |
 | `billable must be <= wall` | 1 | Pass a `--billable` value less than or equal to wall time. On a running interval, stop the clock first before amending `--billable`. |

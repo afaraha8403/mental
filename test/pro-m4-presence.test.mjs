@@ -264,7 +264,8 @@ test("self publish health: heartbeat shows lastPushOk true after a publish and f
     assert.equal(hb.team.self.lastPushOk, false);
     assert.ok(hb.team.self.lastError, "the error is shown so an agent can tell its user");
     const human = await t.ali.run(["heartbeat"]);
-    assert.match(human.stdout, /your presence is not reaching teammates/);
+    assert.match(human.stdout, /your teammates do not see what you do now: \S+/, "the reason is in the line, because a normal sync does not send presence");
+    assert.doesNotMatch(human.stdout, /mental sync shows why/);
     t.fake.state.forceSpaceStatus = null;
     await t.ali.sync();
     await t.ali.focus("again");

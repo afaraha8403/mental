@@ -201,7 +201,7 @@ mental relink decisions/2026-12-26-use-idempotency-keys-for-payments.md --apply
 - Requires a configured decision model (`mental option decide key <KEY>`). Without a key, exits with code `1`.
 - Runs as a dry run by default. Pass `--apply` to append high-confidence links as plain Markdown.
 - Without a path, inspects the 5 most recently changed non-journal records (`decisions/`, `notes/`, and `attention/`).
-- `relink` can send personal records to the model even with `mental option decide personal off`.
+- Refuses the personal folder if `mental option decide personal off` is set.
 
 See [Decision models](../decide.md).
 

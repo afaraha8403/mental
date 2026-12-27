@@ -208,7 +208,7 @@ Mental reads `.env*` files up to two folders deep, skipping example and template
 Pass `--no-redact` only when a harmless string triggers a false positive. Mental skips redaction and returns `redact: false` in the JSON result.
 
 > [!WARNING]
-> A configured [decision model](decide.md) can receive your title and body before local redaction. If a real secret lands in a record, rotate it at the provider first. Remove it from the file and check any shared copies. `mental doctor --fix` catches only some credential patterns.
+> Mental removes the same shapes before it sends text to a configured [decision model](decide.md), but it cannot recognize every secret. If a real secret lands in a record, rotate it at the provider first. Remove it from the file and check any shared copies. `mental doctor --fix` catches only some credential patterns.
 
 ## Less common cases
 

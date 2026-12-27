@@ -102,9 +102,9 @@ Commands outside a git repository write directly into `~/.mental/`, in folders s
 
 ### You want records inside the repository folder
 
-Run `mental doctor --fix-ignore` first, so git ignores the folder. Use `mental local --import` the first time you switch this clone to local mode. It copies your home records into `./.mental/` only if the clone is not already in local mode.
+Run `mental doctor --fix-ignore` first, so git ignores the folder. Then run `mental local --import`. It switches this clone to local mode and copies your home records into `./.mental/`. It never overwrites a record that is already there.
 
-Commands that pack or restore records, such as `mental backup`, skip these folders. Read [Repositories and clones](identity.md) before you switch.
+`mental backup` and `mental handoff --share` include these folders. Read [Repositories and clones](identity.md) before you switch.
 
 ## Where to go next
 

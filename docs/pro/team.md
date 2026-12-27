@@ -124,7 +124,7 @@ Mental strips T3 Code thread links from frontmatter and automatic journal refere
 ## Share older notes
 
 > [!WARNING]
-> Run `mental sync` first. Resolve conflicts and held-back edits before sharing. Both methods share the server version, even if a newer local edit marks the note private.
+> The web app shares the version on the server. Run `mental sync` first, so that your newest edit is there. `mental team share` syncs by itself, and refuses a record whose newest edit did not reach the server.
 
 - **Web app:** on **Team**, select **Show my older notes** and tick individual records, including journal entries. For two records, select **Share 2 notes with the team**.
 - **Terminal:** run `mental team share` with file paths or journal dates (`YYYY-MM-DD`). It syncs first and selects the whole day for each date.

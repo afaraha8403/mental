@@ -115,8 +115,8 @@ optionals (consent required — do not enable unless the user named the feature 
 - `hooks`, `mcp`, and `decide` apply to this computer. `hooks` and `mcp` reject `--this` with exit code `2`. `decide` ignores it.
 - `track`, `track-billable`, and `trailer` apply per project. Run them inside a bound project or pass `--all`.
 - `hooks on` and `mcp on` still save the option as on if a corrupt host settings file fails to write.
-- `mental option decide personal off` does not block every request. A search with no hits and `relink` can still send personal records to the model.
-- Keep secrets out of titles and bodies. The model can receive a new title and part of the body before local redaction.
+- `mental option decide personal off` keeps your personal records away from the model in every command.
+- Keep secrets out of titles and bodies. Mental removes common credential shapes and `.env` values from each request, but not every secret has a known shape.
 
 See [Settings and variables](../config.md) and [Decision models](../decide.md).
 

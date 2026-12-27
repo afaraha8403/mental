@@ -108,7 +108,7 @@ Compare system I/O error codes case-insensitively because caught write errors em
 | `not-found` | Missing record, section, or project | Stop or prompt the user; check `mental list` |
 | `exists` | Target note, decision, or attention file exists | Pick a new title or update the existing record |
 | `path` | Invalid record path, such as one containing `..` | Pass a bundle-relative path like `notes/api.md` |
-| `personal-slice` | `retag` or `extract` cannot send personal data with `personal off` | Run inside a project bundle |
+| `personal-slice` | `retag`, `relink` or `extract` cannot send personal data with `personal off` | Run inside a project bundle |
 | `env-dir-missing` | `--dir` or `MENTAL_DIR` is not a directory | Create the directory or fix the path |
 | `no-home` | `HOME` and `USERPROFILE` are unset | Set `HOME` |
 | `not-git` | Repository command ran outside git | Run inside a git repository |
@@ -117,6 +117,7 @@ Compare system I/O error codes case-insensitively because caught write errors em
 | `bindings`, `config` | Mental cannot use the bindings or settings file | Run `mental doctor` and repair the file without deleting project links or keys |
 | `ambiguous-origin`, `ambiguous-path` | Multiple projects match this clone | Stop and ask the user to run `mental remap --to <id>` |
 | `fork` | Remote `upstream` matches an existing project | Ask before linking with `mental remap --from <id>` or [splitting the fork](identity.md#fork-of-a-repository) |
+| `ambiguous` | Several projects match the git origin of an imported pack | Run `mental import` inside the clone that must get the records |
 | `unknown-id` | Project ID is not in `bindings.json` | Pass the full UUID from `mental remap` |
 | `lock`, `busy` | Another process holds the file or database lock | Back off and retry once |
 | `secrets` | Share or import contains credential-shaped text | Remove credentials before sharing or importing |

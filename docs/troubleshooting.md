@@ -222,10 +222,9 @@ mental link --to <full-id>
 
 ### You ran `mental local`
 
-`mental local` switches this clone to `./.mental/` without copying home records. To switch back, move `./.mental/` to a safe folder outside the repository. Mental does not copy local records back. Use `mental local --import` on the first switch to copy home records.
+`mental local` switches this clone to `./.mental/` without copying home records. To switch back, move `./.mental/` to a safe folder outside the repository. Mental does not copy local records back. To bring the home records into the local store, run `mental local --import`. It works at any time and never overwrites a record.
 
-> [!WARNING]
-> Avoid `--delete-home`. In local mode, `mental local --move --delete-home` skips copying but can still delete the home records that other clones use.
+When `mental local --move --delete-home` prints `kept`, the home copy is still there. The line names the records that differ, or the other clone that uses the home copy. See [Repositories and clones](identity.md#put-records-inside-the-repository).
 
 ### `MENTAL_DIR` or `--dir` points to a missing folder
 
@@ -325,22 +324,19 @@ Origin github.com/ada/shop looks like a fork of shop (<id>). Run mental remap --
 
 Your `upstream` remote matches an existing project on this computer. Mental stops until you choose whether this fork shares records or uses its own.
 
-> [!NOTE]
-> Running `mental split` directly fails with the same fork error because `split` resolves the project first. `mental remap --from <id>` adds the fork's origin to the original project. After splitting, another clone of the fork may need `mental remap --to <id>`.
+To share the records of the original project, use the ID from the error message:
 
-1. Attach this fork to the original project using the id from the error message:
+```bash
+mental remap --from <id>
+```
 
-   ```bash
-   mental remap --from <id>
-   ```
+To give the fork its own project, split it. Add `--copy` to take a copy of the records:
 
-2. Stop after step 1 if you want to share records with the original repository. To give the fork its own records instead, split it now:
+```bash
+mental split
+```
 
-   ```bash
-   mental split --copy
-   ```
-
-   Use `mental split` without `--copy` to start the fork with empty records.
+`mental split --copy` stops with `This computer has no records of shop to copy.` when the original records are not here. Run it without `--copy`, or restore a backup first.
 
 ## A write fails
 
@@ -544,7 +540,7 @@ mental hooks on
 
 ### New chat has no Mental summary
 
-Session-start hooks exist only for Claude Code and Cursor. Check that `mental` is on the `PATH` your app inherits. Run `mental hooks on` and restart the app. Doctor cannot test whether a host executes a hook and can miss a missing Cursor entry.
+Session-start hooks exist only for Claude Code and Cursor. Check that `mental` is on the `PATH` your app inherits. Run `mental hooks on` and restart the app. Doctor reports a missing entry, but it cannot test whether a host executes a hook.
 
 ## Time tracking errors
 
