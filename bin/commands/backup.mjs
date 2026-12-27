@@ -19,11 +19,17 @@ export function cmdBackup(args, io = {}) {
   return 0;
 }
 
-/** @param {{ out: string, slices: Array<{ id: string, files: number, differs?: string[] }>, personal: boolean }} data */
+/** @param {{ out: string, slices: Array<{ id: string, files: number, differs?: string[], notRead?: string[] }>, personal: boolean }} data */
 function formatBackup(data) {
   const n = data.slices.reduce((s, x) => s + x.files, 0);
   const extra = data.personal ? " + personal" : "";
   const two = data.slices.flatMap((s) => (s.differs ?? []).map((rel) => `${s.id.slice(0, 8)}  ${rel}`));
+  const away = data.slices.flatMap((s) => (s.notRead ?? []).map((p) => `${s.id.slice(0, 8)}  ${p}`));
   const line = `backup ${data.slices.length} slice(s)${extra} (${n} files) → ${data.out}`;
-  return two.length ? `${line}\ntwo versions on this computer; the older one is in ${OTHER_VERSIONS}/:\n${two.map((t) => `  ${t}`).join("\n")}` : line;
+  const list = (rows) => rows.map((r) => `\n  ${r}`).join("");
+  return [
+    line,
+    ...(two.length ? [`different versions on this computer; the older ones are in ${OTHER_VERSIONS}/:${list(two)}`] : []),
+    ...(away.length ? [`not read, because the clone is gone or has another git remote now; records of the last backup in this folder were kept. If the clone is still in use, run \`mental status\` in it and back up again:${list(away)}`] : []),
+  ].join("\n");
 }

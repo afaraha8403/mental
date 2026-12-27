@@ -16,7 +16,7 @@ import { printResult, EXIT_USAGE } from "../lib/output.mjs";
 import { runningCount } from "../lib/time.mjs";
 import { isBundleRoot } from "../lib/heartbeat.mjs";
 import { loadBindings } from "../lib/bindings.mjs";
-import { activeStores } from "../lib/stores.mjs";
+import { hourStores } from "../lib/stores.mjs";
 
 function formatOptionalsTable(rows) {
   const lines = ["optionals (consent required — do not enable unless the user named the feature this turn):"];
@@ -337,14 +337,14 @@ export function cmdOption(args, io = {}) {
   if (feature === "track" && action === "off") {
     /** Project name by store: with `--all`, a clock can run in any project of this home. @type {Map<string, string>} */
     const stores = new Map();
-    if (scopeAll) for (const b of loadBindings(home).bindings) for (const root of activeStores(b, { home, env: args.env })) stores.set(root, b.name || b.id);
+    for (const b of loadBindings(home).bindings) if (scopeAll || b.id === uuid) for (const root of hourStores(b, { home, env: args.env, cwd: args.cwd })) stores.set(root, b.name || b.id);
     if (where && isBundleRoot(where) && !stores.has(where.root)) stores.set(where.root, "this project");
-    const running = [...stores].map(([root, name]) => ({ name, count: existsSync(root) ? runningCount(root) : 0 })).filter((r) => r.count > 0);
+    const running = [...stores].map(([root, name]) => ({ root, name, count: existsSync(root) ? runningCount(root) : 0 })).filter((r) => r.count > 0);
     const n = running.reduce((sum, r) => sum + r.count, 0);
     if (n > 0) {
       printResult(stdout, args, false, undefined, {
         code: "usage",
-        message: `Time tracking has ${n} running interval(s)${scopeAll ? ` in ${running.map((r) => r.name).join(", ")}` : ""}. Stop or discard them before option track off.`,
+        message: `Time tracking has ${n} running interval(s)${scopeAll ? ` in ${running.map((r) => r.name).join(", ")}` : ""}. Stop or discard them before option track off: ${running.map((r) => `\`mental track stop --dir "${r.root}"\``).join(", ")}`,
       });
       return EXIT_USAGE;
     }

@@ -624,7 +624,7 @@ test("doctor exit 3 if time.sqlite is git-tracked", () => {
   assert.equal(hit.ok, false);
 });
 
-test("copyOkfTree uses sqlite backup not live cp; leftover ingest copies time.sqlite", () => {
+test("copyOkfTree leaves the hours behind; leftover ingest copies time.sqlite", () => {
   const home = tempHome();
   const { root } = initRepo(home);
   enableTrack(home, root);
@@ -638,10 +638,8 @@ test("copyOkfTree uses sqlite backup not live cp; leftover ingest copies time.sq
   const dest = join(home, "copied-bundle");
   mkdirSync(dest, { recursive: true });
   const copied = copyOkfTree(slice, dest);
-  assert.ok(copied.includes(TIME_DB));
-  assert.equal(existsSync(join(dest, TIME_DB)), true);
-  const again = copyOkfTree(slice, dest);
-  assert.equal(again.includes(TIME_DB), false, "refuse overwrite dest hours");
+  assert.equal(copied.includes(TIME_DB), false);
+  assert.equal(existsSync(join(dest, TIME_DB)), false, "two projects with the same hours would count them twice");
 
   const leftover = join(root, ".mental");
   mkdirSync(leftover, { recursive: true });

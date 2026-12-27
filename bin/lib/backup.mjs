@@ -2,18 +2,21 @@
  * Whole-home OKF backup. Portable directory; identities without machine paths.
  * A project with local stores is packed from those and from its home slice together.
  */
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { canonicalPath, findGitRoot, isInsideDir } from "./git.mjs";
 import { loadBindings, projectSliceDir, userMentalDir, isPortableSliceId } from "./bindings.mjs";
 import { listPackedOkfFiles, mergeOkfTree } from "./okf.mjs";
-import { localStores } from "./stores.mjs";
+import { journalHolds, localStores, unreadStores } from "./stores.mjs";
 import { assertExportOutPath } from "./time.mjs";
 
 export const BACKUP_VERSION = 1;
 export const BACKUP_MANIFEST = "backup.json";
-/** Folder in a backup for the version of a record that is not the newest one. Restore does not read it. */
+/** Folder in a backup for the versions of a record that are not the newest one. Restore does not read it. */
 export const OTHER_VERSIONS = "other-versions";
+
+/** The slices of the last backup while a new one is made in the same folder. */
+const PREVIOUS = "previous-slices";
 
 /** Reads `backup.json` of a folder. @param {string} dir @returns {any} null when it is missing or damaged */
 export function readManifest(dir) {
@@ -74,13 +77,15 @@ export function packHome({ home, out, cwd, env = process.env, now = new Date() }
     }
     if (destHasManifest) {
       rmSync(join(dest, OTHER_VERSIONS), { recursive: true, force: true });
+      // The last backup stays until this one is complete.
+      if (!existsSync(join(dest, PREVIOUS)) && existsSync(join(dest, "slices"))) renameSync(join(dest, "slices"), join(dest, PREVIOUS));
       rmSync(join(dest, "slices"), { recursive: true, force: true });
       rmSync(join(dest, "personal"), { recursive: true, force: true });
     }
   }
   mkdirSync(dest, { recursive: true });
 
-  /** @type {Array<{ id: string, name: string, origins: string[], files: number, differs: string[] }>} */
+  /** @type {Array<{ id: string, name: string, origins: string[], files: number, differs: string[], notRead: string[] }>} */
   const slices = [];
   for (const b of data.bindings) {
     if (!isPortableSliceId(b.id)) continue;
@@ -89,19 +94,33 @@ export function packHome({ home, out, cwd, env = process.env, now = new Date() }
     mkdirSync(sliceDir, { recursive: true });
     // The local stores go first, because the home slice of such a project is often an older copy.
     const differs = new Set();
-    for (const store of [...localStores(b, { home, env }), root]) {
+    const archive = (rel, bytes) => {
+      differs.add(rel);
+      let n = 1;
+      const at = () => join(dest, OTHER_VERSIONS, b.id, String(n), ...rel.split("/"));
+      while (existsSync(at())) n++;
+      mkdirSync(dirname(at()), { recursive: true });
+      writeFileSync(at(), bytes);
+    };
+    const local = localStores(b, { home, env, cwd });
+    for (const store of [...local, root]) {
       const records = listPackedOkfFiles(store);
       const { differs: changed } = mergeOkfTree(sliceDir, records, { dryRun: true });
       const before = new Map(changed.map((rel) => [rel, readFileSync(join(sliceDir, ...rel.split("/")))]));
-      mergeOkfTree(sliceDir, records);
+      const { journalMerged } = mergeOkfTree(sliceDir, records);
       for (const [rel, was] of before) {
-        differs.add(rel);
         const now = readFileSync(join(sliceDir, ...rel.split("/")));
-        const other = join(dest, OTHER_VERSIONS, b.id, String(differs.size), ...rel.split("/"));
-        mkdirSync(dirname(other), { recursive: true });
-        writeFileSync(other, now.equals(was) ? readFileSync(/** @type {string} */ (records.get(rel))) : was);
+        archive(rel, now.equals(was) ? readFileSync(/** @type {string} */ (records.get(rel))) : was);
+      }
+      for (const rel of journalMerged) {
+        const source = /** @type {string} */ (records.get(rel));
+        if (!journalHolds(join(sliceDir, ...rel.split("/")), source)) archive(rel, readFileSync(source));
       }
     }
+    const unread = unreadStores(b, { home, env });
+    // A clone that only got a new name leaves its old folder name behind, which is no reason to warn each time.
+    const notRead = unread.filter((path) => local.length === 0 || existsSync(path));
+    if (unread.length) mergeOkfTree(sliceDir, listPackedOkfFiles(join(dest, PREVIOUS, b.id)), { keepExisting: true });
     const files = listPackedOkfFiles(sliceDir);
     slices.push({
       id: b.id,
@@ -109,6 +128,7 @@ export function packHome({ home, out, cwd, env = process.env, now = new Date() }
       origins: Array.isArray(b.origins) ? [...b.origins] : [],
       files: files.size,
       differs: [...differs],
+      notRead,
     });
   }
 
@@ -127,13 +147,14 @@ export function packHome({ home, out, cwd, env = process.env, now = new Date() }
     slices: slices.map(({ id, name, origins }) => ({ id, name, origins })),
   };
   writeFileSync(join(dest, BACKUP_MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
+  rmSync(join(dest, PREVIOUS), { recursive: true, force: true });
 
   return {
     ok: true,
     data: {
       out: dest,
       personal,
-      slices: slices.map(({ id, files, differs }) => ({ id, files, ...(differs.length ? { differs } : {}) })),
+      slices: slices.map(({ id, files, differs, notRead }) => ({ id, files, ...(differs.length ? { differs } : {}), ...(notRead.length ? { notRead } : {}) })),
     },
   };
 }

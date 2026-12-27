@@ -143,3 +143,24 @@ test("with `personal off`, naming the personal store by its folder does not send
   for (const args of [["search", "appointmant"], ["relink"], ["retag"], ["brief"], ["show", "notes/doctor-appointment-on-monday.md"]]) await m(...args, "--dir", personal);
   assert.deepEqual(sent, []);
 });
+
+test("a .env value stays here when another project gets the note, when a snippet is cut, and with a comment right behind it", async () => {
+  const home = homeWithModel();
+  const { root } = initRepo(home, { name: "shop" });
+  const { root: other } = initRepo(home, { name: "blog", origin: "git@github.com:acme/blog.git" });
+  const m = run(home, root);
+  const [long, short] = ["orchardfruit-horse-battery-staple", "strawberry-horse"];
+  await m("note", "--title", "Database size", "--tag", "db", "--body", "Ten.");
+  for (let n = 20; n <= 32; n++) await m("note", "--title", `Sample ${n}`, "--tag", "db", "--body", `database ${"word ".repeat(n)}${long}`);
+  writeFileSync(join(root, ".env"), `PASS=${long}\nPASS2=${short}#comment\nKEY="first line\nsecond-line-secret"\n`);
+  sent.splice(0);
+
+  const write = await run(home, other)("note", "--project", "shop", "--title", "Database owner", "--tag", "db", "--body", `password is ${long}`);
+  assert.ok(write.data.similar, "the similar check reads the project that gets the note");
+  await m("note", "--title", "Database pool", "--tag", "db", "--body", `password is ${short} and second-line-secret`);
+  await m("search", "database", "--rank");
+  await m("brief");
+
+  assert.ok(sent.length >= 4, `only ${sent.length} requests`);
+  for (const body of sent) for (const v of ["orchard", "strawberry", "second-line"]) assert.ok(!body.includes(v), body.slice(0, 900));
+});

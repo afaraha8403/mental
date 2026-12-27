@@ -7,7 +7,7 @@ import { basename, dirname, join, relative, resolve as resolvePath, sep } from "
 import { writeAtomic, withFileLock } from "./atomic.mjs";
 import { loadEnvSecretValues, redactText } from "./redact.mjs";
 import { readConcept, primeBundleMeta, tryReadConcept } from "./meta-cache.mjs";
-import { backupTimeDb, isTimeSidecarName, TIME_DB } from "./time.mjs";
+import { isTimeSidecarName } from "./time.mjs";
 
 export const CONCEPT_DIRS = ["journal", "decisions", "notes", "attention", "status"];
 
@@ -1190,7 +1190,8 @@ export function readBundleFile(root, relPath) {
 }
 
 /**
- * Copy OKF files from one bundle root to another. Skips disposable `status/`.
+ * Copy OKF files from one bundle root to another. Skips disposable `status/`, and the hours: a second
+ * project with the same hours would count them twice.
  * @param {string} src
  * @param {string} dest
  * @param {{ skip?: Set<string> }} [opts]
@@ -1205,12 +1206,6 @@ export function copyOkfTree(src, dest, { skip = new Set(["status"]) } = {}) {
     if (skip.has(name) || name === ".mental-local" || isTimeSidecarName(name)) continue;
     cpSync(join(src, name), join(dest, name), { recursive: true, force: true });
     copied.push(name);
-  }
-  const srcDb = join(src, TIME_DB);
-  const destDb = join(dest, TIME_DB);
-  if (existsSync(srcDb) && !existsSync(destDb)) {
-    const b = backupTimeDb(srcDb, destDb);
-    if (b.ok && !b.skipped) copied.push(TIME_DB);
   }
   return copied;
 }
@@ -1395,14 +1390,29 @@ export function mergeJournalFile(destAbs, packAbs, { dryRun = false, viaImport =
     }
     extra.push({ ...hop, body: tagImportHop(hop.body, viaImport) });
   }
-  if (extra.length === 0) return { changed: false };
+  const known = new Set(dest.body.split(/\r?\n/).map((l) => l.trim()));
+  const loose = looseText(pack.body)
+    .filter((text) => !text.split(/\r?\n/).every((l) => !l.trim() || known.has(l.trim())))
+    .map((text) => (known.has(text.split(/\r?\n/, 1)[0].trim()) ? text.replace(/^# .*\r?\n/, "") : text).trim());
+  const facts = Object.keys(pack.data).filter((k) => !(k in dest.data));
+  if (extra.length === 0 && loose.length === 0 && facts.length === 0) return { changed: false };
   if (dryRun) return { changed: true };
+  for (const k of facts) dest.data[k] = pack.data[k];
   const extraBlocks = extra.map((h) => `## ${h.heading}\n${h.body.replace(/\s+$/, "")}`).join("\n\n");
   // The day stays as it is and only grows, so text that is not a well-formed entry is not lost.
-  const nextBody = [dest.body.trim(), extraBlocks].filter(Boolean).join("\n\n") + "\n";
+  const at = dest.body.search(/^## /m);
+  const [top, entries] = at < 0 ? [dest.body, ""] : [dest.body.slice(0, at), dest.body.slice(at)];
+  const nextBody = [top.trim(), ...loose, entries.trim(), extraBlocks].filter(Boolean).join("\n\n") + "\n";
   dest.data.timestamp = new Date().toISOString();
   writeAtomic(destAbs, stringifyFrontmatter(dest.data, nextBody));
   return { changed: true };
+}
+
+/** The text of a journal day that belongs to no entry: what is above the first one, or below an empty heading. @param {string} body */
+function looseText(body) {
+  const [top, ...parts] = String(body || "").split(/^## /m);
+  const above = /^\d{1,2}:\d{2}\b/.test(top.trim()) ? "" : top;
+  return [above, ...parts.filter((p) => !p.split(/\r?\n/, 1)[0].trim())].map((t) => t.trim()).filter(Boolean);
 }
 
 /**

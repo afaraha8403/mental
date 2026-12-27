@@ -56,7 +56,7 @@ A leftover Balakit `./.mental` folder has no `.mental-local` marker. Mental impo
 | Situation | Command |
 | --- | --- |
 | This clone should use an existing UUID | `mental remap --to <uuid>` (`--from` does the same retarget) or `mental link --to <uuid>` |
-| This clone should diverge | `mental split` (`--copy` keeps the OKF files) |
+| This clone should diverge | `mental split` (`--copy` copies the OKF files, not the hours) |
 | List bindings | `mental remap` |
 | Opt in to `./.mental` in this repo | `mental doctor --fix-ignore`, then `mental local` |
 | Copy the home slice into `./.mental` | `mental local --import` |

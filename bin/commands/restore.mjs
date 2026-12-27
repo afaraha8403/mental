@@ -33,7 +33,8 @@ function formatRestore(data) {
   };
   const rows = data.slices.flatMap((s) => [
     line(s.id.slice(0, 8), s),
-    ...(s.localStores ?? []).filter((l) => l.differs.length || data.replace).map((l) => `    ${l.root}: only missing records are added${l.differs.length ? `; kept as they are there: ${l.differs.join(", ")}` : ""}`),
+    ...(s.localStores ?? []).filter((l) => l.differs.length || l.wrote || data.replace).map((l) => `    ${l.root}: ${l.wrote} new, only missing records are added${l.differs.length ? `; kept as they are there: ${l.differs.join(", ")}` : ""}`),
+    ...(s.notWritten ?? []).map((path) => `    ${path}: not written, because its git remote is not one of this project. If it is, run \`mental status\` in it and restore again.`),
   ]);
   if (data.personal) rows.push(line("personal", data.personal));
   const head = data.dryRun ? `restore preview (nothing written) <- ${data.from}` : `restore <- ${data.from}`;

@@ -13,9 +13,8 @@ import { printResult, kindLine, EXIT_USAGE } from "../lib/output.mjs";
 import { isBundleRoot } from "../lib/heartbeat.mjs";
 import { loadBindings, projectSliceDir } from "../lib/bindings.mjs";
 import { pulseRootForBinding } from "../lib/pulse.mjs";
-import { activeStores } from "../lib/stores.mjs";
+import { hourStores } from "../lib/stores.mjs";
 import {
-  TIME_DB,
   amendInterval,
   assertExportOutPath,
   canWriteTime,
@@ -302,7 +301,7 @@ export function cmdTrack(args, io = {}) {
             : feat.on.includes(b.id) || feat.default === "on"
           : false;
         if (!on) continue;
-        const root = pulseRootForBinding(home, b) || projectSliceDir(home, b.id);
+        const root = pulseRootForBinding(home, b, args.env) || projectSliceDir(home, b.id);
         const rep = reportTime(root, {
           since,
           until,
@@ -315,8 +314,8 @@ export function cmdTrack(args, io = {}) {
         if (rep.ok) chunks.push({ id: b.id, name: b.name, report: rep.data });
         else skipped.push({ id: b.id, name: b.name, reason: rep.error.message });
         // The same interval can be in two stores of one project, so their sums must not be added up.
-        for (const other of activeStores(b, { home, env: args.env })) {
-          if (other !== root && existsSync(join(other, TIME_DB))) skipped.push({ id: b.id, name: b.name, reason: `another clone keeps its own hours in ${other}; run the report there` });
+        for (const other of hourStores(b, { home, env: args.env, cwd: args.cwd })) {
+          if (other !== root) skipped.push({ id: b.id, name: b.name, reason: `other hours are in ${other}; see them with \`mental track report --dir "${other}"\`` });
         }
       }
       if (sub === "export") {

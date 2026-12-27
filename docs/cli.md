@@ -197,7 +197,7 @@ A [binding](./why.md#binding "The link from a git clone to its Mental folder, ke
 | --- | --- |
 | `mental local [--import \| --move]` | Create a project `./.mental` folder after an ignore check. `--import` and `--move` copy the home data and never overwrite a file that is already there. `--move --delete-home` also removes the home copy, but only when every record has arrived and no other clone uses it. |
 | `mental remap [--to <id>]` | List UUID bindings, or point this clone at another UUID. `--from <id>` does the same as `--to`. |
-| `mental split [--copy]` | Give this clone a new UUID. `--copy` keeps the OKF files. `mental new` is an alias. |
+| `mental split [--copy]` | Give this clone a new UUID. `--copy` copies the OKF files, not the hours. `mental new` is an alias. |
 | `mental link --to <id>` | Point this clone at an existing UUID. |
 | `mental backup --out <dir>` | Pack this machine's OKF files and identities into a folder outside any git worktree, also from `mental local` stores. No SQLite, no hours, no machine paths. It includes the personal bundle by default. |
 | `mental import <dir>` | Merge a `handoff --share` folder into the binding with the same git origin. A second import does not duplicate hops. It refuses personal files and hours. `--allow-secrets` merges even if a credential shape is present. |

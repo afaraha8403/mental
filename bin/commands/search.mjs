@@ -170,7 +170,7 @@ export function cmdSearch(args, io = {}) {
     if (args.flags?.rank === true && root && found.hits.length > 1) {
       const rj = getJev(home, env, { cwd: args.cwd, root });
       if (rj?.mayRead(root)) {
-        return rerankHits({ jev: rj, queries, hits: found.hits })
+        return rerankHits({ jev: rj, root, queries, hits: found.hits })
           .catch(() => null)
           .then((r) => (r && r.ok ? finish({ ...found, hits: r.hits }, { ranked: true, via: "jev", ...(r.intent ? { intent: r.intent } : {}) }) : finish(found)));
       }

@@ -798,7 +798,13 @@ function parseTagsJson(raw) {
  * @param {string} text
  * @param {string} needle
  */
-function scanSnippet(text, needle, max = SNIPPET_CHARS) {
+/**
+ * The part of a text around the first place where `needle` is.
+ * @param {string} text
+ * @param {string} needle in lower case
+ * @param {number} [max]
+ */
+export function scanSnippet(text, needle, max = SNIPPET_CHARS) {
   const compact = String(text || "").replace(/\s+/g, " ").trim();
   if (!compact) return "";
   const lower = compact.toLowerCase();
