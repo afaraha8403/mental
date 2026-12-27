@@ -8,17 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixes
-- `mental local --move --delete-home` no longer deletes records that it did not copy. Before, after an earlier plain `mental local`, it copied nothing and still deleted the home copy. `--import` and `--move` now also copy when the store is already local, and they never overwrite a record that is already there. The home copy is deleted only when every record and every hour has arrived. If something differs, Mental keeps the home copy and lists the files (`differs` in JSON).
-- `mental backup` includes the records of `mental local` stores. Before, it packed only the home folder and gave no warning. `mental restore`, `mental import` and `mental handoff --share` also use the local store when the project has one.
-- Text for a decision model is redacted in one place, for every request, and `.env` values are removed too. Before, the check for similar records could send a new title and body before the redaction.
-- `mental option decide personal off` now also covers a search without hits and `mental relink`.
-- `mental split` works in a fork. Before, it stopped with the error that recommends it.
+- `mental local --move --delete-home` no longer deletes records that it did not copy. Before, after an earlier plain `mental local`, it copied nothing and still deleted the home copy. `--import` and `--move` now also copy when the store is already local, and they never overwrite a record that is already there. The home copy is deleted only when every record and every hour has arrived. If something differs, Mental keeps the home copy and lists the files (`differs` in JSON). It also stays while another clone on this computer uses it (`usedBy`). A leftover `./.mental` folder with other text is no longer overwritten.
+- `mental backup` includes the records of `mental local` stores. Before, it packed only the home folder and gave no warning. When two clones hold different versions of a record, the backup keeps the newest one in its place and the other one in `other-versions/`, and names it.
+- `mental restore` also brings missing records back into a local store. It never overwrites or deletes a record there, also not with `--replace`, and it lists the records that differ.
+- `mental import` and `mental handoff --share` use the local store when the project has one. `import` prefers the clone where it runs, and refuses when several projects have the same git origin.
+- `mental backup` and `mental handoff --share` refuse each other's folders. Before, a hand-over could replace a backup and keep its personal notes in the shared folder.
+- Text without a proper heading in a journal day survives `import`, `restore` and `local --move`.
+- Text for a decision model is redacted in one place, for every request, and `.env` values are removed too. Before, the check for similar records could send a new title and body before the redaction. This covers `.env` lines with a comment behind the value, tags, text that is cut to fit, and the `.env` of the project that you search with `--project`.
+- `mental option decide personal off` now also covers a search without hits, `mental relink`, and the personal store when you name it with `--dir`.
+- `mental split` works in a fork. Before, it stopped with the error that recommends it. `--copy` says so when this computer has no records to copy.
 - `mental handoff --share --no-journal` no longer writes the latest result and next step to `HANDOFF.md`.
-- A refused `mental handoff --share` (a folder inside the repository, a secret) writes no journal entry and stops no clock, so a second try does not write the entry twice.
-- A large JSON answer arrives complete when the reader of a pipe is slow. Before, Mental could end before all output was read, and the agent got half of the JSON.
+- A refused `mental handoff --share` (a folder inside the repository, a secret in a record or in the new entry) writes no journal entry and stops no clock, so a second try does not write the entry twice.
+- A large JSON answer arrives complete when the reader of a pipe is slow. Before, Mental could end before all output was read, and the agent got half of the JSON. Output that cannot be written, such as on a full disk, now ends with an error code.
 - `--plain` prints no emoji on `note`, `decide`, `attention`, `journal`, `park`, `handoff`, `show`, `move`, `track`, `install` and `reindex`.
 - `mental track focus`, `amend`, `stop` and `discard` accept the short id that `mental track` prints.
-- `mental track report --all` and `export --all` name a project when its hours cannot be read (`skipped` in JSON). Before, they left it out without a message.
+- `mental track report --all` and `export --all` name a project when its hours cannot be read, or when a second clone keeps its own hours (`skipped` in JSON). Before, they left it out without a message.
 - `mental option track off --all` refuses while a clock runs in any project, not only in the current one.
 - `mental doctor` reports a missing Cursor session-start hook while hooks are on.
 - `mental show` lists a journal day that links to the record as a backlink.

@@ -61,6 +61,7 @@ export async function proposeTags({ jev, root, path, limit = DEFAULT_LIMIT }) {
   const all = subjects(root);
   const vocab = buildVocab(all);
   // Clef allows at most 255 options per choice; "none" takes one.
+  const clean = jev.clean ?? redact;
   const names = [...vocab.existing, ...vocab.bootstrap].slice(0, 200);
   const pool = all.filter((c) => c.tags.length === 0 && (!path || c.path === path));
   const targets = pool.slice(0, limit);
@@ -72,7 +73,7 @@ export async function proposeTags({ jev, root, path, limit = DEFAULT_LIMIT }) {
     files: Object.fromEntries(
       targets.map((c, i) => [
         `u${i}`,
-        { title: redact(c.title), description: redact(c.description) || undefined, excerpt: redact(c.body).slice(0, BODY_CHARS) || undefined },
+        { title: clean(c.title), description: clean(c.description) || undefined, excerpt: clean(c.body).slice(0, BODY_CHARS) || undefined },
       ]),
     ),
   };

@@ -60,7 +60,7 @@ A leftover Balakit `./.mental` folder has no `.mental-local` marker. Mental impo
 | List bindings | `mental remap` |
 | Opt in to `./.mental` in this repo | `mental doctor --fix-ignore`, then `mental local` |
 | Copy the home slice into `./.mental` | `mental local --import` |
-| Same, and mark the binding `store=local` | `mental local --move` (`--delete-home` removes the home slice when every record has arrived) |
+| Same, and mark the binding `store=local` | `mental local --move` (`--delete-home` removes the home slice when every record has arrived and no other clone uses it) |
 | Carry this HOME to another PC | `mental backup --out <dir>`, then `mental restore --from <dir>` on the other machine |
 | Disaster: replace the packed slices only | `mental restore --from <dir> --replace --confirm REPLACE` |
 

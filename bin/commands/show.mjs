@@ -83,8 +83,8 @@ export function cmdShow(args, io = {}) {
     });
     return 0;
   };
-  const jev = getJev(home, args.env ?? process.env, { cwd: args.cwd });
-  if (!jev || (resolved.data.mode === "personal" && !jev.personal)) return finish(null);
+  const jev = getJev(home, args.env ?? process.env, { cwd: args.cwd, root });
+  if (!jev || !jev.mayRead(root)) return finish(null);
   const rel0 = file.data.path.split("#")[0];
   return Promise.all([
     suggestLinks({ jev, root, path: rel0 }).catch(() => null),

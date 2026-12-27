@@ -2,8 +2,8 @@
  * `mental track` — optional wall/billable timers. Isolated add-on; default off.
  * Glance is not a focus ping. Hours never go to git.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
-import { basename, dirname } from "node:path";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { resolveBundle } from "../lib/resolve.mjs";
 import { TRACK_OFF_USAGE, isFeatureOn, loadConfig, trackBillableBasis } from "../lib/config.mjs";
 import { assertLocalIgnorable } from "../lib/ignore.mjs";
@@ -13,7 +13,9 @@ import { printResult, kindLine, EXIT_USAGE } from "../lib/output.mjs";
 import { isBundleRoot } from "../lib/heartbeat.mjs";
 import { loadBindings, projectSliceDir } from "../lib/bindings.mjs";
 import { pulseRootForBinding } from "../lib/pulse.mjs";
+import { activeStores } from "../lib/stores.mjs";
 import {
+  TIME_DB,
   amendInterval,
   assertExportOutPath,
   canWriteTime,
@@ -312,6 +314,10 @@ export function cmdTrack(args, io = {}) {
         });
         if (rep.ok) chunks.push({ id: b.id, name: b.name, report: rep.data });
         else skipped.push({ id: b.id, name: b.name, reason: rep.error.message });
+        // The same interval can be in two stores of one project, so their sums must not be added up.
+        for (const other of activeStores(b, { home, env: args.env })) {
+          if (other !== root && existsSync(join(other, TIME_DB))) skipped.push({ id: b.id, name: b.name, reason: `another clone keeps its own hours in ${other}; run the report there` });
+        }
       }
       if (sub === "export") {
         return writeExport(stdout, args, chunks, {

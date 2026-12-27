@@ -1,5 +1,6 @@
 /**
- * Restore a Mental backup into this HOME. Default is per-slice merge.
+ * Restore a Mental backup into this HOME. Default is per-slice merge. A local store in a clone only gains
+ * records: `--replace` never wipes one, because an older backup can lack the records of local stores.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -56,7 +57,7 @@ export function restoreHome({ home, from, cwd, replace = false, confirm = "", dr
     }
   }
 
-  /** @type {Array<{ id: string, action: string, destId?: string, files?: number, wrote?: number, kept?: number, journalMerged?: number, removed?: number }>} */
+  /** @type {Array<{ id: string, action: string, destId?: string, files?: number, wrote?: number, kept?: number, journalMerged?: number, removed?: number, localStores?: Array<{ root: string, differs: string[] }> }>} */
   const rows = [];
   /** @type {string[]} */
   const touched = [];
@@ -102,10 +103,21 @@ export function restoreHome({ home, from, cwd, replace = false, confirm = "", dr
       continue;
     }
 
-    const counts = activeStores(home, identity.id, destHit)
-      .map((root) => apply(root, packFiles, replace))
-      .reduce((a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, a[k] + b[k]])));
-    rows.push({ id: identity.id, action: replace ? "replaced" : "merged", files: packFiles.size, ...counts });
+    /** @type {Record<string, number>} */
+    const counts = {};
+    const localStores = [];
+    for (const root of activeStores(destHit, { home, env })) {
+      let done;
+      if (root === destRoot) done = apply(root, packFiles, replace);
+      else {
+        const r = mergeOkfTree(root, packFiles, { dryRun, keepExisting: true });
+        done = { wrote: r.wrote.length, kept: r.kept.length, journalMerged: r.journalMerged.length };
+        localStores.push({ root, differs: r.differs });
+      }
+      for (const [k, n] of Object.entries(done)) counts[k] = (counts[k] ?? 0) + n;
+    }
+    const wiped = replace && localStores.length === 0;
+    rows.push({ id: identity.id, action: wiped ? "replaced" : "merged", files: packFiles.size, ...counts, ...(localStores.length ? { localStores } : {}) });
     touched.push(identity.id);
   }
 
@@ -119,7 +131,7 @@ export function restoreHome({ home, from, cwd, replace = false, confirm = "", dr
   if (!dryRun) {
     for (const id of touched) {
       try {
-        const root = activeStores(home, id, loadBindings(home).bindings.find((b) => b.id === id))[0];
+        const root = activeStores(/** @type {any} */ (loadBindings(home).bindings.find((b) => b.id === id)), { home, env })[0];
         reindexBundle({ root, id, home, env });
       } catch {
         // FTS is derived; restore still succeeded

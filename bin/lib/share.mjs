@@ -3,10 +3,11 @@
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, resolve as resolvePath } from "node:path";
-import { BACKUP_MANIFEST, BACKUP_VERSION } from "./backup.mjs";
+import { BACKUP_MANIFEST, BACKUP_VERSION, readManifest } from "./backup.mjs";
 import { loadBindings, isPortableSliceId, userMentalDir } from "./bindings.mjs";
 import { canonicalPath, findGitRoot, isInsideDir, normalizeOrigin } from "./git.mjs";
 import { listOpenAttention, listOpenDecisions, listPackedOkfFiles, latestJournalHandoff, mergeOkfTree } from "./okf.mjs";
+import { resolveBundle } from "./resolve.mjs";
 import { activeStores } from "./stores.mjs";
 import { assertExportOutPath } from "./time.mjs";
 import { STRONG_SECRET, redactText } from "./redact.mjs";
@@ -66,15 +67,16 @@ function filterShareFiles(files, { since = null, noJournal = false } = {}) {
 
 /**
  * @param {Map<string, string>} files
+ * @param {string} [extra] text that is not in a file yet
  * @returns {{ ok: true } | { ok: false, kinds: string[] }}
  */
-function secretScan(files) {
+function secretScan(files, extra = "") {
   /** @type {string[]} */
   const kinds = [];
-  for (const abs of files.values()) {
-    let text = "";
+  for (const abs of [null, ...files.values()]) {
+    let text = extra;
     try {
-      text = readFileSync(abs, "utf8");
+      if (abs) text = readFileSync(abs, "utf8");
     } catch {
       continue;
     }
@@ -89,7 +91,7 @@ function secretScan(files) {
 
 /**
  * Packs the records under `root`, the store that the project uses. With `dryRun` it only checks
- * that the pack can be made, and writes nothing.
+ * that the pack can be made, and writes nothing. `entry` is the journal text that will be written before the pack.
  * @param {{
  *   home: string,
  *   id: string,
@@ -101,10 +103,11 @@ function secretScan(files) {
  *   noJournal?: boolean,
  *   allowSecrets?: boolean,
  *   dryRun?: boolean,
+ *   entry?: string,
  *   now?: Date,
  * }} opts
  */
-export function packProject({ home, id, root, out, cwd, env = process.env, since = null, noJournal = false, allowSecrets = false, dryRun = false, now = new Date() }) {
+export function packProject({ home, id, root, out, cwd, env = process.env, since = null, noJournal = false, allowSecrets = false, dryRun = false, entry = "", now = new Date() }) {
   if (!home) return { ok: false, error: { code: "no-home", message: "HOME is unset; Mental will not write." } };
   if (!isPortableSliceId(id)) {
     return { ok: false, error: { code: "usage", message: "mental handoff --share needs a project binding" } };
@@ -126,7 +129,7 @@ export function packProject({ home, id, root, out, cwd, env = process.env, since
   const binding = bindings.bindings.find((b) => b.id === id);
   if (!binding) return { ok: false, error: { code: "not-found", message: `no binding ${id}` } };
   const files = filterShareFiles(listPackedOkfFiles(root), { since, noJournal });
-  const secrets = secretScan(files);
+  const secrets = secretScan(files, noJournal ? "" : entry);
   if (!secrets.ok && !allowSecrets) {
     return {
       ok: false,
@@ -146,6 +149,9 @@ export function packProject({ home, id, root, out, cwd, env = process.env, since
     const hasManifest = existsSync(join(dest, BACKUP_MANIFEST));
     if (names.length > 0 && !hasManifest) {
       return { ok: false, error: { code: "usage", message: "--share directory is not empty and is not a Mental share" } };
+    }
+    if (hasManifest && readManifest(dest)?.kind !== "share") {
+      return { ok: false, error: { code: "usage", message: "--share directory holds a Mental backup. Choose another folder for the hand-over." } };
     }
     if (hasManifest && !dryRun) rmSync(join(dest, "slices"), { recursive: true, force: true });
   }
@@ -209,9 +215,21 @@ export function importShare({ home, from, cwd, allowSecrets = false, env = proce
   const slice = slices[0];
   const origins = (slice.origins || []).map((o) => normalizeOrigin(o)).filter(Boolean);
   const bindings = loadBindings(home);
-  const dest = bindings.bindings.find((b) =>
+  const matches = bindings.bindings.filter((b) =>
     (b.origins || []).some((o) => origins.includes(normalizeOrigin(o))),
   );
+  const here = resolveBundle({ cwd, home, env, write: false });
+  const dest = (here.ok && matches.find((b) => b.id === here.data.id)) || matches[0];
+  if (matches.length > 1 && dest.id !== (here.ok && here.data.id)) {
+    return {
+      ok: false,
+      error: {
+        code: "ambiguous",
+        message: `${matches.length} projects on this computer have this share's git origin`,
+        hint: "Run `mental import` inside the clone that must get the records.",
+      },
+    };
+  }
   if (!dest) {
     return {
       ok: false,
@@ -239,7 +257,7 @@ export function importShare({ home, from, cwd, allowSecrets = false, env = proce
       },
     };
   }
-  const merged = activeStores(home, dest.id, dest).map((root) => mergeOkfTree(root, packFiles, { viaImport: slice.name || "share" }));
+  const merged = activeStores(dest, { home, env }).map((root) => mergeOkfTree(root, packFiles, { viaImport: slice.name || "share" }));
   const total = (key) => merged.reduce((n, m) => n + m[key].length, 0);
   return {
     ok: true,

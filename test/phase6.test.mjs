@@ -422,6 +422,8 @@ test("doctor flags a Cursor session-start entry that went missing, and hooks on 
   assert.equal(hooksCheck(home, root).ok, false);
   assert.equal(mental(home, root, ["hooks", "on", "--json"]).status, 0);
   assert.equal(hooksCheck(home, root).ok, true);
+  writeFileSync(join(home, ".cursor", "hooks.json"), JSON.stringify({ version: 1, hooks: { sessionStart: [{ command: "mental hooks activity cursor prompt" }] } }));
+  assert.equal(hooksCheck(home, root).ok, false, "an activity entry does not start a session");
   rmSync(join(home, ".cursor"), { recursive: true });
   assert.equal(hooksCheck(home, root).ok, true, "no Cursor on this computer is not a fault");
 });

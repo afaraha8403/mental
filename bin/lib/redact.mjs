@@ -69,7 +69,8 @@ export function redactText(input, { envValues = [] } = {}) {
     mark("token");
     return "[REDACTED:token]";
   });
-  for (const value of envValues) {
+  // The longest first, so a value that is part of another one does not leave the rest of it behind.
+  for (const value of [...envValues].sort((a, b) => b.length - a.length)) {
     if (typeof value !== "string" || value.length < 8) continue;
     if (!text.includes(value)) continue;
     text = text.split(value).join("[REDACTED:env]");
@@ -129,9 +130,12 @@ export function loadEnvSecretValues(gitRoot) {
       if (!trimmed || trimmed.startsWith("#")) continue;
       const eq = trimmed.indexOf("=");
       if (eq < 1) continue;
-      let v = trimmed.slice(eq + 1).trim();
-      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
-      if (v.length >= 8) values.push(v);
+      const raw = trimmed.slice(eq + 1).trim();
+      const quoted = /^(["'`])(.*?)\1\s*(#.*)?$/.exec(raw);
+      // Tools disagree on what `value # text` means, so both readings are secret.
+      for (const v of quoted ? [quoted[2]] : [raw, raw.replace(/\s+#.*$/, "")]) {
+        for (const form of [v, v.replace(/\s+/g, " ")]) if (form.length >= 8 && !values.includes(form)) values.push(form);
+      }
     }
   }
   return values;

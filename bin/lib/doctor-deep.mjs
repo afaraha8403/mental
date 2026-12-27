@@ -19,12 +19,12 @@ const MIN_TAG_FILES = 3;
 const BODY_CHARS = 400;
 const TITLES_IN_CONTEXT = 12;
 
-/** @param {{ title: string, description?: string, body: string }} c */
-function brief(c) {
+/** @param {{ title: string, description?: string, body: string }} c @param {(text: string) => string} clean */
+function brief(c, clean = redact) {
   return {
     title: c.title,
     description: c.description || undefined,
-    excerpt: redact(c.body).slice(0, BODY_CHARS) || undefined,
+    excerpt: clean(c.body).slice(0, BODY_CHARS) || undefined,
   };
 }
 
@@ -63,7 +63,7 @@ async function staleTriage(jev, root, days, context) {
   const questions = {};
   all.forEach((s, i) => {
     const c = byPath.get(s.path);
-    items[`s${i}`] = { status: s.status, ...(c ? brief(c) : { title: s.title }) };
+    items[`s${i}`] = { status: s.status, ...(c ? brief(c, jev.clean) : { title: s.title }) };
     questions[`s${i}`] = choice(
       `Given \`recent\`, what is the state of \`items.s${i}\`?`,
       {
@@ -102,7 +102,7 @@ async function decisionConflicts(jev, root) {
   scored.sort((a, b) => b.shared - a.shared);
   const pairs = scored.slice(0, MAX_PAIRS);
   if (pairs.length === 0) return { ran: false, checks: [] };
-  const state = { pairs: Object.fromEntries(pairs.map((p, k) => [`p${k}`, { a: brief(decisions[p.i]), b: brief(decisions[p.j]) }])) };
+  const state = { pairs: Object.fromEntries(pairs.map((p, k) => [`p${k}`, { a: brief(decisions[p.i], jev.clean), b: brief(decisions[p.j], jev.clean) }])) };
   const questions = Object.fromEntries(
     pairs.map((_, k) => [
       `p${k}`,
@@ -171,7 +171,7 @@ async function untaggedTopics(jev, root) {
   const untagged = concepts.filter((c) => c.tags.length === 0).slice(0, MAX_ITEMS);
   if (vocab.length === 0 || untagged.length === 0) return { ran: false, checks: [] };
   const criteria = Object.fromEntries([...vocab.map((t) => [t, null]), ["none", "no listed topic fits"]]);
-  const state = { files: Object.fromEntries(untagged.map((c, i) => [`u${i}`, brief(c)])) };
+  const state = { files: Object.fromEntries(untagged.map((c, i) => [`u${i}`, brief(c, jev.clean)])) };
   const questions = Object.fromEntries(
     untagged.map((_, i) => [`u${i}`, choice(`Which topic fits \`files.u${i}\` best?`, criteria)]),
   );
@@ -191,9 +191,10 @@ async function secretGuard(jev, root) {
     .filter((c) => SECRETISH.test(`${c.title}\n${c.description}\n${c.body}`))
     .slice(0, MAX_ITEMS);
   if (cand.length === 0) return { ran: false, checks: [] };
+  const clean = jev.clean ?? redact;
   const state = {
     files: Object.fromEntries(
-      cand.map((c, i) => [`f${i}`, { title: redact(c.title), excerpt: redact(`${c.description} ${c.body}`).slice(0, BODY_CHARS) }]),
+      cand.map((c, i) => [`f${i}`, { title: clean(c.title), excerpt: clean(`${c.description} ${c.body}`).slice(0, BODY_CHARS) }]),
     ),
   };
   const questions = Object.fromEntries(

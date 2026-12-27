@@ -379,10 +379,10 @@ export async function cmdDoctor(args, io = {}) {
   }
 
   if (home && !args.flags?.offline) {
-    const jev = getJev(home, env, { cwd: args.cwd });
+    const jev = getJev(home, env, { cwd: args.cwd, root: args.dir });
     if (jev) {
       const bundle = resolved.ok && isBundleRoot(resolved.data) ? resolved.data : null;
-      const slice = Boolean(bundle) && (bundle.mode !== "personal" || jev.personal);
+      const slice = Boolean(bundle) && jev.mayRead(bundle.root);
       checks.push(
         ...(await deepChecks({
           jev,
