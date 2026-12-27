@@ -4,7 +4,7 @@
  */
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { retryTransient } from "./atomic.mjs";
+import { retryTransient, withFileLock } from "./atomic.mjs";
 import { canonicalPath, findGitRoot, isInsideDir } from "./git.mjs";
 import { loadBindings, projectSliceDir, userMentalDir, isPortableSliceId } from "./bindings.mjs";
 import { listConflictCopies, listPackedOkfFiles, mergeOkfTree, restoreConflictCopies } from "./okf.mjs";
@@ -17,8 +17,11 @@ export const BACKUP_MANIFEST = "backup.json";
 export const OTHER_VERSIONS = "other-versions";
 
 /** The new backup while it is made, and the last one while the new one takes its place. */
-const STAGING = "new-backup";
-export const PREVIOUS = "previous-backup";
+const STAGING = ".mental-new-backup";
+export const PREVIOUS = ".mental-previous-backup";
+const LOCK = ".mental-backup.lock";
+/** A large backup on a slow disk takes longer than the locks for single files allow. */
+const LOCK_STALE_MS = 10 * 60 * 1000;
 
 /** Reads `backup.json` of a folder. @param {string} dir @returns {any} null when it is missing or damaged */
 export function readManifest(dir) {
@@ -26,6 +29,47 @@ export function readManifest(dir) {
     return JSON.parse(readFileSync(join(dir, BACKUP_MANIFEST), "utf8"));
   } catch {
     return null;
+  }
+}
+
+/**
+ * Runs a backup into, or a restore from, a folder while no other one uses it.
+ * @template T
+ * @param {string} dir
+ * @param {() => T} fn
+ * @returns {T | { ok: false, error: { code: string, message: string } }}
+ */
+export function withBackupFolder(dir, fn) {
+  const lock = join(dir, LOCK);
+  let entered = false;
+  const run = () =>
+    withFileLock(
+      lock,
+      () => {
+        entered = true;
+        return fn();
+      },
+      { waitMs: 2000, staleMs: LOCK_STALE_MS },
+    );
+  try {
+    return run();
+  } catch (err) {
+    if (entered) throw err;
+    // A folder that nobody can write to, such as a read-only disk, cannot change during a restore either.
+    if (/** @type {any} */ (err)?.code !== "lock") return fn();
+    if (ownerRuns(lock)) return { ok: false, error: { code: "busy", message: `Another backup or restore uses ${dir} now. Try again when it is done.` } };
+    rmSync(lock, { force: true });
+    return run();
+  }
+}
+
+/** False when the process that made the lock was stopped. @param {string} lock */
+function ownerRuns(lock) {
+  try {
+    process.kill(Number(readFileSync(lock, "utf8")) || process.pid, 0);
+    return true;
+  } catch (err) {
+    return /** @type {any} */ (err)?.code === "EPERM";
   }
 }
 
@@ -54,27 +98,36 @@ export function packHome({ home, out, cwd, env = process.env, now = new Date() }
     };
   }
 
+  if (existsSync(dest) && !statSync(dest).isDirectory()) return { ok: false, error: { code: "usage", message: "--out is a file. Choose a folder." } };
+  try {
+    return withBackupFolder(dest, () => packInto({ home, dest, store, cwd, env, now }));
+  } catch (err) {
+    // A record that cannot be read must not be missing from a backup that says it worked.
+    const at = /** @type {any} */ (err);
+    if (at?.syscall && at.path) return { ok: false, error: { code: "read", message: `The backup stopped, and the last one is unchanged: ${at.message}` } };
+    throw err;
+  }
+}
+
+/** @param {{ home: string, dest: string, store: string, cwd: string, env: NodeJS.ProcessEnv, now: Date }} opts */
+function packInto({ home, dest, store, cwd, env, now }) {
   const data = loadBindings(home);
-  const personalFiles = listPackedOkfFiles(store);
+  const personalFiles = listPackedOkfFiles(store, { strict: true });
   const personalConflicts = listConflictCopies(store);
   if (data.bindings.length === 0 && personalFiles.size === 0 && personalConflicts.size === 0) {
     return { ok: false, error: { code: "usage", message: "nothing to backup (empty Mental home)" } };
   }
 
-  let last = null;
-  if (existsSync(dest)) {
-    if (!statSync(dest).isDirectory()) return { ok: false, error: { code: "usage", message: "--out is a file. Choose a folder." } };
-    settle(dest);
-    last = [dest, join(dest, PREVIOUS)].find((dir) => existsSync(join(dir, BACKUP_MANIFEST))) ?? null;
-    if (!last && readdirSync(dest).some((name) => name !== STAGING)) {
-      return {
-        ok: false,
-        error: { code: "usage", message: "--out is not empty and is not a Mental backup (missing backup.json)" },
-      };
-    }
-    if (last && readManifest(last)?.kind === "share") {
-      return { ok: false, error: { code: "usage", message: "--out holds a hand-over from `mental handoff --share`. Choose another folder for the backup." } };
-    }
+  settle(dest);
+  const last = existsSync(join(dest, BACKUP_MANIFEST)) ? dest : null;
+  if (!last && (existsSync(dest) ? readdirSync(dest) : []).some((name) => name !== STAGING && name !== LOCK)) {
+    return {
+      ok: false,
+      error: { code: "usage", message: "--out is not empty and is not a Mental backup (missing backup.json)" },
+    };
+  }
+  if (last && readManifest(last)?.kind === "share") {
+    return { ok: false, error: { code: "usage", message: "--out holds a hand-over from `mental handoff --share`. Choose another folder for the backup." } };
   }
   claimHere({ home, env, cwd });
   const work = join(dest, STAGING);
@@ -101,17 +154,16 @@ export function packHome({ home, out, cwd, env = process.env, now = new Date() }
         return;
       }
     };
-    /** Adds the records of one store. `every`: also keep a version that is only older. */
-    const add = (store, every = true) => {
-      const records = listPackedOkfFiles(store);
+    /** Adds the records of one store. */
+    const add = (store, name = (rel) => differs.add(rel)) => {
+      const records = listPackedOkfFiles(store, { strict: true });
       const had = new Map([...records.keys()].filter((rel) => existsSync(at(rel))).map((rel) => [rel, readFileSync(at(rel))]));
       mergeOkfTree(sliceDir, records);
       for (const [rel, was] of had) {
         const [now, theirs] = [readFileSync(at(rel)), readFileSync(/** @type {string} */ (records.get(rel)))];
         const journal = rel.startsWith("journal/") && rel.endsWith(".md");
         if (theirs.equals(was) || (journal && journalHolds(at(rel), /** @type {string} */ (records.get(rel))))) continue;
-        if (!every && !journal && now.equals(was)) continue;
-        differs.add(rel);
+        name(rel);
         archive(rel, journal || now.equals(was) ? theirs : was);
       }
       restoreConflictCopies(sliceDir, listConflictCopies(store));
@@ -120,7 +172,8 @@ export function packHome({ home, out, cwd, env = process.env, now = new Date() }
     for (const store of [...localStores(b, { home, env, cwd }), projectSliceDir(home, b.id)]) add(store);
     const notRead = unreadStores(b, { home, env });
     if (last && notRead.length) {
-      add(join(last, "slices", b.id), false);
+      // An older version can be the only one of the clone that is away. It is kept without a word, because it is most often just the text before an edit.
+      add(join(last, "slices", b.id), () => {});
       const others = join(last, OTHER_VERSIONS, b.id);
       for (const n of existsSync(others) ? readdirSync(others) : []) for (const [rel, abs] of listPackedOkfFiles(join(others, n))) archive(rel, readFileSync(abs));
     }
@@ -175,15 +228,19 @@ function setAside(dest) {
   move(join(previous, LEAVING), join(previous, BACKUP_MANIFEST));
 }
 
-/** Finishes what an earlier backup into this folder left half done. */
-function settle(dest) {
+/** Finishes what an earlier backup into this folder left half done, or puts the last whole one back. @param {string} dest */
+export function settle(dest) {
   const previous = join(dest, PREVIOUS);
   if (existsSync(join(previous, LEAVING))) setAside(dest);
+  if (!existsSync(join(dest, BACKUP_MANIFEST)) && existsSync(join(dest, STAGING, BACKUP_MANIFEST))) swapIn(dest, join(dest, STAGING));
   else if (existsSync(join(dest, BACKUP_MANIFEST))) rmSync(previous, { recursive: true, force: true });
-  else if (existsSync(join(previous, BACKUP_MANIFEST))) for (const part of PARTS) rmSync(join(dest, part), { recursive: true, force: true });
+  else if (existsSync(join(previous, BACKUP_MANIFEST))) {
+    for (const part of PARTS) if (existsSync(join(previous, part))) rmSync(join(dest, part), { recursive: true, force: true });
+    swapIn(dest, previous);
+  }
 }
 
-/** Replaces the backup in `dest` by the finished one in `work`. */
+/** Replaces the backup in `dest` by the whole one in `work`. */
 function swapIn(dest, work) {
   if (existsSync(join(dest, BACKUP_MANIFEST))) setAside(dest);
   for (const part of [...PARTS, BACKUP_MANIFEST]) move(join(work, part), join(dest, part));

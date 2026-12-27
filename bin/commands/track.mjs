@@ -301,7 +301,7 @@ export function cmdTrack(args, io = {}) {
             : feat.on.includes(b.id) || feat.default === "on"
           : false;
         if (!on) continue;
-        const root = pulseRootForBinding(home, b, args.env) || projectSliceDir(home, b.id);
+        const root = pulseRootForBinding(home, b) || projectSliceDir(home, b.id);
         const rep = reportTime(root, {
           since,
           until,

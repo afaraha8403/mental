@@ -1351,14 +1351,15 @@ export const OKF_PACK_DIRS = ["journal", "decisions", "attention", "notes"];
 /**
  * Map of posix-relative OKF paths → absolute files under a bundle root.
  * @param {string} root
+ * @param {{ strict?: boolean }} [opts] strict: throw when a folder cannot be read, instead of leaving it out
  * @returns {Map<string, string>}
  */
-export function listPackedOkfFiles(root) {
+export function listPackedOkfFiles(root, { strict = false } = {}) {
   /** @type {Map<string, string>} */
   const out = new Map();
   if (!root || !existsSync(root)) return out;
   for (const dir of OKF_PACK_DIRS) {
-    walkPacked(join(root, dir), dir, out);
+    walkPacked(join(root, dir), dir, out, strict);
   }
   return out;
 }
@@ -1417,12 +1418,13 @@ export function restoreConflictCopies(destRoot, packFiles, { dryRun = false } = 
  * @param {string} rel
  * @param {Map<string, string>} out
  */
-function walkPacked(abs, rel, out) {
+function walkPacked(abs, rel, out, strict) {
   if (!existsSync(abs)) return;
   let entries;
   try {
     entries = readdirSync(abs, { withFileTypes: true });
-  } catch {
+  } catch (err) {
+    if (strict) throw err;
     return;
   }
   for (const ent of entries) {
@@ -1430,7 +1432,7 @@ function walkPacked(abs, rel, out) {
     if (isTimeSidecarName(ent.name)) continue;
     const nextAbs = join(abs, ent.name);
     const nextRel = `${rel}/${ent.name}`;
-    if (ent.isDirectory()) walkPacked(nextAbs, nextRel, out);
+    if (ent.isDirectory()) walkPacked(nextAbs, nextRel, out, strict);
     else if (ent.isFile()) out.set(nextRel, nextAbs);
   }
 }
@@ -1549,7 +1551,13 @@ function conceptTimeFromText(abs, text) {
  * @param {string} packAbs
  * @returns {{ changed: boolean, refused?: boolean }} `refused`: the two files cannot be merged as text
  */
-export function mergeJournalFile(destAbs, packAbs, { dryRun = false, viaImport = "" } = {}) {
+export function mergeJournalFile(destAbs, packAbs, opts = {}) {
+  // The lock of `appendJournal`, so an entry that another session writes now is not lost.
+  return opts.dryRun ? mergeJournalDay(destAbs, packAbs, opts) : withFileLock(`${destAbs}.lock`, () => mergeJournalDay(destAbs, packAbs, opts));
+}
+
+/** @type {typeof mergeJournalFile} */
+function mergeJournalDay(destAbs, packAbs, { dryRun = false, viaImport = "" } = {}) {
   const [destBytes, packBytes] = [destAbs, packAbs].map((f) => readFileSync(f));
   // A byte that is not UTF-8 would come back as another one.
   if (!isUtf8(destBytes) || !isUtf8(packBytes)) return { changed: false, refused: !destBytes.equals(packBytes) };

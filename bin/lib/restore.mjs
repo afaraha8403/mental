@@ -4,7 +4,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { BACKUP_MANIFEST, BACKUP_VERSION, PREVIOUS } from "./backup.mjs";
+import { BACKUP_MANIFEST, BACKUP_VERSION, PREVIOUS, settle, withBackupFolder } from "./backup.mjs";
 import {
   adoptPortableIdentity,
   isPortableSliceId,
@@ -38,6 +38,19 @@ export function restoreHome({ home, from, cwd, replace = false, confirm = "", dr
     };
   }
   const abs = resolve(cwd, from);
+  if (!existsSync(abs)) return { ok: false, error: { code: "usage", message: `not a Mental backup (missing ${BACKUP_MANIFEST}): ${abs}` } };
+  return withBackupFolder(abs, () => restoreFrom({ home, abs, cwd, replace, dryRun, env }));
+}
+
+/** @param {{ home: string, abs: string, cwd: string, replace: boolean, dryRun: boolean, env: NodeJS.ProcessEnv }} opts */
+function restoreFrom({ home, abs, cwd, replace, dryRun, env }) {
+  if (!dryRun && existsSync(join(abs, PREVIOUS))) {
+    try {
+      settle(abs);
+    } catch {
+      // On a read-only disk the folder stays as it is, and the check below names the whole backup.
+    }
+  }
   const manifestPath = join(abs, BACKUP_MANIFEST);
   if (!existsSync(manifestPath) && existsSync(join(abs, PREVIOUS))) {
     return { ok: false, error: { code: "usage", message: `The last backup into ${abs} stopped halfway. The one before it is in ${join(abs, PREVIOUS)}. Run \`mental backup\` again, or restore from that folder.` } };

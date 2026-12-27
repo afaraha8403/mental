@@ -44,7 +44,7 @@ mental doctor
 ```
 
 ```text
-0.17.2
+0.17.3
 OK home: /home/ada
 OK git: git on PATH
 …

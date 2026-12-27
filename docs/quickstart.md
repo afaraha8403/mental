@@ -14,7 +14,7 @@ mental --version
 ```
 
 ```text
-0.17.2
+0.17.3
 ```
 
 Run `mental doctor` to set up the agent files in your home folder and check the install. `mental --version` skips setup. For shell installers, editor plugins, or custom setup, see [Install and upgrade](install.md).

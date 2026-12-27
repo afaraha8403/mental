@@ -1,10 +1,10 @@
 /**
  * Where the records of one project are on this computer: the home slice, and an opted-in `./.mental` in each clone.
  */
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { isUtf8 } from "node:buffer";
 import { basename, dirname, join } from "node:path";
-import { isPortableSliceId, projectSliceDir, readMentalId, readStoreId } from "./bindings.mjs";
+import { isPortableSliceId, loadBindings, projectSliceDir, readMentalId, readStoreId } from "./bindings.mjs";
 import { gitFacts } from "./git-facts.mjs";
 import { canonicalPath, isInsideDir, normalizeOrigin } from "./git.mjs";
 import { isOptedInLocal } from "./import-legacy.mjs";
@@ -12,7 +12,7 @@ import { hopIdentity, journalHops, mergeJournalFile, parseFrontmatter } from "./
 import { resolveBundle } from "./resolve.mjs";
 import { TIME_DB, backupTimeDb, hoursMissingFrom, isTimeSidecarName } from "./time.mjs";
 
-/** @typedef {{ id: string, store?: string, origins?: string[], paths?: string[] }} Binding */
+/** @typedef {{ id: string, store?: string, stores?: Array<{ path: string, ino: number }>, origins?: string[], paths?: string[] }} Binding */
 /** @typedef {{ home: string, env?: NodeJS.ProcessEnv, cwd?: string }} Context `cwd` adds the clone where the command runs, which can have a new name */
 
 /**
@@ -71,16 +71,19 @@ export function claimHere({ home, env = process.env, cwd }) {
 }
 
 /**
- * The folders that had a local store of this project which cannot be read now: the clone is gone,
- * or the store in it belongs to another project.
+ * The folders that had a local store of this project which cannot be read now: the clone is gone or has no store
+ * any more, or the store in it belongs to another project.
  * @param {Binding} binding
  * @param {Context} ctx
  * @returns {string[]}
  */
-export const unreadStores = (binding, ctx) =>
-  (binding.paths ?? []).filter((p) =>
-    isOptedInLocal(join(p, ".mental")) ? ownsStore(binding, p, ctx) === "no" : binding.store === "local" && !existsSync(join(p, ".git")),
-  );
+export function unreadStores(binding, ctx) {
+  const noted = (binding.stores ?? []).map((s) => s.path);
+  const foreign = (p) => isOptedInLocal(join(p, ".mental")) && ownsStore(binding, p, ctx) === "no";
+  // Before 0.17.3 a project only knew that it had a local store, not where.
+  const gone = noted.length ? noted.filter((p) => !isOptedInLocal(join(p, ".mental"))) : (binding.paths ?? []).filter((p) => binding.store === "local" && !existsSync(join(p, ".git")));
+  return [...new Set([...gone, ...[...noted, ...(binding.paths ?? [])].filter(foreign)])];
+}
 
 /** Every store that can hold hours of the project, also a home slice that no clone reads any more. @param {Binding} binding @param {Context} ctx */
 export const hourStores = (binding, ctx) => [projectSliceDir(ctx.home, binding.id), ...localStores(binding, ctx)].filter((root) => existsSync(join(root, TIME_DB)));
@@ -89,7 +92,9 @@ export const hourStores = (binding, ctx) => [projectSliceDir(ctx.home, binding.i
 export function idOfStore(home, root) {
   const abs = canonicalPath(root);
   const id = basename(abs);
-  return isPortableSliceId(id) && canonicalPath(projectSliceDir(home, id)) === abs ? id : readStoreId(dirname(root));
+  return isPortableSliceId(id) && canonicalPath(projectSliceDir(home, id)) === abs
+    ? id
+    : readStoreId(dirname(root)) ?? loadBindings(home).bindings.find((b) => (b.paths ?? []).some((p) => canonicalPath(join(p, ".mental")) === abs))?.id ?? null;
 }
 
 /**
@@ -194,7 +199,17 @@ export function copyHomeRecords(slice, dest) {
     }
     const same = found !== undefined && readFileSync(target).equals(readFileSync(source));
     if (same) continue;
-    if (!found || completes(source, target)) {
+    if (!found) {
+      try {
+        // Another session can write this record at the same moment, and its text stays.
+        copyFileSync(source, target, constants.COPYFILE_EXCL);
+        copied.push(rel);
+      } catch {
+        differs.push(rel);
+      }
+      continue;
+    }
+    if (completes(source, target)) {
       cpSync(source, target);
       copied.push(rel);
       continue;

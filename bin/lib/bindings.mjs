@@ -1,7 +1,7 @@
 /**
  * UUID bindings: identity survives path change. Origin is a hint, not the id.
  */
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { retryTransient, writeAtomic, withFileLock } from "./atomic.mjs";
@@ -453,8 +453,8 @@ function resolveOrCreateBindingInner({
     }
     if (here.length === 1 || hits.length === 1) {
       const hit = here[0] || hits[0];
-      const changed = appendHints(hit, { origin: originN, path: absRoot, now, moved: storeId === hit.id });
-      const reclaimed = reclaimPath(data, hit.id, absRoot, now);
+      const changed = appendHints(hit, { origin: originN, path: absRoot, now });
+      const reclaimed = reclaimPath(home, data, hit.id, absRoot, now);
       if (write && (changed || reclaimed)) saveBindings(home, data);
       return {
         ok: true,
@@ -469,7 +469,7 @@ function resolveOrCreateBindingInner({
 
   const own = storeId ? byId(storeId) : undefined;
   if (own && (matchesPath(own, absRoot) || !(own.paths || []).some((p) => existsSync(p)))) {
-    const changed = appendHints(own, { origin: originN, path: absRoot, now, moved: true });
+    const changed = appendHints(own, { origin: originN, path: absRoot, now });
     if (write && changed) saveBindings(home, data);
     return { ok: true, id: own.id, created: false, reason: "matched the id in ./.mental", binding: own, pending: changed };
   }
@@ -529,8 +529,9 @@ function resolveOrCreateBindingInner({
     paths: [absRoot],
     updatedAt: now,
   };
+  noteStore(binding, absRoot);
   bindings.push(binding);
-  if (storeId) reclaimPath(data, id, absRoot, now);
+  if (storeId) reclaimPath(home, data, id, absRoot, now);
   saveBindings(home, data);
   // Do not write `.mental-id` here: `where` must not drop files into a
   // worktree that may be public. Identity lives in bindings.json; remap
@@ -549,31 +550,50 @@ function resolveOrCreateBindingInner({
  * bindings (git-init-by-path orphan) so identity merges instead of forking.
  * @returns {boolean} whether anything changed
  */
-function reclaimPath(data, keepId, absPath, now) {
+function reclaimPath(home, data, keepId, absPath, now) {
   const want = resolve(absPath);
   let changed = false;
   data.bindings = data.bindings.filter((b) => {
-    if (b.id === keepId) return true;
-    const before = (b.paths || []).length;
-    b.paths = (b.paths || []).filter((p) => resolve(p) !== want);
-    if (b.paths.length !== before) {
-      b.updatedAt = now;
-      changed = true;
-    }
-    if ((b.paths || []).length === 0 && (b.origins || []).length === 0) {
-      changed = true;
-      return false;
-    }
-    return true;
+    if (b.id === keepId || !dropPath(b, want)) return true;
+    b.updatedAt = now;
+    changed = true;
+    // Without a path and an origin nothing finds the project again, but its records can still be there.
+    return b.paths.length > 0 || (b.origins || []).length > 0 || existsSync(join(projectSliceDir(home, b.id), "index.md"));
   });
   return changed;
 }
 
+/** Forgets a clone folder of a binding. @returns {boolean} whether it was there */
+function dropPath(binding, abs) {
+  const keep = (p) => resolve(p) !== abs;
+  const known = (binding.paths || []).some((p) => !keep(p));
+  if (known) binding.paths = binding.paths.filter(keep);
+  if (binding.stores) binding.stores = binding.stores.filter((s) => keep(s.path));
+  return known;
+}
+
 /**
- * With `moved`, the clone at `path` has the store of this project, so the one folder that is gone was its old name.
+ * Remembers where a project has a local store, so a backup can say when one is missing. A renamed folder keeps
+ * its inode number, and a copy gets a new one.
  * @returns {boolean} whether the binding mutated
  */
-function appendHints(binding, { origin, path, now, moved = false }) {
+function noteStore(binding, abs) {
+  let ino;
+  try {
+    ino = statSync(dirname(storeMarker(abs))).ino;
+  } catch {
+    return false;
+  }
+  if (!existsSync(storeMarker(abs)) || (binding.stores || []).some((s) => s.path === abs && s.ino === ino)) return false;
+  for (const old of (binding.stores || []).filter((s) => s.ino === ino && !existsSync(s.path))) dropPath(binding, resolve(old.path));
+  binding.stores = [...(binding.stores || []).filter((s) => s.path !== abs), { path: abs, ino }];
+  return true;
+}
+
+/**
+ * @returns {boolean} whether the binding mutated
+ */
+function appendHints(binding, { origin, path, now }) {
   let changed = false;
   if (origin && !(binding.origins || []).includes(origin)) {
     binding.origins = [...(binding.origins || []), origin];
@@ -583,10 +603,10 @@ function appendHints(binding, { origin, path, now, moved = false }) {
     const abs = resolve(path);
     const has = (binding.paths || []).some((p) => resolve(p) === abs);
     if (!has) {
-      const gone = moved ? (binding.paths || []).filter((p) => !existsSync(p)) : [];
-      binding.paths = [...(binding.paths || []).filter((p) => gone.length !== 1 || p !== gone[0]), abs];
+      binding.paths = [...(binding.paths || []), abs];
       changed = true;
     }
+    if (noteStore(binding, abs)) changed = true;
   }
   if (changed) binding.updatedAt = now;
   return changed;
@@ -604,9 +624,7 @@ function detachPathInner(home, absPath, { now = nowIso() } = {}) {
   const want = resolve(absPath);
   let changed = false;
   for (const b of data.bindings) {
-    const before = (b.paths || []).length;
-    b.paths = (b.paths || []).filter((p) => resolve(p) !== want);
-    if (b.paths.length !== before) {
+    if (dropPath(b, want)) {
       b.updatedAt = now;
       changed = true;
     }
@@ -666,6 +684,7 @@ function splitBindingInner({
     ...(existsSync(storeMarker(abs)) ? { store: "local" } : {}),
     updatedAt: now,
   };
+  noteStore(binding, abs);
   data.bindings.push(binding);
   saveBindings(home, data);
   writeMentalId(abs, id);

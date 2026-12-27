@@ -92,9 +92,10 @@ function holderRuns(lockPath) {
  * @param {string} lockPath
  * @param {number} waitMs
  * @param {number} [deniedMs] how long to retry while Windows denies access to the lock file
+ * @param {number} [staleMs]
  * @returns {number}
  */
-function acquire(lockPath, waitMs, deniedMs = TRANSIENT_WAIT_MS) {
+function acquire(lockPath, waitMs, deniedMs = TRANSIENT_WAIT_MS, staleMs = STALE_MS) {
   mkdirSync(dirname(lockPath), { recursive: true });
   const start = Date.now();
   let deniedSince = 0;
@@ -113,7 +114,7 @@ function acquire(lockPath, waitMs, deniedMs = TRANSIENT_WAIT_MS) {
         try {
           const age = Date.now() - statSync(lockPath).mtimeMs;
           // A lock from the future is one from before the clock was set back. Its holder may still be at work.
-          if (age > STALE_MS || (age < -STALE_MS && !holderRuns(lockPath))) unlinkSync(lockPath);
+          if (age > staleMs || (age < -staleMs && !holderRuns(lockPath))) unlinkSync(lockPath);
         } catch {
           // released since the open above, or not deletable yet: the next round decides
         }
@@ -149,12 +150,12 @@ function release(lockPath, fd) {
  * @template T
  * @param {string} lockPath
  * @param {() => T} fn
- * @param {{ waitMs?: number, deniedMs?: number }} [opts] waitMs: how long to wait for another holder;
- *   deniedMs: how long to retry while Windows denies access to the lock file
+ * @param {{ waitMs?: number, deniedMs?: number, staleMs?: number }} [opts] waitMs: how long to wait for another holder;
+ *   deniedMs: how long to retry while Windows denies access to the lock file; staleMs: for work that can take longer than 30 s
  * @returns {T}
  * @throws {Error} With `code: "lock"` when the lock stays busy.
  */
-export function withFileLock(lockPath, fn, { waitMs = LOCK_WAIT_MS, deniedMs } = {}) {
+export function withFileLock(lockPath, fn, { waitMs = LOCK_WAIT_MS, deniedMs, staleMs } = {}) {
   const depth = held.get(lockPath) || 0;
   if (depth > 0) {
     held.set(lockPath, depth + 1);
@@ -166,7 +167,7 @@ export function withFileLock(lockPath, fn, { waitMs = LOCK_WAIT_MS, deniedMs } =
       else held.set(lockPath, next);
     }
   }
-  const fd = acquire(lockPath, waitMs, deniedMs);
+  const fd = acquire(lockPath, waitMs, deniedMs, staleMs);
   held.set(lockPath, 1);
   try {
     writeFileSync(fd, String(process.pid));

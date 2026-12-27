@@ -4,10 +4,9 @@
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { loadBindings, projectSliceDir } from "./bindings.mjs";
+import { loadBindings, projectSliceDir, readMentalId, readStoreId } from "./bindings.mjs";
 import { isOptedInLocal } from "./import-legacy.mjs";
 import { primeGlance, withBundleMeta } from "./meta-cache.mjs";
-import { ownsStore } from "./stores.mjs";
 import { latestJournalHandoff, listOpenAttention, listOpenDecisions, splitAttention } from "./okf.mjs";
 import { collectDelta, PULSE_TITLE_CAP } from "./delta.mjs";
 import { readWatermark } from "./watermark.mjs";
@@ -17,16 +16,15 @@ import { readWatermark } from "./watermark.mjs";
  * path that still holds this project. Otherwise the home UUID slice. Missing → null (empty counts).
  * @param {string} home
  * @param {{ id?: string, store?: string, origins?: string[], paths?: string[] }} binding
- * @param {NodeJS.ProcessEnv} [env]
  * @returns {string | null}
  */
-export function pulseRootForBinding(home, binding, env = process.env) {
+export function pulseRootForBinding(home, binding) {
   if (!home || !binding?.id) return null;
   if (binding.store === "local") {
     for (const p of binding.paths || []) {
       if (!p) continue;
       const local = join(p, ".mental");
-      if (existsSync(local) && isOptedInLocal(local) && ownsStore(/** @type {any} */ (binding), p, { home, env }) !== "no") return local;
+      if (existsSync(local) && isOptedInLocal(local) && (readStoreId(p) ?? readMentalId(p) ?? binding.id) === binding.id) return local;
     }
   }
   const slice = projectSliceDir(home, binding.id);
@@ -47,7 +45,7 @@ export function collectPulseProjects(home, env = process.env) {
     return [];
   }
   return withBundleMeta({ home, env }, () => data.bindings.map((b) => {
-    const root = pulseRootForBinding(home, b, env);
+    const root = pulseRootForBinding(home, b);
     const has = Boolean(root);
     if (root) primeGlance(root);
     const handoff = has
