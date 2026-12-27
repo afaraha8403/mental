@@ -71,7 +71,10 @@ function formatRestore(data) {
     if (r.removed) bits.push(`${r.removed} removed`);
     return `  ${label}  ${r.action}  ${bits.join(", ")}`;
   };
-  const rows = data.slices.map((s) => line(s.id.slice(0, 8), s));
+  const rows = data.slices.flatMap((s) => [
+    line(s.id.slice(0, 8), s),
+    ...(s.localStores ?? []).filter((l) => l.differs.length || data.replace).map((l) => `    ${l.root}: only missing records are added${l.differs.length ? `; kept as they are there: ${l.differs.join(", ")}` : ""}`),
+  ]);
   if (data.personal) rows.push(line("personal", data.personal));
   const head = data.dryRun ? `restore preview (nothing written) <- ${data.from}` : `restore <- ${data.from}`;
   return [head, ...(rows.length ? rows : ["  (nothing)"])].join("\n");

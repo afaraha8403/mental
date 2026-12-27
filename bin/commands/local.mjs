@@ -7,18 +7,19 @@
  *
  * `--import` and `--move` copy the records of the home UUID slice into `./.mental`, also when
  * the store is already local. A record that is there already is never overwritten.
- * `--move --delete-home` then deletes the home copy, but only when every record has arrived.
+ * `--move --delete-home` then deletes the home copy, but only when every record has arrived
+ * and no other clone on this computer uses it.
  */
-import { existsSync, rmSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { findGitRoot } from "../lib/git.mjs";
 import { assertLocalIgnorable } from "../lib/ignore.mjs";
-import { bundleName, copyOkfTree, ensureSkeleton } from "../lib/okf.mjs";
+import { bundleName, ensureSkeleton } from "../lib/okf.mjs";
 import { printResult } from "../lib/output.mjs";
 import { resolveBundle } from "../lib/resolve.mjs";
-import { projectSliceDir, setBindingStore } from "../lib/bindings.mjs";
+import { loadBindings, projectSliceDir, setBindingStore } from "../lib/bindings.mjs";
 import { isOptedInLocal, markOptedInLocal } from "../lib/import-legacy.mjs";
-import { copyHomeRecords } from "../lib/stores.mjs";
+import { clonesOnHome, copyHomeRecords, deleteHomeSlice } from "../lib/stores.mjs";
 
 export function cmdLocal(args, io = {}) {
   const stdout = io.stdout ?? process.stdout;
@@ -67,17 +68,13 @@ export function cmdLocal(args, io = {}) {
   const created = !leftoverExists;
   ensureSkeleton(dest, { name: bundleName(dest, basename(destRoot)) });
 
-  const { id, mode, root } = homeWhere.data;
+  const { id } = homeWhere.data;
   const slice = id && home ? projectSliceDir(home, id) : null;
   let copied = [];
   /** @type {string[]} */
   let differs = [];
   if (doImport || doMove) {
-    // A leftover folder was normalized into the home slice a moment ago, so that copy wins over it.
-    if (mode === "home") copied = copyOkfTree(slice ?? root, dest);
-    const left = slice ? copyHomeRecords(slice, dest) : { copied: [], differs: [] };
-    copied = [...copied, ...left.copied];
-    differs = left.differs;
+    if (slice) ({ copied, differs } = copyHomeRecords(slice, dest));
   }
 
   markOptedInLocal(dest);
@@ -94,9 +91,16 @@ export function cmdLocal(args, io = {}) {
   }
 
   let purged = null;
-  if (doMove && deleteHome && slice && existsSync(slice) && slice !== dest && differs.length === 0) {
-    rmSync(slice, { recursive: true, force: true });
-    purged = slice;
+  /** @type {string[]} */
+  let usedBy = [];
+  if (doMove && deleteHome && slice && existsSync(slice) && differs.length === 0) {
+    usedBy = clonesOnHome(loadBindings(home).bindings.find((b) => b.id === id), dest, { home, env });
+    if (usedBy.length === 0) {
+      const gone = deleteHomeSlice(slice, dest);
+      if (gone.purged) purged = slice;
+      copied = [...new Set([...copied, ...gone.copied])];
+      differs = gone.differs;
+    }
   }
 
   const data = {
@@ -105,6 +109,7 @@ export function cmdLocal(args, io = {}) {
     imported: doImport || doMove,
     copied,
     differs,
+    usedBy,
     purged,
     gitRoot: gitRoot || null,
     where: where.ok ? where.data : null,
@@ -119,6 +124,8 @@ export function cmdLocal(args, io = {}) {
       const lines = [`${created ? "created" : "already present"} ${dest}`];
       if (copied.length) lines.push(`copied ${copied.join(", ")}`);
       if (purged) lines.push(`deleted ${purged}`);
+      if (usedBy.length) lines.push(`kept ${slice}: another clone uses it: ${usedBy.join(", ")}`);
+      if (doMove && deleteHome && !purged && !usedBy.length && !differs.length && slice && existsSync(slice)) lines.push(`kept ${slice}: another program uses it. Try again later.`);
       if (differs.length) lines.push(`kept ${slice}: these are different there, and nothing was overwritten: ${differs.join(", ")}`);
       return lines.join("\n");
     },

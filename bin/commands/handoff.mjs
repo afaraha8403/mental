@@ -14,6 +14,7 @@ import { isBundleRoot } from "../lib/heartbeat.mjs";
 import { stopFocusedForPark } from "../lib/time.mjs";
 import { writeExtras } from "../lib/write-meta.mjs";
 import { packProject } from "../lib/share.mjs";
+import { redactText } from "../lib/redact.mjs";
 
 function flagString(flags, key) {
   return typeof flags?.[key] === "string" ? flags[key] : null;
@@ -73,6 +74,7 @@ export function cmdHandoff(args, io = {}) {
   const home = args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
   const env = args.env ?? process.env;
   const shareDir = flagString(args.flags, "share");
+  const entry = [title, flagString(args.flags, "body") || "", resume, against ?? ""].join("\n");
   const pack = (dryRun) =>
     packProject({
       home,
@@ -85,6 +87,7 @@ export function cmdHandoff(args, io = {}) {
       noJournal: args.flags?.["no-journal"] === true,
       allowSecrets: args.flags?.["allow-secrets"] === true,
       dryRun,
+      entry: args.flags?.["no-redact"] === true ? entry : redactText(entry).text,
     });
   // Checked before the entry is written, so a refused share does not leave an entry that the next try repeats.
   const refused = shareDir ? pack(true) : null;

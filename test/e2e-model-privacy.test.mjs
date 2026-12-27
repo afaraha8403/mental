@@ -103,3 +103,43 @@ test("with `personal off`, no command sends a personal note; project notes still
   await p("search", "poolng");
   assert.ok(sent.length > 0, "a project search still asks the model");
 });
+
+test("a .env value stays here when the project is named from another folder, is a tag, has a comment behind it, or is cut", async () => {
+  const home = homeWithModel();
+  const { root } = initRepo(home, { name: "shop" });
+  const m = run(home, root);
+  const values = ["strawberry-horse", "orchardfruit", "cut-value-at-the-edge"];
+  await m("note", "--title", "Database pool", "--tag", "orchardfruit", "--body", "The password is strawberry-horse.");
+  await m("note", "--title", "Database size", "--tag", "orchardfruit", "--body", "Ten.");
+  const store = (await m("where")).data.root;
+  writeFileSync(join(store, "notes", "untagged.md"), `---\ntype: Note\ntitle: Database owner\ntimestamp: "2026-10-01T00:00:00Z"\nstatus: active\n---\n\nNobody.\n`);
+  writeFileSync(join(root, ".env"), `PASS=strawberry-horse # local\nTAG=orchardfruit\nCUT='cut-value-at-the-edge' # quoted\n`);
+  const outside = join(home, "elsewhere");
+  mkdirSync(outside, { recursive: true });
+  sent.splice(0);
+
+  await run(home, outside)("search", "database", "--rank", "--project", "shop");
+  await run(home, outside)("search", "databse", "--project", "shop");
+  await run(home, outside)("search", "database", "--rank", "--dir", store);
+  await m("retag");
+  await m("journal", "--title", "We decided on a pool", "--resume", "Next.", "--body", `${"x".repeat(580)} cut-value-at-the-edge`);
+  const text = join(outside, "talk.txt");
+  writeFileSync(text, `${"y".repeat(285)} cut-value-at-the-edge`);
+  await m("extract", text);
+
+  assert.ok(sent.length >= 5, `only ${sent.length} requests`);
+  for (const body of sent) {
+    for (const v of values) assert.ok(!body.includes(v) && !body.includes(v.slice(0, 9)), body.slice(0, 600));
+  }
+});
+
+test("with `personal off`, naming the personal store by its folder does not send it either", async () => {
+  const home = homeWithModel(false);
+  const outside = join(home, "elsewhere");
+  mkdirSync(outside, { recursive: true });
+  const m = run(home, outside);
+  await m("note", "--title", "Doctor appointment on Monday", "--tag", "health", "--body", "Bring the results.");
+  const personal = join(home, ".mental");
+  for (const args of [["search", "appointmant"], ["relink"], ["retag"], ["brief"], ["show", "notes/doctor-appointment-on-monday.md"]]) await m(...args, "--dir", personal);
+  assert.deepEqual(sent, []);
+});

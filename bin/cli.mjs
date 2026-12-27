@@ -197,7 +197,8 @@ export async function run(argv, ctx = {}) {
 
 /**
  * Ends the process after everything that was printed has left it. `process.exit` alone drops what a slow
- * reader of a pipe has not taken yet, so an agent would get half a JSON answer.
+ * reader of a pipe has not taken yet, so an agent would get half a JSON answer. Output that could not be
+ * written (a full disk) is a failure; a reader that stopped early (`| head`) is not.
  * @param {number} code
  */
 async function exitAfterOutput(code) {
@@ -206,8 +207,8 @@ async function exitAfterOutput(code) {
       stream.once("error", done);
       stream.write("", done);
     });
-  await Promise.all([flushed(process.stdout), flushed(process.stderr)]);
-  process.exit(code);
+  const failed = (await Promise.all([flushed(process.stdout), flushed(process.stderr)])).some((err) => err && err.code !== "EPIPE");
+  process.exit(failed ? code || 1 : code);
 }
 
 async function main() {

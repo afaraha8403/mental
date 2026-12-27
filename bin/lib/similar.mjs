@@ -32,7 +32,7 @@ export function withSimilar(kind, handler) {
   return (args, io = {}) => {
     const home = args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
     const env = args.env ?? process.env;
-    const jev = getJev(home, env, { cwd: args.cwd });
+    const jev = getJev(home, env, { cwd: args.cwd, root: args.dir });
     const key = jev ? keyOf(kind, args) : null;
     const texts = jev ? guardTexts(kind, args.flags) : null;
     if (!jev || (!key && !texts)) return handler(args, io);
@@ -51,7 +51,7 @@ export function withSimilar(kind, handler) {
           write: false,
         });
         // Personal-slice content stays local unless the user allowed it.
-        const skip = resolved.ok && resolved.data.mode === "personal" && !jev.personal;
+        const skip = resolved.ok && !jev.mayRead(resolved.data.root);
         const root = resolved.ok ? catalogRoot(resolved.data) : null;
         if (!skip) {
           [similar, guard] = await Promise.all([

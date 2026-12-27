@@ -385,7 +385,7 @@ export function backupTimeDb(srcFile, destFile) {
 }
 
 /**
- * True when one hours file has an interval that the other lacks or holds in an older state,
+ * True when one hours file has an interval that the other lacks or holds differently,
  * and also when either file cannot be read, because then nobody can say that the hours are safe.
  * @param {string} srcFile
  * @param {string} destFile
@@ -396,7 +396,7 @@ export function hoursMissingFrom(srcFile, destFile) {
     const opened = openTimeDb(file, { write: false });
     if (!opened.ok) return null;
     try {
-      return new Map(opened.db.prepare("SELECT id, timestamp FROM intervals").all().map((r) => [r.id, Date.parse(r.timestamp)]));
+      return new Map(opened.db.prepare("SELECT * FROM intervals").all().map((r) => [r.id, JSON.stringify(Object.entries(r).sort())]));
     } catch {
       return null;
     } finally {
@@ -405,7 +405,7 @@ export function hoursMissingFrom(srcFile, destFile) {
   });
   const [src, dest] = stamps;
   if (!src || !dest) return true;
-  return [...src].some(([id, at]) => !dest.has(id) || dest.get(id) < at);
+  return [...src].some(([id, row]) => dest.get(id) !== row);
 }
 
 export function isTimeSidecarName(name) {

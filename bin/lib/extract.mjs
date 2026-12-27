@@ -29,8 +29,9 @@ export const TARGET = {
 /**
  * Sentence-sized lines from free text, speaker labels and bullets removed.
  * @param {string} text
+ * @param {(line: string) => string} [clean] redaction, which must run before a long line is cut
  */
-export function splitLines(text) {
+export function splitLines(text, clean = redact) {
   const out = [];
   const seen = new Set();
   for (const raw of String(text || "").split(/\r?\n+/)) {
@@ -39,7 +40,7 @@ export function splitLines(text) {
       .replace(/^\s*(?:\[?\d{1,2}:\d{2}(?::\d{2})?\]?\s*)?[A-Z][\w .'-]{0,24}:\s+/, "")
       .trim();
     for (const piece of line.split(/(?<=[.!?])\s+(?=[A-Z"'(])/)) {
-      const s = piece.trim();
+      const s = clean(piece.trim());
       if (s.length < MIN_CHARS) continue;
       const clipped = s.length > MAX_CHARS ? `${s.slice(0, MAX_CHARS - 1)}…` : s;
       const key = clipped.toLowerCase();
@@ -52,11 +53,11 @@ export function splitLines(text) {
 }
 
 /**
- * @param {{ jev: { decide: Function }, text: string }} o
+ * @param {{ jev: { decide: Function, clean?: (line: string) => string }, text: string }} o
  * @returns {Promise<{ ok: boolean, reason?: string, lines: number, considered: number, proposals: Array<{ kind: string, text: string, title: string, confidence: number }>, skipped: number }>}
  */
 export async function extractResidue({ jev, text }) {
-  const all = splitLines(text);
+  const all = splitLines(text, jev.clean);
   const lines = all.slice(0, MAX_LINES);
   const out = { ok: true, lines: all.length, considered: lines.length, proposals: [], skipped: 0 };
   if (lines.length === 0) return out;

@@ -11,9 +11,11 @@
  */
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { loadBindings, projectSliceDir, userMentalDir } from "./bindings.mjs";
 import { loadConfig, resolveDecide } from "./config.mjs";
 import { PROVIDER_INFO, buildRequest, missingSetting, parseResponse, providerSettings } from "./decide-providers.mjs";
+import { canonicalPath, isInsideDir } from "./git.mjs";
 import { gitFacts } from "./git-facts.mjs";
 import { loadEnvSecretValues, redactForModel } from "./redact.mjs";
 import { cacheMentalDir } from "./watermark.mjs";
@@ -53,9 +55,10 @@ const CACHE_MAX = 500;
 /**
  * @param {string | null} home
  * @param {NodeJS.ProcessEnv} [env] used for cache/ledger location and `MENTAL_JEV_TIMEOUT_MS`; never for keys
- * @param {{ fetch?: typeof fetch, timeoutMs?: number, backoffMs?: number, provider?: string, cwd?: string }} [opts]
- *   `cwd` names the repository whose `.env` values must never be sent
- * @returns {{ clean: (text: string) => string, ask: Function, decide: Function, gate: Function, source: string, provider: string, personal: boolean } | null}
+ * @param {{ fetch?: typeof fetch, timeoutMs?: number, backoffMs?: number, provider?: string, cwd?: string, root?: string | null }} [opts]
+ *   `cwd` and `root` (the store that is read, when it is not the one of `cwd`) name the repositories whose `.env` values must never be sent
+ * @returns {{ clean: (text: string) => string, mayRead: (root: string | null | undefined) => boolean, ask: Function, decide: Function, gate: Function, source: string, provider: string, personal: boolean } | null}
+ *   `mayRead` is false for the personal store while the person keeps it from the model
  *   null when the decision model is off or unkeyed
  */
 export function getJev(home, env = process.env, opts = {}) {
@@ -75,7 +78,7 @@ export function getJev(home, env = process.env, opts = {}) {
   /** @type {string[] | null} */
   let envValues = null;
   const clean = (text) => {
-    envValues ??= loadEnvSecretValues(gitFacts(opts.cwd ?? process.cwd(), { home, env }).gitRoot);
+    envValues ??= secretFolders(home, env, opts).flatMap(loadEnvSecretValues);
     return redactForModel(text, { envValues });
   };
   // Every request passes here, so a caller that forgets to redact cannot leak a credential.
@@ -84,6 +87,7 @@ export function getJev(home, env = process.env, opts = {}) {
     source: r.source || "config",
     provider: r.provider,
     personal: r.personal,
+    mayRead: (root) => r.personal || !isPersonalStore(home, root),
     clean,
     ask: safe(askJev),
     decide: safe(decide),
@@ -91,11 +95,44 @@ export function getJev(home, env = process.env, opts = {}) {
   };
 }
 
-/** Redacts every text inside a request. Object keys stay, because answers are matched by them. */
+/** The folders whose `.env` files belong to the text that is sent. @returns {string[]} */
+function secretFolders(home, env, { cwd = process.cwd(), root = null }) {
+  const folders = [gitFacts(cwd, { home, env }).gitRoot];
+  const store = root || env.MENTAL_DIR;
+  if (store) {
+    const abs = canonicalPath(resolve(cwd, store));
+    if (basename(abs) === ".mental") folders.push(dirname(abs));
+    let bindings = [];
+    try {
+      bindings = home ? loadBindings(home).bindings : [];
+    } catch {
+      // A damaged file is reported by the commands that need it.
+    }
+    for (const b of bindings) {
+      const paths = (b.paths ?? []).map(canonicalPath);
+      if (canonicalPath(projectSliceDir(home, b.id)) === abs || paths.includes(dirname(abs))) folders.push(...paths);
+    }
+  }
+  return [...new Set(folders.filter(Boolean))];
+}
+
+/** True for `~/.mental` itself and what is in it, without the projects. */
+function isPersonalStore(home, root) {
+  if (!home || !root) return false;
+  const [store, at] = [userMentalDir(home), root].map(canonicalPath);
+  return at === store || (isInsideDir(store, at) && !isInsideDir(join(store, "projects"), at));
+}
+
+/**
+ * Redacts every text inside a request. An option of a choice is matched by its name in the answer,
+ * so an option whose name holds a secret is left out.
+ */
 function cleanDeep(value, clean) {
   if (typeof value === "string") return clean(value);
   if (Array.isArray(value)) return value.map((v) => cleanDeep(v, clean));
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, cleanDeep(v, clean)]));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).filter(([k]) => !clean(k).includes("[REDACTED")).map(([k, v]) => [k, cleanDeep(v, clean)]));
+  }
   return value;
 }
 

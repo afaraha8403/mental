@@ -1443,10 +1443,12 @@ function walkPacked(abs, rel, out) {
  * Merge pack OKF into dest without last-write-wins on journals.
  * @param {string} destRoot
  * @param {Map<string, string>} packFiles rel → abs in the archive
- * @param {{ dryRun?: boolean }} [opts] dryRun reports the same result without writing anything
- * @returns {{ wrote: string[], kept: string[], journalMerged: string[] }}
+ * @param {{ dryRun?: boolean, viaImport?: string, keepExisting?: boolean }} [opts] dryRun reports the same result
+ *   without writing anything; keepExisting also keeps a file that is older than the one in the archive
+ * @returns {{ wrote: string[], kept: string[], journalMerged: string[], differs: string[] }} `differs` names the kept
+ *   and the replaced files that did not say the same as the archive
  */
-export function mergeOkfTree(destRoot, packFiles, { dryRun = false, viaImport = "" } = {}) {
+export function mergeOkfTree(destRoot, packFiles, { dryRun = false, viaImport = "", keepExisting = false } = {}) {
   if (!dryRun) mkdirSync(destRoot, { recursive: true });
   const destFiles = listPackedOkfFiles(destRoot);
   /** @type {string[]} */
@@ -1455,6 +1457,8 @@ export function mergeOkfTree(destRoot, packFiles, { dryRun = false, viaImport = 
   const kept = [];
   /** @type {string[]} */
   const journalMerged = [];
+  /** @type {string[]} */
+  const differs = [];
   const rels = new Set([...destFiles.keys(), ...packFiles.keys()]);
   for (const rel of rels) {
     const destAbs = destFiles.get(rel);
@@ -1474,14 +1478,15 @@ export function mergeOkfTree(destRoot, packFiles, { dryRun = false, viaImport = 
       else kept.push(rel);
       continue;
     }
-    if (packConceptNewer(destAbs, packAbs)) {
+    if (!readFileSync(destAbs).equals(readFileSync(packAbs))) differs.push(rel);
+    if (!keepExisting && packConceptNewer(destAbs, packAbs)) {
       if (!dryRun) copyPackedFile(packAbs, destAbs);
       wrote.push(rel);
     } else {
       kept.push(rel);
     }
   }
-  return { wrote, kept, journalMerged };
+  return { wrote, kept, journalMerged, differs };
 }
 
 /**
@@ -1582,10 +1587,9 @@ export function mergeJournalFile(destAbs, packAbs, { dryRun = false, viaImport =
     writeAtomic(destAbs, mark(destRaw, dest.body));
     return { changed: true };
   }
-  const preamble = journalPreamble(dest.body);
-  const destBlocks = destHops.map((h) => `## ${h.heading}\n${h.body.replace(/\s+$/, "")}`).join("\n\n");
   const extraBlocks = extra.map((h) => `## ${h.heading}\n${h.body.replace(/\s+$/, "")}`).join("\n\n");
-  const nextBody = [preamble.replace(/\s+$/, ""), destBlocks, extraBlocks].filter(Boolean).join("\n\n") + "\n";
+  // The day stays as it is and only grows, so text that is not a well-formed entry is not lost.
+  const nextBody = [dest.body.trim(), extraBlocks].filter(Boolean).join("\n\n") + "\n";
   writeAtomic(destAbs, mark(rewriteJournal(destRaw, nextBody, new Date()), nextBody));
   return { changed: true };
 }
@@ -1625,13 +1629,6 @@ function normHopBody(body) {
 function backupHopHeading(heading) {
   if (/\s+\(from backup\)$/.test(heading)) return heading;
   return `${heading} (from backup)`;
-}
-
-/** @param {string} body */
-function journalPreamble(body) {
-  const idx = String(body || "").search(/^## /m);
-  if (idx < 0) return String(body || "").trim();
-  return String(body).slice(0, idx).trim();
 }
 
 /**

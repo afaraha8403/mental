@@ -3,9 +3,9 @@
  */
 import { findGitRoot, getRemoteUrl } from "../lib/git.mjs";
 import { loadBindings, projectSliceDir, splitBinding } from "../lib/bindings.mjs";
-import { bundleName, copyOkfTree, ensureSkeleton } from "../lib/okf.mjs";
-import { pulseRootForBinding } from "../lib/pulse.mjs";
+import { bundleName, copyOkfTree, ensureSkeleton, listPackedOkfFiles } from "../lib/okf.mjs";
 import { resolveBundle } from "../lib/resolve.mjs";
+import { localStores } from "../lib/stores.mjs";
 import { printResult } from "../lib/output.mjs";
 
 export function cmdSplit(args, io = {}) {
@@ -39,7 +39,18 @@ export function cmdSplit(args, io = {}) {
     return 1;
   }
   const fromId = prior.ok ? prior.data.id : forkOf;
-  const fromRoot = prior.ok ? prior.data.root : pulseRootForBinding(home, loadBindings(home).bindings.find((b) => b.id === forkOf));
+  const original = prior.ok ? null : loadBindings(home).bindings.find((b) => b.id === forkOf);
+  const fromRoot = prior.ok
+    ? prior.data.root
+    : [...localStores(original, { home, env }), projectSliceDir(home, forkOf)].find((root) => listPackedOkfFiles(root).size > 0);
+  if (copy && !fromRoot) {
+    printResult(stdout, args, false, undefined, {
+      code: "not-found",
+      message: `This computer has no records of ${original?.name || forkOf} to copy.`,
+      hint: "Run `mental split` without --copy for an empty project.",
+    });
+    return 1;
+  }
 
   const origin = getRemoteUrl(gitRoot, "origin", { env });
   const split = splitBinding({ home, gitRoot, origin });

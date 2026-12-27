@@ -168,8 +168,8 @@ export function cmdSearch(args, io = {}) {
 
   if (found.hits.length > 0 || !root) {
     if (args.flags?.rank === true && root && found.hits.length > 1) {
-      const rj = getJev(home, env, { cwd: args.cwd });
-      if (rj && !(!single?.id && resolved.data.mode === "personal" && !rj.personal)) {
+      const rj = getJev(home, env, { cwd: args.cwd, root });
+      if (rj?.mayRead(root)) {
         return rerankHits({ jev: rj, queries, hits: found.hits })
           .catch(() => null)
           .then((r) => (r && r.ok ? finish({ ...found, hits: r.hits }, { ranked: true, via: "jev", ...(r.intent ? { intent: r.intent } : {}) }) : finish(found)));
@@ -178,13 +178,12 @@ export function cmdSearch(args, io = {}) {
     return finish(found);
   }
 
-  const jev = getJev(home, env, { cwd: args.cwd });
+  const jev = getJev(home, env, { cwd: args.cwd, root });
   if (!jev) {
     const hint = jevHint({ home, env, surface: "search" });
     return finish(found, hint ? { jev: hint } : {});
   }
-  // The personal records have no project id; naming a project from outside a repository is not personal.
-  if (!single.id && resolved.data.mode === "personal" && !jev.personal) return finish(found);
+  if (!jev.mayRead(root)) return finish(found);
   // Async only on this path so keyless and hit-bearing searches stay synchronous.
   return recoverSearch({
     jev,

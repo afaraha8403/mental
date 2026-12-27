@@ -496,7 +496,7 @@ export function hooksNeedRewrite(home, env, opts) {
   const hookEnv = effectiveClaudeEnv(home, env, opts?.platform);
   const activity = activityHooksWanted(home);
   const cursor = readJson(cursorHooksPath(home), null);
-  if (existsSync(dirname(cursorHooksPath(home))) && !commandsIn(cursor?.hooks?.sessionStart).some(isMentalCommand)) return true;
+  if (existsSync(dirname(cursorHooksPath(home))) && !commandsIn(cursor?.hooks?.sessionStart).some(isSessionStartCommand)) return true;
   if (cursor?.hooks && typeof cursor.hooks === "object") {
     const cursorEvents = ACTIVITY_HOOKS[HOST_VIA.cursor];
     const mental = ["sessionStart", ...cursorEvents.map((h) => h.event)]
