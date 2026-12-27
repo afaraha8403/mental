@@ -80,9 +80,10 @@ export function writeAtomic(file, contents, opts = {}) {
  * @param {string} lockPath
  * @param {number} waitMs
  * @param {number} [deniedMs] how long to retry while Windows denies access to the lock file
+ * @param {number} [staleMs]
  * @returns {number}
  */
-function acquire(lockPath, waitMs, deniedMs = TRANSIENT_WAIT_MS) {
+function acquire(lockPath, waitMs, deniedMs = TRANSIENT_WAIT_MS, staleMs = STALE_MS) {
   mkdirSync(dirname(lockPath), { recursive: true });
   const start = Date.now();
   let deniedSince = 0;
@@ -99,7 +100,7 @@ function acquire(lockPath, waitMs, deniedMs = TRANSIENT_WAIT_MS) {
       } else if (code === "EEXIST") {
         deniedSince = 0;
         try {
-          if (Date.now() - statSync(lockPath).mtimeMs > STALE_MS) unlinkSync(lockPath);
+          if (Date.now() - statSync(lockPath).mtimeMs > staleMs) unlinkSync(lockPath);
         } catch {
           // released since the open above, or not deletable yet: the next round decides
         }
@@ -135,12 +136,12 @@ function release(lockPath, fd) {
  * @template T
  * @param {string} lockPath
  * @param {() => T} fn
- * @param {{ waitMs?: number, deniedMs?: number }} [opts] waitMs: how long to wait for another holder;
- *   deniedMs: how long to retry while Windows denies access to the lock file
+ * @param {{ waitMs?: number, deniedMs?: number, staleMs?: number }} [opts] waitMs: how long to wait for another holder;
+ *   deniedMs: how long to retry while Windows denies access to the lock file; staleMs: for work that can take longer than 30 s
  * @returns {T}
  * @throws {Error} With `code: "lock"` when the lock stays busy.
  */
-export function withFileLock(lockPath, fn, { waitMs = LOCK_WAIT_MS, deniedMs } = {}) {
+export function withFileLock(lockPath, fn, { waitMs = LOCK_WAIT_MS, deniedMs, staleMs } = {}) {
   const depth = held.get(lockPath) || 0;
   if (depth > 0) {
     held.set(lockPath, depth + 1);
@@ -152,7 +153,7 @@ export function withFileLock(lockPath, fn, { waitMs = LOCK_WAIT_MS, deniedMs } =
       else held.set(lockPath, next);
     }
   }
-  const fd = acquire(lockPath, waitMs, deniedMs);
+  const fd = acquire(lockPath, waitMs, deniedMs, staleMs);
   held.set(lockPath, 1);
   try {
     writeFileSync(fd, String(process.pid));

@@ -20,15 +20,18 @@ test("a backup that stops halfway leaves the last one whole, and the next one re
   const personal = readdirSync(join(out, "personal", "notes"));
 
   // Stopped while the new backup was made: the folder with the old one is untouched.
-  mkdirSync(join(out, "new-backup", "slices"), { recursive: true });
+  mkdirSync(join(out, ".mental-new-backup", "slices"), { recursive: true });
   assert.equal(ok(a.m("restore", "--from", out, "--replace", "--confirm", "REPLACE")).slices[0].removed, 0);
 
   // Stopped at each step while the new one took its place.
-  const previous = join(out, "previous-backup");
+  const previous = join(out, ".mental-previous-backup");
   mkdirSync(previous);
   renameSync(join(out, "backup.json"), join(previous, "backup.json.leaving"));
-  assert.match(err(a.m("restore", "--from", out, "--replace", "--confirm", "REPLACE")).message, /stopped halfway/);
   assert.equal(err(a.m("restore", "--from", previous)).code, "usage");
+  assert.equal(ok(a.m("restore", "--from", out, "--replace", "--confirm", "REPLACE")).slices[0].removed, 0);
+  assert.equal(existsSync(previous), false);
+  mkdirSync(previous);
+  renameSync(join(out, "backup.json"), join(previous, "backup.json.leaving"));
   renameSync(join(out, "slices"), join(previous, "slices"));
   renameSync(a.root, `${a.root}-away`);
   ok(outside("backup", "--out", out));

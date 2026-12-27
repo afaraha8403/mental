@@ -443,7 +443,7 @@ function dashboardProjects(home, env) {
   const byId = new Map(bindings.map((b) => [b.id, b]));
   return projects.map((p) => {
     const binding = byId.get(p.id);
-    const root = binding ? pulseRootForBinding(home, binding, env) : null;
+    const root = binding ? pulseRootForBinding(home, binding) : null;
     const handoff = root ? latestJournalHandoff(root) : null;
     let lastTouched = null;
     if (handoff?.when?.date) {
@@ -506,7 +506,7 @@ export function resolveDashboardProject(ctx, projectId) {
       error: { code: "not-found", message: `unknown project id: ${projectId}` },
     };
   }
-  const root = pulseRootForBinding(home, binding, env);
+  const root = pulseRootForBinding(home, binding);
   const where = {
     root: root || "",
     id: binding.id,
@@ -642,7 +642,7 @@ function projectsPayload(base) {
       } catch {
         return "bad";
       }
-      return [stamp(), ...bindings.map((b) => treeSignature(pulseRootForBinding(base.home, b, base.env)))].join("|");
+      return [stamp(), ...bindings.map((b) => treeSignature(pulseRootForBinding(base.home, b)))].join("|");
     },
     () => dashboardProjects(base.home, base.env),
   );
