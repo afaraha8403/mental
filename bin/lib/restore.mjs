@@ -13,6 +13,7 @@ import {
 } from "./bindings.mjs";
 import { listPackedOkfFiles, mergeOkfTree, replaceOkfTree } from "./okf.mjs";
 import { reindexBundle } from "./index.mjs";
+import { activeStores } from "./stores.mjs";
 
 /**
  * @param {{ home: string, from: string, cwd: string, replace?: boolean, confirm?: string, dryRun?: boolean, env?: NodeJS.ProcessEnv }} opts
@@ -101,7 +102,9 @@ export function restoreHome({ home, from, cwd, replace = false, confirm = "", dr
       continue;
     }
 
-    const counts = apply(destRoot, packFiles, replace);
+    const counts = activeStores(home, identity.id, destHit)
+      .map((root) => apply(root, packFiles, replace))
+      .reduce((a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, a[k] + b[k]])));
     rows.push({ id: identity.id, action: replace ? "replaced" : "merged", files: packFiles.size, ...counts });
     touched.push(identity.id);
   }
@@ -116,7 +119,8 @@ export function restoreHome({ home, from, cwd, replace = false, confirm = "", dr
   if (!dryRun) {
     for (const id of touched) {
       try {
-        reindexBundle({ root: projectSliceDir(home, id), id, home, env });
+        const root = activeStores(home, id, loadBindings(home).bindings.find((b) => b.id === id))[0];
+        reindexBundle({ root, id, home, env });
       } catch {
         // FTS is derived; restore still succeeded
       }

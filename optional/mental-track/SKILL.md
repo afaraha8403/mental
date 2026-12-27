@@ -96,8 +96,9 @@ mental handoff --title "…" --body "…" --title-external "…" --body-external
 - Heartbeat `--json` refreshes `last_seen` on the **focused** timer only when it
   can still continue (same day, under 12h). Glance/report/TTY heartbeat are not
   a ping and do not start a clock.
-- Stop (including park, handoff, and journal) sets billable automatically: to
-  **active** time when hook activity measured it, otherwise to **wall**.
+- Stop (including park, handoff, and journal) sets billable automatically to
+  **wall**. A project that chose `mental option track-billable active` gets
+  **active** time instead, when hook activity measured it.
   Do not ask about minutes on every hop.
   Use `--billable` only when the user supplied a smaller amount or the conversation
   clearly says some time is non-billable. `billable` must be `<= wall`.

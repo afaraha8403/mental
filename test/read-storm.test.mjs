@@ -38,7 +38,9 @@ function project({ files = 30 } = {}) {
   }
   for (let i = 0; i < 5; i++) put(bundle, `notes/note-${i}.md`, md("Note", `Note ${i}`, { timestamp: `"${day(i)}"` }, `# Note ${i}\n\nFact ${i}.`));
   for (let i = 1; i < 14; i++) {
-    const d = day(i).slice(0, 10);
+    // Journal files are named after the local day, so a UTC day would replace today's file in the evening west of UTC.
+    const at = new Date(Date.now() - i * 86_400_000);
+    const d = [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
     // Old days use the heading-only and `Plan:` forms that early releases wrote.
     const hops = i % 2
       ? `## 09:00 — Hop\nVia: codex\nDid it.\nResume: next ${i}\n\n## 23:50 — Parked\nHop: park\nResume: late ${i}\n`

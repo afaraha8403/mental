@@ -14,6 +14,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadConfig, resolveDecide } from "./config.mjs";
 import { PROVIDER_INFO, buildRequest, missingSetting, parseResponse, providerSettings } from "./decide-providers.mjs";
+import { gitFacts } from "./git-facts.mjs";
+import { loadEnvSecretValues, redactForModel } from "./redact.mjs";
 import { cacheMentalDir } from "./watermark.mjs";
 
 export const JEV_URL = PROVIDER_INFO.typesafe.url;
@@ -51,8 +53,9 @@ const CACHE_MAX = 500;
 /**
  * @param {string | null} home
  * @param {NodeJS.ProcessEnv} [env] used for cache/ledger location and `MENTAL_JEV_TIMEOUT_MS`; never for keys
- * @param {{ fetch?: typeof fetch, timeoutMs?: number, backoffMs?: number, provider?: string }} [opts]
- * @returns {{ ask: Function, decide: Function, gate: Function, source: string, provider: string, personal: boolean } | null}
+ * @param {{ fetch?: typeof fetch, timeoutMs?: number, backoffMs?: number, provider?: string, cwd?: string }} [opts]
+ *   `cwd` names the repository whose `.env` values must never be sent
+ * @returns {{ clean: (text: string) => string, ask: Function, decide: Function, gate: Function, source: string, provider: string, personal: boolean } | null}
  *   null when the decision model is off or unkeyed
  */
 export function getJev(home, env = process.env, opts = {}) {
@@ -69,14 +72,31 @@ export function getJev(home, env = process.env, opts = {}) {
   const fb = r.fallback && !opts.provider ? resolveDecide(home, r.fallback) : null;
   const fallback = fb?.key && !missingSetting(providerSettings(fb.provider, fb)) ? providerSettings(fb.provider, fb) : null;
   const ctx = { ...main, fallback, doFetch, timeoutMs, backoffMs, home, env, dailyTokens };
+  /** @type {string[] | null} */
+  let envValues = null;
+  const clean = (text) => {
+    envValues ??= loadEnvSecretValues(gitFacts(opts.cwd ?? process.cwd(), { home, env }).gitRoot);
+    return redactForModel(text, { envValues });
+  };
+  // Every request passes here, so a caller that forgets to redact cannot leak a credential.
+  const safe = (send) => (state, questions) => send(ctx, cleanDeep(state, clean), cleanDeep(questions, clean));
   return {
     source: r.source || "config",
     provider: r.provider,
     personal: r.personal,
-    ask: (state, questions) => askJev(ctx, state, questions),
-    decide: (state, questions) => decide(ctx, state, questions),
-    gate: (state, questions) => gateNoul(ctx, state, questions),
+    clean,
+    ask: safe(askJev),
+    decide: safe(decide),
+    gate: safe(gateNoul),
   };
+}
+
+/** Redacts every text inside a request. Object keys stay, because answers are matched by them. */
+function cleanDeep(value, clean) {
+  if (typeof value === "string") return clean(value);
+  if (Array.isArray(value)) return value.map((v) => cleanDeep(v, clean));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, cleanDeep(v, clean)]));
+  return value;
 }
 
 export { getJev as getDecider };

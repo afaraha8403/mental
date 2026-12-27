@@ -134,7 +134,7 @@ function withIndex(data) {
  *   dir?: string | null,
  *   write?: boolean,
  * }} [opts]
- * @returns {{ ok: true, data: WhereData } | { ok: false, error: { code: string, message: string } }}
+ * @returns {{ ok: true, data: WhereData } | { ok: false, error: { code: string, message: string, fromId?: string } }}
  */
 export function resolveBundle({
   cwd = process.cwd(),
@@ -190,7 +190,7 @@ export function resolveBundle({
       try {
         const bound = bindGit({ facts: { ...facts, gitRoot }, home, write });
         if (!bound.ok) {
-          return { ok: false, error: { code: bound.code, message: bound.message } };
+          return { ok: false, error: { code: bound.code, message: bound.message, ...(bound.fromId ? { fromId: bound.fromId } : {}) } };
         }
         if (bound.id) {
           id = bound.id;
@@ -222,7 +222,7 @@ export function resolveBundle({
     try {
       const bound = bindGit({ facts: { ...facts, gitRoot }, home, write });
       if (!bound.ok) {
-        return { ok: false, error: { code: bound.code, message: bound.message } };
+        return { ok: false, error: { code: bound.code, message: bound.message, ...(bound.fromId ? { fromId: bound.fromId } : {}) } };
       }
       if (!bound.id) {
         return {

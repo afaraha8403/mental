@@ -31,7 +31,7 @@ export function withSimilar(kind, handler) {
   return (args, io = {}) => {
     const home = args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
     const env = args.env ?? process.env;
-    const jev = getJev(home, env);
+    const jev = getJev(home, env, { cwd: args.cwd });
     const key = jev ? keyOf(kind, args) : null;
     const texts = jev ? guardTexts(kind, args.flags) : null;
     if (!jev || (!key && !texts)) return handler(args, io);

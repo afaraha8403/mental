@@ -125,7 +125,7 @@ export function cmdJournal(args, io = {}) {
   };
   printResult(stdout, args, true, data, undefined, () => {
     const warn = written.redacted?.length ? `\nwarning: redacted ${written.redacted.map((r) => r.kind).join(", ")}` : "";
-    return kindLine("journal", `appended ${written.path}`) + warn;
+    return kindLine("journal", `appended ${written.path}`, args.env, args) + warn;
   });
   return 0;
 }

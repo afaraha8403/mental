@@ -4,9 +4,10 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { BACKUP_MANIFEST, BACKUP_VERSION } from "./backup.mjs";
-import { loadBindings, projectSliceDir, isPortableSliceId, userMentalDir } from "./bindings.mjs";
+import { loadBindings, isPortableSliceId, userMentalDir } from "./bindings.mjs";
 import { canonicalPath, findGitRoot, isInsideDir, normalizeOrigin } from "./git.mjs";
 import { listOpenAttention, listOpenDecisions, listPackedOkfFiles, latestJournalHandoff, mergeOkfTree } from "./okf.mjs";
+import { activeStores } from "./stores.mjs";
 import { assertExportOutPath } from "./time.mjs";
 import { STRONG_SECRET, redactText } from "./redact.mjs";
 import { writeAtomic } from "./atomic.mjs";
@@ -15,21 +16,21 @@ import { T3_THREAD_REF_LINE } from "./t3.mjs";
 export { BACKUP_MANIFEST };
 
 /**
+ * The page that a person reads first. Without the journal it does not quote the latest entry either.
  * @param {string} root
  * @param {string} name
+ * @param {{ noJournal: boolean }} opts
  */
-function coverMarkdown(root, name) {
-  const handoff = latestJournalHandoff(root);
+function coverMarkdown(root, name, { noJournal }) {
+  const handoff = noJournal ? null : latestJournalHandoff(root);
   const decisions = listOpenDecisions(root);
   const attention = listOpenAttention(root);
   const lines = [
     `# Handoff — ${name}`,
     "",
     "Readable without Mental. Import with `mental import <this-folder>`.",
-    "",
-    `Resume: ${handoff.resume || "(none)"}`,
-    `Last: ${handoff.outcome || "(none)"}`,
   ];
+  if (handoff) lines.push("", `Resume: ${handoff.resume || "(none)"}`, `Last: ${handoff.outcome || "(none)"}`);
   if (decisions.length) {
     lines.push("", "## Open decisions");
     for (const d of decisions) lines.push(`- ${d.title} (${d.path})`);
@@ -87,19 +88,23 @@ function secretScan(files) {
 }
 
 /**
+ * Packs the records under `root`, the store that the project uses. With `dryRun` it only checks
+ * that the pack can be made, and writes nothing.
  * @param {{
  *   home: string,
  *   id: string,
+ *   root: string,
  *   out: string,
  *   cwd: string,
  *   env?: NodeJS.ProcessEnv,
  *   since?: string | null,
  *   noJournal?: boolean,
  *   allowSecrets?: boolean,
+ *   dryRun?: boolean,
  *   now?: Date,
  * }} opts
  */
-export function packProject({ home, id, out, cwd, env = process.env, since = null, noJournal = false, allowSecrets = false, now = new Date() }) {
+export function packProject({ home, id, root, out, cwd, env = process.env, since = null, noJournal = false, allowSecrets = false, dryRun = false, now = new Date() }) {
   if (!home) return { ok: false, error: { code: "no-home", message: "HOME is unset; Mental will not write." } };
   if (!isPortableSliceId(id)) {
     return { ok: false, error: { code: "usage", message: "mental handoff --share needs a project binding" } };
@@ -120,7 +125,6 @@ export function packProject({ home, id, out, cwd, env = process.env, since = nul
   const bindings = loadBindings(home);
   const binding = bindings.bindings.find((b) => b.id === id);
   if (!binding) return { ok: false, error: { code: "not-found", message: `no binding ${id}` } };
-  const root = projectSliceDir(home, id);
   const files = filterShareFiles(listPackedOkfFiles(root), { since, noJournal });
   const secrets = secretScan(files);
   if (!secrets.ok && !allowSecrets) {
@@ -143,8 +147,9 @@ export function packProject({ home, id, out, cwd, env = process.env, since = nul
     if (names.length > 0 && !hasManifest) {
       return { ok: false, error: { code: "usage", message: "--share directory is not empty and is not a Mental share" } };
     }
-    if (hasManifest) rmSync(join(dest, "slices"), { recursive: true, force: true });
+    if (hasManifest && !dryRun) rmSync(join(dest, "slices"), { recursive: true, force: true });
   }
+  if (dryRun) return { ok: true, data: { out: dest, id, files: files.size, personal: false, secrets: secrets.ok ? [] : secrets.kinds } };
   mkdirSync(join(dest, "slices", id), { recursive: true });
   for (const [rel, abs] of files) {
     const target = join(dest, "slices", id, ...rel.split("/"));
@@ -153,7 +158,7 @@ export function packProject({ home, id, out, cwd, env = process.env, since = nul
     writeAtomic(target, rel.startsWith("journal/") ? bytes.toString("utf8").replace(T3_THREAD_REF_LINE, "") : bytes);
   }
   const name = binding.name || id;
-  writeAtomic(join(dest, "HANDOFF.md"), coverMarkdown(root, name));
+  writeAtomic(join(dest, "HANDOFF.md"), coverMarkdown(root, name, { noJournal }));
   const manifest = {
     version: BACKUP_VERSION,
     kind: "share",
@@ -213,7 +218,7 @@ export function importShare({ home, from, cwd, allowSecrets = false, env = proce
       error: {
         code: "not-found",
         message: "no binding matches this share's git origin",
-        hint: "Run mental from that repo so it links, or mental link, then import again.",
+        hint: "In a clone of that repository, run `mental status` once, then import again.",
       },
     };
   }
@@ -234,16 +239,16 @@ export function importShare({ home, from, cwd, allowSecrets = false, env = proce
       },
     };
   }
-  const destRoot = projectSliceDir(home, dest.id);
-  const merged = mergeOkfTree(destRoot, packFiles, { viaImport: slice.name || "share" });
+  const merged = activeStores(home, dest.id, dest).map((root) => mergeOkfTree(root, packFiles, { viaImport: slice.name || "share" }));
+  const total = (key) => merged.reduce((n, m) => n + m[key].length, 0);
   return {
     ok: true,
     data: {
       id: dest.id,
       from: slice.id,
-      wrote: merged.wrote.length,
-      kept: merged.kept.length,
-      journalMerged: merged.journalMerged.length,
+      wrote: total("wrote"),
+      kept: total("kept"),
+      journalMerged: total("journalMerged"),
       personal: false,
     },
   };

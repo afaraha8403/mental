@@ -71,6 +71,27 @@ export function cmdHandoff(args, io = {}) {
   }
 
   const home = args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
+  const env = args.env ?? process.env;
+  const shareDir = flagString(args.flags, "share");
+  const pack = (dryRun) =>
+    packProject({
+      home,
+      id: resolved.data.id,
+      root: resolved.data.root,
+      out: shareDir,
+      cwd: args.cwd ?? process.cwd(),
+      env,
+      since: flagString(args.flags, "since"),
+      noJournal: args.flags?.["no-journal"] === true,
+      allowSecrets: args.flags?.["allow-secrets"] === true,
+      dryRun,
+    });
+  // Checked before the entry is written, so a refused share does not leave an entry that the next try repeats.
+  const refused = shareDir ? pack(true) : null;
+  if (refused && !refused.ok) {
+    printResult(stdout, args, false, undefined, refused.error);
+    return refused.error.code === "usage" ? EXIT_USAGE : 1;
+  }
   let timer_stop_failed = false;
   let time = null;
   let review = null;
@@ -120,20 +141,9 @@ export function cmdHandoff(args, io = {}) {
     printResult(stdout, args, false, undefined, { code, message });
     return code === "usage" ? EXIT_USAGE : 1;
   }
-  const env = args.env ?? process.env;
-  const shareDir = flagString(args.flags, "share");
   let share = null;
   if (shareDir) {
-    const packed = packProject({
-      home,
-      id: resolved.data.id,
-      out: shareDir,
-      cwd: args.cwd ?? process.cwd(),
-      env,
-      since: flagString(args.flags, "since"),
-      noJournal: args.flags?.["no-journal"] === true,
-      allowSecrets: args.flags?.["allow-secrets"] === true,
-    });
+    const packed = pack(false);
     if (!packed.ok) {
       printResult(stdout, args, false, undefined, packed.error);
       return packed.error.code === "usage" ? EXIT_USAGE : 1;
@@ -157,8 +167,8 @@ export function cmdHandoff(args, io = {}) {
     ...(timer_stop_failed ? { timer_stop_failed: true } : {}),
   };
   printResult(stdout, args, true, data, undefined, () => {
-    const mark = kindLine("journal", `handoff ${written.path}`);
-    return heartbeat ? `${mark}\n${formatHeartbeat(heartbeat)}` : mark;
+    const mark = kindLine("journal", `handoff ${written.path}`, args.env, args);
+    return heartbeat ? `${mark}\n${formatHeartbeat(heartbeat, new Date(), args.env, args)}` : mark;
   });
   return 0;
 }

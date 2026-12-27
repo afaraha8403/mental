@@ -1,11 +1,13 @@
 /**
  * Whole-home OKF backup. Portable directory; identities without machine paths.
+ * A project with local stores is packed from those and from its home slice together.
  */
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { canonicalPath, findGitRoot, isInsideDir } from "./git.mjs";
 import { loadBindings, projectSliceDir, userMentalDir, isPortableSliceId } from "./bindings.mjs";
-import { listPackedOkfFiles } from "./okf.mjs";
+import { listPackedOkfFiles, mergeOkfTree } from "./okf.mjs";
+import { localStores } from "./stores.mjs";
 import { assertExportOutPath } from "./time.mjs";
 
 export const BACKUP_VERSION = 1;
@@ -68,10 +70,11 @@ export function packHome({ home, out, cwd, env = process.env, now = new Date() }
   for (const b of data.bindings) {
     if (!isPortableSliceId(b.id)) continue;
     const root = projectSliceDir(home, b.id);
-    const files = listPackedOkfFiles(root);
     const sliceDir = join(dest, "slices", b.id);
     mkdirSync(sliceDir, { recursive: true });
-    copyMap(files, sliceDir);
+    // The local stores go first, because the home slice of such a project is often an older copy.
+    for (const store of [...localStores(b), root]) mergeOkfTree(sliceDir, listPackedOkfFiles(store));
+    const files = listPackedOkfFiles(sliceDir);
     slices.push({
       id: b.id,
       name: b.name || b.id,

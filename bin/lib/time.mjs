@@ -384,6 +384,30 @@ export function backupTimeDb(srcFile, destFile) {
   }
 }
 
+/**
+ * True when one hours file has an interval that the other lacks or holds in an older state,
+ * and also when either file cannot be read, because then nobody can say that the hours are safe.
+ * @param {string} srcFile
+ * @param {string} destFile
+ * @returns {boolean}
+ */
+export function hoursMissingFrom(srcFile, destFile) {
+  const stamps = [srcFile, destFile].map((file) => {
+    const opened = openTimeDb(file, { write: false });
+    if (!opened.ok) return null;
+    try {
+      return new Map(opened.db.prepare("SELECT id, timestamp FROM intervals").all().map((r) => [r.id, Date.parse(r.timestamp)]));
+    } catch {
+      return null;
+    } finally {
+      opened.db.close();
+    }
+  });
+  const [src, dest] = stamps;
+  if (!src || !dest) return true;
+  return [...src].some(([id, at]) => !dest.has(id) || dest.get(id) < at);
+}
+
 export function isTimeSidecarName(name) {
   return TIME_SIDECARS.has(name);
 }
@@ -616,6 +640,17 @@ function getById(db, id) {
   return mapRow(db.prepare("SELECT * FROM intervals WHERE id = ?").get(id));
 }
 
+/** Glance prints this many characters of an id. */
+const SHORT_ID = 8;
+
+/** The interval a person names: by its full id, or by the start of it that `glance` prints. */
+function findByTypedId(db, typed) {
+  const exact = getById(db, typed);
+  if (exact || typed.length < SHORT_ID) return exact;
+  const hits = db.prepare("SELECT * FROM intervals WHERE substr(id, 1, ?) = ? LIMIT 2").all(typed.length, typed);
+  return hits.length === 1 ? mapRow(hits[0]) : null;
+}
+
 function runningRows(db) {
   return db
     .prepare("SELECT * FROM intervals WHERE status = 'running' AND discarded = 0")
@@ -827,14 +862,14 @@ export function focusInterval(root, { id, now = new Date() }) {
   const { db } = opened;
   try {
     const row = withImmediateTxn(db, () => {
-      const cur = getById(db, id);
+      const cur = findByTypedId(db, id);
       if (!cur || cur.discarded) throw Object.assign(new Error(`no interval ${id}`), { code: "usage" });
       if (cur.status !== "running") throw Object.assign(new Error("focus requires a running interval"), { code: "usage" });
       clearFocus(db);
       const ts = isoWithOffset(now);
-      db.prepare("UPDATE intervals SET focused = 1, last_seen_at = ?, timestamp = ? WHERE id = ?").run(ts, ts, id);
-      recordActivity(db, id, "manual", now);
-      return getById(db, id);
+      db.prepare("UPDATE intervals SET focused = 1, last_seen_at = ?, timestamp = ? WHERE id = ?").run(ts, ts, cur.id);
+      recordActivity(db, cur.id, "manual", now);
+      return getById(db, cur.id);
     });
     return { ok: true, data: annotate(row, now, db) };
   } catch (err) {
@@ -989,7 +1024,7 @@ export function stopIntervals(root, opts = {}) {
       if (opts.all) {
         targets = db.prepare("SELECT * FROM intervals WHERE status = 'running' AND discarded = 0").all().map(mapRow);
       } else if (opts.id) {
-        const row = getById(db, opts.id);
+        const row = findByTypedId(db, opts.id);
         if (!row || row.discarded) throw Object.assign(new Error(`no interval ${opts.id}`), { code: "usage" });
         if (row.status !== "running") throw Object.assign(new Error("interval is not running"), { code: "usage" });
         targets = [row];
@@ -1114,7 +1149,7 @@ export function discardInterval(root, { id, now = new Date() } = {}) {
   try {
     const row = withImmediateTxn(db, () => {
       let target;
-      if (id) target = getById(db, id);
+      if (id) target = findByTypedId(db, id);
       else {
         target = mapRow(db.prepare("SELECT * FROM intervals WHERE focused = 1 AND discarded = 0").get());
       }
@@ -1151,7 +1186,7 @@ export function amendInterval(root, opts) {
   const now = opts.now ?? new Date();
   try {
     const row = withImmediateTxn(db, () => {
-      const cur = getById(db, opts.id);
+      const cur = findByTypedId(db, opts.id);
       if (!cur || cur.discarded) throw Object.assign(new Error(`no interval ${opts.id}`), { code: "usage" });
       let userMin = cur.user_minutes;
       let userHmm = cur.user;

@@ -195,15 +195,15 @@ A [binding](./why.md#binding "The link from a git clone to its Mental folder, ke
 
 | Command | What it does |
 | --- | --- |
-| `mental local [--import \| --move]` | Create a project `./.mental` folder after an ignore check. `--import` copies the home data. `--move` switches the store. `--move --delete-home` also removes the home copy after the copy. |
+| `mental local [--import \| --move]` | Create a project `./.mental` folder after an ignore check. `--import` and `--move` copy the home data and never overwrite a file that is already there. `--move --delete-home` also removes the home copy, but only when every record has arrived. |
 | `mental remap [--to <id>]` | List UUID bindings, or point this clone at another UUID. `--from <id>` does the same as `--to`. |
 | `mental split [--copy]` | Give this clone a new UUID. `--copy` keeps the OKF files. `mental new` is an alias. |
 | `mental link --to <id>` | Point this clone at an existing UUID. |
-| `mental backup --out <dir>` | Pack this machine's OKF files and identities into a folder outside any git worktree. No SQLite, no hours, no machine paths. It includes the personal bundle by default. |
+| `mental backup --out <dir>` | Pack this machine's OKF files and identities into a folder outside any git worktree, also from `mental local` stores. No SQLite, no hours, no machine paths. It includes the personal bundle by default. |
 | `mental import <dir>` | Merge a `handoff --share` folder into the binding with the same git origin. A second import does not duplicate hops. It refuses personal files and hours. `--allow-secrets` merges even if a credential shape is present. |
 | `mental restore --from <dir>` | Merge a backup per UUID. Newer hops on this machine stay. Projects that exist only on this machine stay. `--dry-run` previews and writes nothing. `--replace --confirm REPLACE` wipes the packed projects only. Use it only for a disaster. |
 
-**Share one project.** `mental handoff --share <dir>` packs this one project into a folder outside the worktree, with a `HANDOFF.md`. It never packs personal files or hours. `--since YYYY-MM-DD` limits the journal days. `--no-journal` packs decisions and residue only. `--allow-secrets` writes the pack even if a credential shape is present. The receiver runs `mental import <dir>`.
+**Share one project.** `mental handoff --share <dir>` packs this one project into a folder outside the worktree, with a `HANDOFF.md`. It never packs personal files or hours. `--since YYYY-MM-DD` limits the journal days. `--no-journal` leaves out the journal, also in `HANDOFF.md`. `--allow-secrets` writes the pack even if a credential shape is present. The receiver runs `mental import <dir>`.
 
 ### Setup
 

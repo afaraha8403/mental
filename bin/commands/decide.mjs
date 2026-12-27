@@ -140,7 +140,7 @@ export function cmdDecide(args, io = {}) {
       true,
       { ...resolved.data, ...written, indexed },
       undefined,
-      () => kindLine("decision", `${verb} ${written.path}`),
+      () => kindLine("decision", `${verb} ${written.path}`, args.env, args),
     );
     return 0;
   } catch (err) {

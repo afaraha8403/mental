@@ -79,11 +79,11 @@ export function cmdShow(args, io = {}) {
             .join("\n")}`
         : "";
       const warn = d.flags ? `\n\nwarning: ${d.flags.map((f) => f.message).join(" ")}` : "";
-      return `${kindLine("read", head)}\n${d.path}\n\n${d.body.trim() || "(empty)"}${linked}${sug}${warn}`;
+      return `${kindLine("read", head, args.env, args)}\n${d.path}\n\n${d.body.trim() || "(empty)"}${linked}${sug}${warn}`;
     });
     return 0;
   };
-  const jev = getJev(home, args.env ?? process.env);
+  const jev = getJev(home, args.env ?? process.env, { cwd: args.cwd });
   if (!jev || (resolved.data.mode === "personal" && !jev.personal)) return finish(null);
   const rel0 = file.data.path.split("#")[0];
   return Promise.all([

@@ -88,12 +88,16 @@ export function queryVariants(concepts, tokens) {
   return [...out];
 }
 
-/** @param {{ title: string, description?: string, body: string }} c */
-function brief(c) {
+/**
+ * What the model reads of one record. Redacted before the cut, because half a key no longer looks like one.
+ * @param {{ title: string, description?: string, body?: string }} c
+ * @param {(text: string) => string} [clean]
+ */
+function brief(c, clean = redact) {
   return {
-    title: c.title,
-    description: c.description || undefined,
-    excerpt: oneLine(c.body).slice(0, BODY_CHARS) || undefined,
+    title: clean(c.title),
+    description: clean(c.description || "") || undefined,
+    excerpt: clean(c.body || "").slice(0, BODY_CHARS) || undefined,
   };
 }
 
@@ -133,7 +137,7 @@ export async function recoverSearch({ jev, root, id, home, env, queries, filters
     candidates: Object.fromEntries(
       cand.map((h, i) => {
         const c = byPath.get(h.path);
-        return [`c${i}`, c ? brief(c) : { title: h.title, excerpt: h.snippet || undefined }];
+        return [`c${i}`, c ? brief(c, jev.clean) : { title: h.title, excerpt: h.snippet || undefined }];
       }),
     ),
   };
@@ -176,8 +180,8 @@ export async function findSimilar({ jev, root, title, body = "" }) {
   const cand = scored.slice(0, SIMILAR_CANDIDATES).map((s) => s.c);
   if (cand.length === 0) return [];
   const state = {
-    new: { title, excerpt: oneLine(body).slice(0, BODY_CHARS) || undefined },
-    candidates: Object.fromEntries(cand.map((c, i) => [`c${i}`, brief(c)])),
+    new: brief({ title, body }, jev.clean),
+    candidates: Object.fromEntries(cand.map((c, i) => [`c${i}`, brief(c, jev.clean)])),
   };
   const criteria = Object.fromEntries([
     ...cand.map((_, i) => [`c${i}`, null]),
@@ -268,8 +272,8 @@ export async function suggestLinks({ jev, root, path }) {
   if (cand.length === 0) return empty;
 
   const state = {
-    file: { type: target.type, ...brief(target) },
-    candidates: Object.fromEntries(cand.map((c, i) => [`c${i}`, { type: c.type, ...brief(c) }])),
+    file: { type: target.type, ...brief(target, jev.clean) },
+    candidates: Object.fromEntries(cand.map((c, i) => [`c${i}`, { type: c.type, ...brief(c, jev.clean) }])),
   };
   const questions = Object.fromEntries(
     cand.map((_, i) => [

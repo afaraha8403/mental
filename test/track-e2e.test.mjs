@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { git, initRepo, mental, tempHome } from "./helpers.mjs";
 import { openTimeDb, timeDbPath } from "../bin/lib/time.mjs";
 
@@ -335,4 +337,50 @@ test("e2e: leftover from yesterday closes at last_seen on next start", () => {
   assert.equal(old.status, "stopped");
   assert.equal(old.stopped, startedY);
   assert.equal(old.user, old.wall);
+});
+
+test("e2e: the short id that glance prints works in focus, amend, stop and discard", () => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  enableTrack(home, root);
+  parseOk(mental(home, root, ["track", "start", "--json", "--title-internal", "First"]), "start");
+  const second = parseOk(mental(home, root, ["track", "start", "--new", "--json", "--title-internal", "Second"]), "start 2").data.id;
+  const glance = mental(home, root, ["track", "--plain"]).stdout;
+  const short = /^First\s+\S+ (\S+)/m.exec(glance)[1];
+  assert.equal(short.length, 8, glance);
+
+  const id = parseOk(mental(home, root, ["track", "focus", "--id", short, "--json"]), "focus").data.id;
+  assert.ok(id.startsWith(short) && id !== second);
+  assert.equal(parseOk(mental(home, root, ["track", "amend", "--id", short, "--title-internal", "Renamed", "--json"]), "amend").data.title_internal, "Renamed");
+  assert.equal(parseOk(mental(home, root, ["track", "stop", "--id", short, "--json"]), "stop").data.stopped[0].id, id);
+  assert.equal(parseOk(mental(home, root, ["track", "discard", "--id", short, "--json"]), "discard").data.id, id);
+  assert.notEqual(mental(home, root, ["track", "discard", "--id", second.slice(0, 3), "--json"]).status, 0, "too short to be safe");
+});
+
+test("e2e: track off --all refuses while a clock runs in another project, and names it", () => {
+  const home = tempHome();
+  const shop = initRepo(home, { origin: "git@github.com:acme/shop.git", name: "shop" });
+  const blog = initRepo(home, { origin: "git@github.com:acme/blog.git", name: "blog" });
+  enableTrack(home, shop.root);
+  parseOk(mental(home, blog.root, ["journal", "--json", "--title", "Seed", "--resume", "Continue"]), "seed blog");
+  parseOk(mental(home, shop.root, ["track", "start", "--json", "--title-internal", "Work"]), "start");
+  const refused = mental(home, blog.root, ["option", "track", "off", "--all", "--json"]);
+  assert.equal(refused.status, 2, refused.stdout);
+  assert.match(JSON.parse(refused.stdout).error.message, /1 running interval\(s\) in shop\./);
+  parseOk(mental(home, shop.root, ["track", "stop", "--json"]), "stop");
+  parseOk(mental(home, blog.root, ["option", "track", "off", "--all", "--json"]), "off");
+});
+
+test("e2e: a report over all projects names a project whose hours it could not read", () => {
+  const home = tempHome();
+  const shop = initRepo(home, { origin: "git@github.com:acme/shop.git", name: "shop" });
+  const blog = initRepo(home, { origin: "git@github.com:acme/blog.git", name: "blog" });
+  enableTrack(home, shop.root);
+  enableTrack(home, blog.root);
+  const broken = parseOk(mental(home, blog.root, ["where", "--json"]), "where").data.root;
+  writeFileSync(join(broken, "time.sqlite"), "this is not a database, but it is long enough to look like a file with content");
+  const { data } = parseOk(mental(home, shop.root, ["track", "report", "--all", "--json"]), "report");
+  assert.deepEqual(data.chunks.map((c) => c.name), ["shop"]);
+  assert.deepEqual(data.skipped.map((c) => c.name), ["blog"]);
+  assert.match(mental(home, shop.root, ["track", "report", "--all", "--plain"]).stdout, /NOT COUNTED blog/);
 });

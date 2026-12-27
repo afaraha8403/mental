@@ -48,16 +48,15 @@ The command is `mental option decide`. `mental option jev` is the same command. 
 
 `data.similar` on a [journal](./why.md#journal "A dated Markdown file. Each hop adds one section with what changed and the next step.") entry, a [decision](./why.md#decision "A choice that limits later work, saved with the reason for it."), a [note](./why.md#note "A hard-to-find fact about the repo that saves a future investigation."), an [attention item](./why.md#attention-item "One saved loose end, with a kind and a status (open, later or resolved).") or a [park](./why.md#park "Save your place when something interrupts you.") is a hint only. `mental extract` turns pasted meeting notes into [residue](./why.md#residue "Loose ends that are not finished, such as a concern or a result nobody has checked.").
 
-### Personal notes stay local
+### Personal notes
 
-Notes in the personal slice are not sent unless you opt in:
+Notes in the personal slice are sent like project notes, with credentials redacted. To keep them on your computer:
 
 ```bash
-mental option decide personal on
 mental option decide personal off
 ```
 
-`personal on` still redacts obvious credentials before each request.
+`mental option decide personal on` allows them again.
 
 ### Reminders
 

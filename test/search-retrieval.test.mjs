@@ -143,6 +143,17 @@ test("list --kind and description; search --kind", () => {
   assert.ok(found.data.hits.some((h) => /Ship the pointer/.test(h.title)));
 });
 
+test("a journal day that links to a record is one of its backlinks", () => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  const m = (...args) => JSON.parse(mental(home, root, [...args, "--json"]).stdout).data;
+  const { path } = m("decide", "--title", "Use SQLite", "--status", "decided", "--tag", "storage", "--body", "Because.");
+  const day = m("journal", "--title", "Built it", "--body", `Done as in [the decision](../${path}).`, "--resume", "Next").path;
+  const { backlinks } = m("show", path);
+  assert.deepEqual(backlinks.map((b) => [b.path, b.type]), [[day, "Journal"]]);
+  assert.match(backlinks[0].title, /^Journal/);
+});
+
 test("show --json includes backlinks from other concepts", () => {
   const home = tempHome();
   const { root } = initRepo(home);

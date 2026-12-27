@@ -379,7 +379,7 @@ export async function cmdDoctor(args, io = {}) {
   }
 
   if (home && !args.flags?.offline) {
-    const jev = getJev(home, env);
+    const jev = getJev(home, env, { cwd: args.cwd });
     if (jev) {
       const bundle = resolved.ok && isBundleRoot(resolved.data) ? resolved.data : null;
       const slice = Boolean(bundle) && (bundle.mode !== "personal" || jev.personal);
@@ -431,7 +431,7 @@ export async function cmdDoctor(args, io = {}) {
           "hooks",
           !outdated,
           outdated
-            ? `hooks are on but out of date (Track activity hooks do not match Track, or an old session-start entry). Run \`${CMD} hooks on\` to rewrite them in place.`
+            ? `hooks are on but out of date (a session-start entry is missing or old, or the activity hooks do not match Track). Run \`${CMD} hooks on\` to rewrite them in place.`
             : "hooks are installed and match Track",
           outdated ? "warn" : "info",
         ),

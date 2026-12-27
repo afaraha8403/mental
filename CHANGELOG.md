@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixes
+- `mental local --move --delete-home` no longer deletes records that it did not copy. Before, after an earlier plain `mental local`, it copied nothing and still deleted the home copy. `--import` and `--move` now also copy when the store is already local, and they never overwrite a record that is already there. The home copy is deleted only when every record and every hour has arrived. If something differs, Mental keeps the home copy and lists the files (`differs` in JSON).
+- `mental backup` includes the records of `mental local` stores. Before, it packed only the home folder and gave no warning. `mental restore`, `mental import` and `mental handoff --share` also use the local store when the project has one.
+- Text for a decision model is redacted in one place, for every request, and `.env` values are removed too. Before, the check for similar records could send a new title and body before the redaction.
+- `mental option decide personal off` now also covers a search without hits and `mental relink`.
+- `mental split` works in a fork. Before, it stopped with the error that recommends it.
+- `mental handoff --share --no-journal` no longer writes the latest result and next step to `HANDOFF.md`.
+- A refused `mental handoff --share` (a folder inside the repository, a secret) writes no journal entry and stops no clock, so a second try does not write the entry twice.
+- A large JSON answer arrives complete when the reader of a pipe is slow. Before, Mental could end before all output was read, and the agent got half of the JSON.
+- `--plain` prints no emoji on `note`, `decide`, `attention`, `journal`, `park`, `handoff`, `show`, `move`, `track`, `install` and `reindex`.
+- `mental track focus`, `amend`, `stop` and `discard` accept the short id that `mental track` prints.
+- `mental track report --all` and `export --all` name a project when its hours cannot be read (`skipped` in JSON). Before, they left it out without a message.
+- `mental option track off --all` refuses while a clock runs in any project, not only in the current one.
+- `mental doctor` reports a missing Cursor session-start hook while hooks are on.
+- `mental show` lists a journal day that links to the record as a backlink.
+- The dashboard map escapes the type and the tag of a note in its tooltip.
+- The Track skill says that billable time is wall time unless the project chose active time.
+
 ## [0.17.2] - 2026-12-24
 
 ### Fixes

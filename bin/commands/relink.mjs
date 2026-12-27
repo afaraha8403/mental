@@ -18,7 +18,7 @@ export async function cmdRelink(args, io = {}) {
   const env = args.env ?? process.env;
   const apply = args.flags?.apply === true;
 
-  const jev = getJev(home, env);
+  const jev = getJev(home, env, { cwd: args.cwd });
   if (!jev) {
     printResult(stdout, args, false, undefined, {
       code: "jev-off",
@@ -36,6 +36,14 @@ export async function cmdRelink(args, io = {}) {
   });
   if (!resolved.ok) {
     printResult(stdout, args, false, undefined, resolved.error);
+    return 1;
+  }
+  if (resolved.data.mode === "personal" && !jev.personal) {
+    printResult(stdout, args, false, undefined, {
+      code: "personal-slice",
+      message: "relink does not send personal-slice content to a model (personal is off).",
+      hint: `Run it from a project bundle, or allow it with: ${CMD} option decide personal on`,
+    });
     return 1;
   }
   const root = catalogRoot(resolved.data);
