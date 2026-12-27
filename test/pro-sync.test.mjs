@@ -222,7 +222,7 @@ test("errors: 401 suggests login, 402 says Pro is not active, 426 shows the upda
     r = await a.sync();
     assert.equal(r.status, 1);
     assert.equal(envelope(r).error.code, "upgrade_required");
-    assert.match(envelope(r).error.hint, /npm i -g @balacode\/mental/);
+    assert.match(envelope(r).error.hint, /npm i -g github:afaraha8403\/mental/);
 
     fake.state.forceStatus = null;
     fake.state.proAccounts.clear();
