@@ -2,8 +2,9 @@
  * Where the records of one project are on this computer: the home slice, and an opted-in `./.mental` in each clone.
  */
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { projectSliceDir, readMentalId } from "./bindings.mjs";
+import { isUtf8 } from "node:buffer";
+import { basename, dirname, join } from "node:path";
+import { isPortableSliceId, projectSliceDir, readMentalId, readStoreId } from "./bindings.mjs";
 import { gitFacts } from "./git-facts.mjs";
 import { canonicalPath, isInsideDir, normalizeOrigin } from "./git.mjs";
 import { isOptedInLocal } from "./import-legacy.mjs";
@@ -15,23 +16,24 @@ import { TIME_DB, backupTimeDb, hoursMissingFrom, isTimeSidecarName } from "./ti
 /** @typedef {{ home: string, env?: NodeJS.ProcessEnv, cwd?: string }} Context `cwd` adds the clone where the command runs, which can have a new name */
 
 /**
- * True when the clone in `path` says itself that it belongs to this project. The folder name alone proves nothing:
- * another project can be there now.
+ * Whether the `./.mental` store in `path` belongs to this project. The store says so with its project id. A store
+ * from Mental 0.17.2 or older has none until a command runs in its clone, and then the git remote is the next best sign.
  * @param {Binding} binding
  * @param {string} path
  * @param {Context} ctx
+ * @returns {"yes" | "no" | "maybe"} `maybe`: only the folder name says so. Such a store is read, but never written from elsewhere.
  */
-export function isCloneOf(binding, path, { home, env = process.env }) {
-  const { gitRoot, origin } = gitFacts(path, { home, env });
-  if (!gitRoot) return false;
-  if (readMentalId(gitRoot) === binding.id) return true;
-  const known = (binding.origins ?? []).map((o) => normalizeOrigin(o));
-  return known.length ? known.includes(normalizeOrigin(origin)) : !origin;
+export function ownsStore(binding, path, { home, env = process.env }) {
+  const id = readStoreId(path) ?? readMentalId(path);
+  if (id) return id === binding.id ? "yes" : "no";
+  const origin = normalizeOrigin(gitFacts(path, { home, env }).origin);
+  const known = (binding.origins ?? []).map((o) => normalizeOrigin(o)).filter(Boolean);
+  if (!origin || known.length === 0) return "maybe";
+  return known.includes(origin) ? "yes" : "no";
 }
 
 /**
- * The clones that use this project now. Without `sure`, only the folder name says so: nothing is read from or
- * written to such a store for another command, but it still counts as a user of the home slice.
+ * The clones that use this project now.
  * @param {Binding} binding
  * @param {Context} ctx
  * @returns {Array<{ path: string, root: string, local: boolean, sure: boolean }>}
@@ -39,29 +41,56 @@ export function isCloneOf(binding, path, { home, env = process.env }) {
 export function clonesOf(binding, { home, env = process.env, cwd }) {
   const out = [];
   const here = cwd ? gitFacts(cwd, { home, env }).gitRoot : null;
-  for (const path of new Set([...(binding.paths ?? []), here])) {
+  const known = binding.paths ?? [];
+  for (const path of new Set([...known, here])) {
     if (!path || !existsSync(path)) continue;
+    const store = join(path, ".mental");
+    if (isOptedInLocal(store)) {
+      const owner = ownsStore(binding, path, { home, env });
+      if (owner === "yes" || (owner === "maybe" && known.includes(path))) out.push({ path, root: store, local: true, sure: owner === "yes" });
+      continue;
+    }
     const at = resolveBundle({ cwd: path, home, env: { ...env, MENTAL_DIR: undefined }, write: false });
-    if (at.ok && at.data.id === binding.id) out.push({ path, root: at.data.root, local: at.data.mode === "local", sure: isCloneOf(binding, path, { home, env }) });
+    if (at.ok && at.data.id === binding.id) out.push({ path, root: at.data.root, local: false, sure: true });
   }
   return out;
 }
 
-/** The `./.mental` stores that the clones of a project use. @param {Binding} binding @param {Context} ctx */
-export const localStores = (binding, ctx) => [...new Set(clonesOf(binding, ctx).filter((c) => c.local && c.sure).map((c) => c.root))];
+/** The `./.mental` stores that the clones of a project use, to read from. @param {Binding} binding @param {Context} ctx */
+export const localStores = (binding, ctx) => [...new Set(clonesOf(binding, ctx).filter((c) => c.local).map((c) => c.root))];
 
 /**
- * The folders that can have a local store of this project which nobody can read now: the folder is gone,
- * or the clone in it does not say that it belongs to the project.
+ * Gives the store of the clone in `cwd` its project id and its folder name now, before other stores are looked up.
+ * It never makes a new project.
+ * @param {{ home: string, env?: NodeJS.ProcessEnv, cwd: string }} ctx
+ */
+export function claimHere({ home, env = process.env, cwd }) {
+  const at = { cwd, home, env: { ...env, MENTAL_DIR: undefined } };
+  const seen = resolveBundle({ ...at, write: false });
+  if (seen.ok && seen.data.id && seen.data.mode === "local") resolveBundle({ ...at, write: true });
+}
+
+/**
+ * The folders that had a local store of this project which cannot be read now: the clone is gone,
+ * or the store in it belongs to another project.
  * @param {Binding} binding
  * @param {Context} ctx
  * @returns {string[]}
  */
 export const unreadStores = (binding, ctx) =>
-  (binding.paths ?? []).filter((p) => (existsSync(p) ? isOptedInLocal(join(p, ".mental")) && !isCloneOf(binding, p, ctx) : binding.store === "local"));
+  (binding.paths ?? []).filter((p) =>
+    isOptedInLocal(join(p, ".mental")) ? ownsStore(binding, p, ctx) === "no" : binding.store === "local" && !existsSync(join(p, ".git")),
+  );
 
 /** Every store that can hold hours of the project, also a home slice that no clone reads any more. @param {Binding} binding @param {Context} ctx */
 export const hourStores = (binding, ctx) => [projectSliceDir(ctx.home, binding.id), ...localStores(binding, ctx)].filter((root) => existsSync(join(root, TIME_DB)));
+
+/** The project id of a store that is named by its folder. @param {string} home @param {string} root */
+export function idOfStore(home, root) {
+  const abs = canonicalPath(root);
+  const id = basename(abs);
+  return isPortableSliceId(id) && canonicalPath(projectSliceDir(home, id)) === abs ? id : readStoreId(dirname(root));
+}
 
 /**
  * The stores that restored or imported records must reach. The home slice is one of them
@@ -106,7 +135,14 @@ function facts(data) {
  * @param {string} source
  */
 export function journalHolds(target, source) {
-  const [have, want] = [target, source].map((f) => parseFrontmatter(readFileSync(f, "utf8")));
+  const [now, next] = [target, source].map((f) => readFileSync(f));
+  if (now.equals(next)) return true;
+  if (!isUtf8(now) || !isUtf8(next)) return false;
+  const [have, want] = [now, next].map((bytes) => parseFrontmatter(bytes.toString("utf8")));
+  // The parser drops a comment, so a line with one must be there as it is.
+  const lines = new Set(now.toString("utf8").split(/\r?\n/));
+  const text = next.toString("utf8");
+  if (text.slice(0, text.length - want.body.length).split(/\r?\n/).some((l) => l.includes("#") && !lines.has(l))) return false;
   const entries = new Set(journalHops(have.body).map(hopIdentity));
   const known = new Set([...textLines(have.body), ...facts(have.data)]);
   return (
@@ -120,7 +156,7 @@ function completes(source, target) {
   const files = [source, target].map((f) => readFileSync(f));
   const [next, now] = files.map((bytes) => bytes.toString("utf8"));
   // Bytes that are not UTF-8 all decode to the same sign, and the parser drops a comment.
-  if (![next, now].every((text, i) => Buffer.from(text).equals(files[i]))) return false;
+  if (!files.every((bytes) => isUtf8(bytes))) return false;
   const [a, b] = [next, now].map((text) => parseFrontmatter(text));
   const head = now.startsWith("---") ? now.slice(0, now.length - b.body.length).split(/\r?\n/).filter((l) => l.trim() && l.trim() !== "---") : [];
   if (head.some((l) => l.includes("#")) || head.length !== Object.keys(b.data).length || a.body.trim() !== b.body.trim()) return false;

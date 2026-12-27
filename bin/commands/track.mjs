@@ -13,7 +13,7 @@ import { printResult, kindLine, EXIT_USAGE } from "../lib/output.mjs";
 import { isBundleRoot } from "../lib/heartbeat.mjs";
 import { loadBindings, projectSliceDir } from "../lib/bindings.mjs";
 import { pulseRootForBinding } from "../lib/pulse.mjs";
-import { hourStores } from "../lib/stores.mjs";
+import { hourStores, idOfStore } from "../lib/stores.mjs";
 import {
   amendInterval,
   assertExportOutPath,
@@ -96,7 +96,7 @@ export function cmdTrack(args, io = {}) {
     return EXIT_USAGE;
   }
 
-  const uuid = where.id || null;
+  const uuid = where.id || (home && idOfStore(home, where.root)) || null;
   if (!home || !isFeatureOn(home, "track", uuid)) {
     return trackOffResult(stdout, args);
   }

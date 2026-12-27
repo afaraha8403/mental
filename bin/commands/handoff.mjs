@@ -79,7 +79,9 @@ export function cmdHandoff(args, io = {}) {
     printResult(stdout, args, false, undefined, extra.error);
     return EXIT_USAGE;
   }
-  const entry = [title, flagString(args.flags, "body") || "", resume, against ?? "", ...extra.refs].join("\n");
+  const typed = [title, flagString(args.flags, "body") || "", resume, against ?? ""].join("\n");
+  // A reference is written as it is, without redaction.
+  const entry = [args.flags?.["no-redact"] === true ? typed : redactText(typed).text, ...extra.refs].join("\n");
   const pack = (dryRun) =>
     packProject({
       home,
@@ -92,7 +94,7 @@ export function cmdHandoff(args, io = {}) {
       noJournal: args.flags?.["no-journal"] === true,
       allowSecrets: args.flags?.["allow-secrets"] === true,
       dryRun,
-      entry: args.flags?.["no-redact"] === true ? entry : redactText(entry).text,
+      entry,
     });
   // Checked before the entry is written, so a refused share does not leave an entry that the next try repeats.
   const refused = shareDir ? pack(true) : null;

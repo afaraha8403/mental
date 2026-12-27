@@ -5,10 +5,10 @@ import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setDecideConfig } from "../bin/lib/config.mjs";
-import { CLI, gitEnv, initRepo, tempHome } from "./helpers.mjs";
+import { CLI, gitEnv, initRepo, linkDir, symlinkSkip, tempHome } from "./helpers.mjs";
 
 const AWS = ["AKIA", "IOSFODNN7EXAMPLE"].join("");
 const ENV_VALUE = "correct-horse-battery";
@@ -163,4 +163,25 @@ test("a .env value stays here when another project gets the note, when a snippet
 
   assert.ok(sent.length >= 4, `only ${sent.length} requests`);
   for (const body of sent) for (const v of ["orchard", "strawberry", "second-line"]) assert.ok(!body.includes(v), body.slice(0, 900));
+});
+
+test("a .env value stays here when the local store is a link, and when its name comes twice in the file", { skip: symlinkSkip }, async () => {
+  const home = homeWithModel();
+  const { root } = initRepo(home, { name: "shop" });
+  const { root: other } = initRepo(home, { name: "blog", origin: "git@github.com:acme/blog.git" });
+  const [m, at] = [run(home, root), run(home, other)];
+  await m("doctor", "--fix-ignore");
+  await m("local");
+  for (const n of ["size", "pool"]) await m("note", "--title", `Database ${n}`, "--tag", "db", "--body", "database text");
+  renameSync(join(root, ".mental"), join(home, "elsewhere"));
+  linkDir(join(home, "elsewhere"), join(root, ".mental"));
+  const values = ["apricot-orchard-rose", "orchardfruit-horse", "banana-orange"];
+  writeFileSync(join(root, ".env"), `KEY=${values[0]}\nPASS=${values[1]}#hi\nPASS=${values[2]}\n`);
+  sent.splice(0);
+
+  await at("note", "--project", "shop", "--title", "Database owner", "--tag", "db", "--body", `database ${values.join(" ")}`);
+  await at("search", "database", "--project", "shop", "--rank");
+
+  assert.ok(sent.length >= 2, `only ${sent.length} requests`);
+  for (const body of sent) for (const v of values) assert.ok(!body.includes(v), body.slice(0, 900));
 });
