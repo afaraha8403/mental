@@ -38,7 +38,7 @@ export async function cmdBrief(args, io = {}) {
     printResult(stdout, args, false, undefined, { code: "not-found", message: "no Mental bundle yet (home mode without a UUID)" });
     return 1;
   }
-  let jev = args.flags?.["no-rank"] === true ? null : getJev(home, env);
+  let jev = args.flags?.["no-rank"] === true ? null : getJev(home, env, { cwd: args.cwd });
   if (jev && resolved.data.mode === "personal" && !jev.personal) jev = null;
 
   const built = withBundleMeta({ home, env }, () => {

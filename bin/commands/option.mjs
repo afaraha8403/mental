@@ -15,6 +15,8 @@ import { claudeDirFlags, copyTrackSkills } from "../lib/install-skills.mjs";
 import { printResult, EXIT_USAGE } from "../lib/output.mjs";
 import { runningCount } from "../lib/time.mjs";
 import { isBundleRoot } from "../lib/heartbeat.mjs";
+import { loadBindings } from "../lib/bindings.mjs";
+import { pulseRootForBinding } from "../lib/pulse.mjs";
 
 function formatOptionalsTable(rows) {
   const lines = ["optionals (consent required — do not enable unless the user named the feature this turn):"];
@@ -332,12 +334,17 @@ export function cmdOption(args, io = {}) {
     return EXIT_USAGE;
   }
 
-  if (feature === "track" && action === "off" && where && isBundleRoot(where)) {
-    const n = runningCount(where.root);
+  if (feature === "track" && action === "off") {
+    /** Project name by store: with `--all`, a clock can run in any project of this home. @type {Map<string, string>} */
+    const stores = new Map();
+    if (scopeAll) for (const b of loadBindings(home).bindings) stores.set(pulseRootForBinding(home, b) ?? "", b.name || b.id);
+    if (where && isBundleRoot(where) && !stores.has(where.root)) stores.set(where.root, "this project");
+    const running = [...stores].map(([root, name]) => ({ name, count: root ? runningCount(root) : 0 })).filter((r) => r.count > 0);
+    const n = running.reduce((sum, r) => sum + r.count, 0);
     if (n > 0) {
       printResult(stdout, args, false, undefined, {
         code: "usage",
-        message: `Time tracking has ${n} running interval(s). Stop or discard them before option track off.`,
+        message: `Time tracking has ${n} running interval(s)${scopeAll ? ` in ${running.map((r) => r.name).join(", ")}` : ""}. Stop or discard them before option track off.`,
       });
       return EXIT_USAGE;
     }

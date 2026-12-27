@@ -485,7 +485,7 @@ export function enableHooks(home, { platform = process.platform, env, extraDirs 
 
 /**
  * True when consented hooks need rewriting: a file still runs the pre-0.12.2 `.sh`
- * script or raw `mental status`, a Claude Code profile has no session-start entry,
+ * script or raw `mental status`, a Claude Code profile or an existing `~/.cursor` has no session-start entry,
  * or the activity entries do not match Track. With Track on somewhere, an install that has
  * Mental entries must hold every activity entry; with Track off everywhere, it must hold none.
  * @param {string} home
@@ -496,6 +496,7 @@ export function hooksNeedRewrite(home, env, opts) {
   const hookEnv = effectiveClaudeEnv(home, env, opts?.platform);
   const activity = activityHooksWanted(home);
   const cursor = readJson(cursorHooksPath(home), null);
+  if (existsSync(dirname(cursorHooksPath(home))) && !commandsIn(cursor?.hooks?.sessionStart).some(isMentalCommand)) return true;
   if (cursor?.hooks && typeof cursor.hooks === "object") {
     const cursorEvents = ACTIVITY_HOOKS[HOST_VIA.cursor];
     const mental = ["sessionStart", ...cursorEvents.map((h) => h.event)]

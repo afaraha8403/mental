@@ -170,6 +170,8 @@ export function cmdTrack(args, io = {}) {
         kindLine(
           "note",
           `${result.data.ensured ? "ensured" : "started"} ${result.data.title_internal}`,
+          args.env,
+          args,
         ),
     );
     return 0;
@@ -215,7 +217,7 @@ export function cmdTrack(args, io = {}) {
       true,
       result.data,
       undefined,
-      () => kindLine("note", first ? `stopped ${first.title_internal}` : "stopped"),
+      () => kindLine("note", first ? `stopped ${first.title_internal}` : "stopped", args.env, args),
     );
     return 0;
   }
@@ -232,7 +234,7 @@ export function cmdTrack(args, io = {}) {
       true,
       result.data,
       undefined,
-      () => kindLine("note", `discarded ${result.data.title_internal}`),
+      () => kindLine("note", `discarded ${result.data.title_internal}`, args.env, args),
     );
     return 0;
   }
@@ -286,6 +288,8 @@ export function cmdTrack(args, io = {}) {
       const seen = new Set();
       /** @type {Array<{ id: string, name?: string, report: object }>} */
       const chunks = [];
+      /** @type {Array<{ id: string, name?: string, reason: string }>} */
+      const skipped = [];
       for (const b of bindings.bindings) {
         if (!b.id || seen.has(b.id)) continue;
         seen.add(b.id);
@@ -307,6 +311,7 @@ export function cmdTrack(args, io = {}) {
           env: args.env ?? process.env,
         });
         if (rep.ok) chunks.push({ id: b.id, name: b.name, report: rep.data });
+        else skipped.push({ id: b.id, name: b.name, reason: rep.error.message });
       }
       if (sub === "export") {
         return writeExport(stdout, args, chunks, {
@@ -315,15 +320,17 @@ export function cmdTrack(args, io = {}) {
           all: true,
           cwd: args.cwd ?? process.cwd(),
           gitRoot: where.gitRoot,
+          skipped,
         });
       }
-      printResult(stdout, args, true, { chunks }, undefined, () =>
-        chunks
-          .map((c) => {
+      printResult(stdout, args, true, { chunks, ...(skipped.length ? { skipped } : {}) }, undefined, () =>
+        [
+          ...chunks.map((c) => {
             const run = c.report.running ? ` running ${c.report.running}` : "";
             return `${c.name || c.id}: wall ${c.report.wall} billable ${c.report.billable}${run}`;
-          })
-          .join("\n"),
+          }),
+          ...skippedLines(skipped),
+        ].join("\n"),
       );
       return 0;
     }
@@ -369,7 +376,12 @@ export function cmdTrack(args, io = {}) {
   return EXIT_USAGE;
 }
 
-function writeExport(stdout, args, chunks, { external, project, all, cwd, gitRoot }) {
+/** Hours that could not be read are named, so nobody takes a short total for the whole. */
+function skippedLines(skipped) {
+  return skipped.map((s) => `NOT COUNTED ${s.name || s.id}: its hours could not be read (${s.reason})`);
+}
+
+function writeExport(stdout, args, chunks, { external, project, all, cwd, gitRoot, skipped = [] }) {
   const format = flagString(args.flags, "format") || "csv";
   if (format !== "csv" && format !== "md") {
     printResult(stdout, args, false, undefined, { code: "usage", message: "--format md|csv" });
@@ -428,9 +440,10 @@ function writeExport(stdout, args, chunks, { external, project, all, cwd, gitRoo
       out: dest.abs,
       rows: chunks.reduce((n, c) => n + c.report.rows.length, 0),
       skippedNeedsExternal,
+      ...(skipped.length ? { skipped } : {}),
     },
     undefined,
-    () => kindLine("note", "exported"),
+    () => [kindLine("note", "exported", args.env, args), ...skippedLines(skipped)].join("\n"),
   );
   return 0;
 }

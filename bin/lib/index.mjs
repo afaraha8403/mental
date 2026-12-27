@@ -870,7 +870,7 @@ export function listBacklinks({ root, path: rel, id = null, home = null, env = p
     const DatabaseSync = loadDatabaseSync();
     if (DatabaseSync && reindexBundle({ root, id, home, env }).ok) {
       try {
-        return backlinksSqlite(DatabaseSync, file, target);
+        return backlinksSqlite(DatabaseSync, file, target, root);
       } catch {
         // fall through to scan
       }
@@ -883,24 +883,25 @@ export function listBacklinks({ root, path: rel, id = null, home = null, env = p
  * @param {typeof import("node:sqlite").DatabaseSync} DatabaseSync
  * @param {string} file
  * @param {string} target
+ * @param {string} root
  */
-function backlinksSqlite(DatabaseSync, file, target) {
+function backlinksSqlite(DatabaseSync, file, target, root) {
   const db = openDb(DatabaseSync, file);
   try {
     const rows = db
       .prepare(
-        `SELECT DISTINCT c.path AS path, c.type AS type, c.title AS title
+        `SELECT DISTINCT l.src AS path, c.type AS type, c.title AS title
          FROM links l
-         JOIN concepts c ON c.path = l.src
+         LEFT JOIN concepts c ON c.path = l.src
          WHERE l.dest = ? AND l.src != ?
-         ORDER BY c.path`,
+         ORDER BY l.src`,
       )
       .all(target, target);
-    return (rows || []).map((r) => ({
-      path: String(r.path ?? ""),
-      type: String(r.type ?? ""),
-      title: String(r.title || ""),
-    }));
+    return (rows || []).map((r) => {
+      // The index holds the entries of a journal day, not the day itself, so the day's title is in the file.
+      const title = r.type ? r.title : parseFrontmatter(readFileSync(join(root, String(r.path)), "utf8")).data.title;
+      return { path: String(r.path), type: String(r.type ?? "Journal"), title: String(title || "") };
+    });
   } finally {
     db.close();
   }

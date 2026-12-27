@@ -42,7 +42,7 @@ export function cmdReindex(args, io = {}) {
     indexed.ok ? undefined : { code: "index", message: indexed.error || "reindex failed" },
     (d) =>
       d.indexed.ok
-        ? brandLine(`indexed ${d.indexed.concepts} concept(s) → ${d.indexed.path}`)
+        ? brandLine(`indexed ${d.indexed.concepts} concept(s) → ${d.indexed.path}`, args.env, args)
         : d.indexed.error || "reindex failed",
   );
   return indexed.ok ? 0 : 1;

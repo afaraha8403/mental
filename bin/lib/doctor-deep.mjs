@@ -24,7 +24,7 @@ function brief(c) {
   return {
     title: c.title,
     description: c.description || undefined,
-    excerpt: oneLine(c.body).slice(0, BODY_CHARS) || undefined,
+    excerpt: redact(c.body).slice(0, BODY_CHARS) || undefined,
   };
 }
 

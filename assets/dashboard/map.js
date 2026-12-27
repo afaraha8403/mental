@@ -1168,7 +1168,7 @@ export function startMap(container, onPick) {
             : "";
           tooltip.innerHTML = `
             <div class="tt-title">${d.typeEmoji || ""} ${escapeHtml(d.title || d.path)}</div>
-            <div class="tt-meta">${d.type} · ${d.matterEmoji || ""} ${d.matterLabel || ""}${d.status ? ` · ${escapeHtml(d.status)}` : ""}${d.links ? ` · ${d.links} connection${d.links === 1 ? "" : "s"}` : ""}</div>
+            <div class="tt-meta">${escapeHtml(d.type)} · ${d.matterEmoji || ""} ${escapeHtml(d.matterLabel || "")}${d.status ? ` · ${escapeHtml(d.status)}` : ""}${d.links ? ` · ${d.links} connection${d.links === 1 ? "" : "s"}` : ""}</div>
             ${d.description ? `<div class="tt-desc" style="margin-top:4px; font-size:0.75rem; color:var(--ink-secondary); max-width:320px; line-height:1.35;">${escapeHtml(d.description)}</div>` : ""}
             ${tagsStr}
             <div class="tt-path">${escapeHtml(d.path)}</div>

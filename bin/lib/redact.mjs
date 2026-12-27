@@ -207,10 +207,11 @@ export function scanForUpload(text, { envValues = [] } = {}) {
  * Text sent to a decision model. Known shapes and high-entropy runs become
  * `[REDACTED]`. Long slugs and paths stay.
  * @param {string} s
+ * @param {{ envValues?: string[] }} [opts]
  */
-export function redactForModel(s) {
+export function redactForModel(s, opts) {
   const one = String(s || "").replace(/\s+/g, " ").trim();
-  return redactText(one).text.replace(/\[REDACTED:[a-z0-9-]+\]/g, "[REDACTED]");
+  return redactText(one, opts).text.replace(/\[REDACTED:[a-z0-9-]+\]/g, "[REDACTED]");
 }
 
 const ENV_NAME = /^\.env(\.|$)/;

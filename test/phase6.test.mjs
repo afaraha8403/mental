@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { encode, handle, runTool, serveMcp } from "../bin/lib/mcp.mjs";
@@ -412,6 +412,19 @@ for (const host of ["copilot", "antigravity", "opencode"]) {
     assert.equal(hooksCheck(home, root).ok, true);
   });
 }
+
+test("doctor flags a Cursor session-start entry that went missing, and hooks on restores it", () => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  assert.equal(mental(home, root, ["hooks", "on", "--json"]).status, 0);
+  assert.equal(hooksCheck(home, root).ok, true);
+  writeFileSync(join(home, ".cursor", "hooks.json"), JSON.stringify({ version: 1, hooks: { stop: [{ command: "mine" }] } }));
+  assert.equal(hooksCheck(home, root).ok, false);
+  assert.equal(mental(home, root, ["hooks", "on", "--json"]).status, 0);
+  assert.equal(hooksCheck(home, root).ok, true);
+  rmSync(join(home, ".cursor"), { recursive: true });
+  assert.equal(hooksCheck(home, root).ok, true, "no Cursor on this computer is not a fault");
+});
 
 test("doctor says nothing about hooks that are off", () => {
   const home = tempHome();

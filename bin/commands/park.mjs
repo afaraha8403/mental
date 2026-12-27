@@ -201,8 +201,8 @@ export function cmdPark(args, io = {}) {
     ...(timer_stop_failed ? { timer_stop_failed: true } : {}),
   };
   printResult(stdout, args, true, data, undefined, () => {
-    const mark = kindLine("journal", `parked ${written.path}`);
-    return heartbeat ? `${mark}\n${formatHeartbeat(heartbeat)}` : mark;
+    const mark = kindLine("journal", `parked ${written.path}`, args.env, args);
+    return heartbeat ? `${mark}\n${formatHeartbeat(heartbeat, new Date(), args.env, args)}` : mark;
   });
   return 0;
 }

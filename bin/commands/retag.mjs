@@ -22,7 +22,7 @@ export async function cmdRetag(args, io = {}) {
     return 1;
   }
 
-  const jev = getJev(home, env);
+  const jev = getJev(home, env, { cwd: args.cwd });
   if (!jev) {
     printResult(stdout, args, false, undefined, {
       code: "jev-off",

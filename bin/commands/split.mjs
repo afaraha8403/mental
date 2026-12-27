@@ -2,8 +2,9 @@
  * `mental split` — this clone gets a new UUID (empty or `--copy` of current OKF).
  */
 import { findGitRoot, getRemoteUrl } from "../lib/git.mjs";
-import { projectSliceDir, splitBinding } from "../lib/bindings.mjs";
+import { loadBindings, projectSliceDir, splitBinding } from "../lib/bindings.mjs";
 import { bundleName, copyOkfTree, ensureSkeleton } from "../lib/okf.mjs";
+import { pulseRootForBinding } from "../lib/pulse.mjs";
 import { resolveBundle } from "../lib/resolve.mjs";
 import { printResult } from "../lib/output.mjs";
 
@@ -31,12 +32,14 @@ export function cmdSplit(args, io = {}) {
 
   const copy = Boolean(args.flags?.copy);
   const prior = resolveBundle({ cwd, home, env, dir: args.dir ?? null, write: true });
-  if (!prior.ok) {
+  // A fork has no project of its own yet, and split is one of the two ways to give it one.
+  const forkOf = prior.ok ? null : prior.error.fromId ?? null;
+  if (!prior.ok && !forkOf) {
     printResult(stdout, args, false, undefined, prior.error);
     return 1;
   }
-  const fromId = prior.data.id;
-  const fromRoot = prior.data.root;
+  const fromId = prior.ok ? prior.data.id : forkOf;
+  const fromRoot = prior.ok ? prior.data.root : pulseRootForBinding(home, loadBindings(home).bindings.find((b) => b.id === forkOf));
 
   const origin = getRemoteUrl(gitRoot, "origin", { env });
   const split = splitBinding({ home, gitRoot, origin });

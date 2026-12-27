@@ -66,7 +66,7 @@ export function cmdNote(args, io = {}) {
     });
     const home = args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
     const indexed = refreshIndex(resolved.data, home, args.env ?? process.env);
-    printResult(stdout, args, true, { ...resolved.data, ...written, indexed }, undefined, () => kindLine("note", `wrote ${written.path}`));
+    printResult(stdout, args, true, { ...resolved.data, ...written, indexed }, undefined, () => kindLine("note", `wrote ${written.path}`, args.env, args));
     return 0;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

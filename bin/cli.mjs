@@ -195,6 +195,21 @@ export async function run(argv, ctx = {}) {
   return code;
 }
 
+/**
+ * Ends the process after everything that was printed has left it. `process.exit` alone drops what a slow
+ * reader of a pipe has not taken yet, so an agent would get half a JSON answer.
+ * @param {number} code
+ */
+async function exitAfterOutput(code) {
+  const flushed = (stream) =>
+    new Promise((done) => {
+      stream.once("error", done);
+      stream.write("", done);
+    });
+  await Promise.all([flushed(process.stdout), flushed(process.stderr)]);
+  process.exit(code);
+}
+
 async function main() {
   const argv = process.argv.slice(2);
   const args = parseArgv(argv);
@@ -205,17 +220,17 @@ async function main() {
     }
   }
   const code = await run(argv);
-  process.exit(code);
+  await exitAfterOutput(code);
 }
 
 if (isCliEntry(import.meta.url)) {
-  main().catch((err) => {
+  main().catch(async (err) => {
     const args = parseArgv(process.argv.slice(2));
     if (args.json) {
       printResult(process.stdout, { json: true, env: process.env }, false, undefined, thrownErrorPayload(err));
-      process.exit(exitCodeForThrown(err));
+      return exitAfterOutput(exitCodeForThrown(err));
     }
     console.error(err);
-    process.exit(1);
+    return exitAfterOutput(1);
   });
 }

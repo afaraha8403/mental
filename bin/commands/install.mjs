@@ -155,7 +155,7 @@ export function cmdInstall(args, io = {}) {
           hint: "target not writable — if you are a sandboxed agent, widen file permissions or rerun unsandboxed",
         },
     () =>
-      `${brandLine(`installed skill + rule (${installed.written.length} paths)`)}\n${projectOnly ? "project dests only" : `~/.mental skeleton: ${personal}`}${hookLine}${mcpLine}${importLine}${ignoreLine}${legacyLine}${leftoverLine}${failLine}${projectOnly ? "" : `\n${formatOptionalsTable(optionals.optionals)}${calloutBlock(formatDecideCallout(home, { ascii: useAsciiBrand(env, args) }))}`}`,
+      `${brandLine(`installed skill + rule (${installed.written.length} paths)`, env, args)}\n${projectOnly ? "project dests only" : `~/.mental skeleton: ${personal}`}${hookLine}${mcpLine}${importLine}${ignoreLine}${legacyLine}${leftoverLine}${failLine}${projectOnly ? "" : `\n${formatOptionalsTable(optionals.optionals)}${calloutBlock(formatDecideCallout(home, { ascii: useAsciiBrand(env, args) }))}`}`,
   );
   if (!ok) return EXIT_IO;
   return 0;

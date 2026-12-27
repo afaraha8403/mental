@@ -205,7 +205,7 @@ export function cmdAttention(args, io = {}) {
       { ...resolved.data, ...written, indexed, ...(reopening ? { reopened: true, status: "open" } : {}), ...(warning ? { warning } : {}) },
       undefined,
       () =>
-        kindLine("attention", `${verb} ${written.path}`) +
+        kindLine("attention", `${verb} ${written.path}`, args.env, args) +
         (warning ? `\nwarning: ${warning}` : ""),
     );
     return 0;

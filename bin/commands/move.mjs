@@ -87,7 +87,7 @@ export function runMove(args, rel, to, io = {}) {
     payload,
     undefined,
     (d) =>
-      kindLine("move", `${d.from} -> ${d.project.name || d.project.id}:${d.to}`) +
+      kindLine("move", `${d.from} -> ${d.project.name || d.project.id}:${d.to}`, args.env, args) +
       (d.warning ? `\nwarning: ${d.warning}` : ""),
   );
   return 0;
