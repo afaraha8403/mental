@@ -1368,4 +1368,79 @@ describe("Mental Pro team sync end to end", { concurrency: false }, () => {
     await waitFor(async () => (await sync(tess.h), !finds(tess, "Hop in a thread")), { what: "the private entry to leave Tess's computer" });
     for (const p of [ola, tess]) await p.ctx.close();
   });
+
+  test("40. an edit that stays here is never replaced by an older shared text, and an ended GitHub sign-in says what stops", async () => {
+    const owner = `held-${rid}`;
+    const name = `${owner}/app`;
+    server.github.fake.addRepo({ owner, name: "app" });
+    server.github.fake.install(owner);
+    const ira = await person(name, "tsira", "admin");
+    const uma = await person(name, "tsuma", "write");
+    server.grantRepo(name);
+    await pair(ira.h, ira.page, "ira-1");
+    await pair(uma.h, uma.page, "uma-1");
+    const key = await write(ira, "note", "Vendor facts");
+    await sync(ira.h);
+    const { id } = (await dash(ira.ctx, "GET", "/v1/dash/repositories")).json.repositories.find((r) => r.name === name);
+    for (const [p, action] of [[ira, "on"], [ira, "join"], [uma, "join"]]) {
+      const r = await dash(p.ctx, "POST", `/v1/dash/repositories/${id}/team/${action}`, {});
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+    }
+    for (const p of [ira, uma]) await sync(p.h);
+
+    const file = join(ira.h.bundle, ...key.split("/"));
+    const clean = readFileSync(file, "utf8");
+    writeFileSync(file, `${clean}\ntoken: ghp_${"a".repeat(36)}\n`);
+    const refused = await cliJson(ira.h, ["team", "share", key, "--json"]);
+    assert.deepEqual(refused.env.data.refused, [{ name: key, reason: "not_sent" }], refused.r.stdout);
+    await sync(uma.h);
+    assert.equal(finds(uma, "Body of Vendor facts"), false, "the older text did not go to the team");
+    writeFileSync(file, `${clean}\nCall them before noon.\n`);
+    assert.deepEqual((await cliJson(ira.h, ["team", "share", key, "--json"])).env.data.shared, [key]);
+    await waitFor(async () => (await sync(uma.h), finds(uma, "Call them before noon.")), { what: "the newest text at Uma's computer" });
+
+    // Only the plan of the repository pays for Uma, so her sync stops when GitHub no longer knows her.
+    server.d1(`UPDATE connections SET access_enc = NULL, refresh_enc = NULL WHERE account_id = '${uma.account.id}'`);
+    await uma.page.goto(`${base()}/repositories`);
+    await uma.page.getByRole("button", { name: "Refresh" }).click();
+    await uma.page.getByText(/Until you sign in again, team sync and repositories that a repository plan pays for can stop/).waitFor();
+    const { r, env } = await cliJson(uma.h, ["sync", "--json"]);
+    assert.notEqual(r.status, 0);
+    assert.equal(env.error.code, "pro_required");
+    for (const p of [ira, uma]) await p.ctx.close();
+  });
+
+  test("41. a repository with its own folder: move, backup, loss and restore, and sync goes on without a duplicate or a lost note", async () => {
+    const owner = `local-${rid}`;
+    const name = `${owner}/app`;
+    server.github.fake.addRepo({ owner, name: "app" });
+    server.github.fake.install(owner);
+    const noa = await person(name, "tsnoa", "admin");
+    server.grantRepo(name);
+    await pair(noa.h, noa.page, "noa-1");
+    const old = await write(noa, "decide", "Written at home");
+    await sync(noa.h);
+    assert.equal((await cliJson(noa.h, ["doctor", "--fix-ignore", "--json"])).env.ok, true);
+    const moved = (await cliJson(noa.h, ["local", "--move", "--delete-home", "--json"])).env.data;
+    assert.ok(moved.purged, JSON.stringify(moved));
+    const store = join(noa.h.root, ".mental");
+    const fresh = await write(noa, "note", "Written in the repository");
+    assert.equal(existsSync(join(store, fresh)), true);
+    assert.equal((await sync(noa.h)).records.deletedRemote, 0, "a move is not a delete");
+
+    const out = join(noa.h.home, "backup");
+    assert.equal((await cliJson(noa.h, ["backup", "--out", out, "--json"])).env.ok, true);
+    for (const key of [old, fresh]) rmSync(join(store, key));
+    assert.equal((await cliJson(noa.h, ["restore", "--from", out, "--json"])).env.data.slices[0].wrote, 2);
+    const after = await sync(noa.h);
+    assert.equal(after.records.deletedRemote, 0);
+    assert.deepEqual(after.heldRecords, []);
+
+    const second = makeHome({ origin: `git@github.com:${name}.git` });
+    s["team-tsnoa2"] = second;
+    await approveFrom(noa.h, second, "noa-2");
+    await sync(second);
+    for (const key of [old, fresh]) assert.equal(readFileSync(join(second.bundle, key), "utf8"), readFileSync(join(store, key), "utf8"), key);
+    await noa.ctx.close();
+  });
 });
