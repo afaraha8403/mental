@@ -62,7 +62,9 @@ The host part (`github.com`) ignores letter case, and a trailing `.git` is strip
 
 Mental keeps the same project after a move if the `origin` matches one project or `.mental-id` names a known project.
 
-If the repository has neither, Mental treats the moved folder as a new project. Reconnect it in two steps:
+A `./.mental/` store carries the ID of its project in `.mental/.mental-local`. After a move, a new folder name, or a new remote, Mental still knows the store, as long as the old folder is gone. A copy of the folder next to the original becomes a new project when the repository has no remote.
+
+If the repository has none of these, Mental treats the moved folder as a new project. Reconnect it in two steps:
 
 1. Run `mental remap` and copy the full project ID.
 2. Run `mental link --to <id>` inside the moved folder.

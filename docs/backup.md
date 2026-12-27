@@ -19,7 +19,7 @@ Mental prints "slice" for each project. A backup packs all bound projects, perso
 Target folder rules:
 
 - The target folder must be new, empty, or an earlier Mental backup folder.
-- Running a second backup into the same folder overwrites the previous backup and keeps no history.
+- Running a second backup into the same folder replaces the previous backup and keeps no history. Mental makes the new backup completely in `new-backup/` first, so a backup that stops halfway leaves the previous one usable.
 - Mental refuses a folder that holds a pack from `mental handoff --share`.
 - Backups are not encrypted. They store plain Markdown and JSON files, so protect the copy like your source code.
 

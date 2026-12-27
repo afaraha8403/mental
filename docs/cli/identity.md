@@ -84,6 +84,7 @@ split 6d454525-790f-4163-8b5c-93fae4d2f7fc → 60288af6-2bf2-4c04-a814-92ce8e3c7
 ```
 
 - By default, `split` starts the new project empty. Pass `--copy` to copy existing records into the new project.
+- While a clock runs in a local store, `split` stops with an error. Run `mental track stop` first.
 - In a fork, `split` gives the fork its own project. `--copy` needs the records of the original project on this computer. Without them, it stops and creates nothing.
 
 See [Repositories and clones](../identity.md).

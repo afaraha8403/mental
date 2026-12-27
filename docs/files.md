@@ -29,7 +29,7 @@ Mental writes records outside your repository by default so they never pollute `
 <repository>/
   .mental-id                      optional gitignored pin written by remap, link, or split
   .mental/                        optional gitignored local bundle created by `mental local`
-    .mental-local                 marker file telling Mental to use `./.mental`
+    .mental-local                 tells Mental to use `./.mental`, and holds the project ID
 
 ${XDG_CACHE_HOME:-~/.cache}/mental/
   <id>.sqlite                     Mental Pro sync ledger (do not delete while syncing)
