@@ -86,6 +86,25 @@ test("team share names what it could not share", withOld(async (t, ali) => {
   assert.deepEqual(t.sharedKeys(ali), ["notes/old.md"]);
 }));
 
+test("team share never shares an older copy when the newest edit or entry stayed on this computer", withOld(async (t, ali) => {
+  const secret = `token: ghp_${"a".repeat(36)}`;
+  ali.put("notes/old.md", conceptText({ title: "Old", body: secret }));
+  ali.put(JOURNAL, `${day}\n## 11:00 — Third\n\nResume: ${secret}\n\n## 12:00 — Fourth\n\nResume: \u001b[2Jd\n`);
+  const r = await ali.json(["team", "share", "notes/old.md", "2026-03-01"]);
+  assert.deepEqual(r.data.shared, ["2026-03-01 09:00 — First", "2026-03-01 10:00 — Second"], JSON.stringify(r));
+  assert.deepEqual(r.data.refused, [
+    { name: "notes/old.md", reason: "not_sent" },
+    { name: "2026-03-01 11:00", reason: "not_sent" },
+    { name: "2026-03-01 12:00", reason: "not_sent" },
+  ]);
+  assert.equal(t.shared(ali)["notes/old.md"], undefined, "the old text is not shared either");
+  const text = await ali.run(["team", "share", "notes/old.md"]);
+  assert.equal(text.status, 1);
+  assert.match(text.stdout, /not shared: notes\/old\.md \(the text here is not on the server; `mental sync` says why\)/);
+  ali.put("notes/old.md", conceptText({ title: "Old", body: "Clean again." }));
+  assert.deepEqual((await ali.json(["team", "share", "notes/old.md"])).data.shared, ["notes/old.md"]);
+}));
+
 test("team share refuses what is no note, a day without a journal, and a person who has not joined", withOld(async (t, ali) => {
   for (const name of ["README.md", "../notes/old.md", "status/current.md", "notes"]) {
     const r = await ali.run(["team", "share", name, "--json"]);

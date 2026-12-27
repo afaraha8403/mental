@@ -6,8 +6,9 @@
  */
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { createProClient, ProError, resolveStoredServer } from "../lib/pro-client.mjs";
-import { isConceptKey, STATUS_KEY } from "../lib/pro-concepts.mjs";
-import { readJournalFile } from "../lib/pro-hops.mjs";
+import { isConceptKey, readConceptFile, safeConceptPath, sha256, STATUS_KEY } from "../lib/pro-concepts.mjs";
+import { headingTime, readJournalFile } from "../lib/pro-hops.mjs";
+import { openLedger } from "../lib/pro-ledger.mjs";
 import { chooseProfile } from "../lib/pro-profile.mjs";
 import { resolveProTarget } from "../lib/pro-run.mjs";
 import { projectCacheDir, readTeamInfo } from "../lib/pro-team.mjs";
@@ -140,7 +141,24 @@ function noteKey(text, root) {
   return isConceptKey(key) && key !== STATUS_KEY ? { key } : null;
 }
 
-const REFUSED = { private: "marked private", not_found: "not found on the server" };
+const REFUSED = {
+  private: "marked private",
+  not_found: "not found on the server",
+  not_sent: "the text here is not on the server; `mental sync` says why",
+};
+
+/**
+ * True for a record whose text here is not what the server has: held back, refused, or waiting. Sharing it
+ * would show the team an older text. A key that neither side knows is left to the server.
+ * @param {ReturnType<typeof openLedger>} ledger @param {string} root @param {string} key
+ */
+function notSent(ledger, root, key) {
+  if (!isConceptKey(key)) return !ledger.isLive(key);
+  const path = safeConceptPath(root, key);
+  const file = path ? readConceptFile(path) : { text: null };
+  if (file.text === null && !file.invalid) return ledger.isLive(key);
+  return file.text === null || ledger.get(key)?.baseHash !== sha256(file.text);
+}
 
 async function share(args, io, names) {
   const stdout = io.stdout ?? process.stdout;
@@ -161,11 +179,19 @@ async function share(args, io, names) {
   if (!synced.ok) return fail(synced.error);
   /** Record key to the name that the person knows. @type {Map<string, string>} */
   const wanted = new Map();
+  /** Record key to a name without the text of the entry. The title of a held entry can carry the secret. @type {Map<string, string>} */
+  const safeNames = new Map();
+  const refused = [];
   for (const found of asked) {
     if (found.key) wanted.set(found.key, found.key);
     else {
       try {
-        for (const hop of readJournalFile(root, `${found.day}.md`).hops) wanted.set(hop.key, `${hop.date} ${hop.heading}`);
+        const { hops, bad } = readJournalFile(root, `${found.day}.md`);
+        for (const hop of hops) {
+          wanted.set(hop.key, `${hop.date} ${hop.heading}`);
+          safeNames.set(hop.key, `${hop.date} ${headingTime(hop.heading) ?? ""}`.trim());
+        }
+        for (const b of bad) refused.push({ name: `${found.day} ${b.time ?? ""}`.trim(), reason: "not_sent" });
       } catch (err) {
         if (err?.code !== "ENOENT") throw err;
         return fail({ code: "not-found", message: `There is no journal for ${found.day}.` });
@@ -176,8 +202,15 @@ async function share(args, io, names) {
   if (!info?.join) return fail({ code: "not-joined", message: info?.message ? `${info.message}.` : "This repository has no team sync.", hint: `${JOIN_HINT}.` });
   const client = createProClient({ server: s.server, token: loadProCredentials(s.home, s.profile)?.token ?? null });
   const shared = [];
-  const refused = [];
   try {
+    const ledger = openLedger(s.home, s.target.localId, serverProjectId, args.env ?? process.env);
+    try {
+      const stale = [...wanted.keys()].filter((key) => notSent(ledger, root, key));
+      refused.unshift(...stale.map((key) => ({ name: safeNames.get(key) ?? key, reason: "not_sent" })));
+      for (const key of stale) wanted.delete(key);
+    } finally {
+      ledger.close();
+    }
     const keys = [...wanted.keys()];
     for (let i = 0; i < keys.length; i += SHARE_BATCH) {
       const res = await client.share(serverProjectId, keys.slice(i, i + SHARE_BATCH));
