@@ -42,7 +42,7 @@ export function cmdSplit(args, io = {}) {
   const original = prior.ok ? null : loadBindings(home).bindings.find((b) => b.id === forkOf);
   const fromRoot = prior.ok
     ? prior.data.root
-    : [...localStores(original, { home, env }), projectSliceDir(home, forkOf)].find((root) => listPackedOkfFiles(root).size > 0);
+    : [...localStores(original, { home, env, cwd }), projectSliceDir(home, forkOf)].find((root) => listPackedOkfFiles(root).size > 0);
   if (copy && !fromRoot) {
     printResult(stdout, args, false, undefined, {
       code: "not-found",
@@ -64,7 +64,7 @@ export function cmdSplit(args, io = {}) {
     true,
     { id: split.id, fromId, gitRoot, copied: copy, root: dest, dest: projectSliceDir(home, split.id) },
     undefined,
-    () => `split ${fromId || "—"} → ${split.id}${copy ? " (copied OKF)" : ""}`,
+    () => `split ${fromId || "—"} → ${split.id}${copy ? " (copied the records, not the hours)" : ""}`,
   );
   return 0;
 }

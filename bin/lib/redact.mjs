@@ -4,6 +4,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseEnv } from "node:util";
 
 /** Shapes a model never needs to see, and that must not land in OKF. */
 const PATTERNS = [
@@ -212,7 +213,23 @@ export function scanForUpload(text, { envValues = [] } = {}) {
  */
 export function redactForModel(s, opts) {
   const one = String(s || "").replace(/\s+/g, " ").trim();
-  return redactText(one, opts).text.replace(/\[REDACTED:[a-z0-9-]+\]/g, "[REDACTED]");
+  return redactCut(redactText(one, opts).text, opts?.envValues ?? []).replace(/\[REDACTED:[a-z0-9-]+\]/g, "[REDACTED]");
+}
+
+/** What is left of a secret where another part of Mental has already cut the text. */
+function redactCut(text, envValues) {
+  let out = text.replace(/\b(sk-|gh[pousr]_|xox[baprs]-|AKIA)[A-Za-z0-9_-]*(?=…|\.\.\.|$)/g, "[REDACTED:cut]");
+  const edge = /…|\.\.\./;
+  for (const value of envValues) {
+    for (let n = value.length - 1; n >= 8; n--) {
+      const [start, end] = [value.slice(0, n), value.slice(-n)];
+      if (out.endsWith(start)) out = `${out.slice(0, -n)}[REDACTED:cut]`;
+      if (out.startsWith(end)) out = `[REDACTED:cut]${out.slice(n)}`;
+      if (!edge.test(out)) continue;
+      for (const mark of ["…", "..."]) out = out.split(start + mark).join(`[REDACTED:cut]${mark}`).split(mark + end).join(`${mark}[REDACTED:cut]`);
+    }
+  }
+  return out;
 }
 
 const ENV_NAME = /^\.env(\.|$)/;
@@ -265,6 +282,15 @@ export function loadEnvSecretValues(gitRoot) {
     } catch {
       continue;
     }
+    const add = (v) => {
+      for (const form of [v, v.replace(/\s+/g, " ").trim()]) if (form.length >= 8 && !values.includes(form)) values.push(form);
+    };
+    try {
+      // Each line on its own too, because a note seldom quotes the whole of a value with many lines.
+      for (const v of Object.values(parseEnv(text))) for (const part of [v, ...v.split(/\r?\n/)]) add(part);
+    } catch {
+      // The lines below still count.
+    }
     for (const line of text.split(/\r?\n/)) {
       const trimmed = line.trim();
       if (!trimmed || trimmed.startsWith("#")) continue;
@@ -272,9 +298,7 @@ export function loadEnvSecretValues(gitRoot) {
       if (eq < 1) continue;
       // Tools disagree on what `value # text` means, so both readings are secret.
       const raw = trimmed.slice(eq + 1).trim();
-      for (const v of /^["'`]/.test(raw) ? [envValue(raw)] : [raw, envValue(raw)]) {
-        for (const form of [v, v.replace(/\s+/g, " ")]) if (form.length >= 8 && !values.includes(form)) values.push(form);
-      }
+      (/^["'`]/.test(raw) ? [envValue(raw)] : [raw, envValue(raw)]).forEach(add);
     }
   }
   return values;

@@ -15,7 +15,7 @@ import {
 } from "./bindings.mjs";
 import { listConflictCopies, listPackedOkfFiles, mergeOkfTree, replaceOkfTree, restoreConflictCopies } from "./okf.mjs";
 import { reindexBundle } from "./index.mjs";
-import { activeStores } from "./stores.mjs";
+import { activeStores, unreadStores } from "./stores.mjs";
 
 /**
  * @param {{ home: string, from: string, cwd: string, replace?: boolean, confirm?: string, dryRun?: boolean, env?: NodeJS.ProcessEnv }} opts
@@ -58,7 +58,7 @@ export function restoreHome({ home, from, cwd, replace = false, confirm = "", dr
     }
   }
 
-  /** @type {Array<{ id: string, action: string, destId?: string, files?: number, wrote?: number, kept?: number, journalMerged?: number, removed?: number, localStores?: Array<{ root: string, differs: string[] }> }>} */
+  /** @type {Array<{ id: string, action: string, destId?: string, files?: number, wrote?: number, kept?: number, journalMerged?: number, removed?: number, localStores?: Array<{ root: string, wrote: number, kept: number, journalMerged: number, differs: string[] }>, notWritten?: string[] }>} */
   const rows = [];
   /** @type {string[]} */
   const touched = [];
@@ -119,21 +119,17 @@ export function restoreHome({ home, from, cwd, replace = false, confirm = "", dr
     }
 
     stamp(identity.id);
-    /** @type {Record<string, number>} */
-    const counts = {};
-    const localStores = [];
-    for (const root of activeStores(destHit, { home, env })) {
-      let done;
-      if (root === destRoot) done = apply(root, packFiles, replace, packRoot);
-      else {
-        const r = mergeOkfTree(root, packFiles, { dryRun, keepExisting: true });
-        done = { wrote: r.wrote.length, kept: r.kept.length, journalMerged: r.journalMerged.length, conflicts: restoreConflictCopies(root, listConflictCopies(packRoot), { dryRun }) };
-        localStores.push({ root, differs: r.differs });
-      }
-      for (const [k, n] of Object.entries(done)) counts[k] = (counts[k] ?? 0) + n;
-    }
-    const wiped = replace && localStores.length === 0;
-    rows.push({ id: identity.id, action: wiped ? "replaced" : "merged", files: packFiles.size, ...counts, ...(localStores.length ? { localStores } : {}) });
+    const roots = activeStores(destHit, { home, env, cwd });
+    const localStores = roots.filter((root) => root !== destRoot).map((root) => {
+      const r = mergeOkfTree(root, packFiles, { dryRun, keepExisting: true });
+      return { root, wrote: r.wrote.length, kept: r.kept.length, journalMerged: r.journalMerged.length, conflicts: restoreConflictCopies(root, listConflictCopies(packRoot), { dryRun }), differs: r.differs };
+    });
+    // The counts are of the home copy. Without one in use, they are of the first local store.
+    const { root, differs, ...first } = localStores[0] ?? {};
+    const counts = roots.includes(destRoot) ? apply(destRoot, packFiles, replace, packRoot) : first;
+    const wiped = replace && roots.includes(destRoot);
+    const notWritten = unreadStores(destHit, { home, env }).filter((path) => existsSync(path));
+    rows.push({ id: identity.id, action: wiped ? "replaced" : "merged", files: packFiles.size, ...counts, ...(localStores.length ? { localStores } : {}), ...(notWritten.length ? { notWritten } : {}) });
     touched.push(identity.id);
   }
 
@@ -149,7 +145,7 @@ export function restoreHome({ home, from, cwd, replace = false, confirm = "", dr
   if (!dryRun) {
     for (const id of touched) {
       try {
-        const root = activeStores(/** @type {any} */ (loadBindings(home).bindings.find((b) => b.id === id)), { home, env })[0];
+        const root = activeStores(/** @type {any} */ (loadBindings(home).bindings.find((b) => b.id === id)), { home, env, cwd })[0];
         reindexBundle({ root, id, home, env });
       } catch {
         // FTS is derived; restore still succeeded

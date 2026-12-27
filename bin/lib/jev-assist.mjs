@@ -137,7 +137,7 @@ export async function recoverSearch({ jev, root, id, home, env, queries, filters
     candidates: Object.fromEntries(
       cand.map((h, i) => {
         const c = byPath.get(h.path);
-        return [`c${i}`, c ? brief(c, jev.clean) : { title: h.title, excerpt: h.snippet || undefined }];
+        return [`c${i}`, c ? brief(c, jev.clean) : { title: h.title }];
       }),
     ),
   };

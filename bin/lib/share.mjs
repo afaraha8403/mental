@@ -260,7 +260,7 @@ export function importShare({ home, from, cwd, allowSecrets = false, env = proce
       },
     };
   }
-  const merged = activeStores(dest, { home, env }).map((root) => mergeOkfTree(root, packFiles, { viaImport: slice.name || "share" }));
+  const merged = activeStores(dest, { home, env, cwd }).map((root) => mergeOkfTree(root, packFiles, { viaImport: slice.name || "share" }));
   const total = (key) => merged.reduce((n, m) => n + m[key].length, 0);
   return {
     ok: true,

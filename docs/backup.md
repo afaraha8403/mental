@@ -25,15 +25,21 @@ Target folder rules:
 
 ### When two places hold different versions
 
-A project can have a home copy and a `./.mental/` folder in a clone. When both hold the same record with different text, the version with the newer `timestamp` takes its place in the backup. The other version goes to `other-versions/` in the backup folder, and Mental names the record:
+A project can have a home copy and a `./.mental/` folder in a clone. When both hold the same record with different text, the version with the newer `timestamp` takes its place in the backup. Every other version goes to `other-versions/` in the backup folder, and Mental names the record:
 
 ```text
 backup 1 slice(s) (6 files) → /home/ada/mental-backup
-two versions on this computer; the older one is in other-versions/:
+different versions on this computer; the older ones are in other-versions/:
   6d454525  notes/vendor.md
 ```
 
 `mental restore` does not read `other-versions/`. Open the file and copy what you still need.
+
+### When a clone is not there
+
+Mental remembers the folder of each clone. The folder of a clone in local mode can be missing, for example on a disk that is not connected. It can also hold a repository with another git remote now. Mental does not read such a folder. It prints the folder name, and keeps the records that the last backup in the same target folder had.
+
+If the clone is still in use, run `mental status` in it, then back up again.
 
 ### What backup leaves out
 

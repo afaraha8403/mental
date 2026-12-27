@@ -94,7 +94,7 @@ export function cmdLocal(args, io = {}) {
   /** @type {string[]} */
   let usedBy = [];
   if (doMove && deleteHome && slice && existsSync(slice) && differs.length === 0) {
-    usedBy = clonesOnHome(loadBindings(home).bindings.find((b) => b.id === id), dest, { home, env });
+    usedBy = clonesOnHome(loadBindings(home).bindings.find((b) => b.id === id), dest, { home, env, cwd });
     if (usedBy.length === 0) {
       const gone = deleteHomeSlice(slice, dest);
       if (gone.purged) purged = slice;
@@ -122,7 +122,7 @@ export function cmdLocal(args, io = {}) {
     undefined,
     () => {
       const lines = [`${created ? "created" : "already present"} ${dest}`];
-      if (copied.length) lines.push(`copied ${copied.join(", ")}`);
+      if (copied.length) lines.push(`copied ${copied.length} file(s)`);
       if (purged) lines.push(`deleted ${purged}`);
       if (usedBy.length) lines.push(`kept ${slice}: another clone uses it: ${usedBy.join(", ")}`);
       if (doMove && deleteHome && !purged && !usedBy.length && !differs.length && slice && existsSync(slice)) lines.push(`kept ${slice}: another program uses it. Try again later.`);

@@ -72,7 +72,7 @@ mental split
 
 | Flag | What it does |
 | --- | --- |
-| `--copy` | Take a copy of the records along (default: start empty) |
+| `--copy` | Take a copy of the records along, without the hours (default: start empty) |
 <!-- /cli -->
 
 ```bash
@@ -99,7 +99,7 @@ mental new
 
 | Flag | What it does |
 | --- | --- |
-| `--copy` | Take a copy of the records along (default: start empty) |
+| `--copy` | Take a copy of the records along, without the hours (default: start empty) |
 <!-- /cli -->
 
 ```bash
@@ -163,7 +163,8 @@ backup 1 slice(s) (5 files) → /home/ada/backups/mental-2026-12-26
 ```
 
 - Use a new or empty folder. Reusing a Mental backup folder replaces the previous backup.
-- `backup` packs the home copy and the `./.mental` store of each clone together. When they hold different versions of a record, the newest one takes its place in the backup. The other one goes to `other-versions/`, and the command names it.
+- `backup` packs the home copy and the `./.mental` store of each clone together. When they hold different versions of a record, the newest one takes its place in the backup. Every other one goes to `other-versions/`, and the command names it.
+- `backup` names a clone that it cannot read (`notRead` in JSON), and keeps the records of the last backup in the same folder. See [When a clone is not there](../backup.md#when-a-clone-is-not-there).
 - `backup` refuses a folder that holds a pack from `handoff --share`.
 - `backup` excludes Mental Track hours, configuration and model keys, and Mental Pro login tokens.
 

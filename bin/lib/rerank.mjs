@@ -2,6 +2,10 @@
  * Optional search re-rank. A decision model scores each hit 0 to 3 against the query; only the order
  * and an annotation change. Hits are never dropped or invented, and any failure keeps the original order.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { scanSnippet, tokenizeQuery } from "./index.mjs";
+import { parseFrontmatter } from "./okf.mjs";
 import { THRESHOLDS, score, choice, pick } from "./jev.mjs";
 import { redact } from "./jev-assist.mjs";
 
@@ -17,17 +21,29 @@ const INTENTS = {
 };
 const INTENT_BONUS = 0.5;
 
+/** The snippet of a hit, cut again from redacted text: the cut in the search result can go through a secret. */
+function safeSnippet(root, hit, queries, clean) {
+  try {
+    const body = clean(parseFrontmatter(readFileSync(join(root, hit.path.replace(/#.*$/, "")), "utf8")).body);
+    const lower = body.toLowerCase();
+    return scanSnippet(body, queries.flatMap((q) => tokenizeQuery(q.toLowerCase())).find((t) => lower.includes(t)) ?? "") || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * @template {{ type: string, title: string, snippet?: string }} H
- * @param {{ jev: { decide: Function }, queries: string[], hits: H[] }} o
+ * @template {{ path: string, type: string, title: string }} H
+ * @param {{ jev: { decide: Function, clean?: (text: string) => string }, root: string, queries: string[], hits: H[] }} o
  * @returns {Promise<{ ok: boolean, intent?: string, hits: Array<H & { relevance?: number }> }>}
  */
-export async function rerankHits({ jev, queries, hits }) {
+export async function rerankHits({ jev, root, queries, hits }) {
   if (hits.length < 2) return { ok: false, hits };
   const targets = hits.slice(0, MAX_RERANK);
+  const clean = jev.clean ?? redact;
   const state = {
-    query: queries.map(redact).join(" | "),
-    hits: Object.fromEntries(targets.map((h, i) => [`h${i}`, { type: h.type, title: redact(h.title), snippet: redact(h.snippet || "") || undefined }])),
+    query: queries.map(clean).join(" | "),
+    hits: Object.fromEntries(targets.map((h, i) => [`h${i}`, { type: h.type, title: clean(h.title), snippet: safeSnippet(root, h, queries, clean) }])),
   };
   const questions = Object.fromEntries(
     targets.map((_, i) => [`h${i}`, score(`How well does \`hits.h${i}\` answer \`query\`?`, LEVELS)]),

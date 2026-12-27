@@ -6,6 +6,7 @@ import { getJev } from "./jev.mjs";
 import { findSimilar } from "./jev-assist.mjs";
 import { guardTexts, writeGuards } from "./guards.mjs";
 import { resolveBundle } from "./resolve.mjs";
+import { resolveWriteBundle } from "./scope.mjs";
 import { catalogRoot } from "./heartbeat.mjs";
 import { withTeam } from "./team-surface.mjs";
 import { cmdJournal } from "../commands/journal.mjs";
@@ -32,10 +33,10 @@ export function withSimilar(kind, handler) {
   return (args, io = {}) => {
     const home = args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
     const env = args.env ?? process.env;
-    const jev = getJev(home, env, { cwd: args.cwd, root: args.dir });
-    const key = jev ? keyOf(kind, args) : null;
-    const texts = jev ? guardTexts(kind, args.flags) : null;
-    if (!jev || (!key && !texts)) return handler(args, io);
+    const on = getJev(home, env, { cwd: args.cwd, root: args.dir }) !== null;
+    const key = on ? keyOf(kind, args) : null;
+    const texts = on ? guardTexts(kind, args.flags) : null;
+    if (!key && !texts) return handler(args, io);
 
     return (async () => {
       /** @type {Awaited<ReturnType<typeof findSimilar>>} */
@@ -43,16 +44,14 @@ export function withSimilar(kind, handler) {
       /** @type {Awaited<ReturnType<typeof writeGuards>>} */
       let guard = null;
       try {
-        const resolved = resolveBundle({
-          cwd: args.cwd ?? process.cwd(),
-          home,
-          env,
-          dir: args.dir ?? null,
-          write: false,
-        });
+        // The store that gets the record decides which records are compared and which `.env` values are secret.
+        const resolved = args.flags?.project
+          ? resolveWriteBundle(args)
+          : resolveBundle({ cwd: args.cwd ?? process.cwd(), home, env, dir: args.dir ?? null, write: false });
+        const jev = getJev(home, env, { cwd: args.cwd, root: resolved.ok ? resolved.data.root : args.dir });
         // Personal-slice content stays local unless the user allowed it.
-        const skip = resolved.ok && !jev.mayRead(resolved.data.root);
-        const root = resolved.ok ? catalogRoot(resolved.data) : null;
+        const skip = !jev || !resolved.ok || !jev.mayRead(resolved.data.root);
+        const root = resolved.ok ? (args.flags?.project ? resolved.data.root : catalogRoot(resolved.data)) : null;
         if (!skip) {
           [similar, guard] = await Promise.all([
             root && key ? findSimilar({ jev, root, title: key.title, body: key.body }).catch(() => []) : [],

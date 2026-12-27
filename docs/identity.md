@@ -95,7 +95,7 @@ If you keep two clones of `acme/shop` for separate work, split the second clone:
 mental split
 ```
 
-Pass `--copy` (`mental split --copy`) to copy the existing records into the new project instead of starting empty. `mental new` is an alias for `mental split`.
+Pass `--copy` (`mental split --copy`) to copy the existing records into the new project instead of starting empty. The hours stay with the first project. `mental new` is an alias for `mental split`.
 
 Mental writes `.mental-id` in the split clone so both clones stay separate. Because two projects now share the `github.com/acme/shop` origin, a third clone stops with an error until you pick one:
 

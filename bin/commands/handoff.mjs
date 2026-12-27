@@ -74,7 +74,12 @@ export function cmdHandoff(args, io = {}) {
   const home = args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
   const env = args.env ?? process.env;
   const shareDir = flagString(args.flags, "share");
-  const entry = [title, flagString(args.flags, "body") || "", resume, against ?? ""].join("\n");
+  const extra = writeExtras(args, resolved.data, { t3Ref: true });
+  if (!extra.ok) {
+    printResult(stdout, args, false, undefined, extra.error);
+    return EXIT_USAGE;
+  }
+  const entry = [title, flagString(args.flags, "body") || "", resume, against ?? "", ...extra.refs].join("\n");
   const pack = (dryRun) =>
     packProject({
       home,
@@ -115,11 +120,6 @@ export function cmdHandoff(args, io = {}) {
     }
   }
 
-  const extra = writeExtras(args, resolved.data, { t3Ref: true });
-  if (!extra.ok) {
-    printResult(stdout, args, false, undefined, extra.error);
-    return EXIT_USAGE;
-  }
   const body = flagString(args.flags, "body") || "";
   ensureSkeleton(resolved.data.root, {
     name: bundleName(resolved.data.root, resolved.data.id || "project"),

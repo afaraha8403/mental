@@ -453,7 +453,7 @@ export const CATALOG = {
     summary: "New UUID for this clone (--copy keeps OKF files).",
     usage: `${CMD} split`,
     examples: [`${CMD} split`, `${CMD} split --copy --json`],
-    flags: [b("copy", { summary: "Take a copy of the records along (default: start empty)" })],
+    flags: [b("copy", { summary: "Take a copy of the records along, without the hours (default: start empty)" })],
     effects: "non_idempotent",
   },
   new: {
@@ -462,7 +462,7 @@ export const CATALOG = {
     summary: "Alias of split — new UUID for this clone.",
     usage: `${CMD} new`,
     examples: [`${CMD} new --json`],
-    flags: [b("copy", { summary: "Take a copy of the records along (default: start empty)" })],
+    flags: [b("copy", { summary: "Take a copy of the records along, without the hours (default: start empty)" })],
     effects: "non_idempotent",
     aliasOf: "split",
   },

@@ -174,7 +174,7 @@ wall 0:00  billable 0:00
 ```
 
 - This example stops within a minute. A `--billable` override cannot exceed wall time.
-- You cannot turn Track off while a clock runs in the current project.
+- You cannot turn Track off while a clock runs in the project, also not when it runs in another clone or in the home copy. The error names the command that stops it.
 - Default `mental track` shows at most 7 running clocks and 20 stopped clocks from today.
 - `track start` can resume a clock that started today up to 12 hours ago. This includes idle time and ignores `--project-name`, `--against`, and `--via`. Pass `--new` to start a separate clock.
 - `track start --started` works only in an interactive terminal without `--json`.

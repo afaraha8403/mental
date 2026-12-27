@@ -385,27 +385,27 @@ export function backupTimeDb(srcFile, destFile) {
 }
 
 /**
- * True when one hours file has an interval that the other lacks or holds differently,
+ * True when one hours file has a row (an interval or an activity event) that the other lacks or holds differently,
  * and also when either file cannot be read, because then nobody can say that the hours are safe.
  * @param {string} srcFile
  * @param {string} destFile
  * @returns {boolean}
  */
 export function hoursMissingFrom(srcFile, destFile) {
-  const stamps = [srcFile, destFile].map((file) => {
+  const [src, dest] = [srcFile, destFile].map((file) => {
     const opened = openTimeDb(file, { write: false });
     if (!opened.ok) return null;
     try {
-      return new Map(opened.db.prepare("SELECT * FROM intervals").all().map((r) => [r.id, JSON.stringify(Object.entries(r).sort())]));
+      const rows = (sql) => opened.db.prepare(sql).all().map((r) => JSON.stringify(Object.entries(r).sort()));
+      const activity = opened.db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'activity'").get() ? rows("SELECT * FROM activity") : [];
+      return new Set([...rows("SELECT * FROM intervals"), ...activity]);
     } catch {
       return null;
     } finally {
       opened.db.close();
     }
   });
-  const [src, dest] = stamps;
-  if (!src || !dest) return true;
-  return [...src].some(([id, row]) => dest.get(id) !== row);
+  return !src || !dest || [...src].some((row) => !dest.has(row));
 }
 
 export function isTimeSidecarName(name) {
