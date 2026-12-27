@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.3] - 2026-12-27
+
 ### Fixes
 - `mental local --move --delete-home` no longer deletes records that it did not copy. Before, after an earlier plain `mental local`, it copied nothing and still deleted the home copy. `--import` and `--move` now also copy when the store is already local, and they never overwrite a record that is already there. The home copy is deleted only when every record and every hour has arrived. If something differs, Mental keeps the home copy and lists the files (`differs` in JSON). It also stays while another clone on this computer uses it (`usedBy`). A leftover `./.mental` folder with other text is no longer overwritten.
 - `mental backup` includes the records of `mental local` stores. Before, it packed only the home folder and gave no warning. When clones hold different versions of a record, the backup keeps the newest one in its place and every other one in `other-versions/`, and names it. When the clone with a local store is gone, the backup says so (`notRead` in JSON) and keeps the records of the last backup in the same folder.
