@@ -317,10 +317,38 @@ export function countBindingProProfiles(home) {
  * @returns {string | null}
  */
 export function readMentalId(dir) {
-  const file = join(dir, ".mental-id");
-  if (!existsSync(file)) return null;
-  const id = readFileSync(file, "utf8").trim();
-  return id || null;
+  try {
+    return readFileSync(join(dir, ".mental-id"), "utf8").trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+const storeMarker = (dir) => join(dir, ".mental", ".mental-local");
+
+/**
+ * The project id that the `./.mental` store in a folder carries. The folder can move, and another project
+ * can take its place, so this says more than the folder name.
+ * @param {string} dir
+ * @returns {string | null} null without a store, and for a store that Mental 0.17.2 or older made
+ */
+export function readStoreId(dir) {
+  try {
+    const id = readFileSync(storeMarker(dir), "utf8").trim();
+    return isPortableSliceId(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Writes the project id into the `./.mental` store of a folder, if it has one. @param {string} dir @param {string} id */
+function stampStore(dir, id) {
+  if (!existsSync(storeMarker(dir)) || readStoreId(dir) === id) return;
+  try {
+    writeAtomic(storeMarker(dir), `${id}\n`);
+  } catch {
+    // A store that cannot be written now gets its id with the next write.
+  }
 }
 
 /**
@@ -330,6 +358,7 @@ export function readMentalId(dir) {
  */
 export function writeMentalId(dir, id) {
   writeAtomic(join(dir, ".mental-id"), `${id}\n`);
+  stampStore(dir, id);
 }
 
 function nowIso() {
@@ -370,8 +399,10 @@ export function resolveOrCreateBinding(opts) {
   // `bindings.json` is replaced atomically, so a read needs no lock. A write takes it only when
   // there is something to store, and then decides again from the file as it is under the lock.
   const seen = resolveOrCreateBindingInner({ ...opts, write: false });
-  if (opts.write === false || (seen.ok && seen.id && !seen.pending)) return withoutPending(seen);
-  return withoutPending(withFileLock(bindingsLock(opts.home), () => resolveOrCreateBindingInner(opts)));
+  if (opts.write === false) return withoutPending(seen);
+  const found = seen.ok && seen.id && !seen.pending ? seen : withFileLock(bindingsLock(opts.home), () => resolveOrCreateBindingInner(opts));
+  if (found.ok && found.id) stampStore(resolve(opts.gitRoot), found.id);
+  return withoutPending(found);
 }
 
 /** `pending` is internal: a match whose path or origin is not stored yet. */
@@ -394,6 +425,7 @@ function resolveOrCreateBindingInner({
   const originN = normalizeOrigin(origin);
   const upstreamN = normalizeOrigin(upstream);
   const mentalId = readMentalId(absRoot);
+  const storeId = readStoreId(absRoot);
 
   const byId = (id) => bindings.find((b) => b.id === id);
 
@@ -410,7 +442,8 @@ function resolveOrCreateBindingInner({
 
   if (originN) {
     const hits = bindings.filter((b) => (b.origins || []).includes(originN));
-    const here = hits.filter((b) => matchesPath(b, absRoot));
+    const own = hits.filter((b) => b.id === storeId);
+    const here = own.length ? own : hits.filter((b) => matchesPath(b, absRoot));
     if (hits.length > 1 && here.length !== 1) {
       return {
         ok: false,
@@ -420,7 +453,7 @@ function resolveOrCreateBindingInner({
     }
     if (here.length === 1 || hits.length === 1) {
       const hit = here[0] || hits[0];
-      const changed = appendHints(hit, { origin: originN, path: absRoot, now });
+      const changed = appendHints(hit, { origin: originN, path: absRoot, now, moved: storeId === hit.id });
       const reclaimed = reclaimPath(data, hit.id, absRoot, now);
       if (write && (changed || reclaimed)) saveBindings(home, data);
       return {
@@ -434,7 +467,15 @@ function resolveOrCreateBindingInner({
     }
   }
 
-  const pathHits = bindings.filter((b) => matchesPath(b, absRoot));
+  const own = storeId ? byId(storeId) : undefined;
+  if (own && (matchesPath(own, absRoot) || !(own.paths || []).some((p) => existsSync(p)))) {
+    const changed = appendHints(own, { origin: originN, path: absRoot, now, moved: true });
+    if (write && changed) saveBindings(home, data);
+    return { ok: true, id: own.id, created: false, reason: "matched the id in ./.mental", binding: own, pending: changed };
+  }
+
+  // A store that names another project outweighs a folder name that Mental remembers.
+  const pathHits = storeId ? [] : bindings.filter((b) => matchesPath(b, absRoot));
   if (pathHits.length > 1) {
     return {
       ok: false,
@@ -479,7 +520,7 @@ function resolveOrCreateBindingInner({
     };
   }
 
-  const id = newId();
+  const id = storeId && !byId(storeId) ? storeId : newId();
   const name = absRoot.split(/[/\\]/).filter(Boolean).pop() || id;
   const binding = {
     id,
@@ -489,6 +530,7 @@ function resolveOrCreateBindingInner({
     updatedAt: now,
   };
   bindings.push(binding);
+  if (storeId) reclaimPath(data, id, absRoot, now);
   saveBindings(home, data);
   // Do not write `.mental-id` here: `where` must not drop files into a
   // worktree that may be public. Identity lives in bindings.json; remap
@@ -528,9 +570,10 @@ function reclaimPath(data, keepId, absPath, now) {
 }
 
 /**
+ * With `moved`, the clone at `path` has the store of this project, so the one folder that is gone was its old name.
  * @returns {boolean} whether the binding mutated
  */
-function appendHints(binding, { origin, path, now }) {
+function appendHints(binding, { origin, path, now, moved = false }) {
   let changed = false;
   if (origin && !(binding.origins || []).includes(origin)) {
     binding.origins = [...(binding.origins || []), origin];
@@ -540,7 +583,8 @@ function appendHints(binding, { origin, path, now }) {
     const abs = resolve(path);
     const has = (binding.paths || []).some((p) => resolve(p) === abs);
     if (!has) {
-      binding.paths = [...(binding.paths || []), abs];
+      const gone = moved ? (binding.paths || []).filter((p) => !existsSync(p)) : [];
+      binding.paths = [...(binding.paths || []).filter((p) => gone.length !== 1 || p !== gone[0]), abs];
       changed = true;
     }
   }
@@ -619,6 +663,7 @@ function splitBindingInner({
     name,
     origins: originN ? [originN] : [],
     paths: [abs],
+    ...(existsSync(storeMarker(abs)) ? { store: "local" } : {}),
     updatedAt: now,
   };
   data.bindings.push(binding);

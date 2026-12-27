@@ -2,14 +2,14 @@
  * One project's continuity, packed for a teammate. Never personal files, hours, or keys.
  */
 import { isUtf8 } from "node:buffer";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { BACKUP_MANIFEST, BACKUP_VERSION, readManifest } from "./backup.mjs";
 import { loadBindings, isPortableSliceId, userMentalDir } from "./bindings.mjs";
 import { canonicalPath, findGitRoot, isInsideDir, normalizeOrigin } from "./git.mjs";
 import { listOpenAttention, listOpenDecisions, listPackedOkfFiles, latestJournalHandoff, mergeOkfTree } from "./okf.mjs";
 import { resolveBundle } from "./resolve.mjs";
-import { activeStores } from "./stores.mjs";
+import { activeStores, claimHere } from "./stores.mjs";
 import { assertExportOutPath } from "./time.mjs";
 import { STRONG_SECRET, redactText } from "./redact.mjs";
 import { writeAtomic } from "./atomic.mjs";
@@ -141,6 +141,7 @@ export function packProject({ home, id, root, out, cwd, env = process.env, since
     };
   }
   if (existsSync(dest)) {
+    if (!statSync(dest).isDirectory()) return { ok: false, error: { code: "usage", message: "--share is a file. Choose a folder." } };
     let names = [];
     try {
       names = readdirSync(dest);
@@ -260,6 +261,7 @@ export function importShare({ home, from, cwd, allowSecrets = false, env = proce
       },
     };
   }
+  claimHere({ home, env, cwd });
   const merged = activeStores(dest, { home, env, cwd }).map((root) => mergeOkfTree(root, packFiles, { viaImport: slice.name || "share" }));
   const total = (key) => merged.reduce((n, m) => n + m[key].length, 0);
   return {

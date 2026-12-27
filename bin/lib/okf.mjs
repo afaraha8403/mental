@@ -2,6 +2,7 @@
  * OKF markdown SoT: tiny frontmatter parse/write + bundle skeleton.
  * No YAML library — templates only need scalars and `[tag, lists]`.
  */
+import { isUtf8 } from "node:buffer";
 import { existsSync, mkdirSync, readFileSync, readdirSync, cpSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve as resolvePath, sep } from "node:path";
 import { writeAtomic, withFileLock } from "./atomic.mjs";
@@ -1469,6 +1470,7 @@ export function mergeOkfTree(destRoot, packFiles, { dryRun = false, viaImport = 
     }
     if (rel.startsWith("journal/") && rel.endsWith(".md")) {
       const r = mergeJournalFile(destAbs, packAbs, { dryRun, viaImport });
+      if (r.refused) differs.push(rel);
       if (r.changed) journalMerged.push(rel);
       else kept.push(rel);
       continue;
@@ -1545,11 +1547,14 @@ function conceptTimeFromText(abs, text) {
  * the pack hop as `## HH:MM — Title (from backup)`.
  * @param {string} destAbs
  * @param {string} packAbs
- * @returns {{ changed: boolean }}
+ * @returns {{ changed: boolean, refused?: boolean }} `refused`: the two files cannot be merged as text
  */
 export function mergeJournalFile(destAbs, packAbs, { dryRun = false, viaImport = "" } = {}) {
-  const destRaw = readFileSync(destAbs, "utf8");
-  const packRaw = readFileSync(packAbs, "utf8");
+  const [destBytes, packBytes] = [destAbs, packAbs].map((f) => readFileSync(f));
+  // A byte that is not UTF-8 would come back as another one.
+  if (!isUtf8(destBytes) || !isUtf8(packBytes)) return { changed: false, refused: !destBytes.equals(packBytes) };
+  const destRaw = destBytes.toString("utf8");
+  const packRaw = packBytes.toString("utf8");
   const dest = parseFrontmatter(destRaw);
   const pack = parseFrontmatter(packRaw);
   const destHops = journalHops(dest.body);
@@ -1597,7 +1602,7 @@ export function mergeJournalFile(destAbs, packAbs, { dryRun = false, viaImport =
 /** The text of a journal day that belongs to no entry: what is above the first one, or below an empty heading. @param {string} body */
 function looseText(body) {
   const [top, ...parts] = String(body || "").split(/^## /m);
-  const above = /^\d{1,2}:\d{2}\b/.test(top.trim()) ? "" : top;
+  const above = /^\d{1,2}:\d{2}\b/.test(top.split(/\r?\n/, 1)[0].trim()) ? "" : top;
   return [above, ...parts.filter((p) => !p.split(/\r?\n/, 1)[0].trim())].map((t) => t.trim()).filter(Boolean);
 }
 
@@ -1644,5 +1649,6 @@ function backupHopHeading(heading) {
  */
 function copyPackedFile(src, dest) {
   mkdirSync(dirname(dest), { recursive: true });
-  cpSync(src, dest);
+  // The time of the file decides which version is newer when a record has no timestamp.
+  cpSync(src, dest, { preserveTimestamps: true });
 }

@@ -6,7 +6,8 @@ import { loadBindings, projectSliceDir, splitBinding } from "../lib/bindings.mjs
 import { bundleName, copyOkfTree, ensureSkeleton, listPackedOkfFiles } from "../lib/okf.mjs";
 import { resolveBundle } from "../lib/resolve.mjs";
 import { localStores } from "../lib/stores.mjs";
-import { printResult } from "../lib/output.mjs";
+import { runningCount } from "../lib/time.mjs";
+import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 
 export function cmdSplit(args, io = {}) {
   const stdout = io.stdout ?? process.stdout;
@@ -32,6 +33,10 @@ export function cmdSplit(args, io = {}) {
 
   const copy = Boolean(args.flags?.copy);
   const prior = resolveBundle({ cwd, home, env, dir: args.dir ?? null, write: true });
+  if (prior.ok && prior.data.mode === "local" && runningCount(prior.data.root) > 0) {
+    printResult(stdout, args, false, undefined, { code: "usage", message: "A clock runs in this clone, and it belongs to the first project. Run `mental track stop`, then split." });
+    return EXIT_USAGE;
+  }
   // A fork has no project of its own yet, and split is one of the two ways to give it one.
   const forkOf = prior.ok ? null : prior.error.fromId ?? null;
   if (!prior.ok && !forkOf) {

@@ -109,8 +109,8 @@ function secretFolders(home, env, { cwd = process.cwd(), root = null }) {
       // A damaged file is reported by the commands that need it.
     }
     for (const b of bindings) {
-      const paths = (b.paths ?? []).map(canonicalPath);
-      if (canonicalPath(projectSliceDir(home, b.id)) === abs || paths.includes(dirname(abs))) folders.push(...paths);
+      const paths = b.paths ?? [];
+      if ([projectSliceDir(home, b.id), ...paths.map((p) => join(p, ".mental"))].some((p) => canonicalPath(p) === abs)) folders.push(...paths);
     }
   }
   return [...new Set(folders.filter(Boolean))];

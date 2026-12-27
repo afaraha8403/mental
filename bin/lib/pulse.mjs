@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { loadBindings, projectSliceDir } from "./bindings.mjs";
 import { isOptedInLocal } from "./import-legacy.mjs";
 import { primeGlance, withBundleMeta } from "./meta-cache.mjs";
-import { isCloneOf } from "./stores.mjs";
+import { ownsStore } from "./stores.mjs";
 import { latestJournalHandoff, listOpenAttention, listOpenDecisions, splitAttention } from "./okf.mjs";
 import { collectDelta, PULSE_TITLE_CAP } from "./delta.mjs";
 import { readWatermark } from "./watermark.mjs";
@@ -26,7 +26,7 @@ export function pulseRootForBinding(home, binding, env = process.env) {
     for (const p of binding.paths || []) {
       if (!p) continue;
       const local = join(p, ".mental");
-      if (existsSync(local) && isOptedInLocal(local) && isCloneOf(/** @type {any} */ (binding), p, { home, env })) return local;
+      if (existsSync(local) && isOptedInLocal(local) && ownsStore(/** @type {any} */ (binding), p, { home, env }) !== "no") return local;
     }
   }
   const slice = projectSliceDir(home, binding.id);

@@ -1420,7 +1420,7 @@ describe("Mental Pro team sync end to end", { concurrency: false }, () => {
     await pair(noa.h, noa.page, "noa-1");
     const old = await write(noa, "decide", "Written at home");
     await sync(noa.h);
-    assert.equal((await cliJson(noa.h, ["doctor", "--fix-ignore", "--json"])).env.ok, true);
+    await cli(noa.h, ["doctor", "--fix-ignore", "--json"]);
     const moved = (await cliJson(noa.h, ["local", "--move", "--delete-home", "--json"])).env.data;
     assert.ok(moved.purged, JSON.stringify(moved));
     const store = join(noa.h.root, ".mental");

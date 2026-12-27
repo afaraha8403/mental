@@ -4,7 +4,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { BACKUP_MANIFEST, BACKUP_VERSION } from "./backup.mjs";
+import { BACKUP_MANIFEST, BACKUP_VERSION, PREVIOUS } from "./backup.mjs";
 import {
   adoptPortableIdentity,
   isPortableSliceId,
@@ -15,7 +15,7 @@ import {
 } from "./bindings.mjs";
 import { listConflictCopies, listPackedOkfFiles, mergeOkfTree, replaceOkfTree, restoreConflictCopies } from "./okf.mjs";
 import { reindexBundle } from "./index.mjs";
-import { activeStores, unreadStores } from "./stores.mjs";
+import { activeStores, claimHere, unreadStores } from "./stores.mjs";
 
 /**
  * @param {{ home: string, from: string, cwd: string, replace?: boolean, confirm?: string, dryRun?: boolean, env?: NodeJS.ProcessEnv }} opts
@@ -39,6 +39,9 @@ export function restoreHome({ home, from, cwd, replace = false, confirm = "", dr
   }
   const abs = resolve(cwd, from);
   const manifestPath = join(abs, BACKUP_MANIFEST);
+  if (!existsSync(manifestPath) && existsSync(join(abs, PREVIOUS))) {
+    return { ok: false, error: { code: "usage", message: `The last backup into ${abs} stopped halfway. The one before it is in ${join(abs, PREVIOUS)}. Run \`mental backup\` again, or restore from that folder.` } };
+  }
   if (!existsSync(manifestPath)) {
     return { ok: false, error: { code: "usage", message: `not a Mental backup (missing ${BACKUP_MANIFEST}): ${abs}` } };
   }
@@ -57,6 +60,12 @@ export function restoreHome({ home, from, cwd, replace = false, confirm = "", dr
       return { ok: false, error: { code: "usage", message: `invalid slice id in ${BACKUP_MANIFEST}` } };
     }
   }
+
+  const missing = [...manifest.slices.filter((s) => s?.id).map((s) => join("slices", s.id)), ...(manifest.personal ? ["personal"] : [])].filter((dir) => !existsSync(join(abs, dir)));
+  if (replace && missing.length) {
+    return { ok: false, error: { code: "usage", message: `This backup is not complete, so --replace would only delete. Missing: ${missing.join(", ")}` } };
+  }
+  if (!dryRun) claimHere({ home, env, cwd });
 
   /** @type {Array<{ id: string, action: string, destId?: string, files?: number, wrote?: number, kept?: number, journalMerged?: number, removed?: number, localStores?: Array<{ root: string, wrote: number, kept: number, journalMerged: number, differs: string[] }>, notWritten?: string[] }>} */
   const rows = [];

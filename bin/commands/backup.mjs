@@ -30,6 +30,6 @@ function formatBackup(data) {
   return [
     line,
     ...(two.length ? [`different versions on this computer; the older ones are in ${OTHER_VERSIONS}/:${list(two)}`] : []),
-    ...(away.length ? [`not read, because the clone is gone or has another git remote now; records of the last backup in this folder were kept. If the clone is still in use, run \`mental status\` in it and back up again:${list(away)}`] : []),
+    ...(away.length ? [`not read, because the clone is gone or its records belong to another project; records of the last backup in this folder were kept. If the clone is still in use, run \`mental status\` in it and back up again:${list(away)}`] : []),
   ].join("\n");
 }

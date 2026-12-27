@@ -2,12 +2,13 @@
  * Whole-home OKF backup. Portable directory; identities without machine paths.
  * A project with local stores is packed from those and from its home slice together.
  */
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { retryTransient } from "./atomic.mjs";
 import { canonicalPath, findGitRoot, isInsideDir } from "./git.mjs";
 import { loadBindings, projectSliceDir, userMentalDir, isPortableSliceId } from "./bindings.mjs";
 import { listConflictCopies, listPackedOkfFiles, mergeOkfTree, restoreConflictCopies } from "./okf.mjs";
-import { journalHolds, localStores, unreadStores } from "./stores.mjs";
+import { claimHere, journalHolds, localStores, unreadStores } from "./stores.mjs";
 import { assertExportOutPath } from "./time.mjs";
 
 export const BACKUP_VERSION = 1;
@@ -15,8 +16,9 @@ export const BACKUP_MANIFEST = "backup.json";
 /** Folder in a backup for the versions of a record that are not the newest one. Restore does not read it. */
 export const OTHER_VERSIONS = "other-versions";
 
-/** The slices of the last backup while a new one is made in the same folder. */
-const PREVIOUS = "previous-slices";
+/** The new backup while it is made, and the last one while the new one takes its place. */
+const STAGING = "new-backup";
+export const PREVIOUS = "previous-backup";
 
 /** Reads `backup.json` of a folder. @param {string} dir @returns {any} null when it is missing or damaged */
 export function readManifest(dir) {
@@ -59,80 +61,74 @@ export function packHome({ home, out, cwd, env = process.env, now = new Date() }
     return { ok: false, error: { code: "usage", message: "nothing to backup (empty Mental home)" } };
   }
 
+  let last = null;
   if (existsSync(dest)) {
-    let names = [];
-    try {
-      names = readdirSync(dest);
-    } catch {
-      names = [];
-    }
-    const destHasManifest = existsSync(join(dest, BACKUP_MANIFEST));
-    if (names.length > 0 && !destHasManifest) {
+    if (!statSync(dest).isDirectory()) return { ok: false, error: { code: "usage", message: "--out is a file. Choose a folder." } };
+    settle(dest);
+    last = [dest, join(dest, PREVIOUS)].find((dir) => existsSync(join(dir, BACKUP_MANIFEST))) ?? null;
+    if (!last && readdirSync(dest).some((name) => name !== STAGING)) {
       return {
         ok: false,
         error: { code: "usage", message: "--out is not empty and is not a Mental backup (missing backup.json)" },
       };
     }
-    if (destHasManifest && readManifest(dest)?.kind === "share") {
+    if (last && readManifest(last)?.kind === "share") {
       return { ok: false, error: { code: "usage", message: "--out holds a hand-over from `mental handoff --share`. Choose another folder for the backup." } };
     }
-    if (destHasManifest) {
-      rmSync(join(dest, OTHER_VERSIONS), { recursive: true, force: true });
-      // The last backup stays until this one is complete.
-      if (!existsSync(join(dest, PREVIOUS)) && existsSync(join(dest, "slices"))) renameSync(join(dest, "slices"), join(dest, PREVIOUS));
-      rmSync(join(dest, "slices"), { recursive: true, force: true });
-      rmSync(join(dest, "personal"), { recursive: true, force: true });
-    }
   }
-  mkdirSync(dest, { recursive: true });
+  claimHere({ home, env, cwd });
+  const work = join(dest, STAGING);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
 
   /** @type {Array<{ id: string, name: string, origins: string[], files: number, differs: string[], notRead: string[] }>} */
   const slices = [];
-  for (const b of data.bindings) {
+  for (const b of loadBindings(home).bindings) {
     if (!isPortableSliceId(b.id)) continue;
-    const root = projectSliceDir(home, b.id);
-    const sliceDir = join(dest, "slices", b.id);
+    const sliceDir = join(work, "slices", b.id);
     mkdirSync(sliceDir, { recursive: true });
-    // The local stores go first, because the home slice of such a project is often an older copy.
     const differs = new Set();
+    const at = (rel) => join(sliceDir, ...rel.split("/"));
     const archive = (rel, bytes) => {
-      differs.add(rel);
-      let n = 1;
-      const at = () => join(dest, OTHER_VERSIONS, b.id, String(n), ...rel.split("/"));
-      while (existsSync(at())) n++;
-      mkdirSync(dirname(at()), { recursive: true });
-      writeFileSync(at(), bytes);
-    };
-    const local = localStores(b, { home, env, cwd });
-    for (const store of [...local, root]) {
-      const records = listPackedOkfFiles(store);
-      const { differs: changed } = mergeOkfTree(sliceDir, records, { dryRun: true });
-      const before = new Map(changed.map((rel) => [rel, readFileSync(join(sliceDir, ...rel.split("/")))]));
-      const { journalMerged } = mergeOkfTree(sliceDir, records);
-      for (const [rel, was] of before) {
-        const now = readFileSync(join(sliceDir, ...rel.split("/")));
-        archive(rel, now.equals(was) ? readFileSync(/** @type {string} */ (records.get(rel))) : was);
+      for (let n = 1; ; n++) {
+        const other = join(work, OTHER_VERSIONS, b.id, String(n), ...rel.split("/"));
+        if (existsSync(other)) {
+          if (readFileSync(other).equals(bytes)) return;
+          continue;
+        }
+        mkdirSync(dirname(other), { recursive: true });
+        writeFileSync(other, bytes);
+        return;
       }
-      for (const rel of journalMerged) {
-        const source = /** @type {string} */ (records.get(rel));
-        if (!journalHolds(join(sliceDir, ...rel.split("/")), source)) archive(rel, readFileSync(source));
+    };
+    /** Adds the records of one store. `every`: also keep a version that is only older. */
+    const add = (store, every = true) => {
+      const records = listPackedOkfFiles(store);
+      const had = new Map([...records.keys()].filter((rel) => existsSync(at(rel))).map((rel) => [rel, readFileSync(at(rel))]));
+      mergeOkfTree(sliceDir, records);
+      for (const [rel, was] of had) {
+        const [now, theirs] = [readFileSync(at(rel)), readFileSync(/** @type {string} */ (records.get(rel)))];
+        const journal = rel.startsWith("journal/") && rel.endsWith(".md");
+        if (theirs.equals(was) || (journal && journalHolds(at(rel), /** @type {string} */ (records.get(rel))))) continue;
+        if (!every && !journal && now.equals(was)) continue;
+        differs.add(rel);
+        archive(rel, journal || now.equals(was) ? theirs : was);
       }
       restoreConflictCopies(sliceDir, listConflictCopies(store));
+    };
+    // The local stores go first, because the home slice of such a project is often an older copy.
+    for (const store of [...localStores(b, { home, env, cwd }), projectSliceDir(home, b.id)]) add(store);
+    const notRead = unreadStores(b, { home, env });
+    if (last && notRead.length) {
+      add(join(last, "slices", b.id), false);
+      const others = join(last, OTHER_VERSIONS, b.id);
+      for (const n of existsSync(others) ? readdirSync(others) : []) for (const [rel, abs] of listPackedOkfFiles(join(others, n))) archive(rel, readFileSync(abs));
     }
-    const unread = unreadStores(b, { home, env });
-    // A clone that only got a new name leaves its old folder name behind, which is no reason to warn each time.
-    const notRead = unread.filter((path) => local.length === 0 || existsSync(path));
-    if (unread.length) {
-      const last = join(dest, PREVIOUS, b.id);
-      mergeOkfTree(sliceDir, listPackedOkfFiles(last), { keepExisting: true });
-      restoreConflictCopies(sliceDir, listConflictCopies(last));
-    }
-    const files = listPackedOkfFiles(sliceDir);
     slices.push({
       id: b.id,
       name: b.name || b.id,
       origins: Array.isArray(b.origins) ? [...b.origins] : [],
-      files: files.size,
+      files: listPackedOkfFiles(sliceDir).size,
       differs: [...differs],
       notRead,
     });
@@ -140,7 +136,7 @@ export function packHome({ home, out, cwd, env = process.env, now = new Date() }
 
   let personal = false;
   if (personalFiles.size > 0 || personalConflicts.size > 0) {
-    const personalDir = join(dest, "personal");
+    const personalDir = join(work, "personal");
     mkdirSync(personalDir, { recursive: true });
     copyMap(personalFiles, personalDir);
     copyMap(personalConflicts, personalDir);
@@ -153,8 +149,8 @@ export function packHome({ home, out, cwd, env = process.env, now = new Date() }
     personal,
     slices: slices.map(({ id, name, origins }) => ({ id, name, origins })),
   };
-  writeFileSync(join(dest, BACKUP_MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
-  rmSync(join(dest, PREVIOUS), { recursive: true, force: true });
+  writeFileSync(join(work, BACKUP_MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
+  swapIn(dest, work);
 
   return {
     ok: true,
@@ -164,6 +160,35 @@ export function packHome({ home, out, cwd, env = process.env, now = new Date() }
       slices: slices.map(({ id, files, differs, notRead }) => ({ id, files, ...(differs.length ? { differs } : {}), ...(notRead.length ? { notRead } : {}) })),
     },
   };
+}
+
+const move = (from, to) => existsSync(from) && !existsSync(to) && retryTransient(() => renameSync(from, to));
+const PARTS = ["slices", "personal", OTHER_VERSIONS];
+const LEAVING = `${BACKUP_MANIFEST}.leaving`;
+
+/** Puts the backup that is in `dest` aside. A folder has a `backup.json` only while it holds a whole backup. */
+function setAside(dest) {
+  const previous = join(dest, PREVIOUS);
+  mkdirSync(previous, { recursive: true });
+  move(join(dest, BACKUP_MANIFEST), join(previous, LEAVING));
+  for (const part of PARTS) move(join(dest, part), join(previous, part));
+  move(join(previous, LEAVING), join(previous, BACKUP_MANIFEST));
+}
+
+/** Finishes what an earlier backup into this folder left half done. */
+function settle(dest) {
+  const previous = join(dest, PREVIOUS);
+  if (existsSync(join(previous, LEAVING))) setAside(dest);
+  else if (existsSync(join(dest, BACKUP_MANIFEST))) rmSync(previous, { recursive: true, force: true });
+  else if (existsSync(join(previous, BACKUP_MANIFEST))) for (const part of PARTS) rmSync(join(dest, part), { recursive: true, force: true });
+}
+
+/** Replaces the backup in `dest` by the finished one in `work`. */
+function swapIn(dest, work) {
+  if (existsSync(join(dest, BACKUP_MANIFEST))) setAside(dest);
+  for (const part of [...PARTS, BACKUP_MANIFEST]) move(join(work, part), join(dest, part));
+  rmSync(work, { recursive: true, force: true });
+  rmSync(join(dest, PREVIOUS), { recursive: true, force: true });
 }
 
 /**

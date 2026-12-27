@@ -285,11 +285,9 @@ export function loadEnvSecretValues(gitRoot) {
     const add = (v) => {
       for (const form of [v, v.replace(/\s+/g, " ").trim()]) if (form.length >= 8 && !values.includes(form)) values.push(form);
     };
-    try {
-      // Each line on its own too, because a note seldom quotes the whole of a value with many lines.
-      for (const v of Object.values(parseEnv(text))) for (const part of [v, ...v.split(/\r?\n/)]) add(part);
-    } catch {
-      // The lines below still count.
+    // The whole file for values with many lines, and each line on its own for a name that comes twice.
+    for (const source of [text, ...text.split(/\r?\n/)]) {
+      for (const v of Object.values(parseEnv(source))) for (const part of [v, ...v.split(/\r?\n/)]) add(part);
     }
     for (const line of text.split(/\r?\n/)) {
       const trimmed = line.trim();

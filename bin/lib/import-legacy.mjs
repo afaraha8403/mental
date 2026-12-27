@@ -37,7 +37,8 @@ export function isOptedInLocal(dir) {
  */
 export function markOptedInLocal(dir) {
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, LOCAL_STORE_MARKER), "local\n");
+  // The marker of a store that is already in use holds its project id.
+  if (!isOptedInLocal(dir)) writeFileSync(join(dir, LOCAL_STORE_MARKER), "local\n");
 }
 
 /**
