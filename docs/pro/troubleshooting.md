@@ -16,6 +16,20 @@ mental pro status
 
 `mental heartbeat` shows one problem on its `Sync` line and hides one or two brief network failures. Run `mental sync` for sync errors. For presence errors, check `data.team.self.lastError` in `mental heartbeat --json`.
 
+## Report a problem
+
+When a message does not help you, send us a report. Run this in the repository that has the problem, soon after it happened:
+
+```bash
+mental pro report
+```
+
+The report holds versions, IDs, counts, the last sync and the last 60 lines of the [log](privacy.md#the-log-on-your-computer). It holds no tokens, email address or note text. An error can name a file, so read the report before you send it.
+
+Some messages end with a reference, such as `Reference: req_k3v9x0q2m7ab4cde`. It names one request in the log of our server. Add it to your message, with what you did and the time.
+
+Our server keeps its log for up to 7 days.
+
 ## Sync says "Pro is not active for this project"
 
 When sync stops because no active plan covers `acme/shop`, `mental sync` exits with status 1 and prints:

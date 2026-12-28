@@ -149,7 +149,7 @@ Show cached login, profile, subscription, project link, and sync warnings withou
 
 <!-- cli:pro -->
 ```text
-mental pro status
+mental pro status | pro report
 ```
 <!-- /cli -->
 

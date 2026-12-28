@@ -4,6 +4,7 @@
 import { getRemoteUrl, normalizeOrigin } from "../lib/git.mjs";
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { createProClient, ProError, resolveStoredServer } from "../lib/pro-client.mjs";
+import { proLog } from "../lib/pro-log.mjs";
 import { linkPersonal, linkRepoByOrigin, verifyProject } from "../lib/pro-link.mjs";
 import { forgetLedger } from "../lib/pro-ledger.mjs";
 import { acquireSyncLock, clearSyncState, resolveProTarget, setTargetLink, syncBusy } from "../lib/pro-run.mjs";
@@ -101,7 +102,7 @@ export async function cmdProject(args, io = {}) {
       if (!(err instanceof ProError)) throw err;
       return fail({ code: err.code, message: err.message }, EXIT_USAGE);
     }
-    const client = createProClient({ server, token: creds.token, reloadToken: () => loadProCredentials(home, profile)?.token ?? null });
+    const client = createProClient({ server, token: creds.token, reloadToken: () => loadProCredentials(home, profile)?.token ?? null, log: proLog(home, env, "project link") });
     try {
       const name = typeof flagName === "string" ? flagName.trim() : target.name;
       let id;

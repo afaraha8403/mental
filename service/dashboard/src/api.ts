@@ -8,6 +8,8 @@ export class ApiError extends Error {
     message: string,
     /** Extra fields of the error envelope, such as the `project` an `origin_conflict` names. */
     readonly extra: Record<string, unknown> = {},
+    /** Names the line of this request in the server's log. */
+    readonly requestId: string | null = null,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -204,6 +206,7 @@ async function request<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?
       typeof code === 'string' ? code : 'bad_response',
       typeof message === 'string' ? message : `Request failed (${res.status}).`,
       extra,
+      res.headers.get('x-request-id'),
     );
   }
   return data as T;

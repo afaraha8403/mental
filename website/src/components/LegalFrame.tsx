@@ -5,7 +5,7 @@ import {AstryxRoot} from './AstryxRoot';
 import {SiteFooter} from './SiteFooter';
 import {SiteHeader} from './SiteHeader';
 
-/** Shell for a draft legal page: site header, one prose column, site footer. */
+/** Shell for a legal page: site header, one prose column, site footer. */
 export function LegalFrame({children}: {children?: ReactNode}) {
   return (
     <AstryxRoot>

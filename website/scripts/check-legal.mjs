@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Prove the draft Privacy and Terms pages in the built site: they exist, carry the draft
- * banner and noindex, and every built page's footer links to both. Runs after `astro build`.
+ * Prove the Privacy and Terms pages in the built site: they are final, name the contact, can be found, and
+ * the footer links to both. Runs after `astro build`.
  */
-import {readFileSync, readdirSync, statSync} from 'node:fs';
+import {readFileSync, readdirSync} from 'node:fs';
 import {join} from 'node:path';
 
 const dist = new URL('../dist/', import.meta.url).pathname;
@@ -18,9 +18,10 @@ for (const page of ['privacy', 'terms']) {
     failures.push(`dist/${page}.html is missing`);
     continue;
   }
-  if (!html.includes('Draft — not legal advice. Pending review.')) failures.push(`/${page} has no draft banner`);
-  if (!/<meta name="robots" content="noindex"/.test(html)) failures.push(`/${page} has no noindex meta`);
-  if (!html.includes('[contact email — TBD]')) failures.push(`/${page} has no contact placeholder`);
+  if (/\bdraft\b|TBD|\[LEGAL/i.test(html.replace(/<script[\s\S]*?<\/script>/g, ''))) failures.push(`/${page} still has draft text or a blank`);
+  if (html.includes('content="noindex"')) failures.push(`/${page} is hidden from search engines`);
+  if (!html.includes('href="mailto:hello@balacode.io"')) failures.push(`/${page} has no contact address`);
+  if (!/In force from \d{1,2} \w+ \d{4}/.test(html)) failures.push(`/${page} has no date`);
   if (!html.includes('href="/privacy"') || !html.includes('href="/terms"')) {
     failures.push(`/${page} footer does not link to both pages`);
   }
@@ -31,10 +32,9 @@ for (const href of ['/privacy', '/terms']) {
   if (!home.includes(`href="${href}"`)) failures.push(`home footer does not link to ${href}`);
 }
 
-for (const file of readdirSync(dist)) {
-  if (!file.startsWith('sitemap') || !statSync(join(dist, file)).isFile()) continue;
-  const text = read(file);
-  if (/\/(privacy|terms)</.test(text)) failures.push(`${file} lists a draft legal page`);
+const sitemap = readdirSync(dist).filter((file) => /^sitemap-\d+\.xml$/.test(file)).map(read).join('');
+for (const page of ['privacy', 'terms']) {
+  if (!sitemap.includes(`/${page}<`)) failures.push(`the sitemap does not list /${page}`);
 }
 
 if (failures.length > 0) {

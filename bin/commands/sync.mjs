@@ -7,6 +7,7 @@ import { BACKGROUND_INTERVAL_MS, acquireSyncLock, failedState, readSyncState, re
 import { getRemoteUrl, normalizeOrigin } from "../lib/git.mjs";
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { createProClient, formatGraceDate, ProError, resolveStoredServer } from "../lib/pro-client.mjs";
+import { proLog } from "../lib/pro-log.mjs";
 import { linkPersonal, linkRepoByOrigin, verifyProject } from "../lib/pro-link.mjs";
 import { RESTORED_DELETED, syncHops } from "../lib/pro-sync.mjs";
 import { publishPresence } from "../lib/team-presence.mjs";
@@ -109,7 +110,10 @@ export async function cmdSync(args, io = {}) {
   const keepRestored = !background && args.flags?.["keep-restored"] === true;
   /** @type {string[]} */
   const warnings = [];
-  const fail = (error, code = 1) => {
+  const log = home && proEnabled(home) ? proLog(home, env, background ? "sync --background" : "sync") : () => {};
+  // A background run has no screen: the log is the only place that says why it stopped.
+  const fail = (error, code = 1, stack = undefined) => {
+    log({ event: "sync", ok: false, code: error.code, message: error.message, stack });
     printResult(stdout, { ...args, warnings }, false, undefined, error);
     return background ? 0 : code;
   };
@@ -132,7 +136,9 @@ export async function cmdSync(args, io = {}) {
   const lock = await acquireSyncLock(home, localId, env, background ? { waitMs: afterWrite ? BACKGROUND_INTERVAL_MS : 0 } : {});
   if (!lock) {
     const busy = syncBusy();
-    return background ? 0 : fail({ code: busy.code, message: busy.message, hint: busy.hint });
+    if (!background) return fail({ code: busy.code, message: busy.message, hint: busy.hint });
+    log({ event: "sync", ok: true, skipped: busy.code });
+    return 0;
   }
   try {
     // The run that just ended may have linked, unlinked or restored this project.
@@ -155,9 +161,9 @@ export async function cmdSync(args, io = {}) {
     /** @type {import("../lib/pro-run.mjs").SyncState} */
     let state = { at: new Date().toISOString(), mode: background ? "background" : "foreground", ok: false, error: null, serverProjectId: target.serverProjectId, pushed: 0, pulled: 0, rejected: 0, held: [], heldRecords: [], deletesHeld: 0, pullDeletesHeld: 0, rejectedRecords: [], quotaExceeded: { count: 0, keys: [] }, partial: null, fullAt: prev?.fullAt ?? null };
     /** @param {ProError} err */
-    const failRun = (err) => {
+    const failRun = (err, stack = undefined) => {
       writeSyncState(home, localId, env, failedState(prev, state, err));
-      return fail({ code: err.code, message: err.message, ...(err.hint ? { hint: err.hint } : {}) }, err.code === "project-ambiguous" ? EXIT_USAGE : 1);
+      return fail({ code: err.code, message: err.message, ...(err.hint ? { hint: err.hint } : {}) }, err.code === "project-ambiguous" ? EXIT_USAGE : 1, stack);
     };
     let server;
     try {
@@ -172,14 +178,14 @@ export async function cmdSync(args, io = {}) {
     // Renew the token when it is 7 days old, before the first request that uses it (Appendix F7).
     let token = creds.token;
     try {
-      const renewed = await rotateIfDue({ home, profile, server });
+      const renewed = await rotateIfDue({ home, profile, server, log });
       token = renewed.creds.token;
       if (renewed.warning && !background) warnings.push(renewed.warning);
     } catch (err) {
       if (!(err instanceof ProError)) throw err;
       return failRun(err);
     }
-    const base = createProClient({ server, token, reloadToken: () => loadProCredentials(home, profile)?.token ?? null });
+    const base = createProClient({ server, token, reloadToken: () => loadProCredentials(home, profile)?.token ?? null, log });
     /** @type {Promise<any> | null} */
     let asked = null;
     // Who the account is does not change during one run, so it is asked at most once.
@@ -219,6 +225,7 @@ export async function cmdSync(args, io = {}) {
       const r = await syncLinkedProject({ home, env, client, target, serverProjectId, lock, confirmDeletes, acceptDeletes, keepRestored, background, full });
       state = { ...state, ok: true, pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, held: r.held, heldRecords: r.heldRecords, deletesHeld: r.deletesHeld, pullDeletesHeld: r.pullDeletesHeld, rejectedRecords: r.rejectedRecords, records: r.records, quotaExceeded: r.quotaExceeded, partial: r.partial, paused: r.paused, fullAt: full ? state.at : state.fullAt };
       writeSyncState(home, localId, env, state);
+      log({ event: "sync", ok: true, project: serverProjectId, linked, pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, held: r.held.length + r.heldRecords.length, deletes_held: r.deletesHeld + r.pullDeletesHeld, partial: r.partial ?? undefined, paused: r.paused?.reason, ms: Date.now() - Date.parse(state.at) });
       await refreshPro();
       printResult(stdout, { ...args, warnings }, true, { project: { id: localId, name: target.name, serverProjectId }, linked, ...syncReport(r), profile }, undefined, formatSync);
       return 0;
@@ -226,7 +233,7 @@ export async function cmdSync(args, io = {}) {
       // A failure on this computer (a full disk) is reported and recorded like one of the server's.
       const err = error instanceof ProError ? error : new ProError("local_error", `Sync stopped: ${error?.message ?? error}. Nothing was lost; the next sync continues.`);
       if (err.code === "pro_required" || err.code === "pro_lapsed") await refreshPro();
-      return failRun(err);
+      return failRun(err, error === err ? undefined : error?.stack);
     }
   }
 }

@@ -19,6 +19,7 @@ const REQUEST_MAX_MS = 5 * 60_000;
 /** A response body larger than this is cut off. */
 export const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 
+const REQUEST_ID = /^req_[a-z0-9]{1,40}$/;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 // C0, DEL and C1: nothing a server says may reach the terminal as an escape sequence.
 // eslint-disable-next-line no-control-regex
@@ -63,17 +64,17 @@ export class ProError extends Error {
   /**
    * @param {string} code
    * @param {string} message
-   * @param {{ status?: number, graceUntil?: number, timedOut?: boolean }} [extra]
+   * @param {{ status?: number, graceUntil?: number, timedOut?: boolean, requestId?: string | null }} [extra]
+   * `requestId`: the id of the request in the server's log. The message names it when only that log can explain the failure.
    */
-  constructor(code, message, { status, graceUntil, timedOut } = {}) {
-    super(message);
+  constructor(code, message, { status, graceUntil, timedOut, requestId } = {}) {
+    super(requestId && ((status ?? 0) >= 500 || code === "bad_response") ? `${message} Reference: ${requestId}` : message);
     this.name = "ProError";
     this.code = code;
     this.status = status ?? null;
     this.hint = HINTS[code] ?? null;
     /** True for a `network` error that was a timeout: the same request in smaller parts may work. */
     this.timedOut = timedOut === true;
-    /** True when the server says this account was removed from the project: delete what it left here. */
     /** Epoch ms when the grace period ends (`pro_lapsed` only), else null. */
     this.graceUntil = Number.isFinite(graceUntil) ? graceUntil : null;
   }
@@ -186,11 +187,12 @@ const TOKEN_RECHECK_MS = 5 * 60_000;
 const RESET_CODES = new Set(["ECONNRESET", "EPIPE", "UND_ERR_SOCKET", "ECONNABORTED"]);
 
 /**
- * @param {{ server: string, token?: string | null, reloadToken?: () => string | null }} opts
+ * @param {{ server: string, token?: string | null, reloadToken?: () => string | null, log?: (entry: Record<string, unknown>) => void }} opts
  * `reloadToken` re-reads the stored token. A 401 `token_rotated` means another process renewed it
  * while this one held the old one, so the request runs once more with the stored token when it differs.
+ * `log` gets one entry for each request (see `pro-log.mjs`).
  */
-export function createProClient({ server, token = null, reloadToken = undefined }) {
+export function createProClient({ server, token = null, reloadToken = undefined, log = () => {} }) {
   let usedAt = Date.now();
   const stored = () => {
     try {
@@ -224,8 +226,24 @@ export function createProClient({ server, token = null, reloadToken = undefined 
     }
   }
 
-  /** One attempt, without the token_rotated retry. */
-  async function requestOnce(method, path, { body, auth = true } = {}) {
+  /** One attempt, without the token_rotated retry. It leaves one log entry. */
+  async function requestOnce(method, path, opts) {
+    const started = Date.now();
+    /** @type {Record<string, unknown>} */
+    const entry = { event: "request", method, path: path.split("?")[0] };
+    try {
+      return await send(method, path, opts, entry);
+    } catch (err) {
+      entry.code = err?.code ?? "local_error";
+      entry.message = String(err?.message ?? err);
+      throw err;
+    } finally {
+      log({ ...entry, ms: Date.now() - started });
+    }
+  }
+
+  /** `entry` collects what the log says about the request. */
+  async function send(method, path, { body, auth = true } = {}, entry = {}) {
     /** @type {Record<string, string>} */
     const headers = {
       "X-Mental-Protocol": PRO_PROTOCOL,
@@ -235,6 +253,7 @@ export function createProClient({ server, token = null, reloadToken = undefined 
     if (auth && token) headers.Authorization = `Bearer ${token}`;
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const payload = body === undefined ? undefined : JSON.stringify(body);
+    if (payload) entry.sent_bytes = Buffer.byteLength(payload);
     let res;
     let text;
     for (let attempt = 1; ; attempt += 1) {
@@ -255,7 +274,10 @@ export function createProClient({ server, token = null, reloadToken = undefined 
           redirect: "error",
         });
         moved();
+        entry.status = res.status;
+        entry.request_id = REQUEST_ID.exec(res.headers.get("x-request-id") ?? "")?.[0];
         text = await readCapped(res, moved);
+        entry.received_chars = text.length;
         break;
       } catch (err) {
         if (err instanceof ProError) throw err;
@@ -264,7 +286,10 @@ export function createProClient({ server, token = null, reloadToken = undefined 
         // A server or proxy may close an idle keep-alive socket just as fetch reuses it. The
         // request then never reached a handler, so one retry on a fresh socket is safe. Every
         // write endpoint is idempotent or guarded by a base hash, so a rare double send is harmless.
-        if (attempt === 1 && RESET_CODES.has(err?.cause?.code)) continue;
+        if (attempt === 1 && RESET_CODES.has(err?.cause?.code)) {
+          entry.retried = err.cause.code;
+          continue;
+        }
         throw new ProError("network", `Could not reach ${server} (${why}).`, { timedOut });
       } finally {
         clearTimeout(timer);
@@ -297,12 +322,13 @@ export function createProClient({ server, token = null, reloadToken = undefined 
     }
     const code = HTTP_CODES[res.status] ?? (serverCode || (res.ok ? "bad_response" : "server_error"));
     const message = serverMessage || `Mental Pro server answered ${res.status}.`;
-    throw new ProError(code, message, { status: res.status });
+    throw new ProError(code, message, { status: res.status, requestId: entry.request_id });
   }
 
   return {
     server,
     request,
+    log,
     /** @param {string} name @param {string} platform */
     deviceCode: (name, platform) => request("POST", "/v1/device/code", { body: { name, platform }, auth: false }),
     /** @param {string} deviceCode */

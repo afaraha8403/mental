@@ -1,5 +1,6 @@
 import { isToken, newToken, sha256Hex } from "./crypto";
 import { ApiError, clientIp, ipPrefix, ok } from "./http";
+import { note } from "./log";
 import { rejectToken, retirePreviousToken } from "./rotation";
 
 /** Name of the dashboard session cookie. The `__Host-` prefix pins it to this host. */
@@ -91,6 +92,7 @@ export async function requireSession(ctx: Ctx): Promise<SessionPrincipal> {
     .bind(sessionHash, Date.now())
     .first<{ account_id: string }>();
   if (!row) throw new ApiError(401, "unauthorized");
+  note({ account: row.account_id });
   return { accountId: row.account_id, sessionHash };
 }
 
@@ -116,6 +118,7 @@ export async function requireDevice(ctx: Ctx): Promise<DevicePrincipal> {
     .bind(hash)
     .first<{ id: string; account_id: string; name: string; token_hash: string; prev_token_hash: string | null }>();
   if (!row) return rejectToken(ctx.env, hash);
+  note({ account: row.account_id, device: row.id });
   const previous = row.token_hash !== hash;
   if (!previous && row.prev_token_hash) await retirePreviousToken(ctx.env, row.id, hash, row.prev_token_hash);
   return { accountId: row.account_id, deviceId: row.id, deviceName: row.name, tokenHash: hash, previous, currentHash: row.token_hash };

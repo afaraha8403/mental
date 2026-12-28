@@ -17,7 +17,11 @@ export function GitHubSignIn({ returnTo }: { returnTo: string }) {
           Continue with GitHub
         </a>
       </div>
-      <p className="muted">Mental reads your repository names, your permission on them, and your email address. Never your code.</p>
+      <p className="muted">Mental reads your repository names, your permission on them, and your email address. It does not ask GitHub for your code.</p>
+      <p className="muted">
+        When you continue, you accept the <a href="https://getmental.dev/terms">Terms and Conditions</a>. The <a href="https://getmental.dev/privacy">Privacy notice</a> says what we store and
+        who can read it.
+      </p>
     </div>
   );
 }
@@ -31,7 +35,7 @@ export function SignIn({ returnTo }: { returnTo: string }) {
       <PageHeader title="Sign in" eyebrow="Mental Pro" />
       {deleted && (
         <Notice tone="success">
-          {deleted === 'soon' ? 'Your account is closed. We could not delete all of its data right away. We finish that by ourselves within a few hours.' : 'Your account and its data were deleted.'}
+          {deleted === 'soon' ? 'Your account is closed. We could not delete all of its data right away. We try again every hour until it is done.' : 'Your account and its data were deleted.'}
         </Notice>
       )}
       {returnTo === '/device' && <p className="muted">Sign in first, then approve your device.</p>}

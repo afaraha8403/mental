@@ -11,7 +11,9 @@
   // data, so both stay off. The only entry point is app.getmental.dev.
   "workers_dev": false,
   "preview_urls": false,
-  "observability": { "enabled": true },
+  // `invocation_logs` stays off: it stores the full IP address, the city and every URL with its query.
+  // src/log.ts writes one line for each request instead.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
 
   // The only origin sign-in may start from and return to. Local runs override
   // it in .dev.vars (see .dev.vars.example).

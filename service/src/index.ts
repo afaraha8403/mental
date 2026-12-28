@@ -8,6 +8,7 @@ import { githubWebhook } from "./github-webhook";
 import * as teamSync from "./team-sync";
 import { ApiError, failure, ok } from "./http";
 import { dashRevokeAllDevices, deviceRevokeAll, markNoticeRead } from "./identity";
+import { logged, note } from "./log";
 import { isDevMode, readOutbox } from "./mail";
 import { github } from "./platform-github";
 import { dashNotes, dashShare, teamNotes } from "./notes";
@@ -155,6 +156,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
   const path = url.pathname;
   const safe = request.method === "GET" || request.method === "HEAD";
   const isApi = path === "/v1" || path.startsWith("/v1/");
+  if (isApi) note({ route: "unknown", path: path.slice(0, 100) });
 
   if (!isApi) {
     const matched = ROUTES.find((r) => r.method === request.method && match(r.pattern, path));
@@ -177,7 +179,9 @@ async function handle(request: Request, env: Env): Promise<Response> {
   for (const route of ROUTES) {
     if (route.method !== method) continue;
     const params = match(route.pattern, path);
-    if (params) return route.handler({ request, env, url, params });
+    if (!params) continue;
+    note({ route: route.pattern, path: undefined, ...Object.fromEntries(Object.entries(params).map(([name, value]) => [name, value.slice(0, 40)])) });
+    return route.handler({ request, env, url, params });
   }
   throw new ApiError(404, "not_found");
 }
@@ -211,13 +215,16 @@ function withSecurityHeaders(res: Response): Response {
 export default {
   /** Routes `/auth/*` and `/v1/*` API calls; everything else is static assets or the SPA. */
   async fetch(request: Request, env: Env): Promise<Response> {
-    try {
-      return withSecurityHeaders(await handle(request, env));
-    } catch (error) {
-      if (error instanceof ApiError) return withSecurityHeaders(failure(error));
-      console.error("unhandled error", error);
-      return withSecurityHeaders(failure(new ApiError(500, "internal_error", "Internal error")));
-    }
+    return logged(request, async () => {
+      try {
+        return withSecurityHeaders(await handle(request, env));
+      } catch (error) {
+        const known = error instanceof ApiError ? error : new ApiError(500, "internal_error", "Internal error");
+        note({ code: known.code, ...(known.message === known.code ? {} : { message: known.message }) });
+        if (known !== error) note({ error: String(error instanceof Error ? error.stack : error).slice(0, 4000) });
+        return withSecurityHeaders(failure(known));
+      }
+    });
   },
 
   /** Hourly cron: purges expired rows and finishes stuck deletions, each step isolated. */

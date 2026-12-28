@@ -6,6 +6,7 @@
  */
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { createProClient, ProError, resolveStoredServer } from "../lib/pro-client.mjs";
+import { proLog } from "../lib/pro-log.mjs";
 import { isConceptKey, readConceptFile, safeConceptPath, sha256, STATUS_KEY } from "../lib/pro-concepts.mjs";
 import { headingTime, readJournalFile } from "../lib/pro-hops.mjs";
 import { openLedger } from "../lib/pro-ledger.mjs";
@@ -200,7 +201,7 @@ async function share(args, io, names) {
   }
   const { serverProjectId, info } = s.team();
   if (!info?.join) return fail({ code: "not-joined", message: info?.message ? `${info.message}.` : "This repository has no team sync.", hint: `${JOIN_HINT}.` });
-  const client = createProClient({ server: s.server, token: loadProCredentials(s.home, s.profile)?.token ?? null });
+  const client = createProClient({ server: s.server, token: loadProCredentials(s.home, s.profile)?.token ?? null, log: proLog(s.home, args.env ?? process.env, "team share") });
   const shared = [];
   try {
     const ledger = openLedger(s.home, s.target.localId, serverProjectId, args.env ?? process.env);

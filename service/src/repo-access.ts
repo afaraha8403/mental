@@ -1,6 +1,7 @@
 import { withUserToken } from "./connections";
 import { canExport, type ProState, repositoryPro } from "./entitlements";
 import { ApiError } from "./http";
+import { note } from "./log";
 import { type CodePlatform, type Permission, PlatformError, type RepositoryAnswer } from "./platform";
 
 /** How long an answer of the platform counts. */
@@ -144,6 +145,7 @@ async function ask(env: Env, platform: CodePlatform, accountId: string, reposito
   } catch (error) {
     if (error instanceof PlatformError) {
       console.error("repository check failed", platform.provider, error.op, error.status);
+      note({ platform_failed: error.op, platform_status: error.status });
       // Only an outage lets the last answer count longer. A person can use up their own requests, and
       // must not keep a right with that.
       problem = error.status === 0 || error.status >= 500 ? "unavailable" : "refused";

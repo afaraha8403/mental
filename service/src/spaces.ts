@@ -2,6 +2,7 @@ import { type Ctx, readBearer } from "./auth";
 import { sha256Hex } from "./crypto";
 import { projectPro, requireSpacePro } from "./entitlements";
 import { ApiError, ok, readText } from "./http";
+import { note } from "./log";
 import { github } from "./platform-github";
 import { planFor, REFUSED, refused, type TeamRefusal, teamAccess } from "./repo-access";
 import { rejectToken, retirePreviousToken } from "./rotation";
@@ -112,6 +113,7 @@ export async function authorizeProject(
       }
     | undefined;
   if (!row) return rejectToken(ctx.env, tokenHash);
+  note({ account: row.account_id, device: row.device_id, repository: row.repository_id });
   // First use of a rotated token: retire the previous one. A write, but only once per rotation.
   if (row.token_hash === tokenHash && row.prev_token_hash) {
     await retirePreviousToken(ctx.env, row.device_id, tokenHash, row.prev_token_hash);
@@ -141,6 +143,8 @@ export async function push(ctx: Ctx): Promise<Response> {
     throw new ApiError(400, "bad_request", `At most ${MAX_PUSH_CHANGES} changes per push`);
   }
   const result = await liveSpace(spaceStub(ctx.env, ctx.params.projectId).push(principalOf(grant), body.changes, { projectId: grant.projectId, join: grant.repository?.join ?? null }));
+  const count = (status: string) => result.results.filter((r) => r.status === status).length;
+  note({ sent: body.changes.length, applied: count("ok"), conflicts: count("conflict"), rejected: count("rejected") });
   return ok({ ...result, ...caller(grant) });
 }
 
@@ -156,6 +160,8 @@ export async function changes(ctx: Ctx): Promise<Response> {
   const cursor = ctx.url.searchParams.get("team_since");
   const { waiting, ...result } = await liveSpace(spaceStub(ctx.env, ctx.params.projectId).changes(principalOf(grant), since, limit));
   const team = cursor === null || !grant.repository ? null : await teamPart(ctx.env, grant, grant.repository, cursor, limit, result, waiting);
+  note({ since, records: result.changes.length, more: result.more, waiting: waiting.copies + waiting.withdrawals, waiting_reason: waiting.reason });
+  if (team) note({ team: team.state, ...(team.state === "on" ? { team_records: team.changes.length, reset: team.reset } : { team_reason: team.reason }) });
   return ok({ ...result, ...(team ? { team } : {}), ...caller(grant) });
 }
 

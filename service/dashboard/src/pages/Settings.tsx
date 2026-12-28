@@ -73,7 +73,7 @@ function DisplayName({ current }: { current: string | null }) {
 function GitHubIdentity({ me }: { me: Me }) {
   const email = (me.account.emails.find((m) => m.is_primary) ?? me.account.emails[0])?.email;
   return (
-    <Section title="GitHub" description="GitHub is how you sign in. Mental reads your repository names, your permission on them, and your email address. Never your code.">
+    <Section title="GitHub" description="GitHub is how you sign in. Mental reads your repository names, your permission on them, and your email address. It does not ask GitHub for your code.">
       <dl className="facts">
         {me.github && (
           <>

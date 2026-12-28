@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Features
+- `mental pro report` prints what a person needs to look into a Mental Pro failure: versions, ids, counts, the last sync and the last 60 lines of a new log in the cache folder. It holds no token, email address or note text. The log also records background syncs, which have no screen, and the reason when this computer cannot write a record.
+- Mental Pro: each answer of the server names its request (`X-Request-Id`), and the CLI and the web app show it as `Reference: req_…` when something fails on the server. The server writes one log line for each request, with ids, counts and the error. It no longer stores the full IP address, the city and the full URL of each visit in the log of Cloudflare.
+- The website has a final Privacy notice and Terms and Conditions. The sign-in page of Mental Pro links to both. The website also stops storing the IP address and city of each visit in its log.
+- Mental Pro dashboard: a page that stops working shows the error and a button to load it again. Before, it became blank.
 - The documentation is new, on getmental.dev/docs and in `docs/`. It starts with a five-minute quickstart, has one page for each task, a page for each agent app, a full guide to Mental Pro (sync, team sync, the web app, GitHub, plans, privacy), and lists symptoms with their fixes. Diagrams show how things fit together.
 - The docs site has a search (Ctrl K or `/`), copy buttons, tabs for each system, pictures in light and dark, and a Markdown version of each page for agents (`llms.txt`, `llms-full.txt`).
 - `mental <command> --help` and `mental schema` describe every flag. Before, about 40 flags had no description. The help example of `heartbeat --fields` works now; it named a field that does not exist.

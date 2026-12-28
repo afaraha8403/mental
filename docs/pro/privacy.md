@@ -5,6 +5,8 @@ Without sync, Mental keeps your records on your computer. It can still check npm
 > [!WARNING]
 > Mental Pro sync is not end-to-end encrypted. Connections use HTTPS in transit, and our server stores synced note text in readable form. Service operators with database access can read synced records.
 
+This page explains the technical details. The [Privacy notice](https://getmental.dev/privacy) and the [Terms and Conditions](https://getmental.dev/terms) are the legal texts.
+
 ## Who can read your notes
 
 - **Your own synced notes:** your paired computers and the Mental service. Anyone signed in to your web account can export the full text, including private notes.
@@ -42,6 +44,7 @@ Mental Pro runs on Cloudflare Workers. Cloudflare D1 stores account metadata. Cl
 | Wrong device-code attempts: IPv4 address or IPv6 prefixes. Export counts by account ID | Cloudflare D1 | About 1 day |
 | Dashboard notices | Cloudflare D1 | 90 days after you read them. Unread notices expire after 90 days, except security notices, which stay until read |
 | Hashes of replaced device tokens | Cloudflare D1 | 30 days |
+| Request logs: request ID, time, kind of request, result, counts, errors, and the IDs of the account, device, project and repository. No IP address, email address, token, note title or note text | Cloudflare Workers Logs | Up to 7 days |
 | Unused repository and installation metadata | Cloudflare D1 | Eligible for cleanup after 90 days if no longer linked to other data |
 
 Deletion markers keep the record key, author and device IDs, but not the body. Mental normally removes them after 30 days. A marker can stay longer while a team withdrawal waits for confirmation.
@@ -56,6 +59,12 @@ Deletion markers keep the record key, author and device IDs, but not the body. M
 - Incoming GitHub webhooks require a valid signature.
 - Security emails come from `no-reply@getmental.dev` when Mental has a verified notice address. They contain no tokens or sign-in links.
 - Joining or leaving team sync requires a signed-in browser session, not just a paired device.
+
+## The log on your computer
+
+Mental Pro keeps a log of its requests and syncs in the Mental cache folder, `~/.cache/mental/pro-log.jsonl`. It holds times, IDs, counts and errors, and no tokens or note text. An error can name a file. Mental starts a new file at 1 MB and keeps one older file.
+
+The log stays on your computer. `mental pro report` prints the last lines, so that you can send them when something fails. See [Report a problem](troubleshooting.md#report-a-problem).
 
 ## Export your data
 

@@ -11,7 +11,9 @@ describe('Continue with GitHub', () => {
     renderAt('/');
     const link = await screen.findByRole('link', { name: 'Continue with GitHub' });
     expect(link).toHaveAttribute('href', '/auth/github/start?return_to=%2F');
-    expect(screen.getByText(/Never your code/)).toBeInTheDocument();
+    expect(screen.getByText(/does not ask GitHub for your code/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Terms and Conditions' })).toHaveAttribute('href', 'https://getmental.dev/terms');
+    expect(screen.getByRole('link', { name: 'Privacy notice' })).toHaveAttribute('href', 'https://getmental.dev/privacy');
   });
 
   it('a device approval sends the user back to /device', async () => {

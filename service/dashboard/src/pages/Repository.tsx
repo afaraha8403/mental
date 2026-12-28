@@ -116,7 +116,7 @@ function SettingsTab({ repository: r }: { repository: Repository }) {
   return (
     <div className="stack">
       {r.app !== null && (
-        <Section title="GitHub" description="Mental reads the name of the repository and your access to it. Never your code.">
+        <Section title="GitHub" description="Mental reads the name of the repository and your access to it. It does not ask GitHub for your code.">
           {r.permission && (
             <dl className="facts compact">
               <dt>Your access</dt>

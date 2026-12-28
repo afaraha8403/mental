@@ -531,6 +531,9 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
       return null;
     };
 
+    /** The report only says "error" for a record that this computer cannot write; the log says why. */
+    const logBroken = (c, err) => client.log?.({ event: "record", key: printable(c.key), kind: c.kind, code: err?.code ?? "error", stack: String(err?.stack ?? err) });
+
     /**
      * Applies one record, new or from the inbox. One record that cannot be applied is named and never
      * stops the others: letting it throw would leave the cursor behind it for good.
@@ -551,6 +554,7 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
       } catch (err) {
         // A broken cache is not this record's fault: stop, so the cursor stays put.
         if (err instanceof ProError) throw err;
+        logBroken(c, err);
         reason = "error";
       }
       if (reason === null) return;
@@ -658,6 +662,7 @@ export async function syncHops({ home, env, localId, root, gitRoot, serverProjec
           applyDelete(c);
         } catch (err) {
           if (err instanceof ProError) throw err;
+          logBroken(c, err);
           reject(c.key, "error");
         }
       }

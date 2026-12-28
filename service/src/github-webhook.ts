@@ -1,5 +1,6 @@
 import type { Ctx } from "./auth";
 import { ApiError, ok, readText } from "./http";
+import { note } from "./log";
 
 /** GitHub's own limit is 25 MB. A larger body than this only delays a change until the next check of the rights. */
 const MAX_BODY = 5 * 1024 * 1024;
@@ -42,7 +43,9 @@ export async function githubWebhook(ctx: Ctx): Promise<Response> {
     payload = null;
   }
   if (typeof payload !== "object" || payload === null) throw new ApiError(400, "bad_request", "Body must be a JSON object");
-  const statements = effects(ctx.env, ctx.request.headers.get("X-GitHub-Event") ?? "", payload, Date.now());
+  const event = ctx.request.headers.get("X-GitHub-Event") ?? "";
+  note({ webhook: `${event}.${(payload as { action?: unknown }).action ?? ""}`.slice(0, 60), delivery: ctx.request.headers.get("X-GitHub-Delivery")?.slice(0, 40) });
+  const statements = effects(ctx.env, event, payload, Date.now());
   if (statements.length) await ctx.env.DB.batch(statements);
   return ok();
 }

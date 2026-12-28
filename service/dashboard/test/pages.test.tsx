@@ -141,7 +141,7 @@ describe('account', () => {
     await userEvent.type(await screen.findByLabelText('Type DELETE to confirm'), 'DELETE');
     await userEvent.click(screen.getByRole('button', { name: 'Delete my account' }));
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent(/account is closed.*within a few hours/);
+    expect(screen.getByRole('status')).toHaveTextContent(/account is closed.*every hour until it is done/);
   });
 
   it('keeps the account screen and promises nothing when the call fails', async () => {

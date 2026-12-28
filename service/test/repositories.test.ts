@@ -6,7 +6,7 @@ import { PlatformError } from "../src/platform";
 import { github } from "../src/platform-github";
 import { type RepositoryRow, saveList } from "../src/repositories";
 import { useFakeGitHub } from "./github-fake";
-import { call, db, envWith, newProject, pairDevice, type Session, signIn, unique } from "./helpers";
+import { call, db, envWith, grantPro, newProject, pairDevice, type Session, signIn, unique } from "./helpers";
 
 const env = cfEnv as Env;
 const MINUTE = 60_000;
@@ -345,6 +345,17 @@ describe("GET /v1/dash/repositories", () => {
     const back = (await refresh(p.session)).repositories.find((r) => r.name === `new-${p.owner}/app`);
     expect(back).toMatchObject({ app: "installed", frozen: "new_owner" });
     expect((await refresh(p.session)).repositories.find((r) => r.id === back!.id)!.frozen).toBe("new_owner");
+  });
+
+  it("keeps the plan with the repository when it gets a new owner", async () => {
+    const p = await person({ level: "admin" });
+    const [before] = (await list(p.session)).repositories;
+    await grantPro("repository", before!.id!);
+    gh.transferRepo(p.name, `new-${p.owner}`);
+    gh.install(`new-${p.owner}`);
+    await refresh(p.session);
+    const { repository_pro } = (await call("/v1/dash/me", { cookie: p.session.cookie })).body;
+    expect(repository_pro).toEqual([{ id: before!.id, name: `new-${p.owner}/app` }]);
   });
 
   it("returns what it knew when GitHub is down or wants a new sign-in, with a 200 that keeps the session", async () => {

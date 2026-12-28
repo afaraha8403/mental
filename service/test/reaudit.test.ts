@@ -70,8 +70,7 @@ describe("N2b: failed user-code lookups never block globally", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const s = await signIn();
     expect((await lookup(s.cookie, freshIp())).status).toBe(404);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0][0])).toContain("failed lookups");
+    expect(warn.mock.calls.filter(([line]) => String(line).includes("failed lookups"))).toHaveLength(1);
     await db().prepare("DELETE FROM failed_lookups").run();
   });
 

@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { createProClient, ProError, resolveProServer, resolveStoredServer, scaledSleep } from "../lib/pro-client.mjs";
+import { proLog } from "../lib/pro-log.mjs";
 import { DEFAULT_PROFILE, clearProCredentials, defaultProfileName, loadProCredentials, saveProCredentials, saveProSnapshot, validProfileName } from "../lib/pro.mjs";
 
 const TOKEN_RE = /^mtl_dev_[A-Za-z0-9]{32}$/;
@@ -120,7 +121,7 @@ export async function cmdLogin(args, io = {}) {
       if (!existing) return fail({ code: "not-logged-in", message: wanted ? `The profile ${wanted} is not logged in here.` : "Log in on this machine first.", hint: wanted ? `Run \`mental login --profile ${wanted}\`.` : "Run `mental login`." });
       const stored = resolveStoredServer(env, existing);
       if (stored.warning) warnings.push(stored.warning);
-      await createProClient({ server: stored.server, token: existing.token, reloadToken: () => loadProCredentials(home, profile)?.token ?? null }).approve(flags.approve);
+      await createProClient({ server: stored.server, token: existing.token, reloadToken: () => loadProCredentials(home, profile)?.token ?? null, log: proLog(home, env, "login --approve") }).approve(flags.approve);
       printResult(stdout, { ...args, warnings, stderr }, true, { approved: true }, undefined, () => "approved the other device");
       return 0;
     }
@@ -139,12 +140,12 @@ export async function cmdLogin(args, io = {}) {
     } else {
       const name = typeof flags.name === "string" && flags.name.trim() ? flags.name.trim().slice(0, 64) : hostname().slice(0, 64) || "device";
       const open = Boolean(io.isTTY ?? process.stdout.isTTY) && flags["no-open"] !== true;
-      grant = await deviceGrant(createProClient({ server }), { name, env, stderr, open });
+      grant = await deviceGrant(createProClient({ server, log: proLog(home, env, "login") }), { name, env, stderr, open });
       token = grant.token;
       deviceId = grant.device_id;
     }
 
-    const me = await createProClient({ server, token }).me();
+    const me = await createProClient({ server, token, log: proLog(home, env, "login") }).me();
     deviceId = me.device?.id ?? deviceId;
     try {
       const saved = (io.saveCredentials ?? saveProCredentials)(home, { server, deviceId, token, ...(me.account?.id ? { accountId: String(me.account.id) } : {}), ...(typeof me.account?.email === "string" ? { email: me.account.email } : {}) }, { profile });
@@ -193,7 +194,7 @@ export async function cmdLogout(args, io = {}) {
     try {
       const stored = resolveStoredServer(env, creds);
       if (stored.warning) warnings.push(stored.warning);
-      const client = createProClient({ server: stored.server, token: creds.token, reloadToken: () => loadProCredentials(home, profile)?.token ?? null });
+      const client = createProClient({ server: stored.server, token: creds.token, reloadToken: () => loadProCredentials(home, profile)?.token ?? null, log: proLog(home, env, "logout") });
       await (all ? client.revokeAll() : client.revokeSelf());
       revoked = true;
     } catch (err) {

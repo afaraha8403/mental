@@ -32,7 +32,7 @@ export function SiteFooter() {
             MIT license
           </Link>
           <Link href="/privacy">Privacy</Link>
-          <Link href="/terms">Terms</Link>
+          <Link href="/terms">Terms and Conditions</Link>
         </HStack>
         <Text type="supporting" color="secondary">
           Mental CLI v{VERSION}. Your notes stay on your computer by default. MIT license.

@@ -30,11 +30,11 @@ export function rotationDue(creds, now) {
  * The whole renewal runs under `pro.lock`: a second process waits, then finds a fresh token and
  * skips. The new token is written atomically to `pro.json` before any request uses it. If the
  * write fails, the new token is dropped unused and the next run rotates again with the old one.
- * @param {{ home: string, env?: NodeJS.ProcessEnv, profile: string, server: string, now?: number }} opts
+ * @param {{ home: string, env?: NodeJS.ProcessEnv, profile: string, server: string, now?: number, log?: (entry: Record<string, unknown>) => void }} opts
  * @returns {Promise<{ creds: import("./pro.mjs").ProCredentials, rotated: boolean, warning: string | null }>}
  * @throws {ProError} `device_cloned` when the server says this device's credentials were copied.
  */
-export async function rotateIfDue({ home, profile, server, now = Date.now() }) {
+export async function rotateIfDue({ home, profile, server, now = Date.now(), log = undefined }) {
   const first = loadProCredentials(home, profile);
   if (!first) throw new ProError("profile_missing", `The Mental Pro profile "${profile}" is not on this machine.`);
   if (!rotationDue(first, now)) return { creds: first, rotated: false, warning: null };
@@ -45,7 +45,7 @@ export async function rotateIfDue({ home, profile, server, now = Date.now() }) {
       if (!rotationDue(creds, now)) return { creds, rotated: false, warning: null };
       let issued;
       try {
-        issued = await createProClient({ server, token: creds.token, reloadToken: () => loadProCredentials(home, profile)?.token ?? null }).rotate();
+        issued = await createProClient({ server, token: creds.token, reloadToken: () => loadProCredentials(home, profile)?.token ?? null, log }).rotate();
       } catch (err) {
         if (!(err instanceof ProError)) throw err;
         if (err.code === "device_cloned") throw err;

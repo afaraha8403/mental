@@ -3,6 +3,7 @@ import { base64url, connectionStatement } from "./connections";
 import { isToken, newId, newToken, randomString, sha256Hex } from "./crypto";
 import { normalizeEmail } from "./email";
 import { ApiError, ipKey } from "./http";
+import { note } from "./log";
 import { type CodePlatform, PlatformError, type PlatformUser, type Tokens } from "./platform";
 
 /** Name of the cookie that binds a sign-in attempt to the browser that started it. */
@@ -46,7 +47,10 @@ function redirect(location: string, cookies: string[]): Response {
   return new Response(null, { status: 303, headers });
 }
 
-const fail = (code: SignInError) => redirect(`/auth/github/done?error=${code}`, [clearedStateCookie()]);
+const fail = (code: SignInError) => {
+  note({ code });
+  return redirect(`/auth/github/done?error=${code}`, [clearedStateCookie()]);
+};
 
 /** The PKCE S256 code challenge: base64url(SHA-256(verifier)). */
 export async function pkceChallenge(verifier: string): Promise<string> {
@@ -101,11 +105,13 @@ export async function finishSignIn(ctx: Ctx, platform: CodePlatform): Promise<Re
     const { user, tokens } = await platform.finishSignIn(code, attempt.verifier);
     const accountId = await accountFor(ctx.env, platform, user, tokens);
     if (!accountId) return fail("account_unavailable");
+    note({ account: accountId });
     return redirect(attempt.return_to, [sessionCookie(await createSession(ctx, accountId)), clearedStateCookie()]);
   } catch (error) {
     if (error instanceof PlatformError) {
       // Only the operation and status: never a body, which could echo a code or token.
       console.error("sign-in failed", platform.provider, error.op, error.status);
+      note({ platform_failed: error.op, platform_status: error.status });
       return fail("github_unavailable");
     }
     throw error;

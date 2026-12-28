@@ -29,6 +29,8 @@ export async function startFakeProServer(opts = {}) {
     forceStatus: null,
     /** Same as `forceStatus`, but only for /v1/spaces routes. */
     forceSpaceStatus: null,
+    /** Sent as `X-Request-Id` on every answer. */
+    requestId: /** @type {string | null} */ (null),
     /** Max records per space; a push of a new key beyond it is rejected with `quota_exceeded`. */
     quota: /** @type {number | null} */ (null),
     /** `changes` answers 500 whenever `limit` is above this value. */
@@ -82,7 +84,7 @@ export async function startFakeProServer(opts = {}) {
   };
 
   const respond = (res, status, body) => {
-    res.writeHead(status, { "Content-Type": "application/json" });
+    res.writeHead(status, { "Content-Type": "application/json", ...(state.requestId ? { "X-Request-Id": state.requestId } : {}) });
     res.end(JSON.stringify(body));
   };
   const fail = (res, status, code, message = code) => respond(res, status, { ok: false, error: { code, message } });

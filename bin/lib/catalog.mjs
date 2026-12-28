@@ -649,12 +649,12 @@ export const CATALOG = {
   pro: {
     name: "pro",
     group: "Setup",
-    summary: "Mental Pro preview: `pro status` shows the profile, login, the account's Pro state as of the last sync, link, last sync result, paused pushes, conflicts, held deletes, held-back records and quota rejections. No network.",
-    usage: `${CMD} pro status`,
-    examples: [`${CMD} pro status`, `${CMD} pro status --json`],
+    summary: "Mental Pro preview: `pro status` shows the profile, login, the account's Pro state as of the last sync, link, last sync result, paused pushes, conflicts, held deletes, held-back records and quota rejections. `pro report` prints what a person needs to look into a failure: versions, ids, counts and the last lines of the log, without the text of your notes. No network.",
+    usage: `${CMD} pro status | pro report`,
+    examples: [`${CMD} pro status`, `${CMD} pro status --json`, `${CMD} pro report`],
     flags: [],
     effects: "read_only",
-    rest: { name: "sub", summary: "status" },
+    rest: { name: "sub", summary: "status or report" },
   },
   profile: {
     name: "profile",

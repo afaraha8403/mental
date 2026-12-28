@@ -2,6 +2,7 @@ import { type Ctx, requireSession, shield } from "./auth";
 import { withUserToken } from "./connections";
 import { newId } from "./crypto";
 import { ApiError, ok } from "./http";
+import { note } from "./log";
 import { type CodePlatform, type Permission, PlatformError, type PlatformList } from "./platform";
 import { ANSWERED, frozenAfter, linkProjects } from "./repo-access";
 
@@ -121,6 +122,7 @@ async function reload(env: Env, platform: CodePlatform, accountId: string): Prom
   } catch (error) {
     if (error instanceof PlatformError) {
       console.error("repository list failed", platform.provider, error.op, error.status);
+      note({ platform_failed: error.op, platform_status: error.status });
       return "unavailable";
     }
     if (error instanceof ApiError && error.status === 403) return "sign_in_again";

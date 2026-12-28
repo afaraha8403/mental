@@ -9,6 +9,7 @@ export function describeError(e: unknown, fallback: string): string {
   if (e instanceof ApiError) {
     if (e.status === 0) return 'Could not reach the server. Check your connection and try again.';
     if (e.status === 429) return 'Too many attempts. Wait a few minutes and try again.';
+    if (e.requestId) return `${fallback} Reference: ${e.requestId}`;
   }
   return fallback;
 }
