@@ -92,7 +92,8 @@ function startOfDay(day) {
  */
 export function endOf(staleAfter, now = new Date()) {
   const text = staleAfter == null ? "" : String(staleAfter).trim();
-  if (!text) return null;
+  // `null` and `~` are how YAML writes "no value".
+  if (!text || /^(?:null|~)$/i.test(text)) return null;
   const parts = text.toUpperCase().match(INSTANT);
   const at = DAY.test(text) || parts ? Date.parse(text.toUpperCase()) : NaN;
   if (Number.isNaN(at)) return { until: text, expired: true };
@@ -115,6 +116,8 @@ export function parseUntil(raw, now = new Date()) {
     return { ok: false, message: "--until must be a day like 2027-06-30, or none" };
   }
   if (text < localDate(now)) return { ok: false, message: `--until ${text} is already over; use \`mental obsolete\` for a record that no longer applies` };
+  // The day after is stored, and OKF has no date-time past the year 9999.
+  if (text === "9999-12-31") return { ok: false, message: "--until 9999-12-31 is too far away; use `--until none` for a record without an end" };
   return { ok: true, staleAfter: startOfDay(addDays(text, 1)) };
 }
 

@@ -380,7 +380,7 @@ export function applyLinks(abs, src, links) {
         : l.relation && l.relation !== "related" && Object.hasOwn(RELATIONS, l.relation)
           ? `${l.relation}: `
           : "";
-      return `- ${rel}[${l.title.replace(/[[\]]/g, "")}](${linkTo(src, l.path)})`;
+      return `- ${rel}[${l.title.replace(/[[\]\\]/g, "").trim()}](${linkTo(src, l.path)})`;
     })
     .join("\n");
   const headings = [...text.matchAll(/^## .*$/gm)];

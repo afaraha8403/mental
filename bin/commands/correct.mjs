@@ -56,6 +56,7 @@ export function cmdCorrect(args, io = {}) {
     pastCount: r.past.length,
     historyCount: r.history,
     docsRead: r.docs,
+    ...(r.notRead.length ? { notRead: r.notRead } : {}),
   };
   printResult(stdout, args, true, data, undefined, (d) => {
     const row = (s) => `[${s.where}] ${s.path}:${s.line}  ${s.text}`;
@@ -63,6 +64,7 @@ export function cmdCorrect(args, io = {}) {
     const lines = [...d.items.map(row), ...more(d.items.length, d.count)];
     if (d.pastCount) lines.push("Seem to say that it is over:", ...d.past.map((s) => `  ${row(s)}`), ...more(d.past.length, d.pastCount));
     lines.push(`Looked for: ${d.was.map((c) => ("phrase" in c ? `"${c.phrase}"` : c.words.join(", "))).join("; ")}`);
+    if (d.notRead) lines.push(`Too large to read: ${d.notRead.join(", ")}`);
     if (d.unclear) lines.push(`Not looked for, needs --was: ${d.unclear.join("; ")}`);
     lines.push(`${d.count ? `${d.count} place(s) still say the old thing. Correct them and run this again.` : "No current record or document matches. If the old claim has other words, pass them with --was."} History left as it is: ${d.historyCount} line(s).`);
     return lines.join("\n");

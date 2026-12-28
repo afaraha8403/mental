@@ -5,6 +5,8 @@ import { CMD } from "./pkg.mjs";
 import { buildPlan } from "./plan.mjs";
 import { resolveBundle } from "./resolve.mjs";
 
+const ROW_CHARS = 160;
+
 /**
  * Prints a plan for the agent to judge. Reads records, writes nothing.
  * @param {any} args
@@ -32,7 +34,7 @@ export function printPlan(args, io, { command, how, propose }) {
   const plan = buildPlan({ command, how, where: { ...resolved.data, root }, home, env, items: p.items, choices: p.choices });
   printResult(stdout, args, true, { ...resolved.data, plan, ...(p.note ? { note: p.note } : {}) }, undefined, (d) => {
     const lines = d.plan.items.map((i) => {
-      const what = i.op === "link" ? `${i.path} -> ${i.to}` : i.op === "tag" ? `${i.path}${i.tag ? ` (${i.tag}?)` : ""}` : i.title;
+      const what = i.op === "link" ? `${i.path} -> ${i.to}` : i.op === "tag" ? `${i.path}${i.tag ? ` (${i.tag}?)` : ""}` : (i.title || i.body).slice(0, ROW_CHARS);
       return `${i.op.padEnd(6)} ${what}${i.why ? `  [${i.why}]` : ""}`;
     });
     if (d.note) lines.push(d.note);

@@ -79,6 +79,19 @@ function ftsToken(token) {
   return /^[\p{L}\p{N}]+$/u.test(token) ? `${token}*` : `"${token.replace(/"/g, "")}"*`;
 }
 
+/** Scripts that put no spaces between words, so a word can start anywhere in a run of letters. */
+const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
+/** Lower case without accents, as the full-text index compares. @param {string} s */
+const fold = (s) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").normalize("NFC");
+
+/**
+ * Whether a word of a text is the searched one.
+ * @param {string} word folded
+ * @param {string} token folded
+ */
+const isWord = (word, token) => (NO_SPACES.test(token) ? word.includes(token) : word.startsWith(token));
+
 /**
  * Prefix match on words. The same rule for FTS (`tok*`), LIKE and the file scan,
  * so a substring in the middle of a word is not a hit on any backend.
@@ -87,15 +100,14 @@ function ftsToken(token) {
  * @param {boolean} any
  */
 export function matchesTokens(text, tokens, any = false) {
-  const words = String(text || "")
-    .toLowerCase()
+  const words = fold(String(text || ""))
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean);
   const hit = (t) => {
-    const needle = String(t || "").toLowerCase();
+    const needle = fold(String(t || ""));
     if (!needle) return true;
     if (needle.includes("-")) return String(text || "").toLowerCase().includes(needle);
-    return words.some((w) => w.startsWith(needle));
+    return words.some((w) => isWord(w, needle));
   };
   if (!tokens.length) return true;
   return any ? tokens.some(hit) : tokens.every(hit);
@@ -169,6 +181,11 @@ export function normalizeDest(src, dest) {
     .trim()
     .replace(/\\/g, "/");
   if (!d) return "";
+  try {
+    d = decodeURIComponent(d);
+  } catch {
+    // A plain `%` in a file name.
+  }
   if (d.startsWith("/")) d = d.slice(1);
   else if (d.startsWith("./") || d.startsWith("../") || !d.includes("/")) {
     const srcDir = src.includes("/") ? src.slice(0, src.lastIndexOf("/")) : "";
@@ -383,11 +400,14 @@ function inferType(rel) {
  * @example linkTo("decisions/a.md", "notes/b.md") // "../notes/b.md"
  */
 export function linkTo(src, dest) {
-  const rel = posix.relative(posix.dirname(src), dest);
+  // A space or a parenthesis would end the link in Markdown.
+  const rel = posix.relative(posix.dirname(src), dest).replace(/[%\s()]/g, (c) => `%${c.charCodeAt(0).toString(16).padStart(2, "0")}`);
   return rel.startsWith("../") ? rel : `./${rel}`;
 }
 
 const LINK_RE = /\[[^\]]*\]\(([^)]+)\)/g;
+/** A link inside code only shows how a link looks. */
+const CODE_OR_LINK_RE = new RegExp(`\`\`\`[\\s\\S]*?(?:\`\`\`|$)|\`[^\`\\n]+\`|${LINK_RE.source}`, "g");
 
 /**
  * The text with every link in the old bundle-relative spelling (`notes/x.md`) changed to one that
@@ -399,7 +419,8 @@ const LINK_RE = /\[[^\]]*\]\(([^)]+)\)/g;
  */
 export function repairLinks(src, text, exists) {
   let count = 0;
-  const next = text.replace(LINK_RE, (whole, raw) => {
+  const next = text.replace(CODE_OR_LINK_RE, (whole, raw) => {
+    if (raw === undefined) return whole;
     const dest = raw.trim();
     const [path, ...hash] = dest.split("#");
     if (!/^(attention|decisions|journal|notes)\/[^\s]+\.md$/.test(path)) return whole;
@@ -747,12 +768,13 @@ const BM25_B = 0.75;
  * @returns {number[]}
  */
 function scoreTexts(tokens, docs) {
-  const wordsOf = (s) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const wordsOf = (s) => fold(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const words = tokens.map(fold);
   const rows = docs.map((d) => {
     const title = wordsOf(d.title);
     const text = wordsOf(d.text);
-    const count = (list, t) => list.reduce((n, w) => (w.startsWith(t) ? n + 1 : n), 0);
-    return { length: text.length, hits: tokens.map((t) => TITLE_WEIGHT * count(title, t) + count(text, t)) };
+    const count = (list, t) => list.reduce((n, w) => (isWord(w, t) ? n + 1 : n), 0);
+    return { length: text.length, hits: words.map((t) => TITLE_WEIGHT * count(title, t) + count(text, t)) };
   });
   const average = rows.reduce((n, r) => n + r.length, 0) / (rows.length || 1) || 1;
   const rarity = tokens.map((_, i) => Math.log(1 + rows.length / (rows.filter((r) => r.hits[i] > 0).length || 1)));
@@ -849,7 +871,8 @@ function searchSqlite(DatabaseSync, file, needle, { type, status, tag, kind, any
       );
       const joinOp = any ? " OR " : " AND ";
       const q = tokens.length ? tokens.map(ftsToken).join(joinOp) : needle;
-      rows = fts.all(q, ...filterParams);
+      // The full-text index knows only the start of such a run, so the texts themselves are read.
+      rows = tokens.some((t) => NO_SPACES.test(t)) ? [] : fts.all(q, ...filterParams);
     } catch {
       rows = [];
     }

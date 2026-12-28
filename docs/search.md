@@ -49,7 +49,8 @@ mental search payment webhook --any
 How matching works:
 
 - Search reads titles, descriptions, tags and text.
-- Search ignores letter case and matches word starts. `pay` finds `payments`, while `ments` does not.
+- Search ignores letter case and accents, and matches word starts. `pay` finds `payments`, while `ments` does not.
+- In scripts without spaces between words, such as Japanese, Chinese and Thai, a word matches anywhere in the text.
 - Quotes group words for your shell only. Mental does not run exact phrase search or regular expressions.
 - Put `--` before a word that starts with a dash, such as `mental search -- -charge`.
 - By default, results sort by type: decisions, notes, attention items, then journal sections. SQLite full-text search gives title matches ten times the weight of body matches.
@@ -122,6 +123,7 @@ why src/checkout.js:1
 ```
 
 - A file or folder path matches records saved while that path was changed or staged, or was a new file touched in the last day. Up to 10 new files count. Older untracked files are left out, because they say nothing about the record.
+- In a subfolder, a path is read from that folder first, and then from the top of the repository.
 - To name the files yourself, pass `--about <path>` when you write the record. Mental then stores only those paths. Repeat the flag for more.
 - A commit hash takes 7 to 40 hex characters. `HEAD` does not work. Mental checks the commit, the nearest recorded ancestor and `Mental-Decision` trailers.
 - `path:line` uses `git blame` to check both the path and the commit for that line.

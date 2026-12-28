@@ -3,7 +3,7 @@
  * documents in the repository. It only looks. History stays as it is: journals, retired and closed
  * records, and changelogs say what was true then.
  */
-import { readFileSync, statSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { isInsideDir, runGit } from "./git.mjs";
 import { listConcepts, looseTokens } from "./index.mjs";
@@ -47,6 +47,16 @@ export function claimsOfReplaced(concepts, record) {
   return { claims: all.filter((c) => c.words.length <= MAX_WORDS), unclear: all.filter((c) => c.words.length > MAX_WORDS).map((c) => c.title) };
 }
 
+/**
+ * Finds exact words: not from the middle of a word, and no number that goes on.
+ * @param {string} phrase in lower case
+ */
+function phrasePattern(phrase) {
+  const text = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // Some scripts put no spaces between words, so only a Latin letter or a digit has a clear start.
+  return new RegExp(`${/^[a-z\d]/.test(phrase) ? "(?<![a-z\\d])" : ""}${text}${/\d$/.test(phrase) ? "(?!\\d)" : ""}`);
+}
+
 /** @param {string} line @param {string} around text that names the topic of the line: path, title and heading */
 function repeats(line, around, claims) {
   const plain = line.toLowerCase().replace(/[`*_]/g, "").replace(/\s+/g, " ");
@@ -54,7 +64,7 @@ function repeats(line, around, claims) {
   // One line of Markdown can be a whole paragraph, and words from both ends of it say nothing together.
   const sentences = line.split(/(?<=[.!?;|])\s+/).map(looseTokens);
   return claims.some((c) => {
-    if ("phrase" in c) return plain.includes(c.phrase);
+    if ("phrase" in c) return phrasePattern(c.phrase).test(plain);
     if (!sentences.some((s) => c.words.filter((t) => has(s, t)).length >= Math.min(c.words.length, 3))) return false;
     // A dropped word such as `sqlite` alone is about anything. With the subject it is about this.
     const context = [...sentences.flat(), ...looseTokens(around)];
@@ -67,11 +77,12 @@ function repeats(line, around, claims) {
  *   root: string, record: { path: string, title: string }, claims: OldClaim[],
  *   gitRoot?: string | null, env?: NodeJS.ProcessEnv,
  * }} o
- * @returns {{ claims: Spot[], past: Spot[], history: number, docs: number }} `claims` still say the old
- *   thing, `past` seem to say that it is over, `history` counts lines in files that must stay.
+ * @returns {{ claims: Spot[], past: Spot[], history: number, docs: number, notRead: string[] }} `claims` still say the old
+ *   thing, `past` seem to say that it is over, `history` counts lines in files that must stay,
+ *   `notRead` names the documents that are too large.
  */
 export function findRepeats({ root, record, claims, gitRoot = null, env = process.env }) {
-  const out = { claims: /** @type {Spot[]} */ ([]), past: /** @type {Spot[]} */ ([]), history: 0, docs: 0 };
+  const out = { claims: /** @type {Spot[]} */ ([]), past: /** @type {Spot[]} */ ([]), history: 0, docs: 0, notRead: /** @type {string[]} */ ([]) };
   const scan = ({ where, path, title, text, history }) => {
     let heading = "";
     let related = false;
@@ -108,8 +119,15 @@ export function findRepeats({ root, record, claims, gitRoot = null, env = proces
       if (isInsideDir(root, abs)) continue;
       let text;
       try {
-        if (statSync(abs).size > MAX_DOC_BYTES) continue;
+        const st = lstatSync(abs);
+        // A link can lead out of the repository. The file it names is in the list itself when it does not.
+        if (!st.isFile()) continue;
+        if (st.size > MAX_DOC_BYTES) {
+          out.notRead.push(path);
+          continue;
+        }
         text = readFileSync(abs, "utf8");
+        if (text.includes("\0")) continue;
       } catch {
         continue; // deleted in the worktree
       }

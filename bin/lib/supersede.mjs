@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { writeAtomic } from "./atomic.mjs";
 import { applyLinks } from "./jev-assist.mjs";
-import { readBundleFile } from "./okf.mjs";
+import { FRONTMATTER, readBundleFile } from "./okf.mjs";
 
 export const STALE_STATUSES = new Set(["superseded", "obsolete"]);
 const MARKABLE = /^(notes|decisions)\/[^/]+\.md$/;
@@ -23,8 +23,8 @@ export function isStale(status) {
 export function markablePath(raw) {
   const p = String(raw || "")
     .replace(/\\/g, "/")
-    .replace(/^\/+/, "")
-    .trim();
+    .trim()
+    .replace(/^(?:\.?\/)+/, "");
   const withExt = p.endsWith(".md") ? p : `${p}.md`;
   return MARKABLE.test(withExt) ? withExt : null;
 }
@@ -36,25 +36,24 @@ export function markablePath(raw) {
  */
 export function editFrontmatter(abs, edits) {
   const text = readFileSync(abs, "utf8");
-  const m = text.match(/^---(\r?\n)([\s\S]*?)\r?\n---(?=\r?\n|$)/);
+  const m = text.match(FRONTMATTER);
   if (!m) return false;
-  const nl = m[1];
+  const nl = m[1].endsWith("\r\n") ? "\r\n" : "\n";
   const lines = m[2].split(/\r?\n/);
   for (const [key, value] of Object.entries(edits)) {
     if (value === undefined) continue;
-    const at = lines.findIndex((l) => l.startsWith(`${key}:`));
-    // Items on lines of their own, as other tools write `verified`, belong to the key.
-    let end = at + 1;
-    while (at >= 0 && end < lines.length && /^(\s+\S|-(\s|$))/.test(lines[end])) end += 1;
-    if (value === null) {
-      if (at >= 0) lines.splice(at, end - at);
-    } else if (at >= 0) {
-      lines.splice(at, end - at, `${key}: ${value}`);
-    } else {
-      lines.push(`${key}: ${value}`);
+    const isKey = (l) => l.startsWith(`${key}:`);
+    const first = lines.findIndex(isKey);
+    // Every one goes: a key written twice would keep its other value, and readers take the last.
+    for (let at = first; at >= 0; at = lines.findIndex(isKey)) {
+      // Items on lines of their own, as other tools write `verified`, belong to the key.
+      let end = at + 1;
+      while (end < lines.length && /^(\s+\S|-(\s|$))/.test(lines[end])) end += 1;
+      lines.splice(at, end - at);
     }
+    if (value !== null) lines.splice(first < 0 ? lines.length : first, 0, `${key}: ${value}`);
   }
-  writeAtomic(abs, `---${nl}${lines.join(nl)}${nl}---${text.slice(m[0].length)}`);
+  writeAtomic(abs, `${m[1]}${lines.join(nl)}${m[3]}${m[4]}`);
   return true;
 }
 

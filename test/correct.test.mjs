@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { mental, initRepo, tempHome, git } from "./helpers.mjs";
 
@@ -99,4 +99,31 @@ test("words from two sentences of one paragraph are not a repeated claim", () =>
   ok(home, root, ["note", "--title", "Travel kit", "--body", "Pack personal papers. A laptop helps, because we deploy on Mondays.", "--tag", "ops"]);
   ok(home, root, ["note", "--title", "Release day", "--body", "Deploy with one command on your personal laptop.", "--tag", "ops"]);
   assert.deepEqual(ok(home, root, ["correct", next.path]).items.map((i) => i.path), ["notes/release-day.md"]);
+});
+
+test("--was matches whole numbers and word starts, not the middle of a word", () => {
+  const { home, root, next } = project();
+  writeFileSync(join(root, "docs/setup.md"), "The port is 4100.\nThe limit is 41000.\nSet port 4100 first.\nWe export 4100 rows.\nWe ran PostgreSQL.\n");
+  const found = (was) => {
+    const r = ok(home, root, ["correct", next.path, "--was", was]);
+    return spots([...r.items, ...r.past]).filter((s) => s.startsWith("docs/setup.md"));
+  };
+  assert.deepEqual(found("4100"), ["docs/setup.md:1", "docs/setup.md:3", "docs/setup.md:4"]);
+  assert.deepEqual(found("port 4100"), ["docs/setup.md:3"]);
+  assert.deepEqual(found("postgres"), ["docs/setup.md:5"], "the start of a word is enough");
+});
+
+test("correct does not follow a link out of the repository, and names files that it could not read", { skip: process.platform === "win32" && "links need rights on Windows" }, () => {
+  const { home, root, next } = project();
+  writeFileSync(join(home, "private.md"), "The ledger is SQLite. secret plan\n");
+  symlinkSync(join(home, "private.md"), join(root, "docs/link.md"));
+  writeFileSync(join(root, "docs/big.md"), "SQLite ledger\n".repeat(100_000));
+  writeFileSync(join(root, "docs/bin.md"), "The ledger is SQLite\0\u0001\n");
+  git(root, ["add", "."], home);
+  const r = ok(home, root, ["correct", next.path, "--was", "sqlite"]);
+  const paths = [...r.items, ...r.past].map((s) => s.path);
+  assert.ok(paths.includes("docs/setup.md"));
+  for (const p of ["docs/link.md", "docs/bin.md", "docs/big.md"]) assert.ok(!paths.includes(p), p);
+  assert.deepEqual(r.notRead, ["docs/big.md"]);
+  assert.match(mental(home, root, ["correct", next.path, "--was", "sqlite"]).stdout, /docs\/big\.md/);
 });

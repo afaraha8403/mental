@@ -9,7 +9,7 @@ import { basename, dirname, join } from "node:path";
 import { withFileLock, writeAtomic } from "./atomic.mjs";
 import { isFeatureOn } from "./config.mjs";
 import { bundleKey, isJudged, sha } from "./judged.mjs";
-import { loadEnvSecretValues, redactForModel } from "./redact.mjs";
+import { INJECTIONISH, loadEnvSecretValues, redactForModel } from "./redact.mjs";
 import { cacheMentalDir } from "./watermark.mjs";
 
 const STORE_VERSION = 1;
@@ -23,7 +23,7 @@ const LOCK_WAIT_MS = 150;
 /** A failure in one session is normal work. The same one in another session is something to remember. */
 const REPEATED_IN = 2;
 
-const TELLING = /\b(?:\w*error|errno|fatal|fail(?:ed|ure)?|cannot|can't|could not|unable|denied|refused|forbidden|unauthori[sz]ed|not (?:found|recognized|supported|permitted|allowed)|no such|missing|invalid|unknown|unexpected|timed? ?out|panic|exception|must|requires?)\b/i;
+const TELLING = /\b(?:\w*error|errno|fatal|fail(?:ed|ure)?|cannot|can't|could not|unable|denied|refused|forbidden|unauthori[sz]ed|not (?:found|recognized|supported|permitted|allowed)|no such|no rule to|does(?: not|n't) exist|undefined|in use|abort(?:ed)?|killed|out of memory|segmentation fault|missing|invalid|unknown|unexpected|timed? ?out|panic|exception|must|requires?)\b/i;
 /** Lines that say that something failed but not what. */
 const EMPTY_TALK = /^(?:exit (?:code|status)[: ]*\d*|npm (?:err!|error) (?:code|errno|a complete log|path|command)\b.*|error: ?|command failed.*|.*\b(?:\d+ )?(?:tests?|failures?|failing|failed):? ?\d*)$/i;
 
@@ -46,16 +46,19 @@ function load(file) {
   }
 }
 
+/** Parts of a shell line that run no program of their own. */
+const SHELL_ONLY = /^(?:(?:cd|export|set|source|\.|for|case|function)\s|(?:true|false|:|fi|done|esac|then|else|do|\)|\})(?:\s|$|\)))/;
+
 /**
  * The program a shell line runs, with its subcommand: `npm test`, `git push`, `node`. Arguments are left out.
  * @param {string} command
  */
 export function programOf(command) {
-  const last = command
+  const first = command
     .split(/&&|\|\||;|\n/)
-    .map((s) => s.trim())
-    .filter((s) => s && !/^(?:cd|export|set|source|\.)\s/.test(s))[0];
-  const words = (last ?? "").split(/\s+/).filter((w) => !/^\w+=/.test(w));
+    .map((s) => s.trim().replace(/^(?:(?:if|then|else|elif|while|until|do)\s+|[!({]\s*)+/, "").replace(/[\s)}]+$/, ""))
+    .find((s) => s && !SHELL_ONLY.test(s));
+  const words = (first ?? "").split(/\s+/).filter((w) => !/^\w+=/.test(w));
   const at = words.findIndex((w) => !["sudo", "env", "time", "npx", "exec"].includes(w));
   if (at < 0) return "";
   const program = basename(words[at]).replace(/[^\w.+-]/g, "");
@@ -75,7 +78,8 @@ export function tellingLine(output) {
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l.length >= 8 && !EMPTY_TALK.test(l) && !/^at .+[:(]/.test(l));
-  return lines.find((l) => TELLING.test(l)) ?? "";
+  // The line is shown to later agents, so one that speaks to them is not kept.
+  return lines.find((l) => TELLING.test(l) && !INJECTIONISH.test(l)) ?? "";
 }
 
 /** The same failure on another day has other numbers, ids and folders. @param {string} line */

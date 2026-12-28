@@ -45,7 +45,7 @@ export function teamBlock(surface, kind, args) {
     const title = String(kind === "park" ? f.attention || f.title || "" : f.title || "");
     const text = [title, f.body, f.resume, f.outcome, f.description].filter((x) => typeof x === "string").join(" ");
     const tags = normalizeTags(typeof f.tag === "string" ? f.tag : []);
-    const mine = writtenPaths(f, where.gitRoot, env);
+    const mine = writtenPaths(f, where.gitRoot, env, args.cwd ?? process.cwd());
     const related = relatedWork({ tc, env, ctx: { text, tags, paths: mine } });
     if (related.length) team.related = sessionDedupe(tc.localId, related, { home, env });
     const overlap = overlapWith(tc, mine);
@@ -58,9 +58,9 @@ export function teamBlock(surface, kind, args) {
   return Object.keys(team).length ? team : null;
 }
 
-/** Paths the record being written is about. @param {any} flags @param {string | null} gitRoot @param {NodeJS.ProcessEnv} env */
-function writtenPaths(flags, gitRoot, env) {
-  const about = recordAnchor(flags, gitRoot, env);
+/** Paths the record being written is about. @param {any} flags @param {string | null} gitRoot @param {NodeJS.ProcessEnv} env @param {string} cwd */
+function writtenPaths(flags, gitRoot, env, cwd) {
+  const about = recordAnchor(flags, gitRoot, env, cwd);
   return (about.ok && about.anchor?.paths) || [];
 }
 

@@ -170,3 +170,44 @@ test("a verified list from another tool is replaced as a whole", () => {
   assert.doesNotMatch(after, /nightly/);
   assert.match(after, /^status: active$/m);
 });
+
+test("a date too far to write is refused, and an empty stale_after is no date", () => {
+  const far = parseUntil("9999-12-31");
+  assert.equal(far.ok, false);
+  assert.match(far.message, /none/);
+  assert.equal(parseUntil("9999-12-30").ok, true);
+  for (const empty of ["null", "~", "Null", ""]) assert.equal(endOf(empty), null, `"${empty}"`);
+});
+
+test("confirm takes names with an apostrophe and paths as a shell completes them", () => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  const n = note(home, root, "Dev server port");
+  assert.equal(ok(home, root, ["confirm", `./${n.path}`, "--by", "Siân O'Brien"]).trust, "confirmed");
+  assert.match(String(front(n).verified), /human:Siân-O'Brien/);
+  assert.equal(run(home, root, ["confirm", n.path, "--by", 'x" }']).status, 2);
+});
+
+test("a record that an editor saved in its own way can be confirmed and retired", () => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  const n = note(home, root, "Dev server port");
+  const abs = join(n.root, n.path);
+  const plain = readFileSync(abs, "utf8");
+  const forms = {
+    "byte order mark": `\uFEFF${plain}`,
+    "blank lines first": `\n\n${plain}`,
+    "spaces after the fences": plain.replace(/^---$/gm, "---  "),
+    "Windows line ends": plain.replace(/\n/g, "\r\n"),
+    "a key written twice": plain.replace("status: active\n", 'status: active\nverified_hash: "0"\nverified_hash: "1"\n'),
+  };
+  for (const [name, text] of Object.entries(forms)) {
+    writeFileSync(abs, text);
+    assert.equal(ok(home, root, ["confirm", n.path]).trust, "confirmed", name);
+    ok(home, root, ["obsolete", n.path]);
+    assert.equal(front(n).status, "obsolete", name);
+    ok(home, root, ["obsolete", n.path, "--restore"]);
+    ok(home, root, ["confirm", n.path, "--undo"]);
+    if (!name.startsWith("a key")) assert.equal(readFileSync(abs, "utf8"), text, `${name}: the rest of the file stays`);
+  }
+});

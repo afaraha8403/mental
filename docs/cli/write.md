@@ -182,6 +182,8 @@ Looked for: sqlit
 - It reads current decisions, notes and open attention items, and the tracked text files in your repository, such as Markdown. It does not read source code.
 - A line that seems to say the old thing is over, such as "we used to run SQLite", is listed apart.
 - It changes nothing. Your agent corrects the places and runs the command again until none is left.
+- `--was` matches whole numbers and the start of words: `4100` does not find `41000`, and `postgres` finds `PostgreSQL`.
+- Documents larger than 1 MB are not read. The output names them (`data.notRead` in JSON).
 
 See [Decisions, notes, loose ends](../records.md).
 

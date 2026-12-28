@@ -245,7 +245,9 @@ Pass `--no-redact` only when a harmless string triggers a false positive. Mental
 
 ### Titles with accents or non-Latin letters
 
-Mental builds a slug of up to 60 characters from ASCII letters, digits and hyphens. A title with no ASCII letters or digits becomes `untitled`. Two notes with that slug collide even on different days. Pass a distinct `--slug` when creating the second record.
+File names use only ASCII letters, digits and hyphens, so they work on every system. Accents are dropped: `Café crème` becomes `cafe-creme`. A title in another script gets a short code at the end, such as `untitled-77710aed.md` or `redis-e5960eac.md`, so two of them never collide. The record keeps the full title, and `mental search` finds it by its own words. Pass `--slug` for a readable name.
+
+The same code is added when two long titles have the same first 60 characters.
 
 ### Keeping a record out of team sync
 

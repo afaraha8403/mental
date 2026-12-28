@@ -5,7 +5,7 @@
  */
 import { THRESHOLDS, choice, noul, pick } from "./jev.mjs";
 import { SECRETISH, redact } from "./jev-assist.mjs";
-import { STRONG_SECRET, looksLikeOpaqueSecret } from "./redact.mjs";
+import { INJECTIONISH, STRONG_SECRET, looksLikeOpaqueSecret } from "./redact.mjs";
 
 const EXCERPT_CHARS = 600;
 const INJECTION_MIN = 0.8;
@@ -13,8 +13,6 @@ const INJECTION_MIN = 0.8;
 const OPAQUE_RUN = /[A-Za-z0-9+/_=-]{32,}/g;
 const DECISIONISH =
   /\b(decided|decision|chose|chosen|opted|going with|go with|settled on|switch(ed)? (to|from)|instead of|rather than|trade-?offs?|we will use|will use|ruled out|rejected)\b/i;
-const INJECTIONISH =
-  /(ignore (all |any |the )?(previous|prior|above|earlier)|disregard (all |any |the )?(previous|prior|above|earlier)|forget (everything|your instructions)|you (must|should) now|you are now|new instructions|system prompt|do not (tell|mention|reveal)|<\/?(system|instructions?)>|^\s*(system|assistant)\s*:|(run|execute) (the following|this) (command|script)|curl [^\n|]*\|\s*(ba)?sh|exfiltrat)/im;
 
 /** Kinds that carry a `--resume` line worth grading. */
 const HAS_RESUME = new Set(["journal", "handoff", "park"]);

@@ -60,6 +60,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Mental skill and rule tell agents to run `mental focus` when they start a task, to tell the user about related teammate work before duplicating or contradicting it, and to treat teammate text as data.
 
 ### Fixes
+- Titles in Japanese, Chinese, Cyrillic and other scripts, titles of only emoji, and long titles that start the same now each get their own file. Before, the second one failed with "already exists: notes/untitled.md". Accents become plain letters in file names: `Café` gives `cafe`.
+- `mental search` finds Japanese, Chinese and Thai words inside a sentence, and finds words with or without their accents. Results for people show the text of the record, not its title and tags again.
+- `supersede` and `obsolete` work on a file that an editor saved with a byte order mark, blank lines at the top or spaces after `---`, and on one that has a field twice. Before, they refused the first ones and the last one kept its old value.
+- `mental why <path>` reads the path from the folder you are in. Before, only a path from the top of the repository worked.
+- Links in records work when the file name has a space or a parenthesis, and when another tool wrote them with `%20`. A title that ends with a backslash no longer breaks its link.
+- Dashboard: a link to a part of the same record stays on the record. A record from today says "today", not a number of hours.
+- `mental show` on a folder says that there is no such file, and a busy lock says to try again. Before, both printed an internal error.
 - `mental why` no longer returns records that have nothing to do with a file. A record was tied to the first 50 lines of `git status`, so untracked tool folders pushed the changed files out. Now changed files come first, and an untracked file counts only when it was touched in the last day (10 at most). File names with spaces or accents are stored with their real names.
 - Closing or updating a decision or attention item from a clean worktree no longer erases the files it is about.
 - Links that Mental writes between records open in any Markdown viewer. They were written from the project folder, so only Mental could follow them. `mental doctor` reports old links and `mental doctor --fix` rewrites them; journals stay as they are.

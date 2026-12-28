@@ -236,7 +236,8 @@ if (isCliEntry(import.meta.url)) {
       printResult(process.stdout, { json: true, env: process.env }, false, undefined, thrownErrorPayload(err));
       return exitAfterOutput(exitCodeForThrown(err));
     }
-    console.error(err);
+    // A busy lock is no defect: the person only has to try again.
+    console.error(err?.code === "lock" ? `${err.message}\nAnother Mental command is writing. Try again.` : err);
     return exitAfterOutput(1);
   });
 }

@@ -1,5 +1,5 @@
 import { listAll } from "./boards.js";
-import { $$, debounce, emptyState, h, icon, KIND, pathDate, relTime, skeleton, statusChip, toDate, TYPES, fill } from "./ui.js";
+import { $$, debounce, emptyState, h, icon, KIND, pathDate, relTime, skeleton, statusChip, toDate, trustChips, TYPES, fill } from "./ui.js";
 
 const PAGE_ROWS = 150;
 
@@ -265,6 +265,7 @@ export async function renderLibrary(el, ctx, search0, alive) {
         "span.lib-meta",
         null,
         item.status && !["decided", "open"].includes(item.status) ? statusChip(item.status) : null,
+        ...trustChips(item),
         item.kind ? h("span.chip.chip-soft", null, item.kind) : null,
         (item.tags || []).slice(0, 2).map((t) => h("span.chip.chip-tag", null, `#${t}`)),
         when ? h("time.lib-date", { datetime: when, title: when }, relTime(when)) : null,

@@ -5,13 +5,14 @@ import { resolveBundle } from "../lib/resolve.mjs";
 import { whyQuery } from "../lib/why.mjs";
 import { printResult, EXIT_USAGE } from "../lib/output.mjs";
 import { gitSnapshot } from "../lib/git.mjs";
+import { fromFolder } from "../lib/write-meta.mjs";
 import { branchAnswer, whyTeam } from "../lib/team-why.mjs";
 import { formatTeam } from "../lib/team-related.mjs";
 
 export function cmdWhy(args, io = {}) {
   const stdout = io.stdout ?? process.stdout;
-  const target = (args.rest || []).join(" ").trim();
-  if (!target) {
+  const typed = (args.rest || []).join(" ").trim();
+  if (!typed) {
     printResult(stdout, args, false, undefined, {
       code: "usage",
       message: "mental why requires a path, a commit, or path:line",
@@ -36,6 +37,8 @@ export function cmdWhy(args, io = {}) {
     });
     return 1;
   }
+  const line = /:\d+$/.exec(typed)?.[0] ?? "";
+  const target = fromFolder(typed.slice(0, typed.length - line.length), resolved.data.gitRoot, args.cwd ?? process.cwd()) + line;
   const data = whyQuery({
     root: resolved.data.root,
     gitRoot: resolved.data.gitRoot,

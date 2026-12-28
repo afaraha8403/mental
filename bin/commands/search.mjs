@@ -42,6 +42,13 @@ function withTrust(targets, hits, where) {
 /** Page size of a second try with loose words. A weak list must stay short. */
 const LOOSE_LIMIT = 10;
 
+/** The snippet on one line, without the title that the line above it shows. @param {{ title: string, snippet?: string }} h */
+function snippetLine({ title, snippet }) {
+  const text = String(snippet ?? "").replace(/\s+/g, " ").trim();
+  const heading = text.indexOf(`# ${title} `);
+  return heading < 0 ? text : text.slice(heading + title.length + 3);
+}
+
 function emptyFound(q, any) {
   const tokens = tokenizeQuery(String(q).trim().toLowerCase());
   return { backend: "scan", hits: [], total: 0, tokens, op: any ? "or" : "and" };
@@ -178,7 +185,8 @@ export function cmdSearch(args, io = {}) {
         const tag = isStale(h.status) ? ` - ${h.status}${h.supersededBy ? ` by ${h.supersededBy}` : ""}` : "";
         const where = multi ? `${h.project}:${h.path}` : h.path;
         const line = `[${h.type}] ${h.title} (${where})${tag}${trustLabel(h)}`;
-        return h.snippet ? `${line}\n  ${h.snippet}` : line;
+        const snippet = snippetLine(h);
+        return snippet ? `${line}\n  ${snippet}` : line;
       });
       if (d.partial) lines.unshift(`no record has every word; ${d.total} with some of them, best first:`);
       if (d.recovered) lines.unshift(`no exact hits; ${d.hits.length} related via jev${d.broad ? " (broad read of recent files)" : ""}:`);

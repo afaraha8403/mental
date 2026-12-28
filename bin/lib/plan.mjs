@@ -6,6 +6,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { withFileLock } from "./atomic.mjs";
 import { listConcepts } from "./index.mjs";
 import { RELATIONS, applyLinks, redact } from "./jev-assist.mjs";
 import { bundleKey, isJudged, itemId, rememberJudged, sha } from "./judged.mjs";
@@ -99,8 +100,14 @@ export function parsePlan(text) {
  * @param {{ plan: Plan, where: { id?: string | null, root: string, gitRoot?: string | null }, home: string | null, env: NodeJS.ProcessEnv, via?: string }} o
  * @returns {{ ok: true, applied: object[], skipped: object[], rejected: number, undecided: number } | { ok: false, message: string }}
  */
-export function applyPlan({ plan, where, home, env, via }) {
-  if (plan.bundle !== bundleKey(where)) return { ok: false, message: "this plan was made for another project" };
+export function applyPlan(o) {
+  if (o.plan.bundle !== bundleKey(o.where)) return { ok: false, message: "this plan was made for another project" };
+  // One at a time: two that check the files together would both write and both report it.
+  return withFileLock(join(o.where.root, ".apply.lock"), () => applyLocked(o));
+}
+
+/** @param {Parameters<typeof applyPlan>[0]} o @returns {ReturnType<typeof applyPlan>} */
+function applyLocked({ plan, where, home, env, via }) {
   const root = where.root;
   const approved = plan.items.filter((i) => i.approved === true);
   // Taken once, before the first write, so two items about one file do not block each other.
@@ -117,7 +124,7 @@ export function applyPlan({ plan, where, home, env, via }) {
   const done = [];
   for (const item of approved) {
     const row = { id: String(item.id ?? ""), op: String(item.op ?? "") };
-    const block = pathsOf(item).map((p) => blocked.get(p)).find(Boolean);
+    const block = item.rejected === true ? "marked approved and rejected; keep one of them" : pathsOf(item).map((p) => blocked.get(p)).find(Boolean);
     let r;
     try {
       r = block ? { skip: block } : applyItem({ item, root, where, via });

@@ -58,7 +58,13 @@ function renderToken(token) {
  * @returns {string}
  */
 export function recordPath(src, href) {
-  const path = String(href || "").split("#")[0];
+  let path = String(href || "").split("#")[0];
+  if (!path) return src;
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // A plain `%` in a file name.
+  }
   if (path.startsWith("/")) return path.slice(1);
   if (path.includes("/") && !/^\.\.?\//.test(path)) return path;
   const parts = src.split("/").slice(0, -1);

@@ -158,3 +158,46 @@ test("a plan is only a list: making one writes nothing", () => {
   assert.deepEqual(readdirSync(join(d.root, "notes")), [d.path.replace("notes/", "")]);
   assert.match(mental(home, root, ["retag"]).stdout, /1 to judge.*mental apply plan\.json/s);
 });
+
+test("an item marked approved and rejected is left alone", () => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  const d = note(home, root, "One fact", "Text.");
+  untag(d);
+  const r = judge(home, root, ok(home, root, ["retag"]), (i) => Object.assign(i, { approved: true, rejected: true, tag: "facts" }));
+  assert.equal(r.applied.length, 0);
+  assert.match(r.skipped[0].reason, /approved and rejected/);
+  assert.equal(ok(home, root, ["retag"]).plan.items.length, 1, "it is offered again");
+});
+
+test("apply reads a plan that Windows PowerShell saved", () => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  const file = join(home, "p.json");
+  const save = { "UTF-8 with a mark": (s) => `\uFEFF${s}`, "UTF-16": (s) => Buffer.from(`\uFEFF${s}`, "utf16le") };
+  for (const [name, encode] of Object.entries(save)) {
+    const d = note(home, root, `Fäct in ${name}`, "Text.");
+    untag(d);
+    const data = ok(home, root, ["retag"]);
+    for (const i of data.plan.items) Object.assign(i, { approved: true, tag: "facts" });
+    writeFileSync(file, encode(JSON.stringify({ ok: true, data })));
+    assert.deepEqual(ok(home, root, ["apply", file]).applied.map((a) => a.path), [d.path], name);
+  }
+});
+
+test("apply waits for another one, then says so in plain words and writes nothing", () => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  const d = note(home, root, "One fact", "Text.");
+  untag(d);
+  const data = ok(home, root, ["retag"]);
+  for (const i of data.plan.items) Object.assign(i, { approved: true, tag: "facts" });
+  const file = join(home, "p.json");
+  writeFileSync(file, JSON.stringify({ ok: true, data }));
+  writeFileSync(join(d.root, ".apply.lock"), "1");
+  const r = mental(home, root, ["apply", file]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /Try again/);
+  assert.doesNotMatch(r.stderr, /at applyPlan/);
+  assert.doesNotMatch(read(d), /^tags:/m);
+});

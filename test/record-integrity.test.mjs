@@ -203,3 +203,89 @@ test("an edit of a record replaces the file in one step, so a reader never sees 
   assert.equal(applyTag(plain, "db"), true);
   assert.doesNotMatch(readFileSync(`${plain}.keep`, "utf8"), /tags/, "tag edit");
 });
+
+test("titles in any script, and long titles that start the same, each get a file", () => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  const long = "The deploy job needs the staging token before the build step can";
+  const titles = ["日本語のメモ", "設定", "Привет", "🚀", "C rule", "C++ rule", `${long} start`, `${long} end`];
+  const add = (cmd, title, ...extra) => ok(mental(home, root, [cmd, "--json", "--title", title, "--body", "Text.", "--tag", "dev", ...extra]));
+  for (const [cmd, ...extra] of [["note"], ["decide", "--status", "decided"], ["attention", "--kind", "thread"]]) {
+    const made = titles.map((t) => add(cmd, t, ...extra));
+    assert.equal(new Set(made.map((d) => d.path)).size, titles.length, cmd);
+    for (const [i, d] of made.entries()) {
+      assert.equal(parseFrontmatter(readFileSync(join(d.root, d.path), "utf8")).data.title, titles[i]);
+      assert.match(d.path, /^[\x21-\x7e]+$/, "file names stay plain on every system");
+    }
+  }
+  assert.equal(add("note", "Café crème").path, "notes/cafe-creme.md");
+  for (const again of [["設定"], ["c RULE"], ["ПРИВЕТ"], ["Other", "--slug", "c-rule"]]) {
+    const r = mental(home, root, ["note", "--json", "--body", "x", "--tag", "dev", "--title", ...again]);
+    assert.notEqual(r.status, 0);
+    assert.match(JSON.parse(r.stdout).error.message, /already exists/);
+  }
+});
+
+test("search finds words without spaces around them and ignores accents", () => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  const add = (title, body) => ok(mental(home, root, ["note", "--json", "--title", title, "--body", body, "--tag", "dev"])).path;
+  const jp = add("日本語のメモ", "ポートは4100番です。");
+  const start = add("メモの書き方", "短く。");
+  const fr = add("Café setup", "The dev server.");
+  const bundle = ok(mental(home, root, ["where", "--json"])).root;
+  for (const extra of [[], ["--dir", bundle]]) {
+    const find = (q) => ok(mental(home, root, ["search", q, "--json", ...extra])).hits.map((h) => h.path).sort();
+    assert.deepEqual(find("メモ"), [jp, start].sort());
+    assert.deepEqual(find("4100番"), [jp]);
+    assert.deepEqual(find("dév sérver"), [fr]);
+    assert.deepEqual(find("cafe"), [fr]);
+  }
+});
+
+test("a link survives odd titles, encoded paths and text that only shows a link", () => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  const odd = ok(mental(home, root, ["note", "--json", "--title", "Ends with [x] \\", "--body", "Text.", "--tag", "db"]));
+  const d = decide(home, root, "Choice");
+  const abs = join(d.root, d.path);
+  applyLinks(abs, d.path, [{ path: odd.path, title: "Ends with [x] \\" }]);
+  assert.match(readFileSync(abs, "utf8"), /\[Ends with x\]\(\.\.\/notes\/ends-with-x\.md\)/);
+
+  put(d.root, "notes/two words (old).md", "---\ntype: Note\ntitle: Two\n---\n\nText.\n");
+  applyLinks(abs, d.path, [{ path: "notes/two words (old).md", title: "Two" }]);
+  assert.match(readFileSync(abs, "utf8"), /\(\.\.\/notes\/two%20words%20%28old%29\.md\)/);
+  assert.deepEqual(listBacklinks({ root: d.root, path: "notes/two words (old).md" }).map((h) => h.path), [d.path]);
+  assert.equal(applyLinks(abs, d.path, [{ path: "notes/two words (old).md", title: "Two" }]), 0);
+  assert.equal(recordPath(d.path, "../notes/two%20words%20%28old%29.md"), "notes/two words (old).md");
+  assert.equal(recordPath(d.path, "../notes/100%.md"), "notes/100%.md");
+  assert.equal(recordPath(d.path, "#part"), d.path);
+
+  const sample = `\n\`\`\`md\n[Odd](${odd.path})\n\`\`\`\n\nWrite \`[Odd](${odd.path})\`, not [Odd](${odd.path}).\n`;
+  const before = readFileSync(abs, "utf8");
+  writeFileSync(abs, before + sample);
+  ok(mental(home, root, ["doctor", "--fix", "--json"]));
+  assert.equal(readFileSync(abs, "utf8"), before + sample.replace(`not [Odd](${odd.path})`, `not [Odd](../${odd.path})`));
+});
+
+test("--about and why read a path from the folder you are in", () => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  put(root, "src/a.js", "1\n");
+  put(root, "README.md", "x\n");
+  const src = join(root, "src");
+  const made = (title, ...about) => decide(home, src, title, ...about.flatMap((p) => ["--about", p]));
+  assert.deepEqual(pathsOf(made("One", "a.js", "../README.md")), ["src/a.js", "README.md"]);
+  assert.deepEqual(pathsOf(made("Two", "src/a.js", "docs/new.md")), ["src/a.js", "docs/new.md"], "a path from the top still works");
+  assert.equal(ok(mental(home, src, ["why", "a.js", "--json"])).hits.length, 2);
+  assert.equal(ok(mental(home, src, ["why", "../README.md", "--json"])).hits.length, 1);
+});
+
+test("a folder is not a record", () => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  decide(home, root, "Choice");
+  const r = JSON.parse(mental(home, root, ["show", "decisions", "--json"]).stdout);
+  assert.equal(r.error.code, "not-found");
+  assert.doesNotMatch(r.error.message, /EISDIR/);
+});

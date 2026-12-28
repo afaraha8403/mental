@@ -374,7 +374,7 @@ mental note --title "The payment sandbox needs TLS 1.3" --body "TLS 1.2 is refus
 mental supersede notes/the-payment-sandbox-needs-tls-1-2.md --by notes/the-payment-sandbox-needs-tls-1-3.md
 ```
 
-For decisions and attention items, updates require an exact title match including capitalization. A title with different capitalization counts as a new record and collides with the same-day filename. Non-ASCII titles without `a-z` or `0-9` characters also collide as `untitled`. Match the exact title, or update by file path:
+For decisions and attention items, updates require an exact title match including capitalization. A title with different capitalization counts as a new record and collides with the same-day filename. Match the exact title, or update by file path:
 
 ```bash
 mental decide --path decisions/2026-12-26-use-idempotency-keys-for-payments.md --status decided

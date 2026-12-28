@@ -22,7 +22,7 @@ export function cmdConfirm(args, io = {}) {
   const path = args.rest[0] ? String(args.rest[0]).trim() : "";
   if (!path) return fail({ code: "usage", message: "confirm needs the file a person checked", hint: `${CMD} confirm <file>` });
   const by = args.flags?.by == null ? "" : String(args.flags.by).trim();
-  if (by && !/^[\p{L}\p{N}][\p{L}\p{N} .@_-]{0,59}$/u.test(by)) return fail({ code: "usage", message: "--by must be a plain name of at most 60 characters" });
+  if (by && !/^[\p{L}\p{N}][\p{L}\p{N} .@_'’-]{0,59}$/u.test(by)) return fail({ code: "usage", message: "--by must be a plain name of at most 60 characters" });
   const until = parseUntil(args.flags?.until);
   if (!until.ok) return fail({ code: "usage", message: until.message });
 
