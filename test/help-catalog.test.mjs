@@ -223,7 +223,8 @@ test("doctor --json ok follows error-level problems", async () => {
   const code = await run(["doctor", "--json"], {
     cwd: "/tmp",
     home: null,
-    env: { ...process.env, HOME: "", USERPROFILE: "", MENTAL_SKIP_UPDATE_CHECK: "1", MENTAL_SKIP_HOST_PLUGIN_CHECK: "1" },
+    // Without a home folder, npm puts its logs into a folder with the name `~` in the repository.
+    env: { ...process.env, HOME: "", USERPROFILE: "", npm_config_logs_max: "0", MENTAL_SKIP_UPDATE_CHECK: "1", MENTAL_SKIP_HOST_PLUGIN_CHECK: "1" },
     stdout: cap.stdout,
     stderr: cap.stderr,
     isTTY: false,
