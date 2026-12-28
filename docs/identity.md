@@ -87,6 +87,8 @@ Mental tracks a repository without a remote by its folder path. When you add a g
 
 Without a known `.mental-id`, an `origin` that matches another project takes precedence over the saved path. The old records stay in `~/.mental/projects/`. Run `mental remap` and `mental link --to <id>` if you want the old project back.
 
+A `./.mental/` folder of a project that already has another git remote stays with its own project. `mental where` names the project that has the new remote and the `mental remap` command to join it.
+
 ## Split two clones or handle a fork
 
 ### Two clones that should not share records

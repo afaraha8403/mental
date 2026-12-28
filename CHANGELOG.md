@@ -55,6 +55,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Mental skill and rule tell agents to run `mental focus` when they start a task, to tell the user about related teammate work before duplicating or contradicting it, and to treat teammate text as data.
 
 ### Fixes
+- `mental restore --replace` refuses a backup with missing or unreadable records and changes nothing. A backup now holds its number of records. Before, a copy that stopped halfway deleted the notes in `~/.mental` and reported success.
+- `mental backup` stops when it cannot open a project folder, and the last backup stays. Before, it replaced the last backup with an empty one and reported success.
+- Two backups into one folder at the same moment, after one that was stopped, can no longer leave the folder empty. A backup that runs for a long time keeps its folder, and a restore from the backup before the last one holds off the next backup.
+- A local store (`./.mental`) keeps its own project when its git remote becomes the one of another project. `mental where` names that project and the command to join it. Before, the records of both projects mixed at the next restore.
+- The backup keeps the records of a project whose folder another project took over. Before, the next backup dropped them without a word.
+- `mental split`, `mental link` and `mental remap` that stop halfway leave the records with a project that the backup reads. When `./.mental` cannot be written, they stop with the error `store-read-only` and change nothing.
+- `mental backup` and `mental restore` in a fresh copy of a local store without a git remote give the copy its own project first. Before, the notes of the original and the copy went into both.
 - Mental Pro: `mental team share` refuses a note or an entry whose newest text did not reach the server, for example because it looks like a secret. Before, it shared the older text from the server.
 - Mental Pro: `heartbeat` says why your teammates do not see your current work. Before, it sent you to `mental sync`, which does not show the reason.
 - Mental Pro: the hint of an outdated CLI names the preview package. Before, it named the npm package, which has no Pro.

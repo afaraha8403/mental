@@ -20,7 +20,7 @@ Target folder rules:
 
 - The target folder must be new, empty, or an earlier Mental backup folder.
 - Running a second backup into the same folder replaces the previous backup and keeps no history. Mental makes the new backup completely before it replaces the previous one, so a backup that stops halfway leaves the previous one usable.
-- Only one backup or restore uses a folder at a time. A second command waits two seconds, then stops with the error `busy`. Run it again when the first one is done.
+- Only one backup or restore uses a folder at a time. A second command waits two seconds, then stops with the error `busy`. Run it again when the first one is done. If none runs, delete the lock file that the message names.
 - Mental refuses a folder that holds a pack from `mental handoff --share`.
 - Backups are not encrypted. They store plain Markdown and JSON files, so protect the copy like your source code.
 
@@ -41,6 +41,8 @@ different versions on this computer; the older ones are in other-versions/:
 Mental remembers the folder of each clone. The folder of a clone in local mode can be missing, for example on a disk that is not connected. It can also hold a repository with another git remote now. Mental does not read such a folder. It prints the folder name, and keeps the records that the last backup in the same target folder had.
 
 If the clone is still in use, run `mental status` in it, then back up again.
+
+Mental stops the backup with the error `read` when it cannot open a record or a folder of a project. The last backup stays as it is.
 
 ### What backup leaves out
 
@@ -99,6 +101,8 @@ mental restore --from ~/mental-backup --replace --confirm REPLACE
 ```
 
 This action cannot be undone. It replaces only the packed projects and, if included, your personal records. It never deletes `conflicts/`.
+
+The backup holds the number of records of each project. When records are missing, for example because a copy stopped halfway, Mental refuses `--replace` and changes nothing. Without `--replace`, it adds the records that are there and names the incomplete parts.
 
 ## Move to a new computer
 

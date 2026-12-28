@@ -129,8 +129,8 @@ function acquire(lockPath, waitMs, deniedMs = TRANSIENT_WAIT_MS, staleMs = STALE
   }
 }
 
-/** @param {string} lockPath @param {number} fd */
-function release(lockPath, fd) {
+/** @param {string} lockPath @param {number} fd @param {string} [owner] with it, a lock that somebody else took over stays */
+function release(lockPath, fd, owner) {
   held.delete(lockPath);
   try {
     closeSync(fd);
@@ -138,6 +138,7 @@ function release(lockPath, fd) {
     // already closed
   }
   try {
+    if (owner && readFileSync(lockPath, "utf8") !== owner) return;
     retryTransient(() => unlinkSync(lockPath));
   } catch {
     // the next waiter treats a stale lock as abandoned
@@ -150,12 +151,13 @@ function release(lockPath, fd) {
  * @template T
  * @param {string} lockPath
  * @param {() => T} fn
- * @param {{ waitMs?: number, deniedMs?: number, staleMs?: number }} [opts] waitMs: how long to wait for another holder;
- *   deniedMs: how long to retry while Windows denies access to the lock file; staleMs: for work that can take longer than 30 s
+ * @param {{ waitMs?: number, deniedMs?: number, staleMs?: number, owner?: string }} [opts] waitMs: how long to wait for another holder;
+ *   deniedMs: how long to retry while Windows denies access to the lock file; staleMs: for work that can take longer than 30 s;
+ *   owner: the text for the lock file instead of the process id, for a folder that several computers use
  * @returns {T}
  * @throws {Error} With `code: "lock"` when the lock stays busy.
  */
-export function withFileLock(lockPath, fn, { waitMs = LOCK_WAIT_MS, deniedMs, staleMs } = {}) {
+export function withFileLock(lockPath, fn, { waitMs = LOCK_WAIT_MS, deniedMs, staleMs, owner } = {}) {
   const depth = held.get(lockPath) || 0;
   if (depth > 0) {
     held.set(lockPath, depth + 1);
@@ -170,10 +172,10 @@ export function withFileLock(lockPath, fn, { waitMs = LOCK_WAIT_MS, deniedMs, st
   const fd = acquire(lockPath, waitMs, deniedMs, staleMs);
   held.set(lockPath, 1);
   try {
-    writeFileSync(fd, String(process.pid));
+    writeFileSync(fd, owner ?? String(process.pid));
     return fn();
   } finally {
-    release(lockPath, fd);
+    release(lockPath, fd, owner);
   }
 }
 

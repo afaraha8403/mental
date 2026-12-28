@@ -93,6 +93,7 @@ test("a backup on a read-only disk can be restored", { skip: process.platform ==
   note(a.m, "Seed");
   const out = join(home, "backup");
   ok(a.m("backup", "--out", out));
+  writeFileSync(join(out, ".mental-backup.lock"), "999999999");
   chmodSync(out, 0o555);
   try {
     ok(plainIn(tempHome())("restore", "--from", out));

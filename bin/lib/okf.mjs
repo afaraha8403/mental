@@ -1357,7 +1357,7 @@ export const OKF_PACK_DIRS = ["journal", "decisions", "attention", "notes"];
 export function listPackedOkfFiles(root, { strict = false } = {}) {
   /** @type {Map<string, string>} */
   const out = new Map();
-  if (!root || !existsSync(root)) return out;
+  if (!root) return out;
   for (const dir of OKF_PACK_DIRS) {
     walkPacked(join(root, dir), dir, out, strict);
   }
@@ -1372,12 +1372,13 @@ const CONFLICTS_DIR_NAME = "conflicts";
  * Kept apart from `listPackedOkfFiles` so merges, replaces and share packs never see them.
  * A copy can hold the only surviving version of an edit, so backup packs it.
  * @param {string} root
+ * @param {{ strict?: boolean }} [opts] strict: throw when a folder cannot be read, instead of leaving it out
  * @returns {Map<string, string>}
  */
-export function listConflictCopies(root) {
+export function listConflictCopies(root, { strict = false } = {}) {
   /** @type {Map<string, string>} */
   const out = new Map();
-  if (root && existsSync(root)) walkPacked(join(root, CONFLICTS_DIR_NAME), CONFLICTS_DIR_NAME, out);
+  if (root) walkPacked(join(root, CONFLICTS_DIR_NAME), CONFLICTS_DIR_NAME, out, strict);
   return out;
 }
 
@@ -1417,14 +1418,15 @@ export function restoreConflictCopies(destRoot, packFiles, { dryRun = false } = 
  * @param {string} abs
  * @param {string} rel
  * @param {Map<string, string>} out
+ * @param {boolean} strict
  */
 function walkPacked(abs, rel, out, strict) {
-  if (!existsSync(abs)) return;
   let entries;
   try {
     entries = readdirSync(abs, { withFileTypes: true });
   } catch (err) {
-    if (strict) throw err;
+    // `existsSync` also says no for a folder that nobody may open, so only this code means that there is none.
+    if (strict && /** @type {any} */ (err)?.code !== "ENOENT") throw err;
     return;
   }
   for (const ent of entries) {

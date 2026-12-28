@@ -44,6 +44,11 @@ export function clonesOf(binding, { home, env = process.env, cwd }) {
   const known = binding.paths ?? [];
   for (const path of new Set([...known, here])) {
     if (!path || !existsSync(path)) continue;
+    // A copy of a folder still carries the id of the original, so a folder that is not known yet is asked who it is.
+    if (!known.includes(path)) {
+      const at = resolveBundle({ cwd: path, home, env: { ...env, MENTAL_DIR: undefined }, write: false });
+      if (!at.ok || at.data.id !== binding.id) continue;
+    }
     const store = join(path, ".mental");
     if (isOptedInLocal(store)) {
       const owner = ownsStore(binding, path, { home, env });
@@ -61,13 +66,13 @@ export const localStores = (binding, ctx) => [...new Set(clonesOf(binding, ctx).
 
 /**
  * Gives the store of the clone in `cwd` its project id and its folder name now, before other stores are looked up.
- * It never makes a new project.
+ * Only a copy of a store becomes a new project: without one, its records would be in no backup.
  * @param {{ home: string, env?: NodeJS.ProcessEnv, cwd: string }} ctx
  */
 export function claimHere({ home, env = process.env, cwd }) {
   const at = { cwd, home, env: { ...env, MENTAL_DIR: undefined } };
   const seen = resolveBundle({ ...at, write: false });
-  if (seen.ok && seen.data.id && seen.data.mode === "local") resolveBundle({ ...at, write: true });
+  if (seen.ok && seen.data.mode === "local" && (seen.data.id || readStoreId(dirname(seen.data.root)))) resolveBundle({ ...at, write: true });
 }
 
 /**

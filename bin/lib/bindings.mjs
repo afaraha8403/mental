@@ -341,24 +341,54 @@ export function readStoreId(dir) {
   }
 }
 
-/** Writes the project id into the `./.mental` store of a folder, if it has one. @param {string} dir @param {string} id */
+/**
+ * Writes the project id into the `./.mental` store of a folder, if it has one.
+ * @param {string} dir
+ * @param {string} id
+ * @returns {boolean} false when the store cannot be written now. It gets its id with a later write.
+ */
 function stampStore(dir, id) {
-  if (!existsSync(storeMarker(dir)) || readStoreId(dir) === id) return;
+  if (!existsSync(storeMarker(dir)) || readStoreId(dir) === id) return true;
   try {
     writeAtomic(storeMarker(dir), `${id}\n`);
+    return true;
   } catch {
-    // A store that cannot be written now gets its id with the next write.
+    return false;
   }
 }
 
 /**
- * Write `.mental-id` at git root. Callers must not commit it (doctor ignore).
+ * The store that is in a folder now, to compare with the one that a project remembers there.
  * @param {string} dir
- * @param {string} id
+ * @returns {{ id: string | null, ino: number } | null}
  */
-export function writeMentalId(dir, id) {
-  writeAtomic(join(dir, ".mental-id"), `${id}\n`);
-  stampStore(dir, id);
+function storeIn(dir) {
+  try {
+    return existsSync(storeMarker(dir)) ? { id: readStoreId(dir), ino: statSync(dirname(storeMarker(dir))).ino } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Saves that a clone is now of the project `id`. With a local store, the old project lets go of the folder last,
+ * so a stop at any moment leaves the store with a project that knows it.
+ * @returns {{ ok: true } | { ok: false, code: string, message: string }}
+ */
+function handOver(home, next, abs, id, now) {
+  const before = loadBindings(home);
+  const store = storeIn(abs);
+  if (!store) reclaimPath(home, next, id, abs, now, null, { forget: false });
+  saveBindings(home, next);
+  if (!stampStore(abs, id)) {
+    saveBindings(home, before);
+    return { ok: false, code: "store-read-only", message: `Nothing changed, because Mental cannot write ${storeMarker(abs)}.` };
+  }
+  // Writes `.mental-id` at the git root. It must not be committed (doctor ignore).
+  writeAtomic(join(abs, ".mental-id"), `${id}\n`);
+  const data = loadBindings(home);
+  if (reclaimPath(home, data, id, abs, now, store, { forget: false })) saveBindings(home, data);
+  return { ok: true };
 }
 
 function nowIso() {
@@ -440,10 +470,15 @@ function resolveOrCreateBindingInner({
     // a binding for a dead uuid (user can remap). Continue other heuristics.
   }
 
-  if (originN) {
-    const hits = bindings.filter((b) => (b.origins || []).includes(originN));
-    const own = hits.filter((b) => b.id === storeId);
-    const here = own.length ? own : hits.filter((b) => matchesPath(b, absRoot));
+  const stamped = storeId ? byId(storeId) : undefined;
+  const own = stamped && (matchesPath(stamped, absRoot) || !(stamped.paths || []).some((p) => existsSync(p))) ? stamped : undefined;
+  const hits = originN ? bindings.filter((b) => (b.origins || []).includes(originN)) : [];
+  // A store of a project with another git remote stays with it. Its records must not mix with those of the project that has this remote.
+  const other = own?.origins?.length && hits.length && !hits.includes(own) ? hits[0] : undefined;
+
+  if (originN && !other) {
+    const same = hits.filter((b) => b.id === storeId);
+    const here = same.length ? same : hits.filter((b) => matchesPath(b, absRoot));
     if (hits.length > 1 && here.length !== 1) {
       return {
         ok: false,
@@ -453,8 +488,10 @@ function resolveOrCreateBindingInner({
     }
     if (here.length === 1 || hits.length === 1) {
       const hit = here[0] || hits[0];
+      const store = storeIn(absRoot);
       const changed = appendHints(hit, { origin: originN, path: absRoot, now });
-      const reclaimed = reclaimPath(home, data, hit.id, absRoot, now);
+      // The store says who it belongs to before the old project forgets it.
+      const reclaimed = (!write || stampStore(absRoot, hit.id)) && reclaimPath(home, data, hit.id, absRoot, now, store);
       if (write && (changed || reclaimed)) saveBindings(home, data);
       return {
         ok: true,
@@ -467,11 +504,11 @@ function resolveOrCreateBindingInner({
     }
   }
 
-  const own = storeId ? byId(storeId) : undefined;
-  if (own && (matchesPath(own, absRoot) || !(own.paths || []).some((p) => existsSync(p)))) {
-    const changed = appendHints(own, { origin: originN, path: absRoot, now });
+  if (own) {
+    const changed = appendHints(own, { origin: other ? null : originN, path: absRoot, now });
     if (write && changed) saveBindings(home, data);
-    return { ok: true, id: own.id, created: false, reason: "matched the id in ./.mental", binding: own, pending: changed };
+    const reason = `matched the id in ./.mental${other ? `; its git remote is the one of ${other.name}, so run mental remap --to ${other.id} if this is the same project` : ""}`;
+    return { ok: true, id: own.id, created: false, reason, binding: own, pending: changed };
   }
 
   // A store that names another project outweighs a folder name that Mental remembers.
@@ -520,6 +557,7 @@ function resolveOrCreateBindingInner({
     };
   }
 
+  const store = storeIn(absRoot);
   const id = storeId && !byId(storeId) ? storeId : newId();
   const name = absRoot.split(/[/\\]/).filter(Boolean).pop() || id;
   const binding = {
@@ -531,7 +569,7 @@ function resolveOrCreateBindingInner({
   };
   noteStore(binding, absRoot);
   bindings.push(binding);
-  if (storeId) reclaimPath(home, data, id, absRoot, now);
+  if (storeId) reclaimPath(home, data, id, absRoot, now, store);
   saveBindings(home, data);
   // Do not write `.mental-id` here: `where` must not drop files into a
   // worktree that may be public. Identity lives in bindings.json; remap
@@ -548,27 +586,37 @@ function resolveOrCreateBindingInner({
 /**
  * When origin later matches an existing binding, drop this path from other
  * bindings (git-init-by-path orphan) so identity merges instead of forking.
+ * @param {ReturnType<typeof storeIn>} store the store in the folder, as it was before it got the id of `keepId`
+ * @param {{ forget?: boolean }} [opts] forget: drop a project that nothing leads to any more
  * @returns {boolean} whether anything changed
  */
-function reclaimPath(home, data, keepId, absPath, now) {
+function reclaimPath(home, data, keepId, absPath, now, store, { forget = true } = {}) {
   const want = resolve(absPath);
   let changed = false;
   data.bindings = data.bindings.filter((b) => {
-    if (b.id === keepId || !dropPath(b, want)) return true;
+    if (b.id === keepId || !dropPath(b, want, store)) return true;
     b.updatedAt = now;
     changed = true;
     // Without a path and an origin nothing finds the project again, but its records can still be there.
-    return b.paths.length > 0 || (b.origins || []).length > 0 || existsSync(join(projectSliceDir(home, b.id), "index.md"));
+    return !forget || b.paths.length > 0 || (b.origins || []).length > 0 || (b.stores || []).length > 0 || existsSync(join(projectSliceDir(home, b.id), "index.md"));
   });
   return changed;
 }
 
-/** Forgets a clone folder of a binding. @returns {boolean} whether it was there */
-function dropPath(binding, abs) {
+/**
+ * Forgets a clone folder of a binding, and its local store when `store`, the one that is there now, is the same one.
+ * A store that is away stays noted. A backup then keeps its records from the last time.
+ * @param {any} binding
+ * @param {string} abs
+ * @param {ReturnType<typeof storeIn>} store
+ * @returns {boolean} whether the folder was there
+ */
+function dropPath(binding, abs, store) {
   const keep = (p) => resolve(p) !== abs;
   const known = (binding.paths || []).some((p) => !keep(p));
   if (known) binding.paths = binding.paths.filter(keep);
-  if (binding.stores) binding.stores = binding.stores.filter((s) => keep(s.path));
+  const gone = (s) => store !== null && (store.id ? store.id === binding.id : store.ino === s.ino);
+  if (binding.stores) binding.stores = binding.stores.filter((s) => keep(s.path) || !gone(s));
   return known;
 }
 
@@ -585,7 +633,7 @@ function noteStore(binding, abs) {
     return false;
   }
   if (!existsSync(storeMarker(abs)) || (binding.stores || []).some((s) => s.path === abs && s.ino === ino)) return false;
-  for (const old of (binding.stores || []).filter((s) => s.ino === ino && !existsSync(s.path))) dropPath(binding, resolve(old.path));
+  for (const old of (binding.stores || []).filter((s) => s.ino === ino && !existsSync(s.path))) dropPath(binding, resolve(old.path), { id: null, ino });
   binding.stores = [...(binding.stores || []).filter((s) => s.path !== abs), { path: abs, ino }];
   return true;
 }
@@ -613,27 +661,6 @@ function appendHints(binding, { origin, path, now }) {
 }
 
 /**
- * Drop `absPath` from every binding. Used by remap/split.
- * @returns {boolean}
- */
-export function detachPath(home, absPath, opts) {
-  return withFileLock(bindingsLock(home), () => detachPathInner(home, absPath, opts));
-}
-function detachPathInner(home, absPath, { now = nowIso() } = {}) {
-  const data = loadBindings(home);
-  const want = resolve(absPath);
-  let changed = false;
-  for (const b of data.bindings) {
-    if (dropPath(b, want)) {
-      b.updatedAt = now;
-      changed = true;
-    }
-  }
-  if (changed) saveBindings(home, data);
-  return changed;
-}
-
-/**
  * Point this git root at an existing UUID. Writes `.mental-id`.
  * @param {{ home: string, gitRoot: string, toId: string, origin?: string | null }} opts
  */
@@ -647,13 +674,9 @@ function remapToBindingInner({ home, gitRoot, toId, origin = null, now = nowIso(
     return { ok: false, code: "unknown-id", message: `No binding ${toId}. Run mental remap to list.` };
   }
   const abs = resolve(gitRoot);
-  detachPath(home, abs, { now });
-  const fresh = loadBindings(home);
-  const binding = fresh.bindings.find((b) => b.id === toId);
-  appendHints(binding, { origin: normalizeOrigin(origin), path: abs, now });
-  saveBindings(home, fresh);
-  writeMentalId(abs, toId);
-  return { ok: true, id: toId, binding };
+  appendHints(hit, { origin: normalizeOrigin(origin), path: abs, now });
+  const moved = handOver(home, data, abs, toId, now);
+  return moved.ok ? { ok: true, id: toId, binding: hit } : moved;
 }
 
 /**
@@ -673,7 +696,6 @@ function splitBindingInner({
   const abs = resolve(gitRoot);
   const id = newId();
   const originN = normalizeOrigin(origin);
-  detachPath(home, abs, { now });
   const data = loadBindings(home);
   const name = abs.split(/[/\\]/).filter(Boolean).pop() || id;
   const binding = {
@@ -686,7 +708,6 @@ function splitBindingInner({
   };
   noteStore(binding, abs);
   data.bindings.push(binding);
-  saveBindings(home, data);
-  writeMentalId(abs, id);
-  return { ok: true, id, binding, dest: projectSliceDir(home, id) };
+  const moved = handOver(home, data, abs, id, now);
+  return moved.ok ? { ok: true, id, binding, dest: projectSliceDir(home, id) } : moved;
 }
