@@ -46,6 +46,11 @@ export const COMMANDS = {
   retag: async () => (await import("./commands/retag.mjs")).cmdRetag,
   supersede: async () => (await import("./commands/supersede.mjs")).cmdSupersede,
   obsolete: async () => (await import("./commands/supersede.mjs")).cmdObsolete,
+  correct: async () => (await import("./commands/correct.mjs")).cmdCorrect,
+  failures: async () => (await import("./commands/failures.mjs")).cmdFailures,
+  distill: async () => (await import("./commands/distill.mjs")).cmdDistill,
+  apply: async () => (await import("./commands/apply.mjs")).cmdApply,
+  confirm: async () => (await import("./commands/confirm.mjs")).cmdConfirm,
   brief: async () => (await import("./commands/brief.mjs")).cmdBrief,
   extract: async () => (await import("./commands/extract.mjs")).cmdExtract,
   heartbeat: async () => (await import("./commands/heartbeat.mjs")).cmdHeartbeat,
@@ -83,7 +88,7 @@ export const COMMANDS = {
 
 /** Commands after which a linked, logged-in project syncs in the background. */
 const BACKGROUND_SYNC_AFTER = new Set([
-  "journal", "decide", "note", "attention", "park", "handoff", "supersede", "obsolete", "heartbeat", "brief", "status",
+  "journal", "decide", "note", "attention", "park", "handoff", "supersede", "obsolete", "confirm", "apply", "heartbeat", "brief", "status",
 ]);
 
 /** The ones among them that only look, so they may start a sync less often. */

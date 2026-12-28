@@ -181,83 +181,114 @@ See [Find what you wrote](../search.md).
 
 ## relink
 
-Ask the optional decision model to suggest links between one record (or recent records) and related decisions, notes, or attention items.
+Find records that may belong together: one record, or the 5 newest, against all decisions, notes and attention items. Your agent judges the candidates, or the optional decision model does.
 
 <!-- cli:relink -->
 ```text
-mental relink [path] [--apply]
+mental relink [path] [--plan | --apply]
 ```
 
 | Flag | What it does |
 | --- | --- |
-| `--apply` | Append high-confidence links to the file as markdown (default: dry run) |
+| `--plan` | Print candidates for the agent to judge, even when a key is set. Without a key this is the default |
+| `--apply` | With a key: append high-confidence links to the file as markdown |
 <!-- /cli -->
 
 ```bash
-mental relink decisions/2026-12-26-use-idempotency-keys-for-payments.md
-mental relink decisions/2026-12-26-use-idempotency-keys-for-payments.md --apply
+mental relink decisions/2026-12-26-use-idempotency-keys-for-payments.md --json > plan.json
+mental apply plan.json
 ```
 
-- Requires a configured decision model (`mental option decide key <KEY>`). Without a key, exits with code `1`.
-- Runs as a dry run by default. Pass `--apply` to append high-confidence links as plain Markdown.
+- Without a decision-model key, or with `--plan`, prints a [plan for your agent to judge](../agents.md#let-your-agent-judge). `--apply` needs a key and exits with code `1` without one.
+- With a key, runs as a dry run by default. Pass `--apply` to append high-confidence links as plain Markdown.
 - Without a path, inspects the 5 most recently changed non-journal records (`decisions/`, `notes/`, and `attention/`).
 - Refuses the personal folder if `mental option decide personal off` is set.
 
-See [Decision models](../decide.md).
+See [Let your agent judge](../agents.md#let-your-agent-judge) and [Decision models](../decide.md).
 
 ## extract
 
-Ask the optional decision model to extract attention items or open decisions from a text file or `stdin`.
+Turn a meeting transcript or a text file into attention items, open decisions and notes. Your agent judges each sentence, or the optional decision model does.
 
 <!-- cli:extract -->
 ```text
-mental extract <file|-> [--apply --tag <slug>]
+mental extract <file|-> [--plan | --apply --tag <slug>]
 ```
 
 | Flag | What it does |
 | --- | --- |
-| `--apply` | Write each proposal as an attention or open decision (default: dry run) |
+| `--plan` | Print candidates for the agent to judge, even when a key is set. Without a key this is the default |
+| `--apply` | With a key: write each proposal as an attention or open decision |
 | `--tag <value>` | Topic slug for written files (required with `--apply`) |
 <!-- /cli -->
 
 ```bash
-mental extract notes-meeting.txt
-mental extract notes-meeting.txt --apply --tag checkout
+mental extract notes-meeting.txt --json > plan.json
+mental apply plan.json
 ```
 
-- Requires a configured decision model (`mental option decide key <KEY>`). Without a key, exits with code `1`.
-- Rejects inputs larger than 256 KiB. The model receives up to 60 lines after Mental removes common credential patterns.
-- The default is a preview. `--apply` requires `--tag` and saves selected lines as record bodies, not the whole input.
+- Without a decision-model key, or with `--plan`, prints a [plan for your agent to judge](../agents.md#let-your-agent-judge). `--apply` needs a key and exits with code `1` without one.
+- Rejects inputs larger than 256 KiB. A plan holds up to 200 sentences and the model receives up to 60, after Mental removes common credential patterns.
+- With a key, the default is a preview. `--apply` requires `--tag` and saves selected lines as record bodies, not the whole input.
 - Refuses the personal folder if `mental option decide personal off` is set.
 
-See [Decision models](../decide.md).
+See [Let your agent judge](../agents.md#let-your-agent-judge) and [Decision models](../decide.md).
 
 ## retag
 
-Ask the optional decision model to add one topic tag to untagged records using the project's existing tag vocabulary.
+Give untagged records a topic from the project's existing tags. Your agent judges each record, or the optional decision model does.
 
 <!-- cli:retag -->
 ```text
-mental retag [path] [--apply] [--limit N]
+mental retag [path] [--plan | --apply] [--limit N]
 ```
 
 | Flag | What it does |
 | --- | --- |
-| `--apply` | Write the suggested tag into each file's frontmatter (default: dry run) |
+| `--plan` | Print candidates for the agent to judge, even when a key is set. Without a key this is the default |
+| `--apply` | With a key: write the suggested tag into each file's frontmatter |
 | `--limit <value>` | Max untagged files to consider (default 40) |
 <!-- /cli -->
 
 ```bash
-mental retag
-mental retag --apply --limit 20
+mental retag --json > plan.json
+mental apply plan.json
 ```
 
-- Requires a configured decision model (`mental option decide key <KEY>`). Without a key, exits with code `1`.
-- Runs as a dry run by default. Pass `--apply` to add one tag to each untagged file's frontmatter without changing existing tags.
-- `--limit` accepts `1` to `500` (default `40`). Needs an existing vocabulary: a tag used on at least 2 files, or a title word shared by at least 3 files.
+- Without a decision-model key, or with `--plan`, prints a [plan for your agent to judge](../agents.md#let-your-agent-judge). `--apply` needs a key and exits with code `1` without one.
+- With a key, runs as a dry run by default. Pass `--apply` to add one tag to each untagged file's frontmatter without changing existing tags.
+- `--limit` accepts `1` to `500` (default `40`). The model needs an existing vocabulary: a tag used on at least 2 files, or a title word shared by at least 3 files.
 - Refuses the personal folder if `mental option decide personal off` is set.
 
-See [Decision models](../decide.md).
+See [Let your agent judge](../agents.md#let-your-agent-judge) and [Decision models](../decide.md).
+
+## failures
+
+List shell commands that failed the same way in two or more Claude Code sessions of this project. Off by default.
+
+<!-- cli:failures -->
+```text
+mental failures [clear] [--all]
+```
+
+| Flag | What it does |
+| --- | --- |
+| `--all` | Also the ones that only one session hit |
+<!-- /cli -->
+
+```bash
+mental failures
+```
+
+```text
+4x in 3 session(s), last 2026-12-27  npm run: Error: listen EADDRINUSE: address already in use 127.0.0.1:4100
+```
+
+- Turn it on with `mental option failures on` and `mental hooks on`. Agents must ask you first.
+- `--all` adds the failures that only one session hit. `failures clear` forgets all of them for this project.
+- [`mental distill`](write.md#distill) offers a repeated failure as a possible note, so that your agent writes down the cause and the fix.
+
+See [Remember failures that come back](../agents/hooks.md#remember-failures-that-come-back).
 
 ## schema
 

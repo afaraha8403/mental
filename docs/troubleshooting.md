@@ -455,7 +455,7 @@ Mental could not read `~/.mental/config.json` as a settings object. Check file p
 relink needs a decision model, which is optional and not configured.
 ```
 
-`mental relink`, `mental retag`, and `mental extract` require a configured decision model. Add a provider key as shown in [Decision models](decide.md).
+Only `--apply` on `mental relink`, `mental retag`, and `mental extract` requires a decision model. Run the command without `--apply` to get a plan, approve the right items, and write them with [`mental apply`](cli/write.md#apply). To let a model judge the items, add a provider key as shown in [Decision models](decide.md).
 
 ## The dashboard does not open or cannot edit
 
@@ -630,7 +630,7 @@ If you want `mental doctor` to skip the live npm check, set `MENTAL_SKIP_UPDATE_
 
 Useful flags:
 
-- `mental doctor --fix` updates global git ignores, refreshes home skills and rules, and creates `~/.mental`. It can remove old Balakit files in your home and current folders and redact credential patterns in the active store. It does not install project copies, enable optional features, upgrade packages or run `mental-repair`.
+- `mental doctor --fix` updates global git ignores, refreshes home skills and rules, and creates `~/.mental`. It can remove old Balakit files in your home and current folders and redact credential patterns and rewrite old links in the active store. It does not install project copies, enable optional features, upgrade packages or run `mental-repair`.
 - `mental doctor --fix-ignore` requests only the global git ignore repair.
 - `mental doctor --apply` can add tags and links and mark records as superseded. Review the decision model's proposals with `mental doctor` first.
 - `mental doctor --days <N>` sets the stale threshold (default 14 days). `--limit <N>` caps the model's link scan at 1 to 200 files (default 10).
@@ -679,8 +679,10 @@ Doctor queries the Claude Code and Copilot CLIs but cannot prove that a host loa
 | `trailer` | Warn | Enabled commit trailer hook missing | `mental option trailer on` |
 | `stale-attention` | Warn | Open or later attention item at least `--days` old | Resolve or update item |
 | `stale-decision` | Warn | Open or deferred decision at least `--days` old | Decide or update decision |
-| `untagged` | Warn | Record has no topic tag | Update decisions or attention with `--tag`; use `mental retag` with a model for notes |
+| `untagged` | Warn | Record has no topic tag | Update decisions or attention with `--tag`; use [`mental retag`](cli/lookup.md#retag) for notes |
 | `decision-budget` | Warn | More than 7 open or deferred decisions | Close settled decisions |
+| `expired` | Warn | A note or decision is past its `--until` date | Extend the date, or mark the record with `supersede` or `obsolete` |
+| `links` | Warn | Links between records in the old form, which only Mental can open | `mental doctor --fix` |
 | `secrets` | Warn | Record matches a credential shape | Rotate secret, then `mental doctor --fix` |
 | `jev` | Warn or Info | Model request failed, or status of model checks | Follow the reported reason |
 | `jev-stale` | Warn | Stale items may be resolved or obsolete | Review before closing |

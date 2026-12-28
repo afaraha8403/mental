@@ -3,7 +3,8 @@
  * longer applies). Only frontmatter changes (`status`, `superseded_by`); the body, the timestamp and
  * the file itself stay, so history is never lost. Journals are append-only history and are never marked.
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { writeAtomic } from "./atomic.mjs";
 import { applyLinks } from "./jev-assist.mjs";
 import { readBundleFile } from "./okf.mjs";
 
@@ -33,7 +34,7 @@ export function markablePath(raw) {
  * @param {string} abs
  * @param {Record<string, string | null | undefined>} edits
  */
-function editFrontmatter(abs, edits) {
+export function editFrontmatter(abs, edits) {
   const text = readFileSync(abs, "utf8");
   const m = text.match(/^---(\r?\n)([\s\S]*?)\r?\n---(?=\r?\n|$)/);
   if (!m) return false;
@@ -50,12 +51,16 @@ function editFrontmatter(abs, edits) {
       lines.push(`${key}: ${value}`);
     }
   }
-  writeFileSync(abs, `---${nl}${lines.join(nl)}${nl}---${text.slice(m[0].length)}`);
+  writeAtomic(abs, `---${nl}${lines.join(nl)}${nl}---${text.slice(m[0].length)}`);
   return true;
 }
 
-/** @param {string} root @param {string} raw */
-function load(root, raw) {
+/**
+ * The note or decision a command was asked to mark.
+ * @param {string} root
+ * @param {string} raw Path as the user typed it.
+ */
+export function loadMarkable(root, raw) {
   const rel = markablePath(raw);
   if (!rel) {
     return { ok: false, error: { code: "usage", message: `${raw}: only notes/ and decisions/ files can be marked (journals stay as history)` } };
@@ -75,7 +80,7 @@ function load(root, raw) {
  *   | { ok: false, error: { code: string, message: string } }}
  */
 export function markStale(root, path, { status, by, restore = false } = {}) {
-  const old = load(root, path);
+  const old = loadMarkable(root, path);
   if (!old.ok) return old;
   const previous = String(old.data.status || (old.type === "Decision" ? "" : "active"));
 
@@ -88,7 +93,7 @@ export function markStale(root, path, { status, by, restore = false } = {}) {
 
   let target = null;
   if (by) {
-    target = load(root, by);
+    target = loadMarkable(root, by);
     if (!target.ok) return target;
     if (target.rel === old.rel) {
       return { ok: false, error: { code: "usage", message: "a file cannot supersede itself" } };
@@ -105,7 +110,7 @@ export function markStale(root, path, { status, by, restore = false } = {}) {
   if (same) return { ok: true, path: old.rel, status: next, previous, supersededBy: target?.rel, changed: false };
   editFrontmatter(old.abs, { status: next, superseded_by: target ? target.rel : undefined });
   if (target) {
-    applyLinks(target.abs, [{ path: old.rel, title: old.title, label: "supersedes" }]);
+    applyLinks(target.abs, target.rel, [{ path: old.rel, title: old.title, label: "supersedes" }]);
   }
   return { ok: true, path: old.rel, status: next, previous, supersededBy: target?.rel, changed: true };
 }

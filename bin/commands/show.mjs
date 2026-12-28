@@ -10,6 +10,7 @@ import { getJev } from "../lib/jev.mjs";
 import { suggestLinks } from "../lib/jev-assist.mjs";
 import { injectionCheck } from "../lib/guards.mjs";
 import { CMD } from "../lib/pkg.mjs";
+import { trustFields, trustLabel, trustOf } from "../lib/trust.mjs";
 
 export function cmdShow(args, io = {}) {
   const stdout = io.stdout ?? process.stdout;
@@ -59,6 +60,10 @@ export function cmdShow(args, io = {}) {
     frontmatter: file.data.data,
     body: file.data.body,
     backlinks,
+    ...trustFields({
+      until: typeof file.data.data.until === "string" ? file.data.data.until : undefined,
+      trust: trustOf(file.data.data, file.data.body),
+    }),
   };
   const finish = (suggested, flag = null) => {
     if (suggested && (suggested.proposed.length || suggested.maybe.length)) {
@@ -68,7 +73,7 @@ export function cmdShow(args, io = {}) {
     printResult(stdout, args, true, payload, undefined, (d) => {
       const title = typeof d.frontmatter.title === "string" ? d.frontmatter.title : d.path;
       const type = typeof d.frontmatter.type === "string" ? d.frontmatter.type : "";
-      const head = type ? `${title}  [${type}]` : title;
+      const head = `${type ? `${title}  [${type}]` : title}${trustLabel(d)}`;
       const linked =
         d.backlinks.length === 0
           ? ""

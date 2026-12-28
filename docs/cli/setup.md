@@ -79,7 +79,7 @@ View or toggle Mental's optional features. Every optional feature starts off unt
 
 <!-- cli:option -->
 ```text
-mental option [track|mcp|hooks|trailer] on|off
+mental option [track|mcp|hooks|trailer|failures] on|off
 mental option track-billable active|wall
 mental option decide [key <KEY> [--provider P]|key -|key clear|provider <P>|url <U>|model <M>|account <ID>|on|off|budget <tokens/day>|personal on|off|fallback <P|off>]
 ```
@@ -108,11 +108,13 @@ optionals (consent required — do not enable unless the user named the feature 
          prepare-commit-msg adds a Mental-Decision trailer (id and path only)
   track-billable wall  bundle  mental option track-billable active|wall
          billable time at stop: wall (default) or your own active time when hooks measured it (never unattended agent runtime)
+  failures off  user    mental option failures on
+         with hooks on, remembers which shell commands fail the same way in several Claude Code sessions, so they can become a note; one redacted error line each, on this computer only
   decide   off  user    mental option decide key <KEY>  [new]
          decision model (TypeSafe Jev, OpenAI Decisions, Cloudflare Clef): fuzzy search, similar-to hints, retag, link suggestions, doctor checks
 ```
 
-- `hooks`, `mcp`, and `decide` apply to this computer. `hooks` and `mcp` reject `--this` with exit code `2`. `decide` ignores it.
+- `hooks`, `mcp`, `failures`, and `decide` apply to this computer. `hooks`, `mcp`, and `failures` reject `--this` with exit code `2`. `decide` ignores it.
 - `track`, `track-billable`, and `trailer` apply per project. Run them inside a bound project or pass `--all`.
 - `hooks on` and `mcp on` still save the option as on if a corrupt host settings file fails to write.
 - `mental option decide personal off` keeps your personal records away from the model in every command.
@@ -194,6 +196,7 @@ Turn host lifecycle hooks on or off for this computer. The installed hooks run `
 mental hooks on|off
 mental hooks session-start [claude-code|cursor]
 mental hooks activity <claude-code|cursor|copilot|opencode|antigravity> <prompt|notify|tool|subagent_start|subagent_end|stop>
+mental hooks failure claude-code
 ```
 
 | Flag | What it does |
@@ -211,6 +214,7 @@ hooks on: /home/ada/.cursor/hooks.json, /home/ada/.claude/settings.json
 
 - `hooks on` and `hooks off` apply to this computer only (no `--this` flag).
 - Session-start hooks wire Cursor and Claude Code, cap injected output at 4,000 characters, and omit `later` attention items.
+- The failure hook requires hooks and the option `failures`. It works in Claude Code only.
 - Activity hooks require both hooks and Mental Track. They support Cursor, Claude Code, Copilot, Antigravity, and OpenCode.
 
 See [Hooks](../agents/hooks.md).

@@ -6,7 +6,7 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, posix, relative } from "node:path";
 import { retryTransient } from "./atomic.mjs";
 import { fileStamp, isSettled } from "./file-stamp.mjs";
 import { cacheMentalDir } from "./watermark.mjs";
@@ -19,7 +19,7 @@ const require = createRequire(import.meta.url);
  * Bump when a table shape changes. It is part of the file name: a host plugin can run an older CLI
  * next to a newer global one, and each must keep its own tables.
  */
-export const INDEX_VERSION = "7";
+export const INDEX_VERSION = "8";
 
 /** How long a connection waits for another process before it reports a locked database. */
 const BUSY_MS = 5000;
@@ -53,6 +53,25 @@ export function tokenizeQuery(needle) {
     .split(/\s+/)
     .filter(Boolean);
   return [...dates, ...words];
+}
+
+const QUESTION_WORDS = new Set(
+  "a about all am an and any anyone are as at be been but by can could did do does for from get gets had has have how i if in into is it its me my need not of on or our should so than that the their them then there these they this to use used using want was we were what when where which who whose why will with would you your".split(
+    " ",
+  ),
+);
+
+/**
+ * The words of a query worth matching one by one: no question words, and no plural or verb ending,
+ * because `payments` must also find `payment`.
+ * @param {string} q
+ * @returns {string[]}
+ */
+export function looseTokens(q) {
+  const out = tokenizeQuery(q.trim().toLowerCase())
+    .filter((t) => !QUESTION_WORDS.has(t))
+    .map((t) => t.replace(/^(\p{L}{4,}?)(?:ies|ing|ed|es|s|e)$/u, "$1"));
+  return [...new Set(out)];
 }
 
 /** @param {string} token */
@@ -138,8 +157,9 @@ export function filterConcepts(items, { type, status, tag, kind } = {}) {
 }
 
 /**
- * Bundle-relative dest for a markdown link. `./` and `../` resolve against
- * the source file; anything else is treated as already bundle-relative (OKF).
+ * Bundle-relative dest for a markdown link. A leading `/` is the bundle root; `./`, `../` and a
+ * plain file name resolve from the source file, as OKF and Markdown viewers do. A bare
+ * `notes/x.md` is read as bundle-relative, because Mental 0.17 and older wrote links that way.
  * @param {string} src
  * @param {string} dest
  */
@@ -150,7 +170,7 @@ export function normalizeDest(src, dest) {
     .replace(/\\/g, "/");
   if (!d) return "";
   if (d.startsWith("/")) d = d.slice(1);
-  if (d.startsWith("./") || d.startsWith("../")) {
+  else if (d.startsWith("./") || d.startsWith("../") || !d.includes("/")) {
     const srcDir = src.includes("/") ? src.slice(0, src.lastIndexOf("/")) : "";
     const segs = [...(srcDir ? srcDir.split("/") : []), ...d.split("/")];
     const parts = [];
@@ -197,8 +217,10 @@ export function listConceptHeads(root) {
   const files = conceptFiles(root);
   primeBundleMeta(root, files.map((f) => f.rel));
   return files.flatMap((f) => {
-    const data = tryReadConcept(root, f.rel)?.data;
-    return data ? [conceptHead(f, data)] : [];
+    const record = tryReadConcept(root, f.rel);
+    if (!record) return [];
+    const { data, trust } = record;
+    return [{ ...conceptHead(f, data), until: data.until ? String(data.until) : undefined, trust }];
   });
 }
 
@@ -286,7 +308,7 @@ function readConceptFile(f) {
     head: data.head ? String(data.head) : "",
     paths: Array.isArray(data.paths) ? data.paths.map(String) : [],
     body,
-    searchable: [head.title, head.description, body].filter(Boolean).join("\n"),
+    searchable: [head.title, head.description, head.tags.join(" "), body].filter(Boolean).join("\n"),
   };
 }
 
@@ -353,7 +375,40 @@ function inferType(rel) {
   return "Note";
 }
 
+/**
+ * How a record links to another one: relative to its own file, so the link opens in any viewer.
+ * @param {string} src Bundle-relative path of the file that holds the link.
+ * @param {string} dest Bundle-relative path it points to.
+ * @returns {string}
+ * @example linkTo("decisions/a.md", "notes/b.md") // "../notes/b.md"
+ */
+export function linkTo(src, dest) {
+  const rel = posix.relative(posix.dirname(src), dest);
+  return rel.startsWith("../") ? rel : `./${rel}`;
+}
+
 const LINK_RE = /\[[^\]]*\]\(([^)]+)\)/g;
+
+/**
+ * The text with every link in the old bundle-relative spelling (`notes/x.md`) changed to one that
+ * opens from the file itself. Links to records that do not exist stay as they are.
+ * @param {string} src Bundle-relative path of the file.
+ * @param {string} text
+ * @param {(path: string) => boolean} exists
+ * @returns {{ text: string, count: number }}
+ */
+export function repairLinks(src, text, exists) {
+  let count = 0;
+  const next = text.replace(LINK_RE, (whole, raw) => {
+    const dest = raw.trim();
+    const [path, ...hash] = dest.split("#");
+    if (!/^(attention|decisions|journal|notes)\/[^\s]+\.md$/.test(path)) return whole;
+    if (!exists(path) || exists(posix.join(posix.dirname(src), path))) return whole;
+    count++;
+    return whole.replace(`(${raw})`, `(${[linkTo(src, path), ...hash].join("#")})`);
+  });
+  return { text: next, count };
+}
 
 /**
  * @param {string} src
@@ -621,8 +676,13 @@ function filterSql(filters) {
  *   tag?: string,
  *   kind?: string,
  *   limit?: number,
+ *   offset?: number,
+ *   sinceMs?: number,
+ *   untilMs?: number,
  *   any?: boolean,
- * }} opts
+ *   keepRank?: boolean,
+ *   keepText?: boolean,
+ * }} opts `keepRank` and `keepText` add the text rank and the full text to each hit.
  */
 export function searchBundle({
   root,
@@ -640,6 +700,7 @@ export function searchBundle({
   untilMs,
   any = false,
   keepRank = false,
+  keepText = false,
 }) {
   const needle = q.trim().toLowerCase();
   const tokens = tokenizeQuery(needle);
@@ -651,7 +712,11 @@ export function searchBundle({
       all.filter((h) => !h.path.startsWith("projects/")),
       { sinceMs, untilMs },
     );
-    const hits = kept.slice(offset, offset + limit).map(({ mtime, rank, ...h }) => (keepRank ? { ...h, rank } : h));
+    const hits = kept.slice(offset, offset + limit).map(({ mtime, rank, text, ...h }) => ({
+      ...h,
+      ...(keepRank ? { rank } : {}),
+      ...(keepText ? { text } : {}),
+    }));
     return { backend, hits, total: kept.length, offset, ...parsed };
   };
   if (id && home) {
@@ -667,6 +732,50 @@ export function searchBundle({
     }
   }
   return finish("scan", searchScan(expandJournalSections(listConcepts(root)), needle, { ...filters, any, tokens }));
+}
+
+/** How much more a word in the title counts than the same word in the text. */
+const TITLE_WEIGHT = 4;
+const BM25_K = 1.2;
+const BM25_B = 0.75;
+
+/**
+ * BM25 score of each text for the words: a rare word counts more, and a word in a short text counts
+ * more than the same word in a long one. Computed here because the file scan has no text rank.
+ * @param {string[]} tokens word starts, in lower case
+ * @param {Array<{ title: string, text: string }>} docs
+ * @returns {number[]}
+ */
+function scoreTexts(tokens, docs) {
+  const wordsOf = (s) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const rows = docs.map((d) => {
+    const title = wordsOf(d.title);
+    const text = wordsOf(d.text);
+    const count = (list, t) => list.reduce((n, w) => (w.startsWith(t) ? n + 1 : n), 0);
+    return { length: text.length, hits: tokens.map((t) => TITLE_WEIGHT * count(title, t) + count(text, t)) };
+  });
+  const average = rows.reduce((n, r) => n + r.length, 0) / (rows.length || 1) || 1;
+  const rarity = tokens.map((_, i) => Math.log(1 + rows.length / (rows.filter((r) => r.hits[i] > 0).length || 1)));
+  return rows.map((r) =>
+    r.hits.reduce((sum, tf, i) => sum + (rarity[i] * tf * (BM25_K + 1)) / (tf + BM25_K * (1 - BM25_B + (BM25_B * r.length) / average)), 0),
+  );
+}
+
+/**
+ * Records that hold at least one of the words, best first. Each hit carries its `score`. The type does not count here, because a decision with one of
+ * five words is a worse answer than a note with all of them.
+ * @param {Omit<Parameters<typeof searchBundle>[0], "q" | "any" | "keepRank"> & { queries: string[] }} opts
+ */
+export function searchLoose({ queries, limit = 50, offset = 0, ...base }) {
+  const tokens = [...new Set(queries.flatMap(looseTokens))];
+  const empty = { backend: "scan", hits: [], total: 0, offset, tokens, op: "or" };
+  if (tokens.length === 0) return empty;
+  const found = searchBundle({ ...base, q: tokens.join(" "), any: true, limit: Infinity, offset: 0, keepRank: true, keepText: true });
+  const scores = scoreTexts(tokens, found.hits.map((h) => ({ title: `${h.title} ${h.path}`, text: String(h.text ?? "") })));
+  const hits = found.hits
+    .map(({ text, rank, ...h }, i) => ({ ...h, score: scores[i] }))
+    .sort((a, b) => b.score - a.score || a.path.localeCompare(b.path));
+  return { ...found, hits: hits.slice(offset, offset + limit), total: hits.length, offset, tokens };
 }
 
 /**
@@ -794,6 +903,7 @@ function rowToHit(r, needle) {
     kind: String(r.kind || ""),
     tags: parseTagsJson(r.tags_json),
     snippet,
+    text: body,
     rank: Number.isFinite(Number(r.rank)) ? Number(r.rank) : 0,
     mtime,
     ...timeFields({ timestamp, mtime }),
@@ -845,6 +955,7 @@ function searchScan(concepts, needle, { type, status, tag, kind, any = false, to
       kind: c.kind,
       tags: c.tags,
       snippet: scanSnippet(c.searchable, terms[0] || needle),
+      text: c.searchable,
       mtime: c.mtime,
       rank: matchesTokens(c.title, terms, true) ? 0 : 1,
       ...timeFields(c),

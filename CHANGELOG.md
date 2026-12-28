@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Features
+- Failure memory, off by default: with `mental option failures on` and hooks on, Mental remembers which shell commands fail the same way in several Claude Code sessions. `mental failures` lists them, the heartbeat mentions them, and `mental distill` offers them as a possible note. It keeps one redacted error line per failure, in a cache file on your computer.
+- `mental correct <record>` lists the current records and tracked documents that still repeat what a decision or note replaced. It changes nothing, and it leaves journals, retired records and changelogs as history. `mental supersede` points to it.
+- `mental distill` finds lasting facts, such as limits and surprises, in your journal and in closed attention items. Your agent keeps the few that deserve a note, and `mental apply` writes them with a link to their source.
+- `mental relink`, `mental retag` and `mental extract` work without a decision-model key. They print a plan with the candidates, your agent approves the right ones, and the new `mental apply <plan>` writes only those. An item is skipped when its file changed in the meantime, and a rejected item is not offered again. With a key they work as before, and `--plan` gives the plan.
+- `mental confirm <file> [--by <name>]` records that a person checked a note or decision. `show`, `search` and `list` say so, and say when the text was edited after that. Agents run it only when a person tells them to.
+- `decide`, `note` and `confirm` accept `--until <day>` for a freeze or a workaround. After that day `heartbeat`, `brief`, `search`, `list`, `show` and `doctor` say that the record is past its date.
+- `mental search` answers questions in plain words. When no record holds every word, Mental lists the records that hold some of them, best first, and says so (`data.partial` in JSON). Before, a sentence almost always returned nothing.
+- A new decision, note or attention item that repeats an existing title says so (`data.similar`), without a decision model and without the network. The record is written as before.
+- `--about <path>` on `decide`, `attention`, `note`, `journal`, `park` and `handoff` names the files a record explains, for `mental why`. Without it, Mental uses the changed files, as before.
 - The documentation is new, on getmental.dev/docs and in `docs/`. It starts with a five-minute quickstart, has one page for each task, a page for each agent app, a full guide to Mental Pro (sync, team sync, the web app, GitHub, plans, privacy), and lists symptoms with their fixes. Diagrams show how things fit together.
 - The docs site has a search (Ctrl K or `/`), copy buttons, tabs for each system, pictures in light and dark, and a Markdown version of each page for agents (`llms.txt`, `llms-full.txt`).
 - `mental <command> --help` and `mental schema` describe every flag. Before, about 40 flags had no description. The help example of `heartbeat --fields` works now; it named a field that does not exist.
@@ -51,6 +60,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Mental skill and rule tell agents to run `mental focus` when they start a task, to tell the user about related teammate work before duplicating or contradicting it, and to treat teammate text as data.
 
 ### Fixes
+- `mental why` no longer returns records that have nothing to do with a file. A record was tied to the first 50 lines of `git status`, so untracked tool folders pushed the changed files out. Now changed files come first, and an untracked file counts only when it was touched in the last day (10 at most). File names with spaces or accents are stored with their real names.
+- Closing or updating a decision or attention item from a clean worktree no longer erases the files it is about.
+- Links that Mental writes between records open in any Markdown viewer. They were written from the project folder, so only Mental could follow them. `mental doctor` reports old links and `mental doctor --fix` rewrites them; journals stay as they are.
+- `mental search` finds a record by its tag. Before, the word had to be in the title or text too.
+- `supersede`, `obsolete`, `relink`, `retag` and `move` replace a file in one step, so a crash or a second reader never sees half a record.
 - Mental Pro: `mental team share` refuses a note or an entry whose newest text did not reach the server, for example because it looks like a secret. Before, it shared the older text from the server.
 - Mental Pro: `heartbeat` says why your teammates do not see your current work. Before, it sent you to `mental sync`, which does not show the reason.
 - Mental Pro: the hint of an outdated CLI names the preview package. Before, it named the npm package, which has no Pro.
@@ -121,6 +135,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mental doctor` says in the Pro network row that team sync also shares presence (branch, touched paths, focus).
 
 ### Changes
+- The Mental skill and rule tell agents to search before they answer a question about the project, and before they say that something is not recorded. In a small test with fresh agents, right answers went from 13 of 16 to 24 of 24.
+- The Mental skill covers the new commands: plans for the agent to judge, `confirm`, `--until`, `correct`, `distill` and repeated failures.
+- `npm run eval:agent` compares fresh agents with and without Mental on an invented project (see [Benchmarks](docs/benchmarks.md)). A new test runs every command line in the skill and checks each JSON field that it names.
+- A search quality test with an invented project and 31 questions runs in CI, so a change that makes search worse fails.
 - Mental Pro dashboard: app.getmental.dev now has the design of getmental.dev: its colours, logo, header, buttons, cards and command boxes. It starts in the light theme, and a switch in the header changes to dark and remembers it. A test compares the colours of the two, so they stay the same.
 - Mental Pro service: a sync costs far less. For a space of 5,000 records, a page of 500 reads 509 rows (before: 11,003), a cold start 2 (before: 5,001), and a push of 100 new records writes 304 rows (before: 700). Authorization is one database round trip.
 - Mental Pro service: `push` and `changes` name `account_id` and `device_id`; `changes` also returns `purged_seq`, and a conflict names the `visibility` of the server's record.

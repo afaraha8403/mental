@@ -2,6 +2,7 @@
  * `mental hooks on|off` — optional host hooks (session start and Track activity). Default off.
  * `mental hooks session-start [claude-code|cursor]` — what the session-start hooks run.
  * `mental hooks activity <claude-code|cursor> <source>` — what the activity hooks run.
+ * `mental hooks failure claude-code` — what the failure hook runs.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,6 +10,7 @@ import {
   activityOutput,
   disableHooks,
   enableHooks,
+  failedCommand,
   detectHookHost,
   ACTIVITY_HOSTS,
   HOOK_HOSTS,
@@ -39,6 +41,7 @@ export async function cmdHooks(args, io = {}) {
   const action = (args.rest[0] || "").toLowerCase();
   if (action === "session-start") return runSessionStart(args, io);
   if (action === "activity") return runActivity(args, io);
+  if (action === "failure") return runFailure(args, io);
 
   const home = args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
   if (!home) {
@@ -158,6 +161,30 @@ async function recordFromHook(args, io, host, source) {
     host === HOST_VIA.claudeCode && source === "stop" && !agentId ? systemPromptAt(transcriptPath) : null;
   const result = recordHookActivity(resolved.data.root, { source: stored, agentId, spanMs: durationMs, notifyPromptAt });
   if (result.ok && result.recorded) writeAtomic(stamp, String(Date.now()), { waitMs: 0 });
+}
+
+/**
+ * Keep the error line of a shell command that failed. Fail open like the activity ping: it always
+ * exits 0 and prints nothing, because exit code 2 or any output would reach the model.
+ */
+async function runFailure(args, io) {
+  try {
+    const env = args.env ?? process.env;
+    const home = args.home ?? env.HOME ?? env.USERPROFILE ?? null;
+    if (!home || !isFeatureOn(home, "failures", null)) return 0;
+    const stdinText = await readStdin(io.stdin, STDIN_WAIT_MS);
+    const failed = isCursorHookProcess(env, stdinText) ? null : failedCommand(stdinText);
+    if (!failed) return 0;
+    const cwd = hookPayloadContext(stdinText, env).dir || args.cwd || process.cwd();
+    const resolved = resolveBundle({ cwd, home, env, dir: args.dir ?? null, write: false });
+    if (!resolved.ok) return 0;
+    const [{ catalogRoot }, { recordFailure }] = await Promise.all([import("../lib/heartbeat.mjs"), import("../lib/failures.mjs")]);
+    const root = catalogRoot(resolved.data);
+    if (root) recordFailure({ where: { ...resolved.data, root }, home, env, ...failed });
+  } catch {
+    // A hook must never fail the host's action.
+  }
+  return 0;
 }
 
 /** True when a ping from this folder was stored less than one debounce ago. */

@@ -52,6 +52,24 @@ function renderToken(token) {
 }
 
 /**
+ * The bundle path a link in a record points to. Follows `normalizeDest` in the CLI.
+ * @param {string} src Bundle-relative path of the record that holds the link.
+ * @param {string} href
+ * @returns {string}
+ */
+export function recordPath(src, href) {
+  const path = String(href || "").split("#")[0];
+  if (path.startsWith("/")) return path.slice(1);
+  if (path.includes("/") && !/^\.\.?\//.test(path)) return path;
+  const parts = src.split("/").slice(0, -1);
+  for (const seg of path.split("/")) {
+    if (seg === "..") parts.pop();
+    else if (seg && seg !== ".") parts.push(seg);
+  }
+  return parts.join("/");
+}
+
+/**
  * @param {string} src
  */
 function renderInline(src) {

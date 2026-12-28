@@ -3,11 +3,11 @@
  * `data.team` when a teammate's work relates to it. Only annotates; the command's own result,
  * exit code and side effects are never changed. Reads the overlay cache only: no network.
  */
-import { gitAnchor } from "./git.mjs";
 import { catalogRoot } from "./heartbeat.mjs";
 import { resolveBundle } from "./resolve.mjs";
 import { decisionConflict, formatTeam, overlapWith, relatedWork, sessionDedupe, teamContext } from "./team-related.mjs";
 import { normalizeTags } from "./team-presence.mjs";
+import { recordAnchor } from "./write-meta.mjs";
 
 const homeOf = (args) => args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
 
@@ -45,7 +45,7 @@ export function teamBlock(surface, kind, args) {
     const title = String(kind === "park" ? f.attention || f.title || "" : f.title || "");
     const text = [title, f.body, f.resume, f.outcome, f.description].filter((x) => typeof x === "string").join(" ");
     const tags = normalizeTags(typeof f.tag === "string" ? f.tag : []);
-    const mine = gitAnchor(where.gitRoot, { env })?.paths ?? [];
+    const mine = writtenPaths(f, where.gitRoot, env);
     const related = relatedWork({ tc, env, ctx: { text, tags, paths: mine } });
     if (related.length) team.related = sessionDedupe(tc.localId, related, { home, env });
     const overlap = overlapWith(tc, mine);
@@ -56,6 +56,12 @@ export function teamBlock(surface, kind, args) {
     }
   }
   return Object.keys(team).length ? team : null;
+}
+
+/** Paths the record being written is about. @param {any} flags @param {string | null} gitRoot @param {NodeJS.ProcessEnv} env */
+function writtenPaths(flags, gitRoot, env) {
+  const about = recordAnchor(flags, gitRoot, env);
+  return (about.ok && about.anchor?.paths) || [];
 }
 
 /**

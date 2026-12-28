@@ -58,6 +58,28 @@ export function parseRef(raw, gitRoot) {
 }
 
 /**
+ * What a record explains: the paths named with `--about`, else the files changed in the worktree.
+ * @param {Record<string, string | boolean | string[]> | undefined} flags
+ * @param {string | null | undefined} gitRoot
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {{ ok: true, anchor: { head: string, paths: string[], explicit?: true } | null } | { ok: false, message: string }}
+ */
+export function recordAnchor(flags, gitRoot, env) {
+  /** @type {string[]} */
+  const about = [];
+  for (const raw of flagList(flags, "about")) {
+    const parsed = parseRef(raw, gitRoot);
+    if (!parsed.ok || /^https?:/i.test(parsed.ref)) {
+      return { ok: false, message: `--about must be a path inside the repo: ${raw}` };
+    }
+    about.push(parsed.ref);
+  }
+  const guessed = gitAnchor(gitRoot, { env });
+  if (!about.length) return { ok: true, anchor: guessed };
+  return { ok: true, anchor: { head: guessed?.head ?? "", paths: [...new Set(about)], explicit: true } };
+}
+
+/**
  * Newest file under a known transcript folder, as a repo-relative path.
  * Suggestion only — never stored unless the caller passes `--ref`.
  * @param {string | null | undefined} gitRoot
@@ -96,7 +118,7 @@ export function suggestTranscriptRef(gitRoot) {
  * @param {{ flags?: Record<string, string | boolean | string[]>, env?: NodeJS.ProcessEnv, home?: string | null }} args
  * @param {{ gitRoot?: string | null }} where
  * @param {{ t3Ref?: boolean }} [opts] `t3Ref` adds a link to the T3 Code thread that runs this command.
- * @returns {{ ok: true, noRedact: boolean, visibility?: "private", refs: string[], anchor: { head: string, paths: string[] } | null, refHint: string | null } | { ok: false, error: { code: string, message: string, hint: string } }}
+ * @returns {{ ok: true, noRedact: boolean, visibility?: "private", refs: string[], anchor: { head: string, paths: string[], explicit?: true } | null, refHint: string | null } | { ok: false, error: { code: string, message: string, hint: string } }}
  */
 export function writeExtras(args, where, { t3Ref = false } = {}) {
   const gitRoot = where?.gitRoot || null;
@@ -123,13 +145,16 @@ export function writeExtras(args, where, { t3Ref = false } = {}) {
     const thread = currentT3ThreadUrl(env, home);
     if (thread && !refs.includes(thread)) refs.push(thread);
   }
-  const anchor = gitAnchor(gitRoot, { env });
+  const about = recordAnchor(args.flags, gitRoot, env);
+  if (!about.ok) {
+    return { ok: false, error: { code: "usage", message: about.message, hint: "Pass a repo-relative file or folder, for example --about src/pay.js. Repeat the flag for more." } };
+  }
   return {
     ok: true,
     noRedact: args.flags?.["no-redact"] === true,
     visibility: args.flags?.private === true ? "private" : undefined,
     refs,
-    anchor,
+    anchor: about.anchor,
     refHint,
   };
 }

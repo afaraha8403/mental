@@ -1,5 +1,5 @@
 import { $, copyText, h, icon, kindChip, pathDate, relTime, skeleton, statusChip, store, tagChip, tagsOf, KIND, fill } from "./ui.js";
-import { renderFrontmatter, renderMarkdown } from "./markdown.js";
+import { recordPath, renderFrontmatter, renderMarkdown } from "./markdown.js";
 
 const PIN_KEY = "mental-dashboard-pin";
 const TYPE_BY_DIR = { decisions: "Decision", attention: "Attention", notes: "Note", journal: "Journal" };
@@ -59,7 +59,7 @@ export function createInspector(ctx) {
     const link = e.target instanceof Element ? e.target.closest("a[data-path]") : null;
     if (!link) return;
     e.preventDefault();
-    navigate(link.dataset.path.split("#")[0]);
+    navigate(recordPath(current, link.dataset.path));
   });
 
   function setPinned(on) {

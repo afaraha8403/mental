@@ -3,12 +3,14 @@
  */
 import { resolveBundle } from "../lib/resolve.mjs";
 import { resolveScope } from "../lib/scope.mjs";
-import { mergeSearchResults, searchBundle, tokenizeQuery } from "../lib/index.mjs";
+import { looseTokens, mergeSearchResults, searchBundle, searchLoose, tokenizeQuery } from "../lib/index.mjs";
 import { printResult, EXIT_USAGE } from "../lib/output.mjs";
 import { getJev, jevHint, formatJevHint } from "../lib/jev.mjs";
 import { recoverSearch } from "../lib/jev-assist.mjs";
 import { rerankHits } from "../lib/rerank.mjs";
 import { isStale, supersededByMap } from "../lib/supersede.mjs";
+import { primeBundleMeta, tryReadConcept, withBundleMeta } from "../lib/meta-cache.mjs";
+import { trustFields, trustLabel } from "../lib/trust.mjs";
 import { pageMeta, parseDateWindow, parsePaging } from "../lib/paging.mjs";
 
 /**
@@ -22,6 +24,23 @@ function demoteStale(root, f, statusFilter) {
   if (isStale(statusFilter)) return { ...f, hits };
   return { ...f, hits: [...hits.filter((h) => !isStale(h.status)), ...hits.filter((h) => isStale(h.status))] };
 }
+
+/** Adds the date and the confirmation of each hit that has one. Reads only the records on this page. */
+function withTrust(targets, hits, where) {
+  return withBundleMeta(where, () => {
+    const roots = new Map(targets.filter((t) => t.root).map((t) => [t.id ?? null, t.root]));
+    const own = (h) => (/^(notes|decisions)\//.test(h.path) ? roots.get(h.project ?? null) : undefined);
+    for (const root of new Set(roots.values())) primeBundleMeta(root, hits.filter((h) => own(h) === root).map((h) => h.path));
+    return hits.map((h) => {
+      const root = own(h);
+      const c = root ? tryReadConcept(root, h.path) : null;
+      return c ? { ...h, ...trustFields({ until: c.data.until ? String(c.data.until) : undefined, trust: c.trust }) } : h;
+    });
+  });
+}
+
+/** Page size of a second try with loose words. A weak list must stay short. */
+const LOOSE_LIMIT = 10;
 
 function emptyFound(q, any) {
   const tokens = tokenizeQuery(String(q).trim().toLowerCase());
@@ -80,19 +99,20 @@ export function cmdSearch(args, io = {}) {
   const env = args.env ?? process.env;
   const { limit, offset } = paging;
   const multi = scope.scope === "all";
+  const baseOf = (t) => ({
+    root: t.root,
+    id: t.id,
+    home,
+    env,
+    type,
+    status,
+    tag,
+    kind,
+    sinceMs: win.sinceMs,
+    untilMs: win.untilMs,
+  });
   const searchOne = (t, unbounded) => {
-    const base = {
-      root: t.root,
-      id: t.id,
-      home,
-      env,
-      type,
-      status,
-      tag,
-      kind,
-      sinceMs: win.sinceMs,
-      untilMs: win.untilMs,
-    };
+    const base = baseOf(t);
     const lim = unbounded ? Infinity : limit;
     const off = unbounded ? 0 : offset;
     if (!t.root) {
@@ -133,8 +153,9 @@ export function cmdSearch(args, io = {}) {
   const single = scope.targets.length === 1 ? scope.targets[0] : null;
   const root = single?.root ?? null;
   const finish = (/** @type {typeof found} */ f0, extra = {}) => {
-    const f = root ? demoteStale(root, f0, status) : f0;
-    const meta = pageMeta({ total: f.total, offset: extra.recovered ? 0 : offset, limit, returned: f.hits.length });
+    const f1 = root ? demoteStale(root, f0, status) : f0;
+    const f = { ...f1, hits: withTrust(scope.targets, f1.hits, { home, env }) };
+    const meta = pageMeta({ total: f.total, offset: extra.recovered ? 0 : offset, limit: extra.partial ? looseLimit : limit, returned: f.hits.length });
     const data = {
       ...resolved.data,
       q,
@@ -156,9 +177,10 @@ export function cmdSearch(args, io = {}) {
       const lines = d.hits.map((h) => {
         const tag = isStale(h.status) ? ` - ${h.status}${h.supersededBy ? ` by ${h.supersededBy}` : ""}` : "";
         const where = multi ? `${h.project}:${h.path}` : h.path;
-        const line = `[${h.type}] ${h.title} (${where})${tag}`;
+        const line = `[${h.type}] ${h.title} (${where})${tag}${trustLabel(h)}`;
         return h.snippet ? `${line}\n  ${h.snippet}` : line;
       });
+      if (d.partial) lines.unshift(`no record has every word; ${d.total} with some of them, best first:`);
       if (d.recovered) lines.unshift(`no exact hits; ${d.hits.length} related via jev${d.broad ? " (broad read of recent files)" : ""}:`);
       if (d.truncated) lines.push(`… ${d.returned} of ${d.total}; more: --offset ${d.nextOffset} (or --all)`);
       return lines.join("\n");
@@ -166,6 +188,20 @@ export function cmdSearch(args, io = {}) {
     return 0;
   };
 
+  const looseLimit = args.flags?.limit == null && !paging.all ? LOOSE_LIMIT : limit;
+  // Agents ask in sentences. When no record holds every word, records with some of them are a better
+  // answer than nothing, as long as the result says so.
+  const finishLoose = (extra = {}) => {
+    const targets = scope.targets.filter((t) => t.root);
+    if (any || found.total > 0 || !targets.length || queries.flatMap(looseTokens).length === 0) return finish(found, extra);
+    const batches = targets.map((t) => ({ t, r: searchLoose({ ...baseOf(t), queries, limit: Infinity }) }));
+    const all = batches.flatMap(({ t, r }) => r.hits.map((h) => ({ ...h, project: t.id ?? null }))).sort((a, b) => b.score - a.score);
+    if (all.length === 0) return finish(found, extra);
+    const page = all.slice(offset, offset + looseLimit).map(({ score, ...h }) => h);
+    return finish({ ...found, backend: batches[0].r.backend, tokens: batches[0].r.tokens, op: "or", hits: page, total: all.length }, { ...extra, partial: true });
+  };
+
+  if (found.total === 0 && !root) return finishLoose();
   if (found.hits.length > 0 || !root) {
     if (args.flags?.rank === true && root && found.hits.length > 1) {
       const rj = getJev(home, env, { cwd: args.cwd, root });
@@ -181,9 +217,9 @@ export function cmdSearch(args, io = {}) {
   const jev = getJev(home, env, { cwd: args.cwd, root });
   if (!jev) {
     const hint = jevHint({ home, env, surface: "search" });
-    return finish(found, hint ? { jev: hint } : {});
+    return finishLoose(hint ? { jev: hint } : {});
   }
-  if (!jev.mayRead(root)) return finish(found);
+  if (found.total > 0 || !jev.mayRead(root)) return finishLoose();
   // Async only on this path so keyless and hit-bearing searches stay synchronous.
   return recoverSearch({
     jev,
@@ -196,7 +232,7 @@ export function cmdSearch(args, io = {}) {
   })
     .catch(() => null)
     .then((r) => {
-      if (!r || !r.ok || r.hits.length === 0) return finish(found);
+      if (!r || !r.ok || r.hits.length === 0) return finishLoose();
       const hits = r.hits.map(({ score, ...h }) => ({ ...h, jevScore: Math.round(score * 100) / 100 }));
       return finish({ ...found, hits, total: hits.length }, { recovered: true, via: "jev", variants: r.variants, ...(r.broad ? { broad: true } : {}) });
     });

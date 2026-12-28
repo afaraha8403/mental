@@ -9,6 +9,7 @@ import { writeAtomic, withFileLock } from "./atomic.mjs";
 import { loadEnvSecretValues, redactText } from "./redact.mjs";
 import { readConcept, primeBundleMeta, tryReadConcept } from "./meta-cache.mjs";
 import { isTimeSidecarName } from "./time.mjs";
+import { trustFields } from "./trust.mjs";
 
 export const CONCEPT_DIRS = ["journal", "decisions", "notes", "attention", "status"];
 
@@ -696,8 +697,9 @@ export function listDecidedGuardrails(root) {
   if (!existsSync(dir)) return [];
   const out = [];
   for (const file of listMarkdownRecursive(dir)) {
-    const data = tryReadConcept(root, `decisions/${file}`)?.data;
-    if (!data) continue;
+    const concept = tryReadConcept(root, `decisions/${file}`);
+    if (!concept) continue;
+    const { data, trust } = concept;
     if (String(data.status || "") !== "decided") continue;
     out.push({
       path: `decisions/${file}`,
@@ -705,6 +707,7 @@ export function listDecidedGuardrails(root) {
       title: String(data.title || basename(file, ".md")),
       status: "decided",
       timestamp: data.timestamp ? String(data.timestamp) : "",
+      ...trustFields({ until: data.until ? String(data.until) : undefined, trust }),
     });
   }
   return out;
@@ -972,14 +975,27 @@ function scrubWriteFields(fields, opts = {}) {
   return { fields: out, redacted };
 }
 
+const MAX_ANCHOR_PATHS = 50;
+
+/** `until` undefined keeps the date a record has, null takes it away. */
+function stampUntil(data, until) {
+  if (until !== undefined) data.until = until ?? undefined;
+  return data;
+}
+
 /**
  * @param {Record<string, string | string[] | undefined>} data
- * @param {{ head?: string, paths?: string[] } | null | undefined} anchor
+ * @param {{ head?: string, paths?: string[], explicit?: true } | null | undefined} anchor
  * @param {string[] | undefined} refs
  */
 function stampAnchor(data, anchor, refs) {
   if (anchor?.head) data.head = anchor.head;
-  if (anchor) data.paths = anchor.paths?.length ? anchor.paths : undefined;
+  // An update from a clean tree, such as closing an item, must not forget what the record is about.
+  if (anchor) {
+    const known = anchor.explicit || !Array.isArray(data.paths) ? [] : data.paths;
+    const paths = [...new Set([...known, ...(anchor.paths ?? [])])].slice(0, MAX_ANCHOR_PATHS);
+    data.paths = paths.length ? paths : undefined;
+  }
   if (refs?.length) data.refs = refs;
   return data;
 }
@@ -1153,7 +1169,7 @@ export function appendJournal(root, opts) {
 /**
  * Create a decision file. `body` is the why — required; never a scaffold of placeholders.
  * @param {string} root
- * @param {{ title: string, status?: string, description?: string, body?: string, via?: string, slug?: string, tags?: string[], now?: Date }} opts
+ * @param {{ title: string, status?: string, description?: string, body?: string, via?: string, slug?: string, tags?: string[], until?: string | null, now?: Date }} opts
  * @throws {{ code: string }} `usage` when `body` is missing or whitespace, or tags are not a TagList.
  */
 export function writeDecision(root, opts) {
@@ -1183,6 +1199,7 @@ export function writeDecision(root, opts) {
           timestamp: ts,
           status,
           via: via || undefined,
+          until: opts.until ?? undefined,
           visibility: opts.visibility === "private" ? "private" : undefined,
           redact: opts.noRedact ? false : undefined,
         },
@@ -1198,7 +1215,7 @@ export function writeDecision(root, opts) {
 /**
  * @param {string} root
  * @param {string} rel
- * @param {{ title?: string, status?: string, description?: string, body?: string, via?: string, tags?: string[], now?: Date }} opts
+ * @param {{ title?: string, status?: string, description?: string, body?: string, via?: string, tags?: string[], until?: string | null, now?: Date }} opts
  */
 export function updateDecision(root, rel, opts) {
   const scrub = scrubWriteFields(opts, opts);
@@ -1216,6 +1233,7 @@ export function updateDecision(root, rel, opts) {
   if (nextTags !== undefined) data.tags = nextTags;
   data.timestamp = now.toISOString();
   data.type = "Decision";
+  stampUntil(data, opts.until);
   if (opts.visibility === "private") data.visibility = "private";
   if (opts.noRedact) data.redact = false;
   stampAnchor(data, opts.anchor, opts.refs);
@@ -1232,7 +1250,7 @@ export function updateDecision(root, rel, opts) {
 
 /**
  * @param {string} root
- * @param {{ title: string, status?: string, description?: string, body?: string, slug?: string, tags?: string[], now?: Date }} opts
+ * @param {{ title: string, status?: string, description?: string, body?: string, slug?: string, tags?: string[], until?: string | null, now?: Date }} opts
  */
 export function writeNote(root, opts) {
   const scrub = scrubWriteFields(opts, opts);
@@ -1255,6 +1273,7 @@ export function writeNote(root, opts) {
           tags: tagsToStore(tags) ?? [],
           timestamp: ts,
           status,
+          until: opts.until ?? undefined,
           visibility: opts.visibility === "private" ? "private" : undefined,
           redact: opts.noRedact ? false : undefined,
         },

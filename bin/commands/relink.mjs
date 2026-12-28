@@ -1,16 +1,28 @@
 /**
- * `mental relink [path] [--apply]` — Jev-suggested links between OKF files (#65).
- * Dry run by default. `--apply` appends only high-confidence links as plain markdown.
+ * `mental relink [path] [--apply | --plan]` — suggested links between OKF files (#65).
+ * Without a decision-model key, or with `--plan`, it prints candidates for the agent to judge. With a
+ * key it is a dry run, and `--apply` appends only high-confidence links as plain markdown.
  */
 import { resolveBundle } from "../lib/resolve.mjs";
 import { catalogRoot } from "../lib/heartbeat.mjs";
 import { listConcepts, refreshIndex } from "../lib/index.mjs";
 import { getJev } from "../lib/jev.mjs";
-import { suggestLinks, applyLinks } from "../lib/jev-assist.mjs";
+import { suggestLinks, applyLinks, linkItems, RELATIONS } from "../lib/jev-assist.mjs";
+import { printPlan } from "../lib/plan-command.mjs";
 import { printResult } from "../lib/output.mjs";
 import { CMD } from "../lib/pkg.mjs";
 
 const RECENT = 5;
+
+/** The named record, or the ones written last. @param {string} root @param {string} given */
+function targetsOf(root, given) {
+  const concepts = listConcepts(root).filter((c) => c.type !== "Journal");
+  return given
+    ? concepts.filter((c) => c.path === given || c.path === `${given}.md`)
+    : concepts.sort((a, b) => b.mtime - a.mtime).slice(0, RECENT);
+}
+
+const missing = (given) => ({ code: "not-found", message: given ? `not found: ${given}` : "nothing to relink" });
 
 export async function cmdRelink(args, io = {}) {
   const stdout = io.stdout ?? process.stdout;
@@ -18,12 +30,24 @@ export async function cmdRelink(args, io = {}) {
   const env = args.env ?? process.env;
   const apply = args.flags?.apply === true;
 
-  const jev = getJev(home, env, { cwd: args.cwd, root: args.dir });
+  const given = args.rest[0] ? String(args.rest[0]).trim() : "";
+  const jev = args.flags?.plan === true ? null : getJev(home, env, { cwd: args.cwd, root: args.dir });
+  if (!jev && !apply) {
+    return printPlan(args, io, {
+      command: "relink",
+      how: "Read both files of each link. Approve it only when one was decided because of the other, blocks it, replaces it, or is evidence for it. Sharing a topic is not enough. Set `relation` to how `to` relates to `path`.",
+      propose: (root) => {
+        const targets = targetsOf(root, given);
+        if (targets.length === 0) return { error: missing(given) };
+        return { items: linkItems({ root, paths: targets.map((t) => t.path) }), choices: { relation: Object.keys(RELATIONS) } };
+      },
+    });
+  }
   if (!jev) {
     printResult(stdout, args, false, undefined, {
       code: "jev-off",
       message: "relink needs a decision model, which is optional and not configured.",
-      hint: `Set a key with: ${CMD} option decide key <KEY> --provider typesafe|openai|cloudflare, then retry. Free tier: Cloudflare; keys: typesafe.ai`,
+      hint: `Set a key with: ${CMD} option decide key <KEY> --provider typesafe|openai|cloudflare, then retry. Without a key: \`${CMD} relink --json\` lists candidates for your agent to judge, and \`${CMD} apply\` writes the approved ones.`,
     });
     return 1;
   }
@@ -52,13 +76,9 @@ export async function cmdRelink(args, io = {}) {
     return 1;
   }
 
-  const given = args.rest[0] ? String(args.rest[0]).trim() : "";
-  const concepts = listConcepts(root).filter((c) => c.type !== "Journal");
-  const targets = given
-    ? concepts.filter((c) => c.path === given || c.path === `${given}.md`)
-    : [...concepts].sort((a, b) => b.mtime - a.mtime).slice(0, RECENT);
+  const targets = targetsOf(root, given);
   if (targets.length === 0) {
-    printResult(stdout, args, false, undefined, { code: "not-found", message: given ? `not found: ${given}` : "nothing to relink" });
+    printResult(stdout, args, false, undefined, missing(given));
     return 1;
   }
 
@@ -68,7 +88,7 @@ export async function cmdRelink(args, io = {}) {
     const s = await suggestLinks({ jev, root, path: t.path });
     if (!s.ok && s.reason) reason = s.reason;
     let applied = 0;
-    if (apply && s.proposed.length) applied = applyLinks(t.abs, s.proposed);
+    if (apply && s.proposed.length) applied = applyLinks(t.abs, t.path, s.proposed);
     results.push({ path: t.path, title: t.title, proposed: s.proposed, maybe: s.maybe, applied });
   }
   const applied = results.reduce((n, r) => n + r.applied, 0);

@@ -1,14 +1,21 @@
 /**
- * `mental retag [path] [--apply] [--limit N]` — decision-model topic tags for untagged files.
- * Dry run by default. `--apply` adds one tag to each file that has none; it never edits existing tags.
+ * `mental retag [path] [--apply | --plan] [--limit N]` — topic tags for untagged files.
+ * Without a decision-model key, or with `--plan`, it prints the files for the agent to judge. With a
+ * key it is a dry run, and `--apply` adds one tag to each file that has none; it never edits existing tags.
  */
 import { resolveBundle } from "../lib/resolve.mjs";
 import { catalogRoot } from "../lib/heartbeat.mjs";
 import { listConcepts, refreshIndex } from "../lib/index.mjs";
 import { getJev } from "../lib/jev.mjs";
-import { proposeTags, applyTag, DEFAULT_LIMIT } from "../lib/retag.mjs";
+import { proposeTags, applyTag, tagItems, DEFAULT_LIMIT } from "../lib/retag.mjs";
+import { printPlan } from "../lib/plan-command.mjs";
 import { printResult } from "../lib/output.mjs";
 import { CMD } from "../lib/pkg.mjs";
+
+/** @param {string} root @param {string} given @returns {string | null} */
+function findPath(root, given) {
+  return listConcepts(root).find((c) => c.path === given || c.path === `${given}.md`)?.path ?? null;
+}
 
 export async function cmdRetag(args, io = {}) {
   const stdout = io.stdout ?? process.stdout;
@@ -22,12 +29,23 @@ export async function cmdRetag(args, io = {}) {
     return 1;
   }
 
-  const jev = getJev(home, env, { cwd: args.cwd, root: args.dir });
+  const given = args.rest[0] ? String(args.rest[0]).trim() : "";
+  const jev = args.flags?.plan === true ? null : getJev(home, env, { cwd: args.cwd, root: args.dir });
+  if (!jev && !apply) {
+    return printPlan(args, io, {
+      command: "retag",
+      how: "Read the title and excerpt of each file and set `tag` to one topic. Take it from `choices.tag` when one fits; add a new slug only when none does. Leave an item alone when no topic is clear.",
+      propose: (root) => {
+        const path = given ? findPath(root, given) : undefined;
+        return path === null ? { error: { code: "not-found", message: `not found: ${given}` } } : tagItems({ root, path, limit });
+      },
+    });
+  }
   if (!jev) {
     printResult(stdout, args, false, undefined, {
       code: "jev-off",
       message: "retag needs a decision model, which is optional and not configured.",
-      hint: `Set a key with: ${CMD} option decide key <KEY> --provider typesafe|openai|cloudflare, then retry. Free tier: Cloudflare; keys: typesafe.ai`,
+      hint: `Set a key with: ${CMD} option decide key <KEY> --provider typesafe|openai|cloudflare, then retry. Without a key: \`${CMD} retag --json\` lists the files for your agent to judge, and \`${CMD} apply\` writes the approved tags.`,
     });
     return 1;
   }
@@ -50,15 +68,10 @@ export async function cmdRetag(args, io = {}) {
     return 1;
   }
 
-  const given = args.rest[0] ? String(args.rest[0]).trim() : "";
-  let path;
-  if (given) {
-    const hit = listConcepts(root).find((c) => c.path === given || c.path === `${given}.md`);
-    if (!hit) {
-      printResult(stdout, args, false, undefined, { code: "not-found", message: `not found: ${given}` });
-      return 1;
-    }
-    path = hit.path;
+  const path = given ? findPath(root, given) : undefined;
+  if (path === null) {
+    printResult(stdout, args, false, undefined, { code: "not-found", message: `not found: ${given}` });
+    return 1;
   }
 
   const r = await proposeTags({ jev, root, path, limit });
