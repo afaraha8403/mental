@@ -187,8 +187,10 @@ Resume: Add the idempotency key to POST /charges, then run the checkout tests
 | `via` | Decisions, attention items | Writing host |
 | `head`, `paths` | Decisions, attention items, notes | Git commit SHA and the paths passed with `--about`, or else the changed and newly added paths at write time. An update adds paths; `--about` replaces them. |
 | `superseded_by` | Decisions, notes | Relative path of the replacing file written by `mental supersede` |
-| `until` | Decisions, notes | Last day the record holds, `YYYY-MM-DD` in local time, written by `--until` |
-| `confirmed_at`, `confirmed_by`, `confirmed_hash` | Decisions, notes | Day a person checked the record, their name when given, and a hash of the title and text at that time. Written by `mental confirm` |
+| `stale_after` | Decisions, notes | First moment the record no longer holds, from `--until`. `--until 2027-03-31` stores the start of 1 April in your time zone. |
+| `verified` | Decisions, notes | Who checked the record and when, as `{ by: "human:Sam", at: "…" }`. Written by `mental confirm`. Without `--by` the name is `unnamed`. |
+| `verified_hash` | Decisions, notes | Hash of the title and text that the person checked, so that Mental sees a later edit |
+| `generated` | Decisions | Time of the last change that Mental made to a text after a person checked it |
 | `visibility` | All records | `private` keeps the file out of team sync, not backups or `handoff --share`. It covers a whole journal day. |
 | `redact` | Decisions, attention items, notes | `false` when written with `--no-redact` to keep credential-shaped text |
 

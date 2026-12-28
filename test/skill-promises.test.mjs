@@ -31,7 +31,7 @@ const newNote = data(["note", "--title", "The dev server uses port 5200", "--tag
 data(["supersede", oldNote, "--by", newNote]);
 const freeze = data(["decide", "--title", "Freeze the public API", "--body", "Partners test it.", "--tag", "api", "--status", "decided", "--until", "2099-01-31"]).path;
 const freezeFile = join(data(["where"]).root, freeze);
-writeFileSync(freezeFile, readFileSync(freezeFile, "utf8").replace("2099-01-31", "2026-01-31"));
+writeFileSync(freezeFile, readFileSync(freezeFile, "utf8").replace(/^stale_after: .*$/m, 'stale_after: "2026-02-01"'));
 data(["attention", "--title", "Check the overlay on small screens", "--kind", "verify", "--tag", "overlay"]);
 data(["attention", "--title", "Come back to dark mode", "--status", "later", "--kind", "thread", "--tag", "design"]);
 data(["park", "--resume", "Open checkout.js and add the retry"]);

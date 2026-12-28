@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { mental, initRepo, tempHome } from "./helpers.mjs";
-import { claimHash, isPastDate, parseUntil } from "../bin/lib/trust.mjs";
+import { claimHash, endOf, parseUntil } from "../bin/lib/trust.mjs";
 import { parseFrontmatter } from "../bin/lib/okf.mjs";
 
 const run = (home, root, args) => {
@@ -18,9 +18,9 @@ const ok = (home, root, args) => {
 const front = (d) => parseFrontmatter(readFileSync(join(d.root, d.path), "utf8")).data;
 const note = (home, root, title, ...extra) => ok(home, root, ["note", "--title", title, "--body", "The port is 4100.", "--tag", "dev", ...extra]);
 /** Mental refuses a day that is over, so a date that has passed is put in the file. */
-const expire = (d, day = "2020-01-31") => {
+const expire = (d, staleAfter = "2020-02-01T00:00:00+01:00") => {
   const abs = join(d.root, d.path);
-  writeFileSync(abs, readFileSync(abs, "utf8").replace("status:", `until: ${day}\nstatus:`));
+  writeFileSync(abs, readFileSync(abs, "utf8").replace("status:", `stale_after: "${staleAfter}"\nstatus:`));
 };
 
 test("a person's confirmation shows on the record until its text changes", () => {
@@ -32,7 +32,7 @@ test("a person's confirmation shows on the record until its text changes", () =>
 
   const c = ok(home, root, ["confirm", n.path, "--by", "Sam"]);
   assert.equal(c.trust, "confirmed");
-  assert.equal(front(n).confirmed_by, "Sam");
+  assert.match(readFileSync(join(n.root, n.path), "utf8"), /^verified: \{ by: "human:Sam", at: "\d{4}-[^"]+Z" \}$/m);
   assert.equal(front(n).timestamp, before, "a confirmation is not an edit");
   assert.equal(ok(home, root, ["show", n.path]).trust, "confirmed");
   assert.equal(ok(home, root, ["search", "server port"]).hits[0].trust, "confirmed");
@@ -44,10 +44,10 @@ test("a person's confirmation shows on the record until its text changes", () =>
   assert.match(mental(home, root, ["search", "server port"]).stdout, /edited since a person confirmed it/);
 
   assert.equal(ok(home, root, ["confirm", n.path]).trust, "confirmed");
-  assert.equal(front(n).confirmed_by, undefined, "a new confirmation does not keep the earlier name");
+  assert.match(String(front(n).verified), /human:unnamed/, "a new confirmation does not keep the earlier name");
   ok(home, root, ["confirm", n.path, "--undo"]);
   assert.equal(ok(home, root, ["show", n.path]).trust, undefined);
-  assert.deepEqual(Object.keys(front(n)).filter((k) => k.startsWith("confirmed")), []);
+  assert.deepEqual(Object.keys(front(n)).filter((k) => k.startsWith("verified")), []);
 });
 
 test("a link or a tag does not cancel a confirmation, new reasoning does", () => {
@@ -99,8 +99,8 @@ test("a record past its date is labelled everywhere it is offered as current", (
   ok(home, root, ["confirm", n.path, "--until", "none"]);
   ok(home, root, ["decide", "--title", "Freeze the API", "--until", "2099-01-01"]);
   assert.equal(ok(home, root, ["heartbeat"]).expired, undefined);
-  assert.equal(front(n).until, undefined);
-  assert.equal(front(d).until, "2099-01-01");
+  assert.equal(front(n).stale_after, undefined);
+  assert.match(String(front(d).stale_after), /^2099-01-02T00:00:00[+-]\d{2}:\d{2}$/, "OKF wants the first moment it no longer holds");
 });
 
 test("a closed record past its date is not reported", () => {
@@ -114,15 +114,16 @@ test("a closed record past its date is not reported", () => {
 
 test("--until takes a real day from today on, or none", () => {
   const now = new Date(2026, 5, 15, 12);
-  assert.deepEqual(parseUntil("2026-06-15", now), { ok: true, until: "2026-06-15" });
-  assert.deepEqual(parseUntil("none", now), { ok: true, until: null });
+  const today = parseUntil("2026-06-15", now);
+  assert.deepEqual(endOf(today.staleAfter, now), { until: "2026-06-15", expired: false }, "the day itself still counts");
+  assert.equal(endOf(today.staleAfter, new Date(2026, 5, 15, 23, 59, 59)).expired, false);
+  assert.equal(endOf(today.staleAfter, new Date(2026, 5, 16)).expired, true);
+  assert.deepEqual(parseUntil("none", now), { ok: true, staleAfter: null });
   for (const bad of ["2026-06-14", "2026-02-30", "soon", "2026-6-1", true]) assert.equal(parseUntil(bad, now).ok, false, String(bad));
-  assert.equal(isPastDate("2026-06-15", now), false, "the day itself still counts");
-  assert.equal(isPastDate("2026-06-14", now), true);
   const home = tempHome();
   const { root } = initRepo(home);
   assert.equal(run(home, root, ["note", "--title", "X", "--body", "y", "--tag", "dev", "--until", "2020-01-01"]).error.message, "--until 2020-01-01 is already over; use `mental obsolete` for a record that no longer applies");
-  assert.equal(front(note(home, root, "Freeze", "--until", "2099-01-31")).until, "2099-01-31");
+  assert.equal(ok(home, root, ["show", note(home, root, "Freeze", "--until", "2099-01-31").path]).until, "2099-01-31");
 });
 
 test("the confirmation hash ignores the related list and layout, not words", () => {
@@ -130,4 +131,42 @@ test("the confirmation hash ignores the related list and layout, not words", () 
   assert.equal(claimHash("T", "# T\r\n\r\nOne fact.\r\n\r\n## Related\r\n\r\n- supersedes: [Old](./old.md)\r\n"), base);
   assert.notEqual(claimHash("T", "# T\n\nOne other fact.\n"), base);
   assert.notEqual(claimHash("T", "# T\n\nOne fact.\n\n## Related\n\n- [a](./a.md)\n\n## More\n\nNew claim.\n"), base);
+});
+
+test("stale_after is read as OKF writes it, in every form and time zone", () => {
+  const now = new Date("2026-06-15T12:00:00Z");
+  assert.deepEqual(endOf("2026-06-16", now), { until: "2026-06-15", expired: false }, "a day is its start in UTC");
+  assert.deepEqual(endOf("2026-06-15T00:00:00-05:00", now), { until: "2026-06-14", expired: true });
+  assert.deepEqual(endOf("2026-06-15T18:30:00z", now), { until: "2026-06-15", expired: false });
+  assert.deepEqual(endOf("soon", now), { until: "soon", expired: true }, "a value that is no date never counts as fresh");
+  assert.equal(endOf("", now), null);
+  assert.equal(endOf(undefined, now), null);
+});
+
+test("a change through Mental tells other tools that the confirmation is of an earlier text", () => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  const d = ok(home, root, ["decide", "--title", "Use Postgres", "--body", "Two writers.", "--status", "decided", "--tag", "db"]);
+  const text = () => readFileSync(join(d.root, d.path), "utf8");
+  const at = (key) => text().match(new RegExp(`^${key}: \\{ by: "[^"]+", at: "([^"]+)" \\}$`, "m"))?.[1];
+  ok(home, root, ["confirm", d.path, "--by", "Sam Lee"]);
+  assert.match(text(), /by: "human:Sam-Lee"/, "an OKF actor has no spaces");
+  ok(home, root, ["decide", "--title", "Use Postgres", "--tag", "db,infra"]);
+  assert.equal(at("generated"), undefined, "a tag is not a change of the text");
+  ok(home, root, ["decide", "--title", "Use Postgres", "--body", "Three writers."]);
+  assert.ok(at("generated") > at("verified"));
+  ok(home, root, ["confirm", d.path]);
+  assert.ok(at("verified") >= at("generated"));
+});
+
+test("a verified list from another tool is replaced as a whole", () => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  const n = note(home, root, "Dev server port");
+  const abs = join(n.root, n.path);
+  writeFileSync(abs, readFileSync(abs, "utf8").replace("status:", 'verified:\n  - { by: "process:nightly", at: "2026-01-01T00:00:00Z" }\nstatus:'));
+  ok(home, root, ["confirm", n.path, "--by", "Sam"]);
+  const after = readFileSync(abs, "utf8");
+  assert.doesNotMatch(after, /nightly/);
+  assert.match(after, /^status: active$/m);
 });

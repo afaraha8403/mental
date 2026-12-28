@@ -34,7 +34,7 @@ function withTrust(targets, hits, where) {
     return hits.map((h) => {
       const root = own(h);
       const c = root ? tryReadConcept(root, h.path) : null;
-      return c ? { ...h, ...trustFields({ until: c.data.until ? String(c.data.until) : undefined, trust: c.trust }) } : h;
+      return c ? { ...h, ...trustFields({ staleAfter: c.data.stale_after, trust: c.trust }) } : h;
     });
   });
 }

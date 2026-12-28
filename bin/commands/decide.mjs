@@ -110,7 +110,7 @@ export function cmdDecide(args, io = {}) {
     return EXIT_USAGE;
   }
   const meta = {
-    until: until.until,
+    staleAfter: until.staleAfter,
     noRedact: extra.noRedact,
     visibility: extra.visibility,
     gitRoot: resolved.data.gitRoot,

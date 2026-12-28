@@ -43,10 +43,13 @@ export function editFrontmatter(abs, edits) {
   for (const [key, value] of Object.entries(edits)) {
     if (value === undefined) continue;
     const at = lines.findIndex((l) => l.startsWith(`${key}:`));
+    // Items on lines of their own, as other tools write `verified`, belong to the key.
+    let end = at + 1;
+    while (at >= 0 && end < lines.length && /^(\s+\S|-(\s|$))/.test(lines[end])) end += 1;
     if (value === null) {
-      if (at >= 0) lines.splice(at, 1);
+      if (at >= 0) lines.splice(at, end - at);
     } else if (at >= 0) {
-      lines[at] = `${key}: ${value}`;
+      lines.splice(at, end - at, `${key}: ${value}`);
     } else {
       lines.push(`${key}: ${value}`);
     }

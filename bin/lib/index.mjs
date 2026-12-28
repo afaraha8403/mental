@@ -220,7 +220,7 @@ export function listConceptHeads(root) {
     const record = tryReadConcept(root, f.rel);
     if (!record) return [];
     const { data, trust } = record;
-    return [{ ...conceptHead(f, data), until: data.until ? String(data.until) : undefined, trust }];
+    return [{ ...conceptHead(f, data), staleAfter: data.stale_after, trust }];
   });
 }
 

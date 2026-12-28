@@ -170,6 +170,8 @@ mental decide --title "Freeze the public API" --body "Partners test this month."
 
 After that day, `heartbeat`, `brief`, `search`, `list`, `show` and `doctor` say that the record is past its date. Mental does not hide or change it. If it still holds, run `mental confirm <file> --until <new day>`, or `--until none` to take the date away. If it is over, run `mental obsolete <file>`.
 
+Both marks use fields of the [Open Knowledge Format](files.md), `verified` and `stale_after`, so other tools that read this format understand them too.
+
 ## Move or delete a record
 
 ### Move a record to another project

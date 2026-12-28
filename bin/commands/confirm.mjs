@@ -5,8 +5,8 @@ import { resolveBundle } from "../lib/resolve.mjs";
 import { catalogRoot } from "../lib/heartbeat.mjs";
 import { refreshIndex } from "../lib/index.mjs";
 import { editFrontmatter, isStale, loadMarkable } from "../lib/supersede.mjs";
-import { localDate, readBundleFile } from "../lib/okf.mjs";
-import { claimHash, parseUntil, trustFields, trustOf } from "../lib/trust.mjs";
+import { readBundleFile } from "../lib/okf.mjs";
+import { confirmedFields, parseUntil, trustFields, trustOf } from "../lib/trust.mjs";
 import { EXIT_USAGE, kindLine, printResult } from "../lib/output.mjs";
 import { CMD } from "../lib/pkg.mjs";
 
@@ -39,10 +39,8 @@ export function cmdConfirm(args, io = {}) {
   if (!text.ok) return fail(text.error);
 
   const written = editFrontmatter(record.abs, {
-    confirmed_at: undo ? null : localDate(),
-    confirmed_by: undo || !by ? null : by,
-    confirmed_hash: undo ? null : claimHash(String(text.data.data.title ?? ""), text.data.body),
-    until: until.until,
+    ...(undo ? { verified: null, verified_hash: null } : confirmedFields(by, String(text.data.data.title ?? ""), text.data.body)),
+    stale_after: typeof until.staleAfter === "string" ? `"${until.staleAfter}"` : until.staleAfter,
   });
   if (!written) return fail({ code: "usage", message: `${record.rel} has no frontmatter to write to` });
   const indexed = refreshIndex(resolved.data, home, env);
@@ -53,7 +51,7 @@ export function cmdConfirm(args, io = {}) {
     path: record.rel,
     title: record.title,
     undone: undo,
-    ...trustFields({ until: typeof data.until === "string" ? data.until : undefined, trust: trustOf(data, body) }),
+    ...trustFields({ staleAfter: data.stale_after, trust: trustOf(data, body) }),
     indexed,
   };
   printResult(stdout, args, true, payload, undefined, (d) =>

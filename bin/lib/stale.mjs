@@ -7,7 +7,7 @@ import { basename, join } from "node:path";
 import { tryReadConcept } from "./meta-cache.mjs";
 import { listMarkdownRecursive } from "./okf.mjs";
 import { conceptTimeMs } from "./delta.mjs";
-import { isPastDate } from "./trust.mjs";
+import { endOf } from "./trust.mjs";
 import { isStale } from "./supersede.mjs";
 
 export const STALE_DAYS_DEFAULT = 14;
@@ -66,7 +66,7 @@ export function scanStale(root, { days = STALE_DAYS_DEFAULT, now = new Date() } 
 }
 
 /**
- * Current notes and decisions whose own `until` day has passed, longest over first.
+ * Current notes and decisions whose own end date has passed, longest over first.
  * @param {string} root
  * @param {Date} [now]
  * @returns {Array<{ path: string, title: string, until: string }>}
@@ -75,8 +75,9 @@ export function scanExpired(root, now = new Date()) {
   const rows = ["notes", "decisions"].flatMap((dir) =>
     listMarkdownRecursive(join(root, dir)).flatMap((file) => {
       const data = tryReadConcept(root, `${dir}/${file}`)?.data;
-      if (!data || isStale(data.status) || !isPastDate(data.until, now)) return [];
-      return [{ path: `${dir}/${file}`, title: String(data.title || basename(file, ".md")), until: String(data.until) }];
+      const end = data && !isStale(data.status) ? endOf(data.stale_after, now) : null;
+      if (!end?.expired) return [];
+      return [{ path: `${dir}/${file}`, title: String(data.title || basename(file, ".md")), until: end.until }];
     }),
   );
   return rows.sort((a, b) => a.until.localeCompare(b.until));

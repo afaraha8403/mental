@@ -63,7 +63,7 @@ export function cmdNote(args, io = {}) {
       body: typeof args.flags?.body === "string" ? args.flags.body : "",
       slug: typeof args.flags?.slug === "string" ? args.flags.slug : undefined,
       tags: tagged.tags,
-      until: until.until,
+      staleAfter: until.staleAfter,
       noRedact: extra.noRedact,
       visibility: extra.visibility,
       gitRoot: resolved.data.gitRoot,

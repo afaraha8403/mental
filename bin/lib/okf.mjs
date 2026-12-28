@@ -9,7 +9,7 @@ import { writeAtomic, withFileLock } from "./atomic.mjs";
 import { loadEnvSecretValues, redactText } from "./redact.mjs";
 import { readConcept, primeBundleMeta, tryReadConcept } from "./meta-cache.mjs";
 import { isTimeSidecarName } from "./time.mjs";
-import { trustFields } from "./trust.mjs";
+import { editedFields, trustFields } from "./trust.mjs";
 
 export const CONCEPT_DIRS = ["journal", "decisions", "notes", "attention", "status"];
 
@@ -305,6 +305,8 @@ export function journalAsks(text) {
 /** @param {string} k @param {string | string[]} v */
 function frontmatterLine(k, v) {
   if (Array.isArray(v)) return `${k}: ${quoteFrontmatterList(v)}`;
+  // A mapping that Mental wrote itself. Quotes around it would make it text for other OKF tools.
+  if (k === "generated" && /^\{ by: "[^"\\]*", at: "[^"\\]*" \}$/.test(v)) return `${k}: ${v}`;
   if (k === "redact" && (/** @type {unknown} */ (v) === false || v === "false")) return "redact: false";
   return `${k}: ${quoteFrontmatterScalar(v)}`;
 }
@@ -707,7 +709,7 @@ export function listDecidedGuardrails(root) {
       title: String(data.title || basename(file, ".md")),
       status: "decided",
       timestamp: data.timestamp ? String(data.timestamp) : "",
-      ...trustFields({ until: data.until ? String(data.until) : undefined, trust }),
+      ...trustFields({ staleAfter: data.stale_after, trust }),
     });
   }
   return out;
@@ -977,11 +979,6 @@ function scrubWriteFields(fields, opts = {}) {
 
 const MAX_ANCHOR_PATHS = 50;
 
-/** `until` undefined keeps the date a record has, null takes it away. */
-function stampUntil(data, until) {
-  if (until !== undefined) data.until = until ?? undefined;
-  return data;
-}
 
 /**
  * @param {Record<string, string | string[] | undefined>} data
@@ -1169,7 +1166,7 @@ export function appendJournal(root, opts) {
 /**
  * Create a decision file. `body` is the why — required; never a scaffold of placeholders.
  * @param {string} root
- * @param {{ title: string, status?: string, description?: string, body?: string, via?: string, slug?: string, tags?: string[], until?: string | null, now?: Date }} opts
+ * @param {{ title: string, status?: string, description?: string, body?: string, via?: string, slug?: string, tags?: string[], staleAfter?: string | null, now?: Date }} opts
  * @throws {{ code: string }} `usage` when `body` is missing or whitespace, or tags are not a TagList.
  */
 export function writeDecision(root, opts) {
@@ -1199,7 +1196,7 @@ export function writeDecision(root, opts) {
           timestamp: ts,
           status,
           via: via || undefined,
-          until: opts.until ?? undefined,
+          stale_after: opts.staleAfter ?? undefined,
           visibility: opts.visibility === "private" ? "private" : undefined,
           redact: opts.noRedact ? false : undefined,
         },
@@ -1215,7 +1212,7 @@ export function writeDecision(root, opts) {
 /**
  * @param {string} root
  * @param {string} rel
- * @param {{ title?: string, status?: string, description?: string, body?: string, via?: string, tags?: string[], until?: string | null, now?: Date }} opts
+ * @param {{ title?: string, status?: string, description?: string, body?: string, via?: string, tags?: string[], staleAfter?: string | null, now?: Date }} opts
  */
 export function updateDecision(root, rel, opts) {
   const scrub = scrubWriteFields(opts, opts);
@@ -1233,7 +1230,8 @@ export function updateDecision(root, rel, opts) {
   if (nextTags !== undefined) data.tags = nextTags;
   data.timestamp = now.toISOString();
   data.type = "Decision";
-  stampUntil(data, opts.until);
+  // Undefined keeps the date the record has, null takes it away.
+  if (opts.staleAfter !== undefined) data.stale_after = opts.staleAfter ?? undefined;
   if (opts.visibility === "private") data.visibility = "private";
   if (opts.noRedact) data.redact = false;
   stampAnchor(data, opts.anchor, opts.refs);
@@ -1244,13 +1242,14 @@ export function updateDecision(root, rel, opts) {
   } else if (title) {
     nextBody = got.data.body.replace(/^#\s+.+$/m, `# ${title}`);
   }
+  if (title || body) Object.assign(data, editedFields(data, nextBody, now));
   writeAtomic(got.data.abs, rewriteFrontmatter(readFileSync(got.data.abs, "utf8"), data, nextBody));
   return { path: rel, updated: true, ...writeEnvelope({ redacted: scrub.redacted, redact: opts.noRedact ? false : undefined, refHint: opts.refHint }) };
 }
 
 /**
  * @param {string} root
- * @param {{ title: string, status?: string, description?: string, body?: string, slug?: string, tags?: string[], until?: string | null, now?: Date }} opts
+ * @param {{ title: string, status?: string, description?: string, body?: string, slug?: string, tags?: string[], staleAfter?: string | null, now?: Date }} opts
  */
 export function writeNote(root, opts) {
   const scrub = scrubWriteFields(opts, opts);
@@ -1273,7 +1272,7 @@ export function writeNote(root, opts) {
           tags: tagsToStore(tags) ?? [],
           timestamp: ts,
           status,
-          until: opts.until ?? undefined,
+          stale_after: opts.staleAfter ?? undefined,
           visibility: opts.visibility === "private" ? "private" : undefined,
           redact: opts.noRedact ? false : undefined,
         },

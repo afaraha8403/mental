@@ -34,7 +34,7 @@ const COLD_WAIT_MS = 3000;
 const CACHE_WRITE_WAIT_MS = 150;
 const EXCERPT_CHARS = 280;
 
-const FIELDS = ["type", "title", "description", "status", "kind", "from", "against", "tags", "timestamp", "until"];
+const FIELDS = ["type", "title", "description", "status", "kind", "from", "against", "tags", "timestamp", "stale_after"];
 const JOURNAL_DAY = /^journal\/\d{4}-\d{2}-\d{2}\.md$/;
 
 /**

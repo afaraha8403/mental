@@ -61,7 +61,7 @@ export function cmdShow(args, io = {}) {
     body: file.data.body,
     backlinks,
     ...trustFields({
-      until: typeof file.data.data.until === "string" ? file.data.data.until : undefined,
+      staleAfter: file.data.data.stale_after,
       trust: trustOf(file.data.data, file.data.body),
     }),
   };
