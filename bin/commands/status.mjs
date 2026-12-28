@@ -85,13 +85,6 @@ function readStatus({ where, home, env }) {
       notes: listNotes(root),
     };
   });
-  // One structured line for the session hook; never any teammate free text.
-  let teamLine = null;
-  try {
-    teamLine = hookLine(teamSummary({ where, home, env, git, related: false }));
-  } catch {
-    teamLine = null;
-  }
   return {
     name: okf.name,
     git: { branch: git.branch, dirty: git.dirty, recent: git.recent },
@@ -101,13 +94,12 @@ function readStatus({ where, home, env }) {
     attention: okf.attention,
     openDecisions: okf.openDecisions,
     notes: okf.notes,
-    teamLine,
   };
 }
 
 /** @param {object} where @param {object | undefined} indexed @param {ReturnType<typeof readStatus>} status */
-function statusPayload(where, indexed, { name, teamLine, ...status }) {
-  return { ...where, ...(indexed ? { indexed } : {}), ...status, statusFile: STATUS_FILE, ...(teamLine ? { teamLine } : {}) };
+function statusPayload(where, indexed, { name, ...status }) {
+  return { ...where, ...(indexed ? { indexed } : {}), ...status, statusFile: STATUS_FILE };
 }
 
 /**

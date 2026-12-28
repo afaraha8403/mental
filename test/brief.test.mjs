@@ -349,11 +349,11 @@ test("extract --apply writes attention and decision files, never the transcript"
   }
 });
 
-test("extract: no key is a clear refusal, a down server fails open", async () => {
+test("extract: --apply without a key is a clear refusal, a down server fails open", async () => {
   const home = tempHome();
   const { root } = initRepo(home);
   writeFileSync(join(root, "dump.txt"), DUMP);
-  const off = mental(home, root, ["extract", "dump.txt", "--json"]);
+  const off = mental(home, root, ["extract", "dump.txt", "--apply", "--tag", "planning", "--json"]);
   assert.notEqual(off.status, 0);
   assert.equal(JSON.parse(off.stdout).error.code, "jev-off");
   const m = await mock({ status: 500 });

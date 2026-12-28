@@ -24,6 +24,26 @@ mental heartbeat --json
 
 You, the person, type `mental` to see the heartbeat.
 
+## Let your agent judge
+
+Some upkeep needs judgement: which records belong together, which topic a record has, which sentence of a meeting matters. Your agent can judge that, so these commands work without a decision-model key. Mental lists the candidates, the agent decides, and Mental writes only what the agent approved.
+
+```bash
+mental retag --json > plan.json
+mental apply plan.json --via claude-code
+```
+
+Between the two commands, the agent opens `plan.json`, reads the excerpts, corrects the items and sets `"approved": true` on the right ones.
+
+| Command | What the plan lists |
+| --- | --- |
+| `mental relink` | Pairs of records that may belong together |
+| `mental retag` | Records without a topic tag |
+| `mental extract` | Sentences of a meeting transcript or a text file |
+| `mental distill` | Lasting facts in journal entries and closed attention items |
+
+A plan writes nothing. Each item starts as not approved. If a record changes after the plan was made, `mental apply` skips that item and says so. An item marked `"rejected": true` does not come back.
+
 ## How it works
 
 The CLI is the contract. People type `mental`. Agents call `mental … --json`. Agents never grep `.mental`, `~/.mental` or YAML headers.

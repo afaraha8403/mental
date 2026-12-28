@@ -128,9 +128,10 @@ The heartbeat never writes the pulse watermark. With time tracking on, it update
 | `mental pulse` | One compact row per project from `bindings.json`: id, name, resume, `attentionCount`, `openDecisionCount`. No journal bodies. It writes the watermark for the active bundle. |
 | `mental list` | List files by type with no query. Filters: `--type`, `--status`, `--tag`, `--kind`, `--since`, `--on`. Pages of 50 with `--limit`, `--offset` or `--all`. `--project <id\|name>` reads one other project. `--all-projects` reads every one, and rows carry `project`. JSON has `total`, `returned`, `truncated` and `nextOffset`. |
 | `mental show <path>` | One [OKF](./why.md#okf "The file format Mental writes: plain Markdown files with a short YAML header.") file, relative to the bundle root, with `backlinks`. With a decision-model key, it also returns `suggestedLinks`, and `flags` for text aimed at agents. Writes may add an advisory `data.guard`. |
-| `mental relink [path] [--apply]` | Optional, needs a key. Suggest links for one file, or for the 5 newest non-journal files. Each link has a label: `supports`, `supersedes`, `contradicts` or `depends_on`. Plain `related` has no label. Dry run by default. `--apply` appends only high-confidence links under `## Related`, as `- supersedes: [Title](path)`. |
-| `mental extract <file\|-> [--apply --tag <slug>]` | Optional, needs a key. Propose actions, decisions and concerns from pasted meeting notes or a transcript. Dry run by default. `--apply` writes them and needs `--tag`. Mental never stores the raw text. |
-| `mental retag [path] [--apply] [--limit N]` | Optional, needs a key. Propose one topic tag for each untagged file, from existing tags plus frequent title words. `*` marks a new topic. Dry run by default. `--apply` writes only the `tags:` line of confident matches. `--limit` defaults to 40 files. It skips the personal bundle unless `mental option decide personal on`. |
+| `mental relink [path] [--plan \| --apply]` | Find records that may belong together: one file, or the 5 newest non-journal files. Without a decision-model key, or with `--plan`, it prints a [plan for your agent to judge](./agents.md#let-your-agent-judge). With a key, the model labels each link (`supports`, `supersedes`, `contradicts`, `depends_on`, or plain `related`), and `--apply` adds the high-confidence links to the file. |
+| `mental extract <file\|-> [--plan \| --apply --tag <slug>]` | Turn meeting notes or a transcript into actions, decisions and concerns. Without a key, or with `--plan`, it prints a [plan for your agent to judge](./agents.md#let-your-agent-judge). With a key, `--apply` writes the model's proposals and needs `--tag`. Mental never stores the raw text. |
+| `mental retag [path] [--plan \| --apply] [--limit N]` | Give untagged files a topic tag. Without a key, or with `--plan`, it prints a [plan for your agent to judge](./agents.md#let-your-agent-judge). With a key, the model proposes one tag for each file, `*` marks a new topic, and `--apply` writes the `tags:` line. |
+| `mental failures [clear] [--all]` | List shell commands that failed the same way in two or more Claude Code sessions. Off by default. See [Failure memory](#failure-memory). |
 | `mental schema [command]` | Print the command catalog as JSON, with no auth and no network. `mental schema heartbeat --json` prints one command. |
 
 ### Write
@@ -139,6 +140,10 @@ The heartbeat never writes the pulse watermark. With time tracking on, it update
 | --- | --- |
 | `mental supersede <path> --by <newer>` | [Supersede](./why.md#supersede "Mark a note or decision as replaced by a newer one.") a note or decision: mark it as replaced by a newer one. See [Stale records](#stale-records). |
 | `mental obsolete <path>` | Mark a note or decision [obsolete](./why.md#obsolete "Mark a note or decision as no longer true, with nothing to replace it."): no longer true, with nothing to replace it. |
+| `mental correct <path> [--was "<old words>"]` | List the current records and tracked documents that still repeat what this record replaced. It changes nothing. See [Stale records](#stale-records). |
+| `mental confirm <path> [--by <name>] [--until <day>] [--undo]` | Record that a person checked a note or decision. Agents run it only when a person tells them to. See [How far you can trust a record](#how-far-you-can-trust-a-record). |
+| `mental distill [--since <day>] [--limit N]` | List lasting facts from journal entries and closed attention items of the last 60 days, as a [plan for your agent to judge](./agents.md#let-your-agent-judge). It needs no key. |
+| `mental apply <plan.json\|->` | Write the approved items of a plan from `relink`, `retag`, `extract` or `distill`. An item is skipped when its file changed after the plan was made. |
 | `mental move <path> --to <project>` | Move one attention item, decision or note into another bound project. It keeps the timestamp, header and body. Mental removes the source after it writes the target. A name clash gets a `-2` suffix. It warns when other files still link to the old path. |
 | `mental journal --title "…" --resume "…"` | Append a section to today's journal, one per task boundary. `--resume` is required, as on park and handoff. Optional: `--body`, `--against`, `--via`. |
 | `mental note --title "…" --tag <slug>` | Save a lasting, hard-to-find fact about the repo. "Come back to this" is not a note. Use `attention --status later` for that. `--status` is `draft`, `active`, `superseded` or `obsolete`. |
@@ -151,6 +156,8 @@ Create for `decide`, `attention` and `note` requires `--tag` with 1–3 comma-se
 - **`--project <id|name>`** files an attention item, decision or note into another bound project from any folder. It never applies to `journal`, `park` or `handoff`.
 - **`--via <host>`** records which host wrote the record. This is the [via](./why.md#via "The host that wrote a record, passed as --via.") token. Tokens: `cursor`, `claude-code`, `copilot`, `codex`, `opencode`, `antigravity`, `mcp`, `cli`. Never a session id.
 - **`--ref <link>`** stores a link to the full session: an https URL or a repo-relative path. You can repeat it. Mental never fetches it.
+- **`--about <path>`** names a repo path that the record explains, for `mental why`. You can repeat it. Without it, Mental uses the changed files.
+- **`--until <YYYY-MM-DD>`** on `decide`, `note` and `confirm` is the last day the record holds. `none` takes the date away.
 - **`--no-redact`** stores text as given. By default, Mental removes obvious credentials before it writes.
 
 ```bash
@@ -189,6 +196,30 @@ Mental also adds `Via:`, `Head:`, `Paths:` and `Ref:` lines under the heading wh
 - Marked files leave the heartbeat, the brief and the open-decision lists. They rank last in `search`.
 - No model is needed. `doctor` can also propose these marks, and `--apply` writes them.
 
+Other records and documents can still repeat what the old record said. `mental correct` lists each such line, and the agent corrects them:
+
+```bash
+mental correct decisions/2026-12-27-use-postgres-for-the-ledger.md
+mental correct notes/dev-server-port.md --was "port 4100"
+```
+
+- Without `--was`, it takes the old claim from the titles of the records that this one replaced. With `--was`, it looks for those exact words.
+- It reads current records and the Markdown and text files that git tracks, not source code. It leaves journals, retired records and changelogs alone.
+- Documents larger than 1 MB are not read. The output names them.
+
+#### How far you can trust a record
+
+- **A person checked it.** `mental confirm <path> --by <name>` stores that. `show`, `search` and `list` then say so. If the title or the text changes later, they say that it was edited since. Agents must not confirm a record on their own.
+- **It holds until a day.** `--until 2027-03-31` suits a freeze or a workaround. After that day, `heartbeat`, `brief`, `search`, `list`, `show` and `doctor` say that the record is past its date. Mental does not hide or change it. If it still holds, run `mental confirm <path> --until <new day>`.
+
+Both use fields of the Open Knowledge Format, `verified` and `stale_after`, so other tools that read this format understand them too.
+
+#### Links and file names
+
+Mental writes a link as a path from the file that holds it, such as `../decisions/2026-12-26-use-sqlite.md`, so it opens in any Markdown viewer. Older versions wrote it without the `../`. Mental still reads those links, and `mental doctor --fix` rewrites them, except in journals.
+
+File names use only ASCII letters, digits and hyphens. A title in another script gets a short code at the end, such as `redis-e5960eac.md`, so two of them never collide. The record keeps the full title.
+
 ### Identity
 
 A [binding](./why.md#binding "The link from a git clone to its Mental folder, kept in ~/.mental/bindings.json.") links a git clone to its bundle by a UUID. These commands change that link or move data between machines. Full guide: [Identity](./identity.md).
@@ -226,7 +257,7 @@ A [binding](./why.md#binding "The link from a git clone to its Mental folder, ke
 `mental option` lists the features. `mental option <feature> on|off` sets one. Agents never turn a feature on unless you said yes in the same turn.
 
 - `track` and `trailer` apply to this project. `--all` sets the default for all projects. Turning `track` off fails while clocks run.
-- `mcp` and `hooks` apply to the whole user. `--this` with them is a usage error.
+- `mcp`, `hooks` and `failures` apply to the whole user. `--this` with them is a usage error.
 - `mental option trailer on` installs a `prepare-commit-msg` hook. It chains an existing hook, appends `Mental-Decision: <id>/<path>`, and never fails the commit. Default off.
 - `mental option track-billable active|wall` sets what one project bills when a clock stops: wall time (default) or your own measured active time, never the agent's unattended runtime. Add `--all` to set the default for every project.
 
@@ -241,6 +272,22 @@ mental option decide [status|on|off|key <KEY>|key -|key clear|provider <P>|url <
 - `provider` picks the active provider. `fallback` picks a second one.
 - `personal on|off` allows or blocks notes from the personal bundle.
 - `budget` caps the input tokens per day.
+
+#### Failure memory
+
+An agent often meets the same error in chat after chat, because nobody wrote down the fix. Mental can keep count for Claude Code. It is off by default and needs both commands:
+
+```bash
+mental option failures on
+mental hooks on
+```
+
+When a shell command fails the same way in a second session, `mental failures` lists it, the heartbeat mentions it, and `mental distill` offers it as a possible note.
+
+- Mental stores the program name, one error line of up to 240 characters, a count and dates. It does not store the full command or its output.
+- Known credential shapes and the values in your `.env*` files become `[REDACTED]`. A password in a normal sentence can still stay.
+- The data is one cache file on this computer. It is never backed up or shared. Entries last 60 days.
+- `mental failures clear` forgets them. `mental option failures off` removes the hook.
 
 #### Time tracking
 
@@ -258,7 +305,7 @@ Full contract: [Optional time tracking](./track.md).
 
 `mental doctor` checks PATH, bindings, the ignore setup, skills, the npm version, and host plugins or skill copies that lag behind this CLI. It also checks the decision budget, stale residue and `optionals[]`. It fails with exit 3 if `time.sqlite` is tracked by git.
 
-- `--fix` recopies the home skills and rules and the git excludes. It never runs `--project` or optional features.
+- `--fix` recopies the home skills and rules and the git excludes, and repairs links in the older form. It never runs `--project` or optional features.
 - `--fix-ignore` repairs the ignore setup only.
 - `--days <n>` changes the 14-day stale limit. Stale items are warnings only.
 - Exit 3 means an error-level problem. Warnings alone exit 0.
@@ -289,6 +336,7 @@ mental show journal/2026-08-29.md#22:36
 - **Filters.** `--type`, `--status`, `--tag` and `--kind` apply before the page limit.
 - **Pages.** 50 hits per page. Use `--limit`, `--offset` or `--all`, plus `--since` and `--on`.
 - **Journal hops** appear as `journal/YYYY-MM-DD.md#HH:MM`.
+- **Sentences.** When no record has every word, Mental lists the records that have some of them, best first, and says so (`data.partial` in JSON).
 - **JSON** includes `tokens` and `op`.
 - **Fresh index.** A search rebuilds the index when files changed outside Mental.
 - **One idea per query.** Before you propose an approach, search for its name. In MCP, `q` may be an array of strings, and the result is the union.

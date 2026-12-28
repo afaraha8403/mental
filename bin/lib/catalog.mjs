@@ -71,6 +71,8 @@ const SCOPE_FLAGS = [
 const WRITE_PROJECT = v("project", { summary: "File into another project's bundle instead of the active one (id, id prefix, or name from bindings)" });
 const VIA = v("via", { summary: "Short client token (cursor, claude-code, copilot, codex, opencode, antigravity, mcp, cli). Not a session id." });
 const REF = v("ref", { repeat: true, summary: "Link to the full session (https URL or repo-relative path). Repeatable. Never fetched." });
+const ABOUT = v("about", { repeat: true, summary: "Repo path this record explains, for `mental why`. Repeatable. Replaces the guess from changed files." });
+const UNTIL = v("until", { summary: "Last day this holds (YYYY-MM-DD), for a freeze or a workaround. After it Mental says so. `none` takes the date away" });
 const NO_REDACT = b("no-redact", { mcpName: "no_redact", summary: "Store text as given. Logged on the result. Default redacts obvious credentials locally." });
 const AGAINST = v("against", { summary: "Repo-relative plan path (no ..)" });
 const TITLE = v("title", { summary: "OKF title (same title updates)" });
@@ -83,6 +85,7 @@ const TIME_CAPTURE_FLAGS = [
   v("billable", { summary: "Billable h:mm override, or suggested (last_seen elapsed); defaults to wall" }),
   v("project-name", { mcpName: "project_name", summary: "Project/client label for reports and exports" }),
 ];
+const PLAN_FLAG = b("plan", { summary: "Print candidates for the agent to judge, even when a key is set. Without a key this is the default" });
 const RESUME = v("resume", { required: true, summary: "Exact next action — open loops: none or list" });
 const PATH = v("path", { summary: "Bundle-relative OKF path" });
 const CLAUDE_DIR = v("claude-dir", {
@@ -114,7 +117,7 @@ export const CATALOG = {
       `${CMD} park --resume "Pick up the catalog next — open loops: none"`,
       `${CMD} park --resume "…" --via cursor --json`,
     ],
-    flags: [RESUME, v("title", { summary: "Journal title (default Parked)" }), BODY, ...TIME_CAPTURE_FLAGS, v("attention", { summary: "Residue title to record with this park" }), v("kind", { enum: ["direction", "concern", "thread", "verify"] }), v("from", { summary: "Who raised the residue" }), AGAINST, VIA, REF, NO_REDACT],
+    flags: [RESUME, v("title", { summary: "Journal title (default Parked)" }), BODY, ...TIME_CAPTURE_FLAGS, v("attention", { summary: "Residue title to record with this park" }), v("kind", { enum: ["direction", "concern", "thread", "verify"] }), v("from", { summary: "Who raised the residue" }), AGAINST, VIA, REF, ABOUT, NO_REDACT],
     effects: "non_idempotent",
     mcp: true,
   },
@@ -127,7 +130,7 @@ export const CATALOG = {
       `${CMD} handoff --title "Catalog landed" --resume "Phase A tests — open loops: none"`,
       `${CMD} handoff --title "…" --resume "…" --via cursor --json`,
     ],
-    flags: [v("title", { required: true, summary: "Journal outcome title" }), RESUME, BODY, ...TIME_CAPTURE_FLAGS, AGAINST, VIA, REF, NO_REDACT, v("share", { summary: "After the handoff, pack this one project (never personal or hours) into a directory outside the worktree" }), v("since", { summary: "With --share: include journal days on or after YYYY-MM-DD" }), b("no-journal", { summary: "With --share: decisions and residue only" }), b("allow-secrets", { summary: "With --share: write the pack even if a credential shape is present" })],
+    flags: [v("title", { required: true, summary: "Journal outcome title" }), RESUME, BODY, ...TIME_CAPTURE_FLAGS, AGAINST, VIA, REF, ABOUT, NO_REDACT, v("share", { summary: "After the handoff, pack this one project (never personal or hours) into a directory outside the worktree" }), v("since", { summary: "With --share: include journal days on or after YYYY-MM-DD" }), b("no-journal", { summary: "With --share: decisions and residue only" }), b("allow-secrets", { summary: "With --share: write the pack even if a credential shape is present" })],
     effects: "non_idempotent",
     mcp: true,
   },
@@ -151,6 +154,8 @@ export const CATALOG = {
       WRITE_PROJECT,
       VIA,
       REF,
+      UNTIL,
+      ABOUT,
       NO_REDACT,
     ],
     effects: "idempotent",
@@ -181,6 +186,7 @@ export const CATALOG = {
       AGAINST,
       VIA,
       REF,
+      ABOUT,
       NO_REDACT,
     ],
     effects: "idempotent",
@@ -270,10 +276,10 @@ export const CATALOG = {
   relink: {
     name: "relink",
     group: "Lookup",
-    summary: "Link suggestions between files from a decision model (optional; needs a key). Dry run by default; --apply writes only high-confidence links.",
-    usage: `${CMD} relink [path] [--apply]`,
+    summary: "Link candidates between records. Without a key it prints a plan: the agent approves items and `mental apply` writes them. With a decision-model key it judges them itself; dry run by default, --apply writes only high-confidence links.",
+    usage: `${CMD} relink [path] [--plan | --apply]`,
     examples: [`${CMD} relink notes/some-fact.md`, `${CMD} relink --apply --json`],
-    flags: [b("apply", { summary: "Append high-confidence links to the file as markdown (default: dry run)" })],
+    flags: [PLAN_FLAG, b("apply", { summary: "With a key: append high-confidence links to the file as markdown" })],
     effects: "non_idempotent",
     rest: { name: "path", summary: "Bundle-relative path (default: 5 most recent non-journal files)" },
   },
@@ -295,11 +301,12 @@ export const CATALOG = {
   extract: {
     name: "extract",
     group: "Lookup",
-    summary: "Pull residue out of pasted meeting notes or a transcript with a decision model (optional; needs a key). Proposes actions, decisions and concerns; dry run by default; --apply writes them (needs --tag). The raw text is never stored.",
-    usage: `${CMD} extract <file|-> [--apply --tag <slug>]`,
+    summary: "Pull residue out of pasted meeting notes or a transcript. Without a key it prints a plan with one item per sentence: the agent approves items and `mental apply` writes them. With a decision-model key it proposes actions, decisions and concerns itself; dry run by default, --apply writes them (needs --tag). The raw text is never stored.",
+    usage: `${CMD} extract <file|-> [--plan | --apply --tag <slug>]`,
     examples: [`${CMD} extract standup.txt`, `cat notes.txt | ${CMD} extract - --json`, `${CMD} extract standup.txt --apply --tag planning`],
     flags: [
-      b("apply", { summary: "Write each proposal as an attention or open decision (default: dry run)" }),
+      PLAN_FLAG,
+      b("apply", { summary: "With a key: write each proposal as an attention or open decision" }),
       v("tag", { summary: "Topic slug for written files (required with --apply)" }),
     ],
     effects: "non_idempotent",
@@ -308,11 +315,12 @@ export const CATALOG = {
   retag: {
     name: "retag",
     group: "Lookup",
-    summary: "Suggested topic tags for untagged files from a decision model (optional; needs a key). Dry run by default; --apply adds one tag to files that have none.",
-    usage: `${CMD} retag [path] [--apply] [--limit N]`,
+    summary: "Topic tags for untagged records. Without a key it prints a plan: the agent approves items and `mental apply` writes them. With a decision-model key it suggests tags itself; dry run by default, --apply adds one tag to files that have none.",
+    usage: `${CMD} retag [path] [--plan | --apply] [--limit N]`,
     examples: [`${CMD} retag`, `${CMD} retag --apply --limit 20 --json`],
     flags: [
-      b("apply", { summary: "Write the suggested tag into each file's frontmatter (default: dry run)" }),
+      PLAN_FLAG,
+      b("apply", { summary: "With a key: write the suggested tag into each file's frontmatter" }),
       v("limit", { summary: "Max untagged files to consider (default 40)" }),
     ],
     effects: "non_idempotent",
@@ -340,6 +348,62 @@ export const CATALOG = {
     flags: [b("restore", { summary: "Make it current again (decided for decisions, active for notes)" })],
     effects: "non_idempotent",
     rest: { name: "file", summary: "Bundle-relative path of the stale note or decision", mcpName: "file", required: true },
+  },
+  correct: {
+    name: "correct",
+    group: "Write",
+    summary: "After a decision or note changed: list the current records and tracked text files that still repeat the old claim. Read-only. Journals, retired records and changelogs are history and only counted.",
+    usage: `${CMD} correct <current record> [--was <old words>]`,
+    examples: [`${CMD} correct decisions/2026-09-01-use-postgres.md`, `${CMD} correct notes/dev-server-port.md --was "port 4100" --json`],
+    flags: [v("was", { repeat: true, summary: "Exact words of the old claim. Repeatable. Default: what differs in the titles of the records it replaced" })],
+    effects: "read_only",
+    rest: { name: "record", summary: "Bundle-relative path of the note or decision that is right now", mcpName: "record", required: true },
+  },
+  failures: {
+    name: "failures",
+    group: "Lookup",
+    summary: "Shell commands that failed the same way in two or more Claude Code sessions. Off until `option failures on` and hooks on. `failures clear` forgets them.",
+    usage: `${CMD} failures [clear] [--all]`,
+    examples: [`${CMD} failures`, `${CMD} failures --all --json`, `${CMD} failures clear`],
+    flags: [b("all", { summary: "Also the ones that only one session hit" })],
+    effects: "non_idempotent",
+    rest: { name: "action", summary: "clear, to forget the failures of this project" },
+  },
+  distill: {
+    name: "distill",
+    group: "Write",
+    summary: "Find lasting facts in journal entries and closed attention items, and print them as a plan. The agent approves the few that deserve a note and `mental apply` writes them. Needs no key.",
+    usage: `${CMD} distill [--since <day>] [--limit N]`,
+    examples: [`${CMD} distill`, `${CMD} distill --since 2026-12-01 --json`],
+    flags: [
+      v("since", { summary: "Read work from this day on (YYYY-MM-DD; default: the last 60 days)" }),
+      v("limit", { summary: "Most items to list (1 to 50, default 8)" }),
+    ],
+    effects: "read_only",
+  },
+  apply: {
+    name: "apply",
+    group: "Write",
+    summary: "Write the items marked approved in a plan from relink, retag, extract or distill. An item is skipped when a file it is about changed since the plan was made. Rejected items are not offered again.",
+    usage: `${CMD} apply <plan.json|->`,
+    examples: [`${CMD} apply plan.json --via claude-code`, `cat plan.json | ${CMD} apply - --json`],
+    flags: [VIA],
+    effects: "non_idempotent",
+    rest: { name: "plan", summary: "The plan, as printed with --json and then edited, or - for stdin", mcpName: "plan", required: true },
+  },
+  confirm: {
+    name: "confirm",
+    group: "Write",
+    summary: "Record that a person checked a note or decision and it is right. Only on a person's word, never on an agent's own. Any later change of the text cancels it.",
+    usage: `${CMD} confirm <file> [--by <name>] [--until <day>] [--undo]`,
+    examples: [`${CMD} confirm notes/dev-server-port.md --by Sam`, `${CMD} confirm decisions/2026-01-05-api-freeze.md --until 2027-03-31 --json`],
+    flags: [
+      v("by", { summary: "Who checked it (stored in the file)" }),
+      UNTIL,
+      b("undo", { summary: "Take the confirmation away" }),
+    ],
+    effects: "idempotent",
+    rest: { name: "file", summary: "Bundle-relative path of the note or decision", mcpName: "file", required: true },
   },
   move: {
     name: "move",
@@ -374,7 +438,7 @@ export const CATALOG = {
       `${CMD} journal --title "What landed" --body "Evidence git cannot see." --resume "Exact next — open loops: none" --against PLAN.md --via cursor`,
       `${CMD} journal --title "…" --resume "…" --json`,
     ],
-    flags: [v("title", { required: true }), RESUME, BODY, ...TIME_CAPTURE_FLAGS, AGAINST, VIA, REF, NO_REDACT],
+    flags: [v("title", { required: true }), RESUME, BODY, ...TIME_CAPTURE_FLAGS, AGAINST, VIA, REF, ABOUT, NO_REDACT],
     effects: "non_idempotent",
     mcp: true,
   },
@@ -393,6 +457,8 @@ export const CATALOG = {
       v("tag", { summary: "Required: 1–3 comma-separated topic slugs." }),
       WRITE_PROJECT,
       REF,
+      UNTIL,
+      ABOUT,
       NO_REDACT,
     ],
     effects: "idempotent",
@@ -511,8 +577,8 @@ export const CATALOG = {
   option: {
     name: "option",
     group: "Setup",
-    summary: "List or set optional features (track per-UUID; mcp/hooks user-global). Consent required. `option decide` manages the optional decision model (TypeSafe Jev, OpenAI Decisions, Cloudflare Clef); keys are stored in config and never printed. `option jev` is an alias.",
-    usage: `${CMD} option [track|mcp|hooks|trailer] on|off  |  ${CMD} option track-billable active|wall  |  ${CMD} option decide [key <KEY> [--provider P]|key -|key clear|provider <P>|url <U>|model <M>|account <ID>|on|off|budget <tokens/day>|personal on|off|fallback <P|off>]`,
+    summary: "List or set optional features (track per-UUID; mcp/hooks/failures user-global). Consent required. `option decide` manages the optional decision model (TypeSafe Jev, OpenAI Decisions, Cloudflare Clef); keys are stored in config and never printed. `option jev` is an alias.",
+    usage: `${CMD} option [track|mcp|hooks|trailer|failures] on|off  |  ${CMD} option track-billable active|wall  |  ${CMD} option decide [key <KEY> [--provider P]|key -|key clear|provider <P>|url <U>|model <M>|account <ID>|on|off|budget <tokens/day>|personal on|off|fallback <P|off>]`,
     examples: [
       `${CMD} option`,
       `${CMD} option track on --json`,
@@ -521,7 +587,7 @@ export const CATALOG = {
     ],
     flags: [b("all"), b("this"), v("provider", { summary: "decide: provider the key/url/model/account applies to (typesafe | openai | cloudflare | custom)" }), CLAUDE_DIR],
     effects: "non_idempotent",
-    rest: { name: "feature", summary: "track | mcp | hooks | trailer | decide (alias jev), then on|off (decide: key <KEY>, provider <P>, ...)" },
+    rest: { name: "feature", summary: "track | mcp | hooks | trailer | failures | decide (alias jev), then on|off (decide: key <KEY>, provider <P>, ...)" },
     mcp: true,
   },
   track: {
@@ -561,8 +627,8 @@ export const CATALOG = {
   hooks: {
     name: "hooks",
     group: "Setup",
-    summary: "Optional host hooks (default off): a session-start brief, and activity events for Track. Alias of option hooks on|off. `hooks session-start <host>` and `hooks activity <host> <source>` are what the installed hooks run; they always exit 0.",
-    usage: `${CMD} hooks on|off  |  ${CMD} hooks session-start [claude-code|cursor]  |  ${CMD} hooks activity <claude-code|cursor|copilot|opencode|antigravity> <prompt|notify|tool|subagent_start|subagent_end|stop>`,
+    summary: "Optional host hooks (default off): a session-start brief, and activity events for Track, and failed shell commands for `mental failures` when that option is on. Alias of option hooks on|off. `hooks session-start <host>`, `hooks activity <host> <source>` and `hooks failure claude-code` are what the installed hooks run; they always exit 0.",
+    usage: `${CMD} hooks on|off  |  ${CMD} hooks session-start [claude-code|cursor]  |  ${CMD} hooks activity <claude-code|cursor|copilot|opencode|antigravity> <prompt|notify|tool|subagent_start|subagent_end|stop>  |  ${CMD} hooks failure claude-code`,
     examples: [`${CMD} hooks on`, `${CMD} hooks off --json`, `${CMD} hooks session-start cursor`, `${CMD} hooks activity claude-code stop`],
     flags: [CLAUDE_DIR],
     effects: "non_idempotent",

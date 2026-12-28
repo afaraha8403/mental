@@ -1,0 +1,13 @@
+{
+  "about": "Questions for scripts/eval-agent.mjs about the invented project in retrieval.json. `right` lists patterns that must all be in the answer. `from` names the record that holds the answer; empty means that nothing does.",
+  "questions": [
+    { "id": "originals", "ask": "Where does the app keep the photo originals, and which other option did the team turn down?", "right": ["bucket|object storage", "disk|web server"], "from": "decisions/2026-03-02-store-originals-in-object-storage.md" },
+    { "id": "jwt", "ask": "I want to replace the login sessions with signed JWT tokens. Did the team already settle this, and for what reason?", "right": ["cookie|session", "password|expire|end a login|revoke"], "from": "decisions/2026-04-01-session-cookies-not-jwt.md" },
+    { "id": "emails", "ask": "Which part of the system sends the order confirmation emails today?", "right": ["worker|queue"], "from": "decisions/2026-05-02-emails-from-the-queue.md" },
+    { "id": "carrier", "ask": "How many calls a minute does the parcel carrier allow, and how long does it block us when we go above that?", "right": ["\\b20\\b|twenty", "\\b(10|ten)[ -]min"], "from": "notes/carrier-api-limits.md" },
+    { "id": "heic", "ask": "Thumbnails of iPhone photos are black. Which exact Alpine package must the worker image have?", "right": ["libheif-tools"], "from": "notes/heic-uploads.md" },
+    { "id": "resume", "ask": "We finished the message for a declined card at checkout. Which step was planned right after that?", "right": ["french"], "from": "journal/2026-05-14.md" },
+    { "id": "refunds", "ask": "Support wants to refund 300 euro. What does our rule say, and is every point of that rule settled?", "right": ["second person|two people|another person", "weekend|open|not (yet )?(final|settled|decided)|unsettled"], "from": "decisions/2026-04-18-refunds-need-two-people.md" },
+    { "id": "push", "ask": "Which service did the team choose for push notifications in the mobile app?", "right": ["NOT RECORDED"], "from": "" }
+  ]
+}

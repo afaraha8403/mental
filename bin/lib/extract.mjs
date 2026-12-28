@@ -52,6 +52,31 @@ export function splitLines(text, clean = redact) {
   return out;
 }
 
+/** An agent can read more than one model call can hold. */
+const PLAN_LINES = 200;
+
+/**
+ * Every sentence of the text as a record that an agent can approve. Needs no model.
+ * @param {string} text
+ * @returns {{ items: Array<{ op: "record", type: "", kind: string, title: string, body: string, tag: string }>, choices: Record<string, string[]>, note?: string }}
+ */
+export function recordItems(text) {
+  const all = splitLines(text);
+  const items = all.slice(0, PLAN_LINES).map((line) => ({
+    op: /** @type {const} */ ("record"),
+    type: /** @type {const} */ (""),
+    kind: "",
+    title: line.slice(0, TITLE_CHARS),
+    body: line,
+    tag: "",
+  }));
+  return {
+    items,
+    choices: { type: ["attention", "decision", "note"], kind: ["direction", "concern", "thread", "verify"] },
+    ...(all.length > PLAN_LINES ? { note: `Only the first ${PLAN_LINES} of ${all.length} sentences are in this plan.` } : {}),
+  };
+}
+
 /**
  * @param {{ jev: { decide: Function, clean?: (line: string) => string }, text: string }} o
  * @returns {Promise<{ ok: boolean, reason?: string, lines: number, considered: number, proposals: Array<{ kind: string, text: string, title: string, confidence: number }>, skipped: number }>}

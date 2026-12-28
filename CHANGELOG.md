@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0-beta.1] - 2026-12-28
+
+### Features
+- Failure memory, off by default: with `mental option failures on` and hooks on, Mental remembers which shell commands fail the same way in several Claude Code sessions. `mental failures` lists them, the heartbeat mentions them, and `mental distill` offers them as a possible note. It keeps one redacted error line per failure, in a cache file on your computer.
+- `mental correct <record>` lists the current records and tracked documents that still repeat what a decision or note replaced. It changes nothing, and it leaves journals, retired records and changelogs as history. `mental supersede` points to it.
+- `mental distill` finds lasting facts, such as limits and surprises, in your journal and in closed attention items. Your agent keeps the few that deserve a note, and `mental apply` writes them with a link to their source.
+- `mental relink`, `mental retag` and `mental extract` work without a decision-model key. They print a plan with the candidates, your agent approves the right ones, and the new `mental apply <plan>` writes only those. An item is skipped when its file changed in the meantime, and a rejected item is not offered again. With a key they work as before, and `--plan` gives the plan.
+- `mental confirm <file> [--by <name>]` records that a person checked a note or decision. `show`, `search` and `list` say so, and say when the text was edited after that. Agents run it only when a person tells them to. The file gets the `verified` field of the Open Knowledge Format, which other tools can read.
+- `decide`, `note` and `confirm` accept `--until <day>` for a freeze or a workaround. After that day `heartbeat`, `brief`, `search`, `list`, `show` and `doctor` say that the record is past its date. The file gets the `stale_after` field of the Open Knowledge Format.
+- `mental search` answers questions in plain words. When no record holds every word, Mental lists the records that hold some of them, best first, and says so (`data.partial` in JSON). Before, a sentence almost always returned nothing.
+- A new decision, note or attention item that repeats an existing title says so (`data.similar`), without a decision model and without the network. The record is written as before.
+- `--about <path>` on `decide`, `attention`, `note`, `journal`, `park` and `handoff` names the files a record explains, for `mental why`. Without it, Mental uses the changed files, as before.
+
+### Fixes
+- Titles in Japanese, Chinese, Cyrillic and other scripts, titles of only emoji, and long titles that start the same now each get their own file. Before, the second one failed with "already exists: notes/untitled.md". Accents become plain letters in file names: `Café` gives `cafe`.
+- `mental search` finds Japanese, Chinese and Thai words inside a sentence, and finds words with or without their accents. Results for people show the text of the record, not its title and tags again.
+- `supersede` and `obsolete` work on a file that an editor saved with a byte order mark, blank lines at the top or spaces after `---`, and on one that has a field twice. Before, they refused the first ones and the last one kept its old value.
+- `mental why <path>` reads the path from the folder you are in. Before, only a path from the top of the repository worked.
+- Links in records work when the file name has a space or a parenthesis, and when another tool wrote them with `%20`. A title that ends with a backslash no longer breaks its link.
+- Dashboard: a link to a part of the same record stays on the record. A record from today says "today", not a number of hours.
+- `mental show` on a folder says that there is no such file, and a busy lock says to try again. Before, both printed an internal error.
+- `mental why` no longer returns records that have nothing to do with a file. A record was tied to the first 50 lines of `git status`, so untracked tool folders pushed the changed files out. Now changed files come first, and an untracked file counts only when it was touched in the last day (10 at most). File names with spaces or accents are stored with their real names.
+- Closing or updating a decision or attention item from a clean worktree no longer erases the files it is about.
+- Links that Mental writes between records open in any Markdown viewer. They were written from the project folder, so only Mental could follow them. `mental doctor` reports old links and `mental doctor --fix` rewrites them; journals stay as they are.
+- `mental search` finds a record by its tag. Before, the word had to be in the title or text too.
+- `supersede`, `obsolete`, `relink`, `retag` and `move` replace a file in one step, so a crash or a second reader never sees half a record.
+
+### Changes
+- The Mental skill and rule tell agents to search before they answer a question about the project, and before they say that something is not recorded. In a small test with fresh agents, right answers went from 13 of 16 to 24 of 24.
+- The Mental skill covers the new commands: plans for the agent to judge, `confirm`, `--until`, `correct`, `distill` and repeated failures.
+- `npm run eval:agent` compares fresh agents with and without Mental on an invented project (see [Benchmarks](docs/benchmarks.md)). A new test runs every command line in the skill and checks each JSON field that it names.
+- A search quality test with an invented project and 31 questions runs in CI, so a change that makes search worse fails.
+
 ## [0.17.3] - 2026-12-27
 
 ### Fixes

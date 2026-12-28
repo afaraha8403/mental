@@ -146,6 +146,7 @@ function runTool(name, args, ctx) {
         billable: args.billable,
         "project-name": args.project_name,
         ref: args.ref,
+        about: args.about,
         "no-redact": args.no_redact === true,
       },
     });
@@ -168,6 +169,7 @@ function runTool(name, args, ctx) {
         project: args.project,
         "move-to": args.move_to,
         ref: args.ref,
+        about: args.about,
         "no-redact": args.no_redact === true,
       },
     });
@@ -193,6 +195,8 @@ function runTool(name, args, ctx) {
         tag: args.tag,
         project: args.project,
         ref: args.ref,
+        until: args.until,
+        about: args.about,
         "no-redact": args.no_redact === true,
       },
     });
@@ -200,7 +204,7 @@ function runTool(name, args, ctx) {
   if (name === "note") {
     return capture(cmdNote, {
       ...base,
-      flags: { title: args.title, status: args.status, description: args.description, body: args.body, slug: args.slug, tag: args.tag, project: args.project, ref: args.ref, "no-redact": args.no_redact === true },
+      flags: { title: args.title, status: args.status, description: args.description, body: args.body, slug: args.slug, tag: args.tag, project: args.project, ref: args.ref, until: args.until, about: args.about, "no-redact": args.no_redact === true },
     });
   }
   if (name === "park") {
@@ -222,6 +226,7 @@ function runTool(name, args, ctx) {
         billable: args.billable,
         "project-name": args.project_name,
         ref: args.ref,
+        about: args.about,
         "no-redact": args.no_redact === true,
       },
     });
@@ -246,6 +251,7 @@ function runTool(name, args, ctx) {
         "no-journal": args.no_journal === true,
         "allow-secrets": args.allow_secrets === true,
         ref: args.ref,
+        about: args.about,
         "no-redact": args.no_redact === true,
       },
     });

@@ -3,12 +3,14 @@
  * No YAML library — templates only need scalars and `[tag, lists]`.
  */
 import { isUtf8 } from "node:buffer";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, cpSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve as resolvePath, sep } from "node:path";
 import { writeAtomic, withFileLock } from "./atomic.mjs";
 import { loadEnvSecretValues, redactText } from "./redact.mjs";
 import { readConcept, primeBundleMeta, tryReadConcept } from "./meta-cache.mjs";
 import { isTimeSidecarName } from "./time.mjs";
+import { editedFields, trustFields } from "./trust.mjs";
 
 export const CONCEPT_DIRS = ["journal", "decisions", "notes", "attention", "status"];
 
@@ -223,20 +225,87 @@ export function demoteJournalBody(body) {
 }
 
 /**
+ * Frontmatter of a file: what comes before its lines, the lines, the closing fence, the body. A byte
+ * order mark, leading blank lines and spaces after a fence are accepted, because editors add them.
+ */
+export const FRONTMATTER = /^(\uFEFF?(?:[ \t]*\r?\n)*---[ \t]*\r?\n)([\s\S]*?)(\r?\n---[ \t]*(?:\r?\n|$))([\s\S]*)$/;
+
+/**
  * @param {string} text
  * @returns {{ data: Record<string, string | string[]>, body: string }}
  */
 export function parseFrontmatter(text) {
-  const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  const m = text.match(FRONTMATTER);
   if (!m) return { data: {}, body: text };
   /** @type {Record<string, string | string[]>} */
   const data = {};
-  for (const line of m[1].split(/\r?\n/)) {
+  for (const line of m[2].split(/\r?\n/)) {
     const kv = line.match(/^([A-Za-z0-9_]+):\s*(.*)$/);
     if (!kv) continue;
     data[kv[1]] = parseFrontmatterValue(kv[2]);
   }
-  return { data, body: m[2] };
+  return { data, body: m[4] };
+}
+
+/** @param {string} k @param {string | string[]} v */
+function frontmatterLine(k, v) {
+  if (Array.isArray(v)) return `${k}: ${quoteFrontmatterList(v)}`;
+  // A mapping that Mental wrote itself. Quotes around it would make it text for other OKF tools.
+  if (k === "generated" && /^\{ by: "[^"\\]*", at: "[^"\\]*" \}$/.test(v)) return `${k}: ${v}`;
+  return `${k}: ${quoteFrontmatterScalar(v)}`;
+}
+
+/**
+ * Index after a bracketed list that starts at `at` and ends on a later line, else `at + 1`. A line that
+ * looks like a field ends the search, so a list with no end cannot swallow the next field.
+ * @param {string[]} lines @param {number} at
+ */
+function bracketEnd(lines, at) {
+  // A bracket in quotes or in a comment is text.
+  const bare = (l) => l.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, "").replace(/(?:^|\s)#.*$/, "");
+  if (!/^\w+:\s*\[[^\]]*$/.test(bare(lines[at]))) return at + 1;
+  for (let i = at + 1; i < lines.length && !/^\s*\w+\s*:(?!\/\/)/.test(lines[i]); i += 1) {
+    if (/\]\s*$/.test(bare(lines[i]))) return i + 1;
+  }
+  return at + 1;
+}
+
+/**
+ * New text of an existing file. Only the frontmatter lines whose value changed are written again:
+ * the parser does not understand every line a person can write, and the others must not get lost.
+ * @param {string} raw The file as it is now.
+ * @param {Record<string, string | string[] | undefined>} data Its parsed frontmatter, with the changes.
+ * @param {string} body
+ */
+export function rewriteFrontmatter(raw, data, body) {
+  const m = raw.match(FRONTMATTER);
+  if (!m) return stringifyFrontmatter(data, body);
+  const old = parseFrontmatter(raw).data;
+  const lines = m[2].split(/\r?\n/);
+  for (const [k, v] of Object.entries(data)) {
+    if (v == null || JSON.stringify(old[k]) === JSON.stringify(v)) continue;
+    const at = lines.findLastIndex((l) => l.startsWith(`${k}:`));
+    if (at < 0) {
+      lines.push(frontmatterLine(k, v));
+      continue;
+    }
+    let end = at + 1;
+    // The items of a list written over several lines belong to the value that is replaced.
+    while (end < lines.length && /^\s*-(\s|$)/.test(lines[end])) end += 1;
+    end = Math.max(end, bracketEnd(lines, at));
+    lines.splice(at, end - at, frontmatterLine(k, v));
+  }
+  const head = lines.filter((l) => !Object.keys(old).some((k) => data[k] == null && l.startsWith(`${k}:`)));
+  const fence = m[3].endsWith("\n") ? m[3] : `${m[3]}\n`;
+  return `${m[1]}${head.join(m[1].endsWith("\r\n") ? "\r\n" : "\n")}${fence}${body.endsWith("\n") ? body : `${body}\n`}`;
+}
+
+/**
+ * New text of a journal file after hops were added. One without frontmatter stays without.
+ * @param {string} raw @param {string} body @param {Date} now
+ */
+export function rewriteJournal(raw, body, now) {
+  return FRONTMATTER.test(raw) ? rewriteFrontmatter(raw, { ...parseFrontmatter(raw).data, timestamp: now.toISOString() }, body) : body;
 }
 
 /**
@@ -246,9 +315,7 @@ export function parseFrontmatter(text) {
 export function stringifyFrontmatter(data, body) {
   const lines = ["---"];
   for (const [k, v] of Object.entries(data)) {
-    if (v == null) continue;
-    if (Array.isArray(v)) lines.push(`${k}: ${quoteFrontmatterList(v)}`);
-    else lines.push(`${k}: ${quoteFrontmatterScalar(v)}`);
+    if (v != null) lines.push(frontmatterLine(k, v));
   }
   lines.push("---", "");
   const b = body.startsWith("\n") ? body.replace(/^\n+/, "") : body;
@@ -257,6 +324,8 @@ export function stringifyFrontmatter(data, body) {
 
 function slugify(s) {
   return s
+    .normalize("NFKD")
+    .replace(/\p{M}+/gu, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "")
@@ -571,8 +640,9 @@ export function listDecidedGuardrails(root) {
   if (!existsSync(dir)) return [];
   const out = [];
   for (const file of listMarkdownRecursive(dir)) {
-    const data = tryReadConcept(root, `decisions/${file}`)?.data;
-    if (!data) continue;
+    const concept = tryReadConcept(root, `decisions/${file}`);
+    if (!concept) continue;
+    const { data, trust } = concept;
     if (String(data.status || "") !== "decided") continue;
     out.push({
       path: `decisions/${file}`,
@@ -580,6 +650,7 @@ export function listDecidedGuardrails(root) {
       title: String(data.title || basename(file, ".md")),
       status: "decided",
       timestamp: data.timestamp ? String(data.timestamp) : "",
+      ...trustFields({ staleAfter: data.stale_after, trust }),
     });
   }
   return out;
@@ -847,14 +918,21 @@ function scrubWriteFields(fields, opts = {}) {
   return { fields: out, redacted };
 }
 
+const MAX_ANCHOR_PATHS = 50;
+
 /**
  * @param {Record<string, string | string[] | undefined>} data
- * @param {{ head?: string, paths?: string[] } | null | undefined} anchor
+ * @param {{ head?: string, paths?: string[], explicit?: true } | null | undefined} anchor
  * @param {string[] | undefined} refs
  */
 function stampAnchor(data, anchor, refs) {
   if (anchor?.head) data.head = anchor.head;
-  if (anchor) data.paths = anchor.paths?.length ? anchor.paths : undefined;
+  // An update from a clean tree, such as closing an item, must not forget what the record is about.
+  if (anchor) {
+    const known = anchor.explicit || !Array.isArray(data.paths) ? [] : data.paths;
+    const paths = [...new Set([...known, ...(anchor.paths ?? [])])].slice(0, MAX_ANCHOR_PATHS);
+    data.paths = paths.length ? paths : undefined;
+  }
   if (refs?.length) data.refs = refs;
   return data;
 }
@@ -870,6 +948,39 @@ function writeEnvelope(extra) {
   };
 }
 
+/** Letters that a file name from {@link slugify} leaves out. */
+const LEFT_OUT = /(?!\p{Script=Latin})\p{L}/u;
+
+/**
+ * Writes a new record under a file name that comes from its title. Two titles can lead to the same
+ * name: other scripts and symbols are left out of it, and a long title is cut. Then the name gets an
+ * ending of its own, so only the same title again is refused. In other scripts it always gets one,
+ * because the other title can be on another computer and meet this one at the next sync.
+ * @param {string} root
+ * @param {{ label: string, prefix: string, title: string, slug?: string, text: string }} o `prefix` is the path up to the slug.
+ * @returns {string} bundle-relative path
+ * @throws {{ code: string }} `exists` when the record is already there
+ */
+function createRecord(root, { label, prefix, title, slug, text }) {
+  const name = slugify(title);
+  const plain = `${prefix}${slug || name}`;
+  // Another spelling with capitals is the same title typed again.
+  const own = title.toLowerCase();
+  const unclear = LEFT_OUT.test(title) || name === "untitled";
+  mkdirSync(dirname(join(root, plain)), { recursive: true });
+  return withFileLock(join(root, `${plain}.lock`), () => {
+    const taken = (rel) => existsSync(join(root, rel));
+    let rel = `${plain}.md`;
+    const isSame = taken(rel) && String(parseFrontmatter(readFileSync(join(root, rel), "utf8")).data.title).toLowerCase() === own;
+    if (!slug && !isSame && (unclear || taken(rel))) {
+      rel = `${plain}-${createHash("sha256").update(own).digest("hex").slice(0, 8)}.md`;
+    }
+    if (taken(rel)) throw Object.assign(new Error(`${label} already exists: ${rel}`), { code: "exists" });
+    writeAtomic(join(root, rel), text);
+    return rel;
+  });
+}
+
 /**
  * @param {string} root
  * @param {{ title: string, status?: string, kind: string, from?: string, against?: string, via?: string, description?: string, body?: string, slug?: string, tags?: string[], now?: Date, noRedact?: boolean, gitRoot?: string | null, anchor?: { head: string, paths: string[] } | null, refs?: string[], refHint?: string | null }} opts
@@ -879,17 +990,15 @@ export function writeAttention(root, opts) {
   const { title, status = "open", kind, from, against, via, description = "", body = "", slug, tags, now = new Date() } = { ...opts, ...scrub.fields };
   ensureSkeleton(root);
   const day = localDate(now);
-  const s = slug || slugify(title);
-  const rel = `attention/${day}-${s}.md`;
-  const file = join(root, rel);
-  mkdirSync(dirname(file), { recursive: true });
-  if (existsSync(file)) throw Object.assign(new Error(`Attention already exists: ${rel}`), { code: "exists" });
   const ts = now.toISOString();
   const text = String(body || "").trim();
   const markdown = text ? `# ${title}\n\n${text}\n` : `# ${title}\n`;
-  writeAtomic(
-    file,
-    stringifyFrontmatter(
+  const rel = createRecord(root, {
+    label: "Attention",
+    prefix: `attention/${day}-`,
+    title,
+    slug,
+    text: stringifyFrontmatter(
       stampAnchor(
         {
           type: "Attention",
@@ -908,7 +1017,7 @@ export function writeAttention(root, opts) {
       ),
       markdown,
     ),
-  );
+  });
   return { path: rel, updated: false, ...writeEnvelope({ redacted: scrub.redacted, redact: opts.noRedact ? false : undefined, refHint: opts.refHint }) };
 }
 
@@ -944,7 +1053,7 @@ export function updateAttention(root, rel, opts) {
   } else if (title) {
     nextBody = got.data.body.replace(/^#\s+.+$/m, `# ${title}`);
   }
-  writeAtomic(got.data.abs, stringifyFrontmatter(data, nextBody));
+  writeAtomic(got.data.abs, rewriteFrontmatter(readFileSync(got.data.abs, "utf8"), data, nextBody));
   return { path: rel, updated: true, ...writeEnvelope({ redacted: scrub.redacted, redact: opts.noRedact ? false : undefined, refHint: opts.refHint }) };
 }
 
@@ -1008,10 +1117,8 @@ export function appendJournal(root, opts) {
       );
     } else {
       const cur = readFileSync(file, "utf8");
-      const { data, body: existing } = parseFrontmatter(cur);
-      data.timestamp = ts;
-      const nextBody = `${existing.replace(/\s*$/, "")}\n\n${section}`;
-      writeAtomic(file, stringifyFrontmatter(data, nextBody));
+      const { body: existing } = parseFrontmatter(cur);
+      writeAtomic(file, rewriteJournal(cur, `${existing.replace(/\s*$/, "")}\n\n${section}`, now));
     }
     return {
       path: `journal/${day}.md`,
@@ -1025,7 +1132,7 @@ export function appendJournal(root, opts) {
 /**
  * Create a decision file. `body` is the why — required; never a scaffold of placeholders.
  * @param {string} root
- * @param {{ title: string, status?: string, description?: string, body?: string, via?: string, slug?: string, tags?: string[], now?: Date }} opts
+ * @param {{ title: string, status?: string, description?: string, body?: string, via?: string, slug?: string, tags?: string[], staleAfter?: string | null, now?: Date }} opts
  * @throws {{ code: string }} `usage` when `body` is missing or whitespace, or tags are not a TagList.
  */
 export function writeDecision(root, opts) {
@@ -1037,15 +1144,13 @@ export function writeDecision(root, opts) {
     throw Object.assign(new Error("mental decide create requires --body"), { code: "usage" });
   }
   const day = localDate(now);
-  const s = slug || slugify(title);
-  const rel = `decisions/${day}-${s}.md`;
-  const file = join(root, rel);
-  mkdirSync(dirname(file), { recursive: true });
-  if (existsSync(file)) throw Object.assign(new Error(`Decision already exists: ${rel}`), { code: "exists" });
   const ts = now.toISOString();
-  writeAtomic(
-    file,
-    stringifyFrontmatter(
+  const rel = createRecord(root, {
+    label: "Decision",
+    prefix: `decisions/${day}-`,
+    title,
+    slug,
+    text: stringifyFrontmatter(
       stampAnchor(
         {
           type: "Decision",
@@ -1055,20 +1160,21 @@ export function writeDecision(root, opts) {
           timestamp: ts,
           status,
           via: via || undefined,
+          stale_after: opts.staleAfter ?? undefined,
         },
         opts.anchor,
         opts.refs,
       ),
       `# ${title}\n\n${text}\n`,
     ),
-  );
+  });
   return { path: rel, updated: false, ...writeEnvelope({ redacted: scrub.redacted, redact: opts.noRedact ? false : undefined, refHint: opts.refHint }) };
 }
 
 /**
  * @param {string} root
  * @param {string} rel
- * @param {{ title?: string, status?: string, description?: string, body?: string, via?: string, tags?: string[], now?: Date }} opts
+ * @param {{ title?: string, status?: string, description?: string, body?: string, via?: string, tags?: string[], staleAfter?: string | null, now?: Date }} opts
  */
 export function updateDecision(root, rel, opts) {
   const scrub = scrubWriteFields(opts, opts);
@@ -1086,6 +1192,8 @@ export function updateDecision(root, rel, opts) {
   if (nextTags !== undefined) data.tags = nextTags;
   data.timestamp = now.toISOString();
   data.type = "Decision";
+  // Undefined keeps the date the record has, null takes it away.
+  if (opts.staleAfter !== undefined) data.stale_after = opts.staleAfter ?? undefined;
   stampAnchor(data, opts.anchor, opts.refs);
   let nextBody = got.data.body;
   if (body != null && body !== "") {
@@ -1094,27 +1202,26 @@ export function updateDecision(root, rel, opts) {
   } else if (title) {
     nextBody = got.data.body.replace(/^#\s+.+$/m, `# ${title}`);
   }
-  writeAtomic(got.data.abs, stringifyFrontmatter(data, nextBody));
+  if (title || body) Object.assign(data, editedFields(data, nextBody, now));
+  writeAtomic(got.data.abs, rewriteFrontmatter(readFileSync(got.data.abs, "utf8"), data, nextBody));
   return { path: rel, updated: true, ...writeEnvelope({ redacted: scrub.redacted, redact: opts.noRedact ? false : undefined, refHint: opts.refHint }) };
 }
 
 /**
  * @param {string} root
- * @param {{ title: string, status?: string, description?: string, body?: string, slug?: string, tags?: string[], now?: Date }} opts
+ * @param {{ title: string, status?: string, description?: string, body?: string, slug?: string, tags?: string[], staleAfter?: string | null, now?: Date }} opts
  */
 export function writeNote(root, opts) {
   const scrub = scrubWriteFields(opts, opts);
   const { title, status = "active", description = "", body = "", slug, tags, now = new Date() } = { ...opts, ...scrub.fields };
   ensureSkeleton(root);
-  const s = slug || slugify(title);
-  const rel = `notes/${s}.md`;
-  const file = join(root, rel);
-  mkdirSync(dirname(file), { recursive: true });
-  if (existsSync(file)) throw Object.assign(new Error(`Note already exists: ${rel}`), { code: "exists" });
   const ts = now.toISOString();
-  writeAtomic(
-    file,
-    stringifyFrontmatter(
+  const rel = createRecord(root, {
+    label: "Note",
+    prefix: "notes/",
+    title,
+    slug,
+    text: stringifyFrontmatter(
       stampAnchor(
         {
           type: "Note",
@@ -1123,13 +1230,14 @@ export function writeNote(root, opts) {
           tags: tagsToStore(tags) ?? [],
           timestamp: ts,
           status,
+          stale_after: opts.staleAfter ?? undefined,
         },
         opts.anchor,
         opts.refs,
       ),
       `# ${title}\n\n${String(body || "").trim() || "<durable, non-obvious, repository-specific fact>"}\n`,
     ),
-  );
+  });
   return { path: rel, ...writeEnvelope({ redacted: scrub.redacted, redact: opts.noRedact ? false : undefined, refHint: opts.refHint }) };
 }
 
@@ -1165,7 +1273,7 @@ export function readBundleFile(root, relPath) {
   if (!relToRoot || relToRoot.startsWith("..") || relToRoot.startsWith(`..${sep}`)) {
     return { ok: false, error: { code: "path", message: "path escapes the bundle root" } };
   }
-  if (!existsSync(abs)) {
+  if (!statSync(abs, { throwIfNoEntry: false })?.isFile()) {
     return { ok: false, error: { code: "not-found", message: `no such file: ${rel}` } };
   }
   let text;

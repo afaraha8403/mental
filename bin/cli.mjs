@@ -40,6 +40,11 @@ export const COMMANDS = {
   retag: async () => (await import("./commands/retag.mjs")).cmdRetag,
   supersede: async () => (await import("./commands/supersede.mjs")).cmdSupersede,
   obsolete: async () => (await import("./commands/supersede.mjs")).cmdObsolete,
+  correct: async () => (await import("./commands/correct.mjs")).cmdCorrect,
+  failures: async () => (await import("./commands/failures.mjs")).cmdFailures,
+  distill: async () => (await import("./commands/distill.mjs")).cmdDistill,
+  apply: async () => (await import("./commands/apply.mjs")).cmdApply,
+  confirm: async () => (await import("./commands/confirm.mjs")).cmdConfirm,
   brief: async () => (await import("./commands/brief.mjs")).cmdBrief,
   extract: async () => (await import("./commands/extract.mjs")).cmdExtract,
   heartbeat: async () => (await import("./commands/heartbeat.mjs")).cmdHeartbeat,
@@ -204,7 +209,8 @@ if (isCliEntry(import.meta.url)) {
       printResult(process.stdout, { json: true, env: process.env }, false, undefined, thrownErrorPayload(err));
       return exitAfterOutput(exitCodeForThrown(err));
     }
-    console.error(err);
+    // A busy lock is no defect: the person only has to try again.
+    console.error(err?.code === "lock" ? `${err.message}\nAnother Mental command is writing. Try again.` : err);
     return exitAfterOutput(1);
   });
 }

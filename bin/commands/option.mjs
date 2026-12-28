@@ -384,9 +384,10 @@ export function cmdOption(args, io = {}) {
     const copied = copyTrackSkills(home, { env, extraDirs });
     extra.push(...(copied.written || []));
   }
-  // Activity hooks exist only while Track is on somewhere. Sync them only when the user already
-  // consented to hooks, so Track never writes a host's hook file on its own.
-  if (feature === "track" && isFeatureOn(home, "hooks", null) && hooksNeedRewrite(home, env, profileOpts)) {
+  // Activity hooks exist only while Track is on somewhere, and the failure hook only while that option
+  // is on. Sync them only when the user already consented to hooks, so no option writes a host's hook
+  // file on its own.
+  if ((feature === "track" || feature === "failures") && isFeatureOn(home, "hooks", null) && hooksNeedRewrite(home, env, profileOpts)) {
     const hook = enableHooks(home, { env, extraDirs });
     if (!hook.ok) {
       printResult(stdout, args, false, undefined, hook.error);
@@ -412,6 +413,9 @@ export function cmdOption(args, io = {}) {
     enabled: result.enabled,
     written: extra,
     ...(skipped.length ? { skipped } : {}),
+    ...(feature === "failures" && action === "on" && !isFeatureOn(home, "hooks", null)
+      ? { needs: "mental hooks on (a Claude Code hook reports the failed commands)" }
+      : {}),
   };
   printResult(
     stdout,
@@ -421,7 +425,8 @@ export function cmdOption(args, io = {}) {
     undefined,
     () =>
       `option ${feature} ${feature === "track-billable" ? word : action}${scopeAll ? " (all)" : uuid ? ` (${uuid})` : ""}` +
-      skipped.map((x) => `\nskipped ${x.file}: ${x.reason}`).join(""),
+      skipped.map((x) => `\nskipped ${x.file}: ${x.reason}`).join("") +
+      (data.needs ? `\nstill needs: ${data.needs}` : ""),
   );
   return 0;
 }

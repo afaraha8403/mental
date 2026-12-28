@@ -8,13 +8,15 @@
  *   for injecting context.
  * - `mental hooks activity <host> <source>` records a prompt, tool, subagent or stop
  *   event on the running Track clock, so Track can tell a person's time from the agent's.
+ * A third one exists only while the option `failures` is on: `mental hooks failure claude-code`
+ * keeps the error line of a shell command that failed.
  */
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CMD, PKG_ROOT } from "./pkg.mjs";
 import { HOST_VIA } from "./via.mjs";
 import { claudeConfigDirs, effectiveClaudeEnv } from "./install-skills.mjs";
-import { isFeatureOnAnywhere } from "./config.mjs";
+import { isFeatureOn, isFeatureOnAnywhere } from "./config.mjs";
 
 export const HOOK_MARKER = "mental status --json";
 /** Pre-0.12.2 hook script; still shipped so existing hook entries keep working. */
@@ -94,6 +96,9 @@ export const ACTIVITY_HOOKS = {
   ],
 };
 
+/** Claude Code event for a tool call that failed. No other host has one that carries the error. */
+const FAILURE_EVENT = "PostToolUseFailure";
+
 /** Longest `duration_ms` a hook payload may report; anything longer is treated as bad input. */
 const MAX_HOOK_DURATION_MS = 86_400_000;
 
@@ -131,6 +136,11 @@ export function activityCommand(host, source, platform = process.platform) {
   return `${bin} hooks activity ${host} ${source}`;
 }
 
+/** What the failure hook runs. @param {string} [platform] */
+export function failureCommand(platform = process.platform) {
+  return `${platform === "win32" ? `${CMD}.cmd` : CMD} hooks failure ${HOST_VIA.claudeCode}`;
+}
+
 function readJson(file, fallback) {
   if (!existsSync(file)) return fallback;
   try {
@@ -148,6 +158,12 @@ function writeJson(file, data) {
 /** Strict on purpose: removing a user's own hook that merely says "hooks activity" would lose their data. */
 const ACTIVITY_COMMAND_RE = new RegExp(`\\bhooks activity (?:${ACTIVITY_HOSTS.join("|")}) [a-z_]+(?:\\s|$)`);
 
+const FAILURE_COMMAND_RE = new RegExp(`\\bhooks failure ${HOST_VIA.claudeCode}(?:\\s|$)`);
+
+function isFailureCommand(cmd) {
+  return typeof cmd === "string" && FAILURE_COMMAND_RE.test(cmd);
+}
+
 function isActivityCommand(cmd) {
   return typeof cmd === "string" && ACTIVITY_COMMAND_RE.test(cmd);
 }
@@ -159,12 +175,12 @@ function isSessionStartCommand(cmd) {
 function isMentalCommand(cmd) {
   return (
     typeof cmd === "string" &&
-    (cmd.includes("mental status") || cmd.includes("session-start.sh") || isSessionStartCommand(cmd) || isActivityCommand(cmd))
+    (cmd.includes("mental status") || cmd.includes("session-start.sh") || isSessionStartCommand(cmd) || isActivityCommand(cmd) || isFailureCommand(cmd))
   );
 }
 
 function isLegacyCommand(cmd) {
-  return isMentalCommand(cmd) && !isSessionStartCommand(cmd) && !isActivityCommand(cmd);
+  return isMentalCommand(cmd) && !isSessionStartCommand(cmd) && !isActivityCommand(cmd) && !isFailureCommand(cmd);
 }
 
 function entryCommand(entry) {
@@ -441,6 +457,12 @@ export function enableHooks(home, { platform = process.platform, env, extraDirs 
         },
       ];
     }
+    if (isFeatureOn(home, "failures", null)) {
+      claude.hooks[FAILURE_EVENT] = [
+        ...(claude.hooks[FAILURE_EVENT] || []),
+        { matcher: "Bash", hooks: [{ type: "command", command: failureCommand(platform), timeout: ACTIVITY_TIMEOUT_SECONDS, async: true }] },
+      ];
+    }
     writeJson(claudeFile, claude);
     written.push(claudeFile);
   }
@@ -512,6 +534,7 @@ export function hooksNeedRewrite(home, env, opts) {
     if (commands.some(isLegacyCommand)) return true;
     if (!commands.some(isSessionStartCommand)) return true;
     const hooks = claude?.hooks && typeof claude.hooks === "object" ? claude.hooks : {};
+    if (commandsIn(hooks[FAILURE_EVENT]).some(isFailureCommand) !== isFeatureOn(home, "failures", null)) return true;
     if (!activity && claudeEvents.flatMap(({ event }) => commandsIn(hooks[event])).some(isActivityCommand)) return true;
     if (activity && claudeEvents.some(({ event, source }) => !hasActivityCommand(hooks[event], HOST_VIA.claudeCode, source))) {
       return true;
@@ -585,11 +608,11 @@ function stripCursorActivity(cursor) {
 }
 
 /**
- * Remove Mental's activity blocks from a Claude Code settings object, and any event list that only they filled.
+ * Remove Mental's activity and failure blocks from a Claude Code settings object, and any event list that only they filled.
  * @param {{ hooks: Record<string, unknown> }} claude
  */
 function stripClaudeActivity(claude) {
-  for (const { event } of ACTIVITY_HOOKS[HOST_VIA.claudeCode]) {
+  for (const event of [...ACTIVITY_HOOKS[HOST_VIA.claudeCode].map((h) => h.event), FAILURE_EVENT]) {
     if (!Array.isArray(claude.hooks[event])) continue;
     claude.hooks[event] = withoutMentalBlocks(claude.hooks[event]);
     if (claude.hooks[event].length === 0) delete claude.hooks[event];
@@ -659,6 +682,25 @@ export function hookPayloadContext(stdinText, env) {
     injected: typeof obj.prompt === "string" && INJECTED_PROMPT_RE.test(obj.prompt.trimStart()),
     transcriptPath: str(obj.transcript_path),
   };
+}
+
+/**
+ * The failed shell command in a Claude Code payload, or null when it is another tool, when the user
+ * stopped it, or when a part is missing.
+ * @param {string} stdinText
+ * @returns {{ sessionId: string, command: string, output: string } | null}
+ */
+export function failedCommand(stdinText) {
+  let p;
+  try {
+    p = JSON.parse(stdinText || "null");
+  } catch {
+    return null;
+  }
+  if (!p || p.hook_event_name !== FAILURE_EVENT || p.tool_name !== "Bash" || p.is_interrupt === true) return null;
+  const command = p.tool_input?.command;
+  if (typeof command !== "string" || typeof p.error !== "string" || typeof p.session_id !== "string") return null;
+  return { sessionId: p.session_id, command, output: p.error };
 }
 
 const INJECTED_PROMPT_RE = /^(?:<task-notification>|\[T3 Code: the agent in T3 thread "[^"\n]{1,100}" sent this message, not the user\.\])/;

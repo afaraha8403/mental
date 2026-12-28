@@ -6,6 +6,7 @@ import { bundleName, ensureSkeleton, missingCreateTag, tagsFromFlag, writeNote }
 import { refreshIndex } from "../lib/index.mjs";
 import { printResult, kindLine, EXIT_USAGE } from "../lib/output.mjs";
 import { writeExtras } from "../lib/write-meta.mjs";
+import { parseUntil } from "../lib/trust.mjs";
 
 const STATUSES = new Set(["draft", "active", "superseded", "obsolete"]);
 
@@ -36,6 +37,11 @@ export function cmdNote(args, io = {}) {
     printResult(stdout, args, false, undefined, missingCreateTag("note"));
     return EXIT_USAGE;
   }
+  const until = parseUntil(args.flags?.until);
+  if (!until.ok) {
+    printResult(stdout, args, false, undefined, { code: "usage", message: until.message });
+    return EXIT_USAGE;
+  }
   const resolved = resolveWriteBundle(args);
   if (!resolved.ok) {
     printResult(stdout, args, false, undefined, resolved.error);
@@ -57,6 +63,7 @@ export function cmdNote(args, io = {}) {
       body: typeof args.flags?.body === "string" ? args.flags.body : "",
       slug: typeof args.flags?.slug === "string" ? args.flags.slug : undefined,
       tags: tagged.tags,
+      staleAfter: until.staleAfter,
       noRedact: extra.noRedact,
       gitRoot: resolved.data.gitRoot,
       anchor: extra.anchor,

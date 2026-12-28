@@ -135,6 +135,15 @@ export function statusChip(status) {
   return h(`span.chip.chip-status.status-${String(status).toLowerCase().replace(/[^a-z0-9-]/g, "")}`, null, status);
 }
 
+/** What a person has to know before they rely on a record. Empty for most records. */
+export function trustChips({ expired, until, trust } = {}) {
+  const words = { confirmed: "confirmed by a person", changed: "edited since confirmed" };
+  return [
+    expired ? h("span.chip.chip-aging", { title: `Held until ${until}` }, "past its date") : null,
+    words[trust] ? h("span.chip.chip-soft", null, words[trust]) : null,
+  ];
+}
+
 export function tagChip(tag, onClick) {
   return h(onClick ? "button.chip.chip-tag" : "span.chip.chip-tag", { type: onClick ? "button" : null, onclick: onClick }, `#${tag}`);
 }
@@ -159,6 +168,8 @@ const RTF = typeof Intl !== "undefined" && Intl.RelativeTimeFormat ? new Intl.Re
 export function relTime(value, now = Date.now()) {
   const d = value instanceof Date ? value : toDate(value);
   if (!d) return "";
+  // A day has no hour to count from.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(value)) && ageDays(d, now) === 0) return "today";
   const sec = Math.round((d.getTime() - now) / 1000);
   const abs = Math.abs(sec);
   if (abs < 45) return "just now";

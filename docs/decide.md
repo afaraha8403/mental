@@ -41,7 +41,7 @@ The command is `mental option decide`. `mental option jev` is the same command. 
 | `journal`, `decide`, `note`, `attention`, `park` | Advisory `data.similar`. The write still lands. |
 | `mental show` | `data.suggestedLinks` |
 | `mental brief` | Relevance order. `--no-rank` skips it. |
-| `mental relink` | A dry run of links (`supports`, `supersedes`, `contradicts`, `depends_on`, or plain `related`). `--apply` appends high-confidence links under `## Related`. |
+| `mental relink` | The model judges the links instead of your agent. A dry run of links (`supports`, `supersedes`, `contradicts`, `depends_on`, or plain `related`). `--apply` appends high-confidence links under `## Related`. |
 | `mental retag` | A dry run of one topic tag for untagged files. `--apply` writes the `tags:` line only. |
 | `mental extract <file\|->` | Proposed actions, decisions and concerns. The raw text is not stored. `--apply` needs `--tag`. |
 | `mental doctor` | Warn-only checks. `--apply` can write proposed tags and links (`--limit`, default 10). `--offline` skips the model. |
@@ -67,7 +67,7 @@ Two ways stop the reminder:
 - Run `mental option decide off`. This also mutes the model when a key is stored. `mental option decide on` turns it back on.
 - Set `MENTAL_NO_HINTS=1`.
 
-When no key is set, `mental retag` and `mental relink` name Cloudflare as the free tier.
+Without a key, `mental relink`, `mental retag` and `mental extract` print a plan that [your agent judges](./agents.md#let-your-agent-judge). Only their `--apply` flag needs a key.
 
 ## Reference
 

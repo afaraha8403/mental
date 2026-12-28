@@ -305,7 +305,7 @@ test("search --any ORs tokens; Decision ranks above Journal", () => {
   );
 
   const andMiss = JSON.parse(mental(home, root, ["search", "--json", "LeftoverOnlyToken OverlayOnlyToken"]).stdout);
-  assert.equal(andMiss.data.hits.length, 0, JSON.stringify(andMiss.data.hits));
+  assert.equal(andMiss.data.partial, true, "no record has both words");
 
   const any = JSON.parse(mental(home, root, ["search", "--json", "LeftoverOnlyToken OverlayOnlyToken", "--any"]).stdout);
   assert.equal(any.data.op, "or");

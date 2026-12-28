@@ -1,6 +1,6 @@
 {
   "name": "@balacode/mental",
-  "version": "0.17.3",
+  "version": "0.18.0-beta.1",
   "description": "Never reconstruct where you left off. Local-first continuity for coding agents — resume, decisions, and residue git cannot see. CLI, MCP, and Agent Skills.",
   "license": "MIT",
   "author": {
@@ -51,7 +51,8 @@
     "check:install": "node scripts/check-install-recipe.mjs",
     "test:release": "npm test && node scripts/check-install-recipe.mjs",
     "mental": "node bin/cli.mjs",
-    "bench": "node scripts/bench.mjs"
+    "bench": "node scripts/bench.mjs",
+    "eval:agent": "node scripts/eval-agent.mjs"
   },
   "files": [
     "bin",

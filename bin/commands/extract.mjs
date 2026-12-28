@@ -1,42 +1,20 @@
 /**
- * `mental extract <file|-> [--apply --tag <slug>]` — residue from a meeting dump via a decision model.
- * Dry run by default. The raw text is read, classified and discarded; only the proposed lines are written, redacted.
+ * `mental extract <file|-> [--apply --tag <slug> | --plan]` — residue from a meeting dump.
+ * Without a decision-model key, or with `--plan`, it prints the sentences for the agent to judge. With
+ * a key it is a dry run by default. The raw text is read, classified and discarded; only the proposed lines are written, redacted.
  */
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { resolveBundle } from "../lib/resolve.mjs";
 import { catalogRoot } from "../lib/heartbeat.mjs";
 import { refreshIndex } from "../lib/index.mjs";
 import { getJev } from "../lib/jev.mjs";
-import { extractResidue, TARGET, MAX_LINES } from "../lib/extract.mjs";
+import { extractResidue, recordItems, TARGET, MAX_LINES } from "../lib/extract.mjs";
 import { writeAttention, writeDecision, parseTagList } from "../lib/okf.mjs";
+import { readInput } from "../lib/input.mjs";
+import { printPlan } from "../lib/plan-command.mjs";
 import { printResult } from "../lib/output.mjs";
 import { CMD } from "../lib/pkg.mjs";
 
 const MAX_BYTES = 256 * 1024;
-
-async function readInput(args) {
-  const src = args.rest[0] ? String(args.rest[0]) : "";
-  if (!src) return { error: "mental extract needs a text file path, or - to read stdin" };
-  try {
-    if (src === "-") {
-      const chunks = [];
-      let size = 0;
-      for await (const c of process.stdin) {
-        size += c.length;
-        if (size > MAX_BYTES) return { error: `input is larger than ${MAX_BYTES / 1024} KB` };
-        chunks.push(c);
-      }
-      return { text: Buffer.concat(chunks).toString("utf8") };
-    }
-    const abs = resolve(args.cwd ?? process.cwd(), src);
-    const buf = readFileSync(abs);
-    if (buf.length > MAX_BYTES) return { error: `input is larger than ${MAX_BYTES / 1024} KB` };
-    return { text: buf.toString("utf8") };
-  } catch (err) {
-    return { error: `cannot read ${src}: ${err instanceof Error ? err.message : String(err)}` };
-  }
-}
 
 export async function cmdExtract(args, io = {}) {
   const stdout = io.stdout ?? process.stdout;
@@ -55,18 +33,25 @@ export async function cmdExtract(args, io = {}) {
     tags = parsed.tags;
   }
 
-  const input = await readInput(args);
+  const input = await readInput(args, io, { maxBytes: MAX_BYTES, missing: "mental extract needs a text file path, or - to read stdin" });
   if (input.error) {
     printResult(stdout, args, false, undefined, { code: "usage", message: input.error });
     return 1;
   }
 
-  const jev = getJev(home, env, { cwd: args.cwd, root: args.dir });
+  const jev = args.flags?.plan === true ? null : getJev(home, env, { cwd: args.cwd, root: args.dir });
+  if (!jev && !apply) {
+    return printPlan(args, io, {
+      command: "extract",
+      how: "Each item is one sentence. Keep only what someone has to act on or remember. Set `type` to attention (with `kind`), decision (it is stored as open) or note, write a short `title`, set `tag`, and correct `body` where the sentence needs its context. Leave greetings, status talk and repeats alone.",
+      propose: () => recordItems(input.text),
+    });
+  }
   if (!jev) {
     printResult(stdout, args, false, undefined, {
       code: "jev-off",
       message: "extract needs a decision model, which is optional and not configured.",
-      hint: `Set a key with: ${CMD} option decide key <KEY> --provider typesafe|openai|cloudflare, then retry.`,
+      hint: `Set a key with: ${CMD} option decide key <KEY> --provider typesafe|openai|cloudflare, then retry. Without a key: \`${CMD} extract <file> --json\` lists the sentences for your agent to judge, and \`${CMD} apply\` writes the approved ones.`,
     });
     return 1;
   }

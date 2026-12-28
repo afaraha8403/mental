@@ -8,6 +8,7 @@ import { filterConcepts, listConceptHeads } from "../lib/index.mjs";
 import { withBundleMeta } from "../lib/meta-cache.mjs";
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { filterByWindow, pageMeta, parseDateWindow, parsePaging, timeFields } from "../lib/paging.mjs";
+import { trustFields, trustLabel } from "../lib/trust.mjs";
 
 function summarize(c, project) {
   return {
@@ -20,6 +21,7 @@ function summarize(c, project) {
     tags: c.tags,
     project,
     ...timeFields(c),
+    ...trustFields(c),
   };
 }
 
@@ -90,7 +92,7 @@ export function cmdList(args, io = {}) {
   printResult(stdout, args, true, data, undefined, (d) => {
     if (d.items.length === 0) return d.total > 0 ? `(none at offset ${d.offset}; total ${d.total})` : "(none)";
     const lines = d.items.map((i) =>
-      d.scope === "all" ? `[${i.type}] ${i.title} (${i.project}:${i.path})` : `[${i.type}] ${i.title} (${i.path})`,
+      d.scope === "all" ? `[${i.type}] ${i.title} (${i.project}:${i.path})${trustLabel(i)}` : `[${i.type}] ${i.title} (${i.path})${trustLabel(i)}`,
     );
     if (d.truncated) lines.push(`… ${d.returned} of ${d.total}; more: --offset ${d.nextOffset} (or --all)`);
     return lines.join("\n");

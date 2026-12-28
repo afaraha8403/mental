@@ -12,6 +12,8 @@ import { bindingsPath, loadBindings, userMentalDir } from "./bindings.mjs";
 import { collectPulseProjects, pulseRootForBinding } from "./pulse.mjs";
 import { extractLinks, filterConcepts, listConcepts, listBacklinks, searchBundle } from "./index.mjs";
 import { journalHops, latestJournalHandoff, parseFrontmatter, readBundleFile } from "./okf.mjs";
+import { tryReadConcept } from "./meta-cache.mjs";
+import { trustFields, trustOf } from "./trust.mjs";
 import { whyQuery } from "./why.mjs";
 import { isFeatureOn } from "./config.mjs";
 import { glanceTime, listSessions } from "./time.mjs";
@@ -726,7 +728,10 @@ function routeApi(method, url, res, base, id) {
           filterConcepts(concepts(base, session.root), { type, status, tag, kind }),
         ).map(summarize)
       : [];
-    const items = all.slice(offset, offset + limit);
+    const items = all.slice(offset, offset + limit).map((item) => {
+      const c = tryReadConcept(session.root, item.path);
+      return c ? { ...item, ...trustFields({ staleAfter: c.data.stale_after, trust: c.trust }) } : item;
+    });
     sendJson(res, method, 200, {
       ok: true,
       data: {
@@ -847,6 +852,7 @@ function routeApi(method, url, res, base, id) {
         body: file.data.body,
         text: file.data.text,
         backlinks,
+        ...trustFields({ staleAfter: file.data.data.stale_after, trust: trustOf(file.data.data, file.data.body) }),
       },
     });
     return;
