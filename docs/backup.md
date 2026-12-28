@@ -102,7 +102,7 @@ mental restore --from ~/mental-backup --replace --confirm REPLACE
 
 This action cannot be undone. It replaces only the packed projects and, if included, your personal records. It never deletes `conflicts/`.
 
-The backup holds the number of records of each project. When records are missing, for example because a copy stopped halfway, Mental refuses `--replace` and changes nothing. Without `--replace`, it adds the records that are there and names the incomplete parts.
+The backup lists each record with its size. When a record is missing or has another size, for example because a copy stopped halfway, Mental refuses `--replace` and changes nothing. Without `--replace`, it adds the good records and names the others.
 
 ## Move to a new computer
 

@@ -1,7 +1,7 @@
 /**
  * UUID bindings: identity survives path change. Origin is a hint, not the id.
  */
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { retryTransient, writeAtomic, withFileLock } from "./atomic.mjs";
@@ -348,7 +348,12 @@ export function readStoreId(dir) {
  * @returns {boolean} false when the store cannot be written now. It gets its id with a later write.
  */
 function stampStore(dir, id) {
-  if (!existsSync(storeMarker(dir)) || readStoreId(dir) === id) return true;
+  try {
+    if (readFileSync(storeMarker(dir), "utf8").trim() === id) return true;
+  } catch (err) {
+    // A store that cannot be opened is there all the same.
+    if (["ENOENT", "ENOTDIR"].includes(/** @type {any} */ (err)?.code)) return true;
+  }
   try {
     writeAtomic(storeMarker(dir), `${id}\n`);
     return true;
@@ -356,6 +361,9 @@ function stampStore(dir, id) {
     return false;
   }
 }
+
+/** @param {string} dir */
+const readOnly = (dir) => ({ ok: /** @type {const} */ (false), code: "store-read-only", message: `Nothing changed, because Mental cannot write ${storeMarker(dir)}.` });
 
 /**
  * The store that is in a folder now, to compare with the one that a project remembers there.
@@ -380,12 +388,17 @@ function handOver(home, next, abs, id, now) {
   const store = storeIn(abs);
   if (!store) reclaimPath(home, next, id, abs, now, null, { forget: false });
   saveBindings(home, next);
+  // `.mental-id` counts more than the store, so it goes first: after a stop, the next command here finishes the move.
+  // It must not be committed (doctor ignore).
+  const pin = join(abs, ".mental-id");
+  const pinned = readMentalId(abs);
+  writeAtomic(pin, `${id}\n`);
   if (!stampStore(abs, id)) {
+    if (pinned) writeAtomic(pin, `${pinned}\n`);
+    else unlinkSync(pin);
     saveBindings(home, before);
-    return { ok: false, code: "store-read-only", message: `Nothing changed, because Mental cannot write ${storeMarker(abs)}.` };
+    return readOnly(abs);
   }
-  // Writes `.mental-id` at the git root. It must not be committed (doctor ignore).
-  writeAtomic(join(abs, ".mental-id"), `${id}\n`);
   const data = loadBindings(home);
   if (reclaimPath(home, data, id, abs, now, store, { forget: false })) saveBindings(home, data);
   return { ok: true };
@@ -471,7 +484,12 @@ function resolveOrCreateBindingInner({
   }
 
   const stamped = storeId ? byId(storeId) : undefined;
-  const own = stamped && (matchesPath(stamped, absRoot) || !(stamped.paths || []).some((p) => existsSync(p))) ? stamped : undefined;
+  // A folder with the id of a known project is that project, unless it is a copy and the original is still there.
+  const original = (p) => {
+    const store = storeIn(p);
+    return store !== null && (store.id ?? storeId) === storeId;
+  };
+  const own = stamped && (matchesPath(stamped, absRoot) || !(stamped.paths || []).some(original)) ? stamped : undefined;
   const hits = originN ? bindings.filter((b) => (b.origins || []).includes(originN)) : [];
   // A store of a project with another git remote stays with it. Its records must not mix with those of the project that has this remote.
   const other = own?.origins?.length && hits.length && !hits.includes(own) ? hits[0] : undefined;
@@ -559,6 +577,8 @@ function resolveOrCreateBindingInner({
 
   const store = storeIn(absRoot);
   const id = storeId && !byId(storeId) ? storeId : newId();
+  // Without its own id in the store, a copy would become a new project with every command.
+  if (storeId && !stampStore(absRoot, id)) return readOnly(absRoot);
   const name = absRoot.split(/[/\\]/).filter(Boolean).pop() || id;
   const binding = {
     id,

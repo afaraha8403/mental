@@ -41,7 +41,8 @@ export function ownsStore(binding, path, { home, env = process.env }) {
 export function clonesOf(binding, { home, env = process.env, cwd }) {
   const out = [];
   const here = cwd ? gitFacts(cwd, { home, env }).gitRoot : null;
-  const known = binding.paths ?? [];
+  // Another project can take the folder for a while. The store in it tells when the project is back.
+  const known = [...(binding.paths ?? []), ...(binding.stores ?? []).map((s) => s.path).filter((p) => readStoreId(p) === binding.id)];
   for (const path of new Set([...known, here])) {
     if (!path || !existsSync(path)) continue;
     // A copy of a folder still carries the id of the original, so a folder that is not known yet is asked who it is.
@@ -68,11 +69,16 @@ export const localStores = (binding, ctx) => [...new Set(clonesOf(binding, ctx).
  * Gives the store of the clone in `cwd` its project id and its folder name now, before other stores are looked up.
  * Only a copy of a store becomes a new project: without one, its records would be in no backup.
  * @param {{ home: string, env?: NodeJS.ProcessEnv, cwd: string }} ctx
+ * @returns {{ ok: true } | { ok: false, error: { code: string, message: string } }} not ok when the store cannot get an id
  */
 export function claimHere({ home, env = process.env, cwd }) {
   const at = { cwd, home, env: { ...env, MENTAL_DIR: undefined } };
   const seen = resolveBundle({ ...at, write: false });
-  if (seen.ok && seen.data.mode === "local" && (seen.data.id || readStoreId(dirname(seen.data.root)))) resolveBundle({ ...at, write: true });
+  if (seen.ok && seen.data.mode === "local" && (seen.data.id || readStoreId(dirname(seen.data.root)))) {
+    const claimed = resolveBundle({ ...at, write: true });
+    if (!claimed.ok) return claimed;
+  }
+  return { ok: true };
 }
 
 /**
