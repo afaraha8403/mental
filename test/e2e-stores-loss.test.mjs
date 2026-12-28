@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CLI, git, gitEnv, mental, tempHome } from "./helpers.mjs";
@@ -122,8 +122,16 @@ test("restore --replace refuses a backup with missing or unreadable records", ()
     assert.equal(err(replace()).code, "read");
     chmodSync(join(notes, "first.md"), 0o644);
   }
+  const first = readFileSync(join(notes, "first.md"));
+  truncateSync(join(notes, "first.md"));
+  assert.match(err(replace()).message, /not complete.*first\.md/);
+  assert.equal(ok(outside("restore", "--from", out)).missing.length, 1);
+  assert.deepEqual(readFileSync(join(slice(home, id), "notes", "first.md")), first);
+  writeFileSync(join(notes, "first.md"), first);
+  ok(replace("--dry-run"));
   rmSync(join(notes, "first.md"));
-  assert.match(err(replace()).message, /not complete/);
+  writeFileSync(join(notes, "Thumbs.db"), "x");
+  assert.match(err(replace()).message, /not complete.*first\.md/);
   assert.match(err(replace("--dry-run")).message, /not complete/);
   assert.deepEqual(titles(a.m), ["First", "Second"]);
 
@@ -255,6 +263,130 @@ for (const [command, store] of [["split", "local"], ["remap", "local"], ["split"
   });
 }
 
+test("a backup folder that becomes unreadable after the check deletes nothing", noChmod, () => {
+  const home = tempHome();
+  const a = clone(home, "a");
+  note(a.m, "Seed");
+  const { id } = ok(a.m("where"));
+  const out = join(home, "backup");
+  ok(a.m("backup", "--out", out));
+  const r = hooked(
+    home,
+    a.root,
+    ["restore", "--from", out, ...REPLACE],
+    `const read = fs.readdirSync;
+    let n = 0;
+    fs.readdirSync = (dir, ...rest) => {
+      if (/backup.slices.*notes$/.test(String(dir)) && ++n > 1) throw Object.assign(new Error("gone"), { code: "EIO", syscall: "scandir", path: String(dir) });
+      return read(dir, ...rest);
+    };`,
+  );
+  assert.equal(ok(r).slices[0].removed, 0);
+  assert.deepEqual(titles(a.m), ["Seed"], id);
+});
+
+test("an abandoned lock without an owner is removed, and every way into a backup folder uses one lock", () => {
+  const home = tempHome();
+  const a = clone(home, "a");
+  note(a.m, "Seed");
+  const out = join(home, "backup");
+  ok(a.m("backup", "--out", out));
+  const lock = join(out, ".mental-backup.lock");
+  writeFileSync(lock, "");
+  utimesSync(lock, 1000, 1000);
+  ok(a.m("backup", "--out", out));
+
+  ok(a.m("backup", "--out", join(home, ".mental-previous-backup")));
+  ok(a.m("restore", "--from", join(home, ".mental-previous-backup")));
+
+  if (process.platform === "win32") return;
+  renameSync(join(home, ".mental-previous-backup"), join(out, ".mental-previous-backup"));
+  symlinkSync(join(out, ".mental-previous-backup"), join(home, "link"));
+  writeFileSync(lock, String(process.pid));
+  assert.equal(err(a.m("restore", "--from", join(home, "link"))).code, "busy");
+});
+
+test("a project that comes back to its folder is in the backup again", () => {
+  const home = tempHome();
+  const [a, b] = [clone(home, "a", "git@github.com:acme/a.git"), clone(home, "b", "git@github.com:acme/b.git")];
+  for (const [x, title] of [[a, "Of A"], [b, "Of B"]]) {
+    ok(x.m("local"));
+    note(x.m, title);
+  }
+  const { id } = ok(a.m("where"));
+  const out = join(home, "backup");
+  ok(a.m("backup", "--out", out));
+  renameSync(a.root, `${a.root}-away`);
+  renameSync(b.root, a.root);
+  ok(a.m("backup", "--out", out));
+  renameSync(a.root, b.root);
+  renameSync(`${a.root}-away`, a.root);
+
+  const packed = ok(plainIn(home)("backup", "--out", out)).slices.find((s) => s.id === id);
+
+  assert.equal(packed.files >= 1, true);
+  assert.deepEqual(readdirSync(join(out, "slices", id, "notes")), ["of-a.md"]);
+});
+
+test("a project that moves stays itself when its remote is the one of another project and its old folder is in use", () => {
+  const home = tempHome();
+  const [a, b] = [clone(home, "a", "git@github.com:acme/a.git"), clone(home, "b", "git@github.com:acme/b.git")];
+  for (const [x, title] of [[a, "Of A"], [b, "Of B"]]) {
+    ok(x.m("local"));
+    note(x.m, title);
+  }
+  const [idA, idB] = [ok(a.m("where")).id, ok(b.m("where")).id];
+  git(a.root, ["remote", "set-url", "origin", "git@github.com:acme/b.git"], home);
+  const root = `${a.root}-new`;
+  renameSync(a.root, root);
+  clone(home, "a", "git@github.com:acme/c.git");
+  const moved = (...args) => mental(home, root, [...args, "--json"]);
+
+  const out = join(home, "backup");
+  ok(moved("backup", "--out", out));
+
+  assert.equal(ok(moved("where")).id, idA);
+  assert.deepEqual(readdirSync(join(out, "slices", idB, "notes")), ["of-b.md"]);
+});
+
+test("a read-only copy of a local store stops the backup and makes no projects", noChmod, () => {
+  const home = tempHome();
+  const a = clone(home, "a", null);
+  ok(a.m("local"));
+  note(a.m, "Of A");
+  const root = join(home, "b");
+  cpSync(a.root, root, { recursive: true });
+  const b = (...args) => mental(home, root, [...args, "--json"]);
+  chmodSync(join(root, ".mental"), 0o555);
+  try {
+    for (let i = 0; i < 2; i++) assert.equal(err(b("backup", "--out", join(home, "backup"))).code, "store-read-only");
+  } finally {
+    chmodSync(join(root, ".mental"), 0o755);
+  }
+  assert.equal(JSON.parse(readFileSync(join(home, ".mental", "bindings.json"), "utf8")).bindings.length, 1);
+});
+
+test("a remap of a pinned clone that stops halfway never puts its records into both projects", () => {
+  for (let n = 1; ; n++) {
+    const home = tempHome();
+    const [a, b] = [clone(home, "a", null), clone(home, "b", null)];
+    ok(a.m("local"));
+    note(a.m, "Of A");
+    ok(b.m("status"));
+    const [idA, idB] = [ok(a.m("where")).id, ok(b.m("where")).id];
+    writeFileSync(join(a.root, ".mental-id"), `${idA}\n`);
+    const r = hooked(home, a.root, ["remap", "--to", idB], `const rename = fs.renameSync; let n = 0; fs.renameSync = (...args) => { rename(...args); if (++n === ${n}) process.kill(process.pid, "SIGKILL"); };`);
+    const out = join(home, "backup");
+    const outside = plainIn(home);
+    ok(outside("backup", "--out", out));
+    ok(a.m("backup", "--out", out));
+    const where = ok(a.m("where")).id;
+    const inB = existsSync(join(out, "slices", idB, "notes", "of-a.md"));
+    assert.equal(inB, where === idB, `stopped after file ${n}`);
+    if (r.status === 0) break;
+  }
+});
+
 for (const command of ["split", "remap"]) {
   test(`${command} changes nothing when the local store cannot be written`, noChmod, () => {
     const home = tempHome();
@@ -264,11 +396,15 @@ for (const command of ["split", "remap"]) {
     ok(b.m("status"));
     const { id } = ok(a.m("where"));
     const bindings = readFileSync(join(home, ".mental", "bindings.json"), "utf8");
-    chmodSync(a.local, 0o555);
-    try {
-      assert.equal(err(command === "split" ? a.m("split") : a.m("remap", "--to", ok(b.m("where")).id)).code, "store-read-only");
-    } finally {
-      chmodSync(a.local, 0o755);
+    const idB = ok(b.m("where")).id;
+    for (const mode of [0o555, 0]) {
+      chmodSync(a.local, mode);
+      try {
+        assert.equal(err(command === "split" ? a.m("split") : a.m("remap", "--to", idB)).code, "store-read-only");
+      } finally {
+        chmodSync(a.local, 0o755);
+      }
+      assert.equal(existsSync(join(a.root, ".mental-id")), false);
     }
     assert.deepEqual(JSON.parse(readFileSync(join(home, ".mental", "bindings.json"), "utf8")).bindings.map((x) => [x.id, x.paths]), JSON.parse(bindings).bindings.map((x) => [x.id, x.paths]));
     assert.equal(ok(a.m("where")).id, id);

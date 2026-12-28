@@ -8,13 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixes
-- `mental restore --replace` refuses a backup with missing or unreadable records and changes nothing. A backup now holds its number of records. Before, a copy that stopped halfway deleted the notes in `~/.mental` and reported success.
+- `mental restore --replace` refuses a backup with missing, cut off or unreadable records and changes nothing. A backup now lists each record with its size. Before, a copy that stopped halfway deleted the notes in `~/.mental` and reported success. A restore without `--replace` leaves out a record that was cut off.
 - `mental backup` stops when it cannot open a project folder, and the last backup stays. Before, it replaced the last backup with an empty one and reported success.
 - Two backups into one folder at the same moment, after one that was stopped, can no longer leave the folder empty. A backup that runs for a long time keeps its folder, and a restore from the backup before the last one holds off the next backup.
 - A local store (`./.mental`) keeps its own project when its git remote becomes the one of another project. `mental where` names that project and the command to join it. Before, the records of both projects mixed at the next restore.
 - The backup keeps the records of a project whose folder another project took over. Before, the next backup dropped them without a word.
 - `mental split`, `mental link` and `mental remap` that stop halfway leave the records with a project that the backup reads. When `./.mental` cannot be written, they stop with the error `store-read-only` and change nothing.
-- `mental backup` and `mental restore` in a fresh copy of a local store without a git remote give the copy its own project first. Before, the notes of the original and the copy went into both.
+- `mental backup` and `mental restore` in a fresh copy of a local store without a git remote give the copy its own project first. Before, the notes of the original and the copy went into both. A copy that cannot be written gets the error `store-read-only`. Before, each command made one more project for it.
+- A local store that moved, or that came back to a folder which another project used meanwhile, keeps its own project and is in the backup again.
 
 ## [0.18.0-beta.1] - 2026-12-28
 

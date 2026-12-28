@@ -2,7 +2,7 @@
  * Restore a Mental backup into this HOME. Default is per-slice merge. A local store in a clone only gains
  * records: `--replace` never wipes one, because an older backup can lack the records of local stores.
  */
-import { accessSync, constants, existsSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { BACKUP_MANIFEST, BACKUP_VERSION, PREVIOUS, settle, withBackupFolder } from "./backup.mjs";
 import {
@@ -73,27 +73,35 @@ function restoreFrom({ home, abs, cwd, replace, dryRun, env }) {
     }
   }
 
-  // Everything is read once before the first file changes here.
+  // Everything is listed and checked once, before the first file changes here, and never listed again.
   const parts = [
     ...manifest.slices.filter((s) => s?.id).map((s) => ({ dir: join("slices", s.id), files: s.files, here: projectSliceDir(home, s.id) })),
     ...(manifest.personal ? [{ dir: "personal", files: manifest.personalFiles, here: userMentalDir(home) }] : []),
   ];
   const missing = [];
+  /** @type {Map<string, Map<string, string>>} */
+  const packed = new Map();
   try {
     for (const { dir, files, here } of parts) {
       const records = listPackedOkfFiles(join(abs, dir), { strict: true });
       for (const file of records.values()) accessSync(file, constants.R_OK);
-      // A backup from Mental 0.17.3 or older does not say how many records it had.
-      const short = Number.isInteger(files) ? records.size < files : replace && records.size === 0 && listPackedOkfFiles(here).size > 0;
-      if (short || !existsSync(join(abs, dir))) missing.push(Number.isInteger(files) ? `${dir} (${records.size} of ${files} records)` : dir);
+      packed.set(dir, records);
+      const damaged = Object.entries(files ?? {}).filter(([rel, size]) => !records.has(rel) || statSync(/** @type {string} */ (records.get(rel))).size !== size);
+      missing.push(...damaged.map(([rel]) => join(dir, ...rel.split("/"))));
+      // A file that was cut off can look newer than the good one here.
+      for (const [rel] of damaged) records.delete(rel);
+      // A backup from Mental 0.17.3 or older does not say which records it had.
+      const empty = !files && replace && records.size === 0 && listPackedOkfFiles(here).size > 0;
+      if (!damaged.length && (empty || !existsSync(join(abs, dir)))) missing.push(dir);
     }
   } catch (err) {
     return { ok: false, error: { code: "read", message: `Nothing was restored, because the backup cannot be read: ${err instanceof Error ? err.message : err}` } };
   }
   if (replace && missing.length) {
-    return { ok: false, error: { code: "usage", message: `This backup is not complete, so --replace would only delete. Missing: ${missing.join(", ")}. Without --replace, the records that are there are added.` } };
+    return { ok: false, error: { code: "usage", message: `This backup is not complete, so --replace would only delete. Missing or changed: ${nameSome(missing)}. Without --replace, the good records are added.` } };
   }
-  if (!dryRun) claimHere({ home, env, cwd });
+  const claimed = dryRun ? { ok: /** @type {const} */ (true) } : claimHere({ home, env, cwd });
+  if (!claimed.ok) return claimed;
 
   /** @type {Array<{ id: string, action: string, destId?: string, files?: number, wrote?: number, kept?: number, journalMerged?: number, removed?: number, localStores?: Array<{ root: string, wrote: number, kept: number, journalMerged: number, differs: string[] }>, notWritten?: string[] }>} */
   const rows = [];
@@ -113,8 +121,7 @@ function restoreFrom({ home, abs, cwd, replace, dryRun, env }) {
   for (const identity of manifest.slices) {
     if (!identity?.id) continue;
     const destBindings = loadBindings(home);
-    const packRoot = join(abs, "slices", identity.id);
-    const packFiles = listPackedOkfFiles(packRoot);
+    const packFiles = packed.get(join("slices", identity.id));
     const destHit = destBindings.bindings.find((b) => b.id === identity.id);
     const originClash = originClashIds(destBindings.bindings, identity.origins || [], identity.id);
     const destRoot = projectSliceDir(home, identity.id);
@@ -157,7 +164,7 @@ function restoreFrom({ home, abs, cwd, replace, dryRun, env }) {
 
   let personal = null;
   if (manifest.personal) {
-    const packFiles = listPackedOkfFiles(join(abs, "personal"));
+    const packFiles = packed.get("personal");
     const counts = apply(userMentalDir(home), packFiles, replace);
     personal = { action: replace ? "replaced" : "merged", files: packFiles.size, ...counts };
   }
@@ -185,6 +192,9 @@ function restoreFrom({ home, abs, cwd, replace, dryRun, env }) {
     },
   };
 }
+
+/** The first few names, and how many more there are. @param {string[]} names */
+export const nameSome = (names) => `${names.slice(0, 5).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}`;
 
 /**
  * @param {Array<{ id: string, origins?: string[] }>} bindings

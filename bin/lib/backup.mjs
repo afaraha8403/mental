@@ -23,6 +23,8 @@ export const PREVIOUS = ".mental-previous-backup";
 const LOCK = ".mental-backup.lock";
 /** How long a lock from another computer counts. Nobody here can see whether its backup still runs. */
 const LOCK_STALE_MS = 10 * 60 * 1000;
+/** How long a lock without an owner counts. A process writes its id into it at once. */
+const LOCK_EMPTY_MS = 30_000;
 /** What this process writes into the lock. */
 const OWNER = `${process.pid} ${hostname()}`;
 
@@ -35,20 +37,27 @@ export function readManifest(dir) {
   }
 }
 
+/**
+ * The lock for a backup folder. The parts of one come and go with the next backup into it, so they share its lock.
+ * @param {string} folder
+ */
+function lockOf(folder) {
+  const dir = canonicalPath(folder);
+  return join([PREVIOUS, STAGING].includes(basename(dir)) ? dirname(dir) : dir, LOCK);
+}
+
 /** @param {string} dir */
-const busy = (dir) => ({ ok: /** @type {const} */ (false), error: { code: "busy", message: `Another backup or restore uses ${dir} now. Try again when it is done. If none runs, delete ${join(dir, LOCK)}.` } });
+const busy = (dir) => ({ ok: /** @type {const} */ (false), error: { code: "busy", message: `Another backup or restore uses ${dir} now. Try again when it is done. If none runs, delete ${lockOf(dir)}.` } });
 
 /**
  * Runs a backup into, or a restore from, a folder while no other one uses it.
  * @template T
- * @param {string} folder
+ * @param {string} dir
  * @param {() => T} fn
  * @returns {T | { ok: false, error: { code: string, message: string } }}
  */
-export function withBackupFolder(folder, fn) {
-  // The parts of a backup folder come and go with the next backup into it, so they share its lock.
-  const dir = [PREVIOUS, STAGING].includes(basename(folder)) ? dirname(folder) : folder;
-  const lock = join(dir, LOCK);
+export function withBackupFolder(dir, fn) {
+  const lock = lockOf(dir);
   let entered = false;
   const run = () =>
     withFileLock(
@@ -77,8 +86,10 @@ export function withBackupFolder(folder, fn) {
 function ownerRuns(lock) {
   try {
     const [pid, host] = readFileSync(lock, "utf8").split(" ");
-    if (host && host !== hostname()) return Date.now() - statSync(lock).mtimeMs < LOCK_STALE_MS;
-    process.kill(Number(pid) || process.pid, 0);
+    const age = Date.now() - statSync(lock).mtimeMs;
+    if (!(Number(pid) > 0)) return age < LOCK_EMPTY_MS;
+    if (host && host !== hostname()) return age < LOCK_STALE_MS;
+    process.kill(Number(pid), 0);
     return true;
   } catch (err) {
     return !["ESRCH", "ENOENT"].includes(/** @type {any} */ (err)?.code);
@@ -88,7 +99,7 @@ function ownerRuns(lock) {
 /** Whether this process still has the folder. Another computer can take it over. @param {string} dir */
 function ownsFolder(dir) {
   try {
-    return readFileSync(join(dir, LOCK), "utf8") === OWNER;
+    return readFileSync(lockOf(dir), "utf8") === OWNER;
   } catch {
     return false;
   }
@@ -149,12 +160,13 @@ function packInto({ home, dest, store, cwd, env, now }) {
   if (last && readManifest(last)?.kind === "share") {
     return { ok: false, error: { code: "usage", message: "--out holds a hand-over from `mental handoff --share`. Choose another folder for the backup." } };
   }
-  claimHere({ home, env, cwd });
+  const claimed = claimHere({ home, env, cwd });
+  if (!claimed.ok) return claimed;
   const work = join(dest, STAGING);
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
 
-  /** @type {Array<{ id: string, name: string, origins: string[], files: number, differs: string[], notRead: string[] }>} */
+  /** @type {Array<{ id: string, name: string, origins: string[], files: Record<string, number>, differs: string[], notRead: string[] }>} */
   const slices = [];
   for (const b of loadBindings(home).bindings) {
     if (!isPortableSliceId(b.id)) continue;
@@ -200,26 +212,28 @@ function packInto({ home, dest, store, cwd, env, now }) {
       id: b.id,
       name: b.name || b.id,
       origins: Array.isArray(b.origins) ? [...b.origins] : [],
-      files: listPackedOkfFiles(sliceDir, { strict: true }).size,
+      files: sizesOf(sliceDir),
       differs: [...differs],
       notRead,
     });
   }
 
   let personal = false;
+  let sizes = {};
   if (personalFiles.size > 0) {
     const personalDir = join(work, "personal");
     mkdirSync(personalDir, { recursive: true });
     copyMap(personalFiles, personalDir);
     personal = true;
+    sizes = sizesOf(personalDir);
   }
 
   const manifest = {
     version: BACKUP_VERSION,
     packedAt: now.toISOString(),
     personal,
-    ...(personal ? { personalFiles: personalFiles.size } : {}),
-    // The number of records, so that a restore sees when a copy of the backup is not complete.
+    ...(personal ? { personalFiles: sizes } : {}),
+    // Every record with its size, so that a restore sees when a copy of the backup is not complete.
     slices: slices.map(({ id, name, origins, files }) => ({ id, name, origins, files })),
   };
   writeFileSync(join(work, BACKUP_MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
@@ -231,10 +245,13 @@ function packInto({ home, dest, store, cwd, env, now }) {
     data: {
       out: dest,
       personal,
-      slices: slices.map(({ id, files, differs, notRead }) => ({ id, files, ...(differs.length ? { differs } : {}), ...(notRead.length ? { notRead } : {}) })),
+      slices: slices.map(({ id, files, differs, notRead }) => ({ id, files: Object.keys(files).length, ...(differs.length ? { differs } : {}), ...(notRead.length ? { notRead } : {}) })),
     },
   };
 }
+
+/** The records in a part of the backup, each with its number of bytes. @param {string} root @returns {Record<string, number>} */
+const sizesOf = (root) => Object.fromEntries([...listPackedOkfFiles(root, { strict: true })].map(([rel, abs]) => [rel, statSync(abs).size]));
 
 const move = (from, to) => existsSync(from) && !existsSync(to) && retryTransient(() => renameSync(from, to));
 const PARTS = ["slices", "personal", OTHER_VERSIONS];

@@ -1,7 +1,7 @@
 /**
  * `mental restore --from <dir> [--dry-run]` — merge a backup into this HOME, or preview what it would do.
  */
-import { restoreHome } from "../lib/restore.mjs";
+import { nameSome, restoreHome } from "../lib/restore.mjs";
 import { printResult, EXIT_USAGE } from "../lib/output.mjs";
 
 export function cmdRestore(args, io = {}) {
@@ -38,6 +38,6 @@ function formatRestore(data) {
   ]);
   if (data.personal) rows.push(line("personal", data.personal));
   const head = data.dryRun ? `restore preview (nothing written) <- ${data.from}` : `restore <- ${data.from}`;
-  if (data.missing) rows.push(`  This backup is not complete. Missing: ${data.missing.join(", ")}`);
+  if (data.missing) rows.push(`  This backup is not complete. Missing or changed: ${nameSome(data.missing)}`);
   return [head, ...(rows.length ? rows : ["  (nothing)"])].join("\n");
 }
