@@ -2,7 +2,7 @@
  * Restore a Mental backup into this HOME. Default is per-slice merge. A local store in a clone only gains
  * records: `--replace` never wipes one, because an older backup can lack the records of local stores.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { BACKUP_MANIFEST, BACKUP_VERSION, PREVIOUS, settle, withBackupFolder } from "./backup.mjs";
 import {
@@ -73,9 +73,25 @@ function restoreFrom({ home, abs, cwd, replace, dryRun, env }) {
     }
   }
 
-  const missing = [...manifest.slices.filter((s) => s?.id).map((s) => join("slices", s.id)), ...(manifest.personal ? ["personal"] : [])].filter((dir) => !existsSync(join(abs, dir)));
+  // Everything is read once before the first file changes here.
+  const parts = [
+    ...manifest.slices.filter((s) => s?.id).map((s) => ({ dir: join("slices", s.id), files: s.files, here: projectSliceDir(home, s.id) })),
+    ...(manifest.personal ? [{ dir: "personal", files: manifest.personalFiles, here: userMentalDir(home) }] : []),
+  ];
+  const missing = [];
+  try {
+    for (const { dir, files, here } of parts) {
+      const records = listPackedOkfFiles(join(abs, dir), { strict: true });
+      for (const file of records.values()) accessSync(file, constants.R_OK);
+      // A backup from Mental 0.17.3 or older does not say how many records it had.
+      const short = Number.isInteger(files) ? records.size < files : replace && records.size === 0 && listPackedOkfFiles(here).size > 0;
+      if (short || !existsSync(join(abs, dir))) missing.push(Number.isInteger(files) ? `${dir} (${records.size} of ${files} records)` : dir);
+    }
+  } catch (err) {
+    return { ok: false, error: { code: "read", message: `Nothing was restored, because the backup cannot be read: ${err instanceof Error ? err.message : err}` } };
+  }
   if (replace && missing.length) {
-    return { ok: false, error: { code: "usage", message: `This backup is not complete, so --replace would only delete. Missing: ${missing.join(", ")}` } };
+    return { ok: false, error: { code: "usage", message: `This backup is not complete, so --replace would only delete. Missing: ${missing.join(", ")}. Without --replace, the records that are there are added.` } };
   }
   if (!dryRun) claimHere({ home, env, cwd });
 
@@ -165,6 +181,7 @@ function restoreFrom({ home, abs, cwd, replace, dryRun, env }) {
       dryRun: Boolean(dryRun),
       slices: rows,
       personal,
+      ...(missing.length ? { missing } : {}),
     },
   };
 }

@@ -22,7 +22,7 @@ export function cmdRestore(args, io = {}) {
   return 0;
 }
 
-/** @param {{ from: string, dryRun?: boolean, slices: Array<object>, personal: object | null }} data */
+/** @param {{ from: string, dryRun?: boolean, slices: Array<object>, personal: object | null, missing?: string[] }} data */
 function formatRestore(data) {
   const line = (label, r) => {
     const bits = [`${r.wrote ?? 0} new/newer`];
@@ -38,5 +38,6 @@ function formatRestore(data) {
   ]);
   if (data.personal) rows.push(line("personal", data.personal));
   const head = data.dryRun ? `restore preview (nothing written) <- ${data.from}` : `restore <- ${data.from}`;
+  if (data.missing) rows.push(`  This backup is not complete. Missing: ${data.missing.join(", ")}`);
   return [head, ...(rows.length ? rows : ["  (nothing)"])].join("\n");
 }

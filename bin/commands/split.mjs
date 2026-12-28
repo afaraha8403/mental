@@ -59,6 +59,10 @@ export function cmdSplit(args, io = {}) {
 
   const origin = getRemoteUrl(gitRoot, "origin", { env });
   const split = splitBinding({ home, gitRoot, origin });
+  if (!split.ok) {
+    printResult(stdout, args, false, undefined, { code: split.code, message: split.message });
+    return 1;
+  }
   const dest = split.dest;
   if (copy && fromRoot) copyOkfTree(fromRoot, dest);
   ensureSkeleton(dest, { name: bundleName(dest, split.id) });
