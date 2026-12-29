@@ -74,6 +74,7 @@ export const feedNote = (key: string, extra: object = {}) => ({
   title: `Title ${key}`,
   status: null,
   at: '2026-03-02T10:00:00.000Z',
+  written_at: Date.UTC(2026, 2, 2, 10),
   tags: [],
   topic: null,
   excerpt: `Text of ${key}`,

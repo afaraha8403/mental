@@ -30,11 +30,20 @@ const JOURNAL_TIME = /^(\d{1,2}):(\d\d)\s*[—–-]\s+(?=\S)/;
 /** The title without the time that the CLI writes in front of a journal entry. */
 export const noteTitle = (n: NoteRow): string => (n.kind === 'hop' ? n.title.replace(JOURNAL_TIME, '') : n.title);
 
-/** The day of a note where it was written, as a local time. A journal entry says only its day, which must not move with the time zone. */
+const HOUR = 60 * 60 * 1000;
+
+/**
+ * The day of a note where it was written, as a local time. A journal entry has only a day and the clock of its
+ * writer. When that is later than its sync, the writer is in another time zone, some whole hours ahead.
+ */
 export function noteDay(n: NoteRow): number {
   if (n.at.length !== 10) return Date.parse(n.at);
   const [, h = '0', m = '0'] = JOURNAL_TIME.exec(n.title) ?? [];
-  return new Date(`${n.at}T${h.padStart(2, '0')}:${m}`).getTime() || new Date(`${n.at}T00:00`).getTime();
+  const clock = `${n.at}T${h.padStart(2, '0')}:${m}`;
+  const at = new Date(clock).getTime() || new Date(`${n.at}T00:00`).getTime();
+  // The server gives the clock as UTC when the sync was long after the day, and then it says nothing.
+  const ahead = n.written_at === Date.parse(`${clock}Z`) ? 0 : at - n.written_at;
+  return ahead > HOUR / 12 ? at - Math.ceil(ahead / HOUR) * HOUR : at;
 }
 
 const hasClock = (n: NoteRow) => n.at.length !== 10 || JOURNAL_TIME.test(n.title);

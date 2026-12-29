@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { hostOf } from '../src/icons';
+import { noteDay } from '../src/notes';
 import { RepoPicture } from '../src/people';
 import { lastWeek } from '../src/week';
 import { fail, feed, feedNote, HOME, ME, mockApi, NOW, ok, PROJECTS, renderAt, REPOSITORIES, repositoryList, signedIn, stubMedia } from './helpers';
@@ -170,6 +171,20 @@ describe('Home', () => {
     expect(block('What happened').getByText('Title a')).toBeInTheDocument();
     expect(within(block('Notes in the last 7 days').getByRole('list')).getAllByRole('listitem').at(-1)).toHaveTextContent('1Today');
     expect(block('Repositories').getByRole('link', { name: /mental/ })).toHaveAttribute('href', `/repositories/${PROJECT}`);
+  });
+});
+
+describe('the time of a journal entry', () => {
+  const entry = (title: string, written: number) => new Date(noteDay(feedNote('j', { kind: 'hop', at: '2026-12-29', title, written_at: written })));
+
+  it('is not later than its sync when the writer is in another time zone', () => {
+    expect(entry('19:56 — Backfilled', new Date(2026, 11, 29, 15, 22).getTime())).toEqual(new Date(2026, 11, 29, 14, 56));
+  });
+
+  it('is the clock of the entry when it was synced after that, or when nobody knows the sync', () => {
+    const clock = new Date(2026, 11, 29, 19, 56);
+    expect(entry('19:56 — Shipped', clock.getTime() + 40_000)).toEqual(clock);
+    expect(entry('19:56 — Shipped', Date.UTC(2026, 11, 29, 19, 56))).toEqual(clock);
   });
 });
 
