@@ -983,6 +983,8 @@ describe("Mental Pro onboarding end to end", { concurrency: false }, () => {
     assert.equal(new URL(page.url()).pathname, "/");
     await page.getByRole("heading", { name: "Get started", level: 2 }).waitFor();
     await page.getByText("0 of 3 steps done.").waitFor();
+    await page.getByRole("button", { name: "Copy prompt" }).waitFor();
+    await page.getByRole("tab", { name: "By hand" }).click();
     assert.equal(await page.getByRole("heading", { level: 3 }).count(), 3);
     assert.equal(await page.getByText("npm i -g github:afaraha8403/mental").count(), 1);
     assert.equal(await page.getByRole("button", { name: "Request access" }).count(), 1, "one button");
