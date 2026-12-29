@@ -26,7 +26,7 @@ describe('/device', () => {
     expect(api.count('GET', lookupPath)).toBe(1);
     expect(screen.getByText('203.0.113.0/24')).toBeInTheDocument();
     expect(screen.getByText(/Canada \(CA\)/)).toBeInTheDocument();
-    expect(screen.getByText('linux')).toBeInTheDocument();
+    expect(screen.getByText('Linux')).toBeInTheDocument();
     expect(screen.getByRole('note')).toHaveTextContent(
       'Only approve if you just ran mental auth login on this device yourself.',
     );

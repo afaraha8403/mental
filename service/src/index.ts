@@ -11,7 +11,9 @@ import { dashRevokeAllDevices, deviceRevokeAll, markNoticeRead } from "./identit
 import { logged, note } from "./log";
 import { isDevMode, readOutbox } from "./mail";
 import { github } from "./platform-github";
-import { dashNotes, dashShare, teamNotes } from "./notes";
+import { dashFeed, dashHome } from "./home";
+import { dashIcon, putIcon } from "./icons";
+import { dashNote, dashNotes, dashShare, teamNote } from "./notes";
 import * as projects from "./projects";
 import { dashRepositories, installApp, refreshRepositories } from "./repositories";
 import { rotate } from "./rotation";
@@ -36,7 +38,9 @@ const ROUTES: Route[] = [
   { method: "GET", pattern: "/auth/github/start", handler: (ctx) => startSignIn(ctx, github(ctx.env)) },
   { method: "GET", pattern: "/auth/github/callback", handler: (ctx) => finishSignIn(ctx, github(ctx.env)) },
 
-  { method: "GET", pattern: "/v1/dash/me", handler: dash.dashMe },
+  { method: "GET", pattern: "/v1/dash/me", handler: (ctx) => dash.dashMe(ctx, github(ctx.env)) },
+  { method: "GET", pattern: "/v1/dash/home", handler: (ctx) => dashHome(ctx, github(ctx.env)) },
+  { method: "GET", pattern: "/v1/dash/notes", handler: (ctx) => dashFeed(ctx, github(ctx.env)) },
   { method: "POST", pattern: "/v1/pro/access-request", handler: requestAccess },
   { method: "GET", pattern: "/v1/dash/device", handler: device.dashDevice },
   { method: "POST", pattern: "/v1/dash/device/approve", handler: device.dashApprove },
@@ -49,7 +53,7 @@ const ROUTES: Route[] = [
   { method: "POST", pattern: "/v1/dash/repositories/refresh", handler: (ctx) => refreshRepositories(ctx, github(ctx.env)) },
   { method: "GET", pattern: "/v1/dash/repositories/install", handler: (ctx) => installApp(ctx, github(ctx.env)) },
   { method: "GET", pattern: "/v1/dash/repositories/:id/team", handler: (ctx) => teamSync.teamState(ctx, github(ctx.env)) },
-  { method: "GET", pattern: "/v1/dash/repositories/:id/team/notes", handler: (ctx) => teamNotes(ctx, github(ctx.env)) },
+  { method: "GET", pattern: "/v1/dash/repositories/:id/team/note", handler: (ctx) => teamNote(ctx, github(ctx.env)) },
   { method: "POST", pattern: "/v1/dash/repositories/:id/team/share", handler: (ctx) => dashShare(ctx, github(ctx.env)) },
   { method: "POST", pattern: "/v1/dash/repositories/:id/team/on", handler: (ctx) => teamSync.turnOn(ctx, github(ctx.env)) },
   { method: "POST", pattern: "/v1/dash/repositories/:id/team/off", handler: (ctx) => teamSync.turnOff(ctx, github(ctx.env)) },
@@ -59,6 +63,8 @@ const ROUTES: Route[] = [
   { method: "POST", pattern: "/v1/dash/repositories/:id/team/people/:acc/remove", handler: (ctx) => teamSync.removePerson(ctx, github(ctx.env)) },
   { method: "POST", pattern: "/v1/dash/repositories/:id/team/people/:acc/let-back", handler: (ctx) => teamSync.letBack(ctx, github(ctx.env)) },
   { method: "GET", pattern: "/v1/dash/projects/:id/notes", handler: dashNotes },
+  { method: "GET", pattern: "/v1/dash/projects/:id/note", handler: dashNote },
+  { method: "GET", pattern: "/v1/dash/projects/:id/icon", handler: dashIcon },
   { method: "POST", pattern: "/v1/dash/projects/:id/delete", handler: projects.dashDeleteProject },
   { method: "GET", pattern: "/v1/dash/export", handler: dashExport },
   { method: "POST", pattern: "/v1/dash/account/delete", handler: dash.dashDeleteAccount },
@@ -76,6 +82,7 @@ const ROUTES: Route[] = [
   { method: "GET", pattern: "/v1/projects", handler: projects.listProjects },
   { method: "POST", pattern: "/v1/projects", handler: projects.createProject },
   { method: "GET", pattern: "/v1/projects/:id", handler: projects.getProject },
+  { method: "PUT", pattern: "/v1/projects/:id/icon", handler: putIcon },
   { method: "POST", pattern: "/v1/projects/:id/origins", handler: projects.addOrigin },
   { method: "DELETE", pattern: "/v1/projects/:id/origins", handler: projects.removeOrigin },
   { method: "POST", pattern: "/v1/spaces/:projectId/push", handler: spaces.push },
@@ -192,7 +199,7 @@ const CSP = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self'",
-  "img-src 'self' data:",
+  "img-src 'self' data: https://avatars.githubusercontent.com",
   "font-src 'self'",
   "connect-src 'self'",
   "object-src 'none'",
@@ -204,7 +211,7 @@ const CSP = [
 /** Adds the security headers every response carries, whatever produced it. */
 function withSecurityHeaders(res: Response): Response {
   const out = new Response(res.body, res);
-  out.headers.set("Content-Security-Policy", CSP);
+  if (!out.headers.has("Content-Security-Policy")) out.headers.set("Content-Security-Policy", CSP);
   out.headers.set("X-Content-Type-Options", "nosniff");
   out.headers.set("X-Frame-Options", "DENY");
   out.headers.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains");

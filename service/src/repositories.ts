@@ -2,6 +2,7 @@ import { type Ctx, requireSession, shield } from "./auth";
 import { withUserToken } from "./connections";
 import { newId } from "./crypto";
 import { ApiError, ok } from "./http";
+import { iconsFor } from "./icons";
 import { note } from "./log";
 import { type CodePlatform, type Permission, PlatformError, type PlatformList } from "./platform";
 import { ANSWERED, frozenAfter, linkProjects } from "./repo-access";
@@ -33,6 +34,12 @@ export interface RepositoryRow {
   /** Null for a project whose repository Mental has not seen on the platform. */
   id: string | null;
   name: string;
+  /** The profile picture of the owner. Null when Mental has not seen the repository on the platform. */
+  avatar: string | null;
+  /** The icon that the CLI found in the repository. */
+  icon: string | null;
+  /** Where the code is, as `host/path`. Null for a project without a remote. */
+  origin: string | null;
   /** Null when the project is not a repository on this platform, so the app cannot be installed there. */
   app: "installed" | "suspended" | "not_installed" | null;
   permission: Permission | null;
@@ -150,10 +157,11 @@ async function listAnswer(ctx: Ctx, platform: CodePlatform, maxAgeMs: number): P
 
 /** The repositories the person can reach, and their own projects, by name. */
 async function rows(env: Env, platform: CodePlatform, accountId: string): Promise<RepositoryRow[]> {
+  const icon = await iconsFor(env, accountId);
   const [, reachable, projects] = await env.DB.batch([
     linkProjects(env, platform, accountId),
     env.DB.prepare(
-      `SELECT r.id, r.full_name, r.archived, r.frozen_reason, a.permission,
+      `SELECT r.id, r.full_name, r.owner_id, r.archived, r.frozen_reason, a.permission,
          CASE WHEN i.installation_id IS NULL THEN 'not_installed' WHEN i.suspended_at IS NOT NULL THEN 'suspended' ELSE 'installed' END AS app,
          CASE WHEN t.repository_id IS NOT NULL THEN CASE m.status WHEN 'joined' THEN 'joined' WHEN 'removed' THEN 'removed' ELSE 'on' END END AS team
        FROM repo_access a CROSS JOIN repositories r ON r.id = a.repository_id
@@ -163,24 +171,25 @@ async function rows(env: Env, platform: CodePlatform, accountId: string): Promis
        WHERE a.account_id = ? AND a.permission != 'none' AND a.checked_at > COALESCE(r.invalidated_at, 0) AND r.provider = ? AND r.host = ?`,
     ).bind(accountId, platform.provider, platform.host),
     env.DB.prepare(
-      `SELECT p.id, p.name, p.repository_id, r.frozen_reason, (SELECT m.repository_id FROM memberships m WHERE m.repository_id = p.repository_id AND m.account_id = p.owner_id) AS take_back, (SELECT MIN(origin_norm) FROM project_origins o WHERE o.project_id = p.id) AS origin
+      `SELECT p.id, p.name, p.repository_id, r.owner_id, r.frozen_reason, (SELECT m.repository_id FROM memberships m WHERE m.repository_id = p.repository_id AND m.account_id = p.owner_id) AS take_back, (SELECT MIN(origin_norm) FROM project_origins o WHERE o.project_id = p.id) AS origin
        FROM projects p LEFT JOIN repositories r ON r.id = p.repository_id WHERE p.owner_type = 'account' AND p.owner_id = ? AND p.deleted_at IS NULL ORDER BY p.created_at, p.id`,
     ).bind(accountId),
   ]);
   const out = new Map<string, RepositoryRow>();
-  for (const r of reachable.results as { id: string; full_name: string; archived: number; frozen_reason: string | null; permission: Permission; app: RepositoryRow["app"]; team: RepositoryRow["team"] }[]) {
-    out.set(r.id, { id: r.id, name: r.full_name, app: r.app, permission: r.permission, archived: r.archived === 1, frozen: r.frozen_reason, team: r.team, project: null, take_back: null });
+  for (const r of reachable.results as { id: string; full_name: string; owner_id: string; archived: number; frozen_reason: string | null; permission: Permission; app: RepositoryRow["app"]; team: RepositoryRow["team"] }[]) {
+    out.set(r.id, { id: r.id, name: r.full_name, avatar: platform.avatarUrl(r.owner_id), icon: icon({ repository: r.id }), origin: `${platform.host}/${r.full_name}`, app: r.app, permission: r.permission, archived: r.archived === 1, frozen: r.frozen_reason, team: r.team, project: null, take_back: null });
   }
-  for (const p of projects.results as { id: string; name: string; repository_id: string | null; frozen_reason: string | null; origin: string | null; take_back: string | null }[]) {
+  for (const p of projects.results as { id: string; name: string; repository_id: string | null; owner_id: string | null; frozen_reason: string | null; origin: string | null; take_back: string | null }[]) {
     const project = { id: p.id, name: p.name };
     const row = p.repository_id === null ? undefined : out.get(p.repository_id);
     if (row && !row.project) {
       row.project = project;
+      row.icon = icon({ project: p.id, repository: p.repository_id });
       row.take_back = p.take_back;
       continue;
     }
     const here = p.origin?.startsWith(`${platform.host}/`) ? p.origin.slice(platform.host.length + 1) : null;
-    out.set(p.id, { id: null, name: here ?? p.name, app: here ? "not_installed" : null, permission: null, archived: false, frozen: p.frozen_reason, team: null, project, take_back: p.take_back });
+    out.set(p.id, { id: null, name: here ?? p.name, avatar: p.owner_id ? platform.avatarUrl(p.owner_id) : null, icon: icon({ project: p.id, repository: p.repository_id }), origin: p.origin, app: here ? "not_installed" : null, permission: null, archived: false, frozen: p.frozen_reason, team: null, project, take_back: p.take_back });
   }
   return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
 }

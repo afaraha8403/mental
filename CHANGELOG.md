@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Features
+- Mental Pro web app: a new layout and a **Home** page. Home shows what your teammates work on, what happened, what needs an answer, and the last 7 days. The pages are at the top of the screen, or at the bottom on a phone, and the repositories that you sync are one click away from everywhere.
+- Mental Pro web app: read and search your notes. A search looks in the title, the tags and the text of every repository, and of what your teams share. Filter by kind, person, repository, status and tag. The note opens next to the list. The address holds the search, the filters and the note, so Back and bookmarks work.
+- Mental Pro web app: pictures. People have their GitHub picture, repositories have their own icon, and a small mark says whether the code is on GitHub, GitLab or another service. Journal entries, decisions, attention items and notes have the same signs as in the CLI.
+- Mental Pro: `mental sync` finds the icon, logo or favicon that git tracks in the repository and sends it, at most 128 KB, so that the web app can show it. Teammates in the team sync see it, too. It is the only repository file that Mental sends.
+- Mental Pro web app: the Devices page says when each computer was last seen.
 - `mental auth login`, `mental auth logout` and `mental auth status` sign this computer in and out of Mental Pro and show the sign-in, as other CLIs do. `mental login` and `mental logout` stay as short forms.
 - Mental Pro dashboard: "Get started" has a prompt to paste into your coding agent, which then installs, signs in and syncs. The steps by hand say where to run each command, and why the install comes from GitHub. The Repositories page says what "Add repositories" is for, and Settings says that your GitHub name is used when you set no display name.
 - `mental pro report` prints what a person needs to look into a Mental Pro failure: versions, ids, counts, the last sync and the last 60 lines of a new log in the cache folder. It holds no token, email address or note text. The log also records background syncs, which have no screen, and the reason when this computer cannot write a record.

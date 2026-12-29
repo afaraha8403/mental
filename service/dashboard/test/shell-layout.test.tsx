@@ -1,43 +1,63 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { ME, NOW, mockApi, ok, renderAt, REPOSITORIES, signedIn } from './helpers';
+import { feed, feedNote, ME, NOW, mockApi, ok, PROJECTS, renderAt, REPOSITORIES, signedIn } from './helpers';
 
 const proNone = { active: false, source: null, ends_at: null, grace_until: null };
 const meWith = (extra: object = {}) => ok({ ...ME, pro: { active: true, source: 'account', ends_at: null, grace_until: null }, notices: [], ...extra });
 
-describe('mobile menu', () => {
-  it('opens and closes with aria-expanded, closes on Escape with focus back on the button, and closes on navigation', async () => {
+describe('account menu', () => {
+  it('opens and closes with aria-expanded, closes on Escape with focus back on the button, outside and on navigation', async () => {
     mockApi(signedIn);
-    renderAt('/');
-    const button = await screen.findByRole('button', { name: 'Menu' });
+    renderAt('/devices');
+    const button = await screen.findByRole('button', { name: 'Account: ada@example.com' });
     expect(button).toHaveAttribute('aria-expanded', 'false');
-    expect(button).toHaveAttribute('aria-controls');
+    expect(screen.queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument();
 
     await userEvent.click(button);
     expect(button).toHaveAttribute('aria-expanded', 'true');
-    const nav = screen.getByRole('navigation', { name: 'Main' });
-    expect(within(nav).getByRole('link', { name: 'Repositories' })).toHaveFocus();
-
+    await userEvent.tab();
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveFocus();
     await userEvent.keyboard('{Escape}');
     expect(button).toHaveAttribute('aria-expanded', 'false');
     expect(button).toHaveFocus();
 
     await userEvent.click(button);
-    expect(button).toHaveAttribute('aria-expanded', 'true');
-    await userEvent.click(within(nav).getByRole('link', { name: 'Devices' }));
-    expect(await screen.findByRole('heading', { name: 'Devices' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('main'));
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+
+    await userEvent.click(button);
+    await userEvent.click(screen.getByRole('link', { name: 'Settings' }));
+    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument();
     expect(button).toHaveAttribute('aria-expanded', 'false');
   });
+});
 
-  it('marks the current page and keeps the skip link and main landmark', async () => {
+describe('navigation', () => {
+  it('marks where the person is in both rows, and keeps the skip link and main landmark', async () => {
     mockApi(signedIn);
-    renderAt('/repositories/repo_bbbbbbbbbbbbbbbbbbbb/settings');
+    renderAt(`/repositories/${PROJECTS[0]!.id}/settings`);
     const nav = await screen.findByRole('navigation', { name: 'Main' });
-    expect(within(nav).getByRole('link', { name: 'Repositories' })).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getByRole('link', { name: 'Repositories' })).toHaveAttribute('aria-current', 'true');
     expect(within(nav).getByRole('link', { name: 'Devices' })).not.toHaveAttribute('aria-current');
+    const places = await screen.findByRole('navigation', { name: 'Your repositories' });
+    // acme/app has no notes, so it is only on the Repositories page.
+    expect(within(places).getAllByRole('link').map((l) => l.textContent)).toEqual([expect.stringContaining('mental')]);
+    expect(within(places).getByRole('link')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('link', { name: 'Skip to content' })).toHaveAttribute('href', '#main');
     expect(screen.getByRole('main')).toHaveAttribute('id', 'main');
+  });
+
+  it('searches every note from a page without a list, also with the / key', async () => {
+    mockApi({ ...signedIn, 'GET /v1/dash/notes?q=card+limit': feed([feedNote('b')]) });
+    renderAt('/devices');
+    const box = await screen.findByRole('searchbox', { name: 'Search all notes' });
+    await userEvent.keyboard('/');
+    expect(box).toHaveFocus();
+    await userEvent.keyboard('card limit{Enter}');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Notes' })).toBeInTheDocument();
+    expect(await screen.findByRole('searchbox', { name: 'Search notes' })).toHaveValue('card limit');
+    expect(screen.queryByRole('searchbox', { name: 'Search all notes' })).not.toBeInTheDocument();
   });
 });
 

@@ -308,22 +308,132 @@ describe("the lists on the web", () => {
     expect(await sharing()).toEqual({ "notes/a.md": null, "notes/p.md": "private", [hop.key]: null, "notes/left.md": null });
   });
 
-  it("shows the notes of the team with their authors, only to the people who joined", async () => {
+  it("filters and opens the notes of the team, and counts them by person", async () => {
     const { id, ada, ben } = await pair();
+    await ada.note("notes/a.md", `${doc("From Ada")}\n# From Ada\n\nRetries need **jitter**.`, { join: 1 });
+    await ada.note("notes/p.md", doc("Mine"), { join: 1, visibility: "private" });
+    await ben.note("notes/b.md", doc("From Ben"), { join: 1 });
+    for (const p of [ada, ben]) await p.deliver();
+    const team = `repositories/${id}/team`;
+    const feed = async (query: string) => (await list(ben, `notes?in=${ben.project}&${query}`)).body;
+    const titles = async (query: string) => (await feed(query)).notes.map((n: { title: string }) => n.title);
+    expect(await titles("q=JITTER%20retries")).toEqual(["From Ada"]);
+    expect(await titles("q=mine")).toEqual([]);
+    expect(await titles(`by=${ben.id}`)).toEqual(["From Ben"]);
+    expect(await titles(`by=${ada.id}`)).toEqual(["From Ada"]);
+    expect((await list(ben, "notes?in=prj_of_someone_else")).body.notes).toEqual([]);
+    const { summary } = await feed("q=jitter");
+    expect(summary).toMatchObject({ total: 2, kinds: { note: 2 } });
+    expect(summary.people.map((p: { name: string; count: number }) => [p.name, p.count]).sort()).toEqual([[ada.login, 1], [ben.login, 1]].sort());
+
+    const open = (p: Person, author: string, key: string) => list(p, `${team}/note?author=${author}&key=${encodeURIComponent(key)}`);
+    expect((await open(ben, ada.id, "notes/a.md")).body).toMatchObject({ text: "Retries need **jitter**.", note: { title: "From Ada", author: { name: ada.login, me: false } } });
+    expect((await open(ben, ada.id, "notes/p.md")).status).toBe(404);
+    expect((await list(ben, `projects/${ada.project}/note?key=notes/p.md`)).status).toBe(403);
+    await ben.act("leave");
+    expect((await open(ben, ada.id, "notes/a.md")).body.error.code).toBe("team_not_joined");
+  });
+
+  it("brings everything together on the start page: own notes, those of teammates, what is open and who works on what", async () => {
+    const { name, ada, ben } = await pair();
+    const open = (title: string) => `---\ntitle: ${title}\nstatus: open\ntimestamp: ${new Date().toISOString()}\n---\n`;
+    await ada.push({ key: "attention/q.md", kind: "attention", visibility: "team", base: null, body: open("Who owns refunds?"), hash: await sha256(open("Who owns refunds?")), join: 1 });
+    await ada.note("notes/p.md", doc("Mine"), { join: 1, visibility: "private" });
+    await ben.note("notes/b.md", doc("From Ben"), { join: 1 });
+    for (const p of [ada, ben]) await p.deliver();
+    const said = JSON.stringify({ focus: { text: "Refund webhook" }, branch: "refunds", via: "claude-code" });
+    await call(`/v1/spaces/${ada.project}/presence`, { json: { body: said, hash: await sha256(said) }, bearer: ada.device.token });
+
+    const { body } = await list(ben, "home");
+    expect(body.recent.map((n: { title: string; team: string | null; author: { me: boolean } }) => [n.title, n.team, n.author.me])).toEqual([["Who owns refunds?", ada.team, false], ["From Ben", null, true]]);
+    expect(body.open).toMatchObject({ total: 1, notes: [{ title: "Who owns refunds?", repository: { id: ben.project, name } }] });
+    expect(body.repositories).toMatchObject([
+      { id: ben.project, name, origin: `github.com/${name}`, icon: null, total: 2, open: 1, kinds: { attention: 1, note: 1 }, latest: { title: "Who owns refunds?", author: { name: ada.login } }, people: [{ name: ada.login }] },
+    ]);
+    expect(body.working).toMatchObject([{ text: "Refund webhook", branch: "refunds", via: "claude-code", person: { name: ada.login }, repository: { name } }]);
+    // Their own work is not news to them.
+    expect((await list(ada, "home")).body).toMatchObject({ working: [], missing: [] });
+
+    expect((await list(ben, "notes?q=refunds")).body.notes.map((n: { title: string }) => n.title)).toEqual(["Who owns refunds?"]);
+    expect((await list(ben, "notes?q=mine")).body.notes).toEqual([]);
+    const { people } = (await list(ben, `repositories/${ada.team}/team`)).body.team;
+    expect(people.find((p: { me: boolean }) => !p.me)).toMatchObject({ working: { text: "Refund webhook" } });
+
+    await ben.act("leave");
+    const after = (await list(ben, "home")).body;
+    expect([after.recent.length, after.open.total, after.working.length]).toEqual([1, 0, 0]);
+  });
+
+  it("shows the icon of a teammate's repository, but not to a person who left or never came", async () => {
+    const { name, ada, ben } = await pair();
+    const svg = '<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>';
+    const put = (who: typeof ada, project: string, data: unknown) => call(`/v1/projects/${project}/icon`, { method: "PUT", json: { data }, bearer: who.device.token });
+    for (const bad of [btoa("<html><svg></svg></html>"), "no base64!", 7, btoa("\x89PNG\r\n\x1a\n" + "x".repeat(128 * 1024))]) expect((await put(ada, ada.project, bad)).status).toBe(400);
+    expect((await put(ben, ada.project, btoa(svg))).status).toBe(403);
+    expect((await put(ada, ada.project, btoa(svg))).status).toBe(200);
+
+    const iconOf = async (who: typeof ada) => {
+      const [a, b] = [(await list(who, "home")).body.repositories[0].icon, (await list(who, "repositories")).body.repositories.find((r: { name: string }) => r.name === name).icon];
+      expect(a).toBe(b);
+      return a as string | null;
+    };
+    const address = (await iconOf(ben))!;
+    expect(address).toMatch(new RegExp(`^/v1/dash/projects/${ada.project}/icon\\?v=[0-9a-f]{16}$`));
+    const image = await call(address, { cookie: ben.session.cookie });
+    expect([image.status, image.body]).toEqual([200, svg]);
+    expect(image.headers.get("Content-Type")).toBe("image/svg+xml");
+    expect(image.headers.get("Content-Security-Policy")).toBe("default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    expect((await call(address, { cookie: (await signIn()).cookie })).status).toBe(404);
+
+    // An own icon goes first.
+    await put(ben, ben.project, btoa("<svg></svg>"));
+    expect(await iconOf(ben)).toContain(ben.project);
+    await put(ben, ben.project, null);
+    await ben.act("leave");
+    expect(await iconOf(ben)).toBeNull();
+    expect((await call(address, { cookie: ben.session.cookie })).status).toBe(404);
+  });
+
+  it("shows the notes of the team with their authors, only to the people who joined", async () => {
+    const { id, name, ada, ben } = await pair();
     await ada.note("notes/a.md", doc("From Ada"), { join: 1 });
     await ada.note("notes/p.md", doc("Mine"), { join: 1, visibility: "private" });
     await ada.deliver();
     await ben.note("notes/b.md", doc("From Ben"), { join: 1 });
     await ben.deliver();
-    const team = `repositories/${id}/team/notes`;
-    const { body } = await list(ben, team);
-    expect(body.next).toBeNull();
-    expect(body.notes.map((n: { title: string; author: object }) => [n.title, n.author])).toEqual([
-      ["From Ben", { id: ben.id, name: ben.login, me: true }],
-      ["From Ada", { id: ada.id, name: ada.login, me: false }],
+    const { body } = await list(ben, `notes?in=${ben.project}`);
+    expect([body.next, body.missing]).toEqual([null, []]);
+    expect(body.notes.map((n: { title: string; author: object; sharing?: string }) => [n.title, n.author, n.sharing])).toEqual([
+      ["From Ben", { id: ben.id, name: ben.login, avatar: expect.stringContaining("avatars.githubusercontent.com"), me: true }, "team"],
+      ["From Ada", { id: ada.id, name: ada.login, avatar: expect.stringContaining("avatars.githubusercontent.com"), me: false }, undefined],
     ]);
+    // Without the right on GitHub the page says that the notes of the team are missing, and shows the own ones.
+    gh.setPermission(name, ben.login, "read");
+    await run("UPDATE connections SET repositories_at = NULL WHERE account_id = ?", ben.id);
+    await run("DELETE FROM repo_access WHERE account_id = ?", ben.id);
+    const lost = (await list(ben, `notes?in=${ben.project}`)).body;
+    expect(lost.notes.map((n: { title: string }) => n.title)).toEqual(["From Ben"]);
+    expect(lost.missing).toEqual([{ id: ben.project, name, reason: "no_access" }]);
     await ben.act("leave");
-    expect((await list(ben, team)).body.error.code).toBe("team_not_joined");
+    expect((await list(ben, `notes?in=${ben.project}`)).body.missing).toEqual([]);
+  });
+
+  it("goes through the notes of several lists in pages, each note once, also when they have one time", async () => {
+    const { ada, ben } = await pair();
+    const at = (i: number) => `---\ntitle: N${i}\ntimestamp: 2026-03-0${1 + (i % 2)}T10:00:00.000Z\n---\n`;
+    for (const p of [ada, ben]) {
+      await p.push(...(await Promise.all(Array.from({ length: 60 }, async (_, i) => ({ key: `notes/${i}.md`, kind: "note", visibility: "team", base: null, body: at(i), hash: await sha256(at(i)), join: 1 })))));
+      await p.deliver();
+    }
+    const seen: string[] = [];
+    for (let query = ""; ; ) {
+      const { body } = await list(ben, `notes${query}`);
+      seen.push(...body.notes.map((n: { key: string; author: { id: string } }) => `${n.author.id} ${n.key}`));
+      if (body.next === null) break;
+      query = `?before=${body.next}`;
+    }
+    expect([seen.length, new Set(seen).size]).toEqual([120, 120]);
+    expect((await list(ben, "notes?before=x")).status).toBe(400);
   });
 
   it("says what still waits to be shared, and why", async () => {

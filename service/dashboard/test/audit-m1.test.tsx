@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { DEVICE_REQUEST, fail, mockApi, ok, renderAt, signedIn } from './helpers';
@@ -16,7 +16,7 @@ describe('S5 device approval page', () => {
     mockApi({ ...signedIn, ['GET ' + lookup]: ok({ request: DEVICE_REQUEST, viewer_country: 'CA' }) });
     renderAt('/device');
     await openDeviceRequest();
-    expect(await screen.findByText('ada@example.com')).toBeInTheDocument();
+    expect(await within(screen.getByRole('main')).findByText('ada@example.com')).toBeInTheDocument();
     expect(screen.getByText(/Signed in as/)).toBeInTheDocument();
     expect(screen.getByText(/came from another machine/)).toBeInTheDocument();
     expect(screen.queryByText(/differs from your browser/)).not.toBeInTheDocument();

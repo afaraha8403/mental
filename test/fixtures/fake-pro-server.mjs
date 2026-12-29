@@ -386,6 +386,14 @@ export async function startFakeProServer(opts = {}) {
       return respond(res, 200, { ok: true, project: { id, name: p.name, kind: p.kind, owner_type: "account" } });
     }
 
+    const pic = /^\/v1\/projects\/([^/]+)\/icon$/.exec(path);
+    if (method === "PUT" && pic) {
+      const p = state.projects.get(pic[1]);
+      if (p?.ownerId !== dev.accountId) return fail(res, 403, "forbidden");
+      p.icon = body?.data ?? null;
+      return respond(res, 200, { ok: true });
+    }
+
     const m = /^\/v1\/spaces\/([^/]+)\/(push|changes|share|presence)$/.exec(path);
     if (m) {
       const projectId = decodeURIComponent(m[1]);

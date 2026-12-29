@@ -20,9 +20,8 @@ describe('Pro state', () => {
 
   it('shows the source and end date when Pro is active', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ pro: { active: true, source: 'account', ends_at: NOW + 30 * DAY, grace_until: null } }) });
-    renderAt('/devices');
-    const banner = await screen.findByRole('complementary', { name: 'Pro status' });
-    expect(banner).toHaveTextContent(/Pro is active \(preview grant, until .+\)\./);
+    renderAt('/settings/plan');
+    expect(await screen.findByText(/^Pro is active \(preview grant, until .+\)\./)).toBeInTheDocument();
   });
 
   it('says syncing is read-only until the grace date', async () => {
@@ -34,8 +33,8 @@ describe('Pro state', () => {
 
   it('derives the state from entitlements when the server sends no pro field', async () => {
     mockApi(signedIn);
-    renderAt('/devices');
-    expect(await screen.findByRole('complementary', { name: 'Pro status' })).toHaveTextContent('Pro is active (preview grant).');
+    renderAt('/settings/plan');
+    expect(await screen.findByText('Pro is active (preview grant).')).toBeInTheDocument();
   });
 });
 
@@ -57,7 +56,7 @@ describe('notices', () => {
   it('renders each notice with what to do about it on security ones', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ notices }) });
     renderAt('/settings/security');
-    expect(await screen.findByText(/The device “new-laptop” \(linux\) was approved by your device “work-laptop”/)).toBeInTheDocument();
+    expect(await screen.findByText(/The device “new-laptop” \(Linux\) was approved by your device “work-laptop”/)).toBeInTheDocument();
     expect(screen.getByText(/^“old-mac”: This device's credentials were copied/)).toBeInTheDocument();
     expect(screen.getAllByText(/If this wasn’t you,/)).toHaveLength(1);
     expect(screen.getAllByText(/check your GitHub account/)).toHaveLength(2);
@@ -73,9 +72,8 @@ describe('notices', () => {
     ];
     mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ notices: list }) });
     renderAt('/settings/security');
-    expect(await screen.findByText(/The device “unknown-box” \(linux\) was approved from a signed-in browser on network 10\.0\.1\.0\/24 \(DE\)\./)).toBeInTheDocument();
+    expect(await screen.findByText(/The device “unknown-box” \(Linux\) was approved from a signed-in browser on network 10\.0\.1\.0\/24 \(DE\)\./)).toBeInTheDocument();
     expect(screen.getAllByText('Security')).toHaveLength(1);
-    expect(screen.getByRole('region', { name: 'Security notices' })).toHaveTextContent('A security notice needs your attention.');
     const items = within(document.getElementById('notices')!).getAllByRole('listitem');
     expect(items[0]).toHaveTextContent('unknown-box');
     expect(items[1]).toHaveTextContent('Pro ended');
@@ -120,16 +118,16 @@ describe('devices: lineage and revoke', () => {
     mockApi({ ...signedIn, 'GET /v1/dash/devices': ok({ devices: lineage }) });
     renderAt('/devices');
     const parent = (await screen.findByRole('heading', { name: 'work-laptop' })).closest('li')!;
-    expect(within(parent).getByText('Approved in browser')).toBeInTheDocument();
+    expect(within(parent).getByText('Linux · approved in a browser')).toBeInTheDocument();
     const child = screen.getByRole('heading', { name: 'child-one' }).closest('li')!;
-    expect(within(child).getByText('Approved by work-laptop')).toBeInTheDocument();
+    expect(within(child).getByText('Linux · approved by work-laptop')).toBeInTheDocument();
   });
 
   it('lists live children unchecked, and sends exactly the checked ones as `also`', async () => {
     const api = mockApi({ ...signedIn, 'GET /v1/dash/devices': ok({ devices: lineage }), [`POST /v1/dash/devices/${A}/revoke`]: ok() });
     renderAt('/devices');
     await userEvent.click(within((await screen.findByRole('heading', { name: 'work-laptop' })).closest('li')!).getByRole('button', { name: /^Revoke/ }));
-    const group = screen.getByRole('group', { name: 'Confirm revoking work-laptop' });
+    const group = screen.getByRole('dialog', { name: 'Revoke work-laptop' });
     const boxes = within(group).getAllByRole('checkbox');
     // The revoked child (old-mac) is not offered.
     expect(boxes.map((b) => b.closest('label')!.textContent)).toEqual([expect.stringContaining('child-one'), expect.stringContaining('child-two')]);
@@ -154,7 +152,7 @@ describe('devices: lineage and revoke', () => {
     renderAt('/devices');
     expect(await screen.findByText(/every machine must run/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Revoke all devices' }));
-    const submit = screen.getByRole('button', { name: 'Revoke all devices' });
+    const submit = within(screen.getByRole('dialog')).getByRole('button', { name: 'Revoke all devices' });
     expect(submit).toBeDisabled();
     const input = screen.getByLabelText('Type REVOKE ALL to confirm');
     await userEvent.type(input, 'revoke all');
@@ -173,7 +171,20 @@ describe('devices: lineage and revoke', () => {
     renderAt('/devices');
     await userEvent.click(await screen.findByRole('button', { name: 'Revoke all devices' }));
     await userEvent.type(screen.getByLabelText('Type REVOKE ALL to confirm'), 'REVOKE ALL');
-    await userEvent.click(screen.getByRole('button', { name: 'Revoke all devices' }));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Revoke all devices' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('We could not revoke your devices');
+  });
+});
+
+describe('a computer that this browser connected', () => {
+  it('is a calm line that Dismiss puts away', async () => {
+    let list: object[] = [{ id: 'n9', kind: 'device.approved_in_browser', at: NOW - 60_000, by_this_session: true, detail: { device_name: 'desk' } }];
+    const api = mockApi({ ...signedIn, 'GET /v1/dash/me': () => meWith({ notices: list }), 'POST /v1/dash/notices/n9/read': () => ((list = []), ok()) });
+    renderAt('/devices');
+    const line = await screen.findByRole('region', { name: 'New computer' });
+    expect(line).toHaveTextContent('New computer desk connected from this browser. Not you? Review');
+    await userEvent.click(within(line).getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'New computer' })).not.toBeInTheDocument());
+    expect(api.count('POST', '/v1/dash/notices/n9/read')).toBe(1);
   });
 });

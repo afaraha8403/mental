@@ -302,6 +302,7 @@ export function github(env: Env): CodePlatform {
     provider: "github",
     host: "github.com",
     configured: Boolean(env.GITHUB_APP_CLIENT_ID && env.GITHUB_APP_CLIENT_SECRET && env.GITHUB_TOKEN_KEY),
+    avatarUrl: (id) => `https://avatars.githubusercontent.com/u/${encodeURIComponent(id)}?s=96&v=4`,
     startSignIn(state, challenge) {
       const url = new URL("/login/oauth/authorize", githubBases(env).web);
       url.searchParams.set("client_id", env.GITHUB_APP_CLIENT_ID ?? "");

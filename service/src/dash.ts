@@ -2,6 +2,7 @@ import { openAccessRequest } from "./access";
 import { type Ctx, clearedSessionCookie, okWithCookie, requireSession } from "./auth";
 import { accountPro } from "./entitlements";
 import { ApiError, ok, readJson, readText, requireString } from "./http";
+import type { CodePlatform } from "./platform";
 import { liveDevicesAmong, parseAlso, revokeDevices, unreadNotices } from "./identity";
 import { spaceStub } from "./spaces";
 import { withdrawAll } from "./team-sync";
@@ -10,10 +11,10 @@ import { withdrawAll } from "./team-sync";
  * GET /v1/dash/me: the account, its addresses, entitlements and Pro state (`pro: { active, source, ends_at, grace_until }`).
  * `repository_pro` lists the repositories (`{ id, name }`) with an active plan of their own that the person can push to, as far as Mental knows now.
  */
-export async function dashMe(ctx: Ctx): Promise<Response> {
+export async function dashMe(ctx: Ctx, platform: CodePlatform): Promise<Response> {
   const { accountId, sessionHash } = await requireSession(ctx);
   const [account, emails, entitlements, repositories] = await ctx.env.DB.batch([
-    ctx.env.DB.prepare("SELECT id, display_name, (SELECT login FROM connections WHERE account_id = accounts.id AND provider = 'github' AND host = 'github.com') AS github_login FROM accounts WHERE id = ?").bind(accountId),
+    ctx.env.DB.prepare("SELECT a.id, a.display_name, k.login, k.provider_user_id FROM accounts a LEFT JOIN connections k ON k.account_id = a.id AND k.provider = ?2 AND k.host = ?3 WHERE a.id = ?1").bind(accountId, platform.provider, platform.host),
     ctx.env.DB.prepare(
       "SELECT email_norm AS email, verified_at, is_primary FROM account_emails WHERE account_id = ? ORDER BY is_primary DESC, email_norm",
     ).bind(accountId),
@@ -28,10 +29,10 @@ export async function dashMe(ctx: Ctx): Promise<Response> {
        ORDER BY r.full_name`,
     ).bind(accountId, Date.now()),
   ]);
-  const { github_login: githubLogin, ...row } = account.results[0] as { id: string; display_name: string | null; github_login: string | null };
+  const { login, provider_user_id: userId, ...row } = account.results[0] as { id: string; display_name: string | null; login: string | null; provider_user_id: string | null };
   return ok({
     account: { ...row, emails: emails.results },
-    github: githubLogin ? { login: githubLogin } : null,
+    github: login && userId ? { login, avatar: platform.avatarUrl(userId) } : null,
     entitlements: entitlements.results,
     notices: await unreadNotices(ctx.env, accountId, sessionHash),
     pro: await accountPro(ctx.env, accountId),
@@ -65,11 +66,12 @@ export async function dashRevokeAllSessions(ctx: Ctx): Promise<Response> {
  * with the device that approved it (`approved_by_device_id`, `approved_by_name`;
  * null for a browser approval), the ids of the devices it approved (`children`)
  * and `cloned_at` (set when a copy of its token was caught; null otherwise).
+ * `last_seen_at` is when it last used its token, to within ten minutes, or null.
  */
 export async function dashDevices(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireSession(ctx);
   const { results } = await ctx.env.DB.prepare(
-    `SELECT d.id, d.name, d.platform, d.created_at, d.revoked_at, d.cloned_at, d.approved_by_device_id, p.name AS approved_by_name
+    `SELECT d.id, d.name, d.platform, d.created_at, d.revoked_at, d.cloned_at, d.last_seen_at, d.approved_by_device_id, p.name AS approved_by_name
      FROM devices d LEFT JOIN devices p ON p.id = d.approved_by_device_id
      WHERE d.account_id = ? ORDER BY d.created_at DESC, d.id`,
   )

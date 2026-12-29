@@ -46,8 +46,9 @@ Open **Devices** at `https://app.getmental.dev/devices` to manage paired compute
 
 ![The Devices page showing two connected computers with Rename, Revoke, and Revoke all devices controls](../../website/public/docs/app-devices-light.webp)
 
+- **Last seen:** each card says when Mental last heard from that computer, to within 10 minutes. A time that you cannot explain is a reason to revoke it.
 - **Rename:** click **Rename** on a computer card and enter a name of 1 to 64 characters.
-- **Revoke one computer:** click **Revoke**. If that computer approved other computers with `--approve`, optional checkboxes let you revoke them at the same time. Revoked computers stop syncing at once, keep their local files, and remain visible in the list with a **Revoked** badge.
+- **Revoke one computer:** click **Revoke**. If that computer approved other computers with `--approve`, optional checkboxes let you revoke them at the same time. Revoked computers stop syncing at once, keep their local files, and stay on the page in a closed list with a **Revoked** badge.
 - **Sign out from the terminal:** `mental logout` deletes the local profile even if the server cannot revoke the device. If that happens, revoke it under **Devices**. Run `mental logout --all` to revoke every computer on the account. If you are offline, `mental logout --all` fails and keeps your local profile so you can retry.
 
 ## If you lose a laptop

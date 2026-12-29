@@ -7,6 +7,7 @@ import { BACKGROUND_INTERVAL_MS, acquireSyncLock, failedState, readSyncState, re
 import { getRemoteUrl, normalizeOrigin } from "../lib/git.mjs";
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { createProClient, formatGraceDate, ProError, resolveStoredServer } from "../lib/pro-client.mjs";
+import { syncIcon } from "../lib/pro-icon.mjs";
 import { proLog } from "../lib/pro-log.mjs";
 import { linkPersonal, linkRepoByOrigin, verifyProject } from "../lib/pro-link.mjs";
 import { RESTORED_DELETED, syncHops } from "../lib/pro-sync.mjs";
@@ -57,6 +58,7 @@ export function formatSync(d) {
   if (d.deletesHeld) lines.push(`${d.deletesHeld} delete(s) held back, not sent. Run \`mental sync --confirm-deletes\` if you meant to delete them.`);
   if (d.pullDeletesHeld) lines.push(`pull_deletes_held: ${d.pullDeletesHeld} delete(s) from other devices not applied here. Run \`mental sync --confirm-deletes\` to apply them (the files move to conflicts/deleted/).`);
   if (d.peers && (d.peers.written || d.peers.removed)) lines.push(`teammates: ${d.peers.written} record(s) stored, ${d.peers.removed} removed (read-only cache outside your project files)`);
+  if (d.icon) lines.push(`repository picture: ${d.icon}`);
   lines.push(...teamLines(d.team));
   if (d.rejected) lines.push(`rejected by server or invalid: ${d.rejected}`);
   for (const x of (d.rejectedRecords ?? []).slice(0, 20)) lines.push(`rejected ${x.key} (${x.reason})`);
@@ -159,7 +161,7 @@ export async function cmdSync(args, io = {}) {
     const age = Date.now() - Date.parse(prev?.fullAt ?? "");
     const full = !background || !(age >= 0 && age < FULL_CHECK_MS);
     /** @type {import("../lib/pro-run.mjs").SyncState} */
-    let state = { at: new Date().toISOString(), mode: background ? "background" : "foreground", ok: false, error: null, serverProjectId: target.serverProjectId, pushed: 0, pulled: 0, rejected: 0, held: [], heldRecords: [], deletesHeld: 0, pullDeletesHeld: 0, rejectedRecords: [], quotaExceeded: { count: 0, keys: [] }, partial: null, fullAt: prev?.fullAt ?? null };
+    let state = { at: new Date().toISOString(), mode: background ? "background" : "foreground", ok: false, error: null, serverProjectId: target.serverProjectId, pushed: 0, pulled: 0, rejected: 0, held: [], heldRecords: [], deletesHeld: 0, pullDeletesHeld: 0, rejectedRecords: [], quotaExceeded: { count: 0, keys: [] }, partial: null, fullAt: prev?.fullAt ?? null, icon: prev?.serverProjectId === target.serverProjectId ? (prev?.icon ?? null) : null };
     /** @param {ProError} err */
     const failRun = (err, stack = undefined) => {
       writeSyncState(home, localId, env, failedState(prev, state, err));
@@ -223,11 +225,15 @@ export async function cmdSync(args, io = {}) {
       }
       state.serverProjectId = serverProjectId;
       const r = await syncLinkedProject({ home, env, client, target, serverProjectId, lock, confirmDeletes, acceptDeletes, keepRestored, background, full });
-      state = { ...state, ok: true, pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, held: r.held, heldRecords: r.heldRecords, deletesHeld: r.deletesHeld, pullDeletesHeld: r.pullDeletesHeld, rejectedRecords: r.rejectedRecords, records: r.records, quotaExceeded: r.quotaExceeded, partial: r.partial, paused: r.paused, fullAt: full ? state.at : state.fullAt };
+      // The same rhythm as the check of every file: always by hand, once a day in the background.
+      const icon = full && !target.personal && target.where.gitRoot
+        ? await syncIcon({ gitRoot: target.where.gitRoot, env, client, serverProjectId, sent: serverProjectId === prev?.serverProjectId ? state.icon : null })
+        : { sent: state.icon, path: null };
+      state = { ...state, icon: icon.sent, ok: true, pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, held: r.held, heldRecords: r.heldRecords, deletesHeld: r.deletesHeld, pullDeletesHeld: r.pullDeletesHeld, rejectedRecords: r.rejectedRecords, records: r.records, quotaExceeded: r.quotaExceeded, partial: r.partial, paused: r.paused, fullAt: full ? state.at : state.fullAt };
       writeSyncState(home, localId, env, state);
       log({ event: "sync", ok: true, project: serverProjectId, linked, pushed: r.pushed, pulled: r.pulled, rejected: r.rejected, held: r.held.length + r.heldRecords.length, deletes_held: r.deletesHeld + r.pullDeletesHeld, partial: r.partial ?? undefined, paused: r.paused?.reason, ms: Date.now() - Date.parse(state.at) });
       await refreshPro();
-      printResult(stdout, { ...args, warnings }, true, { project: { id: localId, name: target.name, serverProjectId }, linked, ...syncReport(r), profile }, undefined, formatSync);
+      printResult(stdout, { ...args, warnings }, true, { project: { id: localId, name: target.name, serverProjectId }, linked, ...syncReport(r), ...(icon.path ? { icon: icon.path } : {}), profile }, undefined, formatSync);
       return 0;
     } catch (error) {
       // A failure on this computer (a full disk) is reported and recorded like one of the server's.

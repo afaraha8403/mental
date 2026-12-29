@@ -32,7 +32,7 @@ export function SignIn({ returnTo }: { returnTo: string }) {
   const deleted = new URLSearchParams(search).get('deleted');
   return (
     <section className="card narrow">
-      <PageHeader title="Sign in" eyebrow="Mental Pro" />
+      <PageHeader title="Sign in" eyebrow="Mental Pro" description="Your Mental notes on all your computers, and shared with the people who work on the same repository." />
       {deleted && (
         <Notice tone="success">
           {deleted === 'soon' ? 'Your account is closed. We could not delete all of its data right away. We try again every hour until it is done.' : 'Your account and its data were deleted.'}
@@ -76,6 +76,7 @@ export function GitHubDone() {
       <p role="alert">{known.text}</p>
       <div className="actions">
         <Link to="/" className="btn">
+          {icons.back}
           Back to Mental
         </Link>
       </div>

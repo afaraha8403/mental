@@ -1,25 +1,26 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { fail, ME, mockApi, NOW, ok, PROJECTS, renderAt, REPOSITORIES, repositoryList, signedIn } from './helpers';
+import { fail, ME, mockApi, NOW, EMPTY_HOME, ok, PROJECTS, renderAt, REPOSITORIES, repositoryList, signedIn } from './helpers';
 
 const REPO = REPOSITORIES[1]!;
 const PROJECT = PROJECTS[0]!.id;
-const NOTES = `GET /v1/dash/projects/${PROJECT}/notes`;
-const note = (i: number, extra: object = {}) => ({ key: `notes/n${i}.md`, kind: 'note', title: `Note ${i}`, status: null, at: '2026-03-02T10:00:00.000Z', ...extra });
-const withRepo = (extra: object, list: object = {}) => ({ ...signedIn, 'GET /v1/dash/repositories': repositoryList([{ ...REPO, ...extra }], list) });
+const withRepo = (extra: object, list: object = {}) => ({ ...signedIn, 'GET /v1/dash/home': ok(EMPTY_HOME), 'GET /v1/dash/repositories': repositoryList([{ ...REPO, ...extra }], list) });
 const main = () => within(screen.getByRole('main'));
-const rows = async () => within(await screen.findByRole('list', { name: 'Repositories' })).getAllByRole('link');
+/** The rows of both lists, first the synced ones. */
+const rows = async () => {
+  await waitFor(() => main().getAllByRole('list'));
+  return main().getAllByRole('list').flatMap((l) => within(l).getAllByRole('link'));
+};
 
 describe('Repositories page', () => {
   it('lists repositories with notes first and links each to its page', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/repositories': repositoryList([REPO, REPOSITORIES[0]!]) });
-    renderAt('/');
+    renderAt('/repositories');
     const links = await rows();
-    expect(links.map((l) => l.textContent)).toEqual(['balacode/mentalYour notes', 'acme/appNo notes yet']);
+    expect(links.map((l) => l.textContent)).toEqual([expect.stringMatching(/balacode\/mental.*1 Notes, .*1 new this week.*synced 1 min.* ago.*You: Title a$/), 'AGitHub: acme/appNo notes yet']);
     expect(links.map((l) => l.getAttribute('href'))).toEqual([`/repositories/${PROJECT}`, `/repositories/${REPO.id}`]);
     expect(screen.getByRole('link', { name: 'Add repositories' })).toHaveAttribute('href', '/v1/dash/repositories/install');
-    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
   });
 
   it('labels what is not as usual', async () => {
@@ -28,44 +29,44 @@ describe('Repositories page', () => {
       'GET /v1/dash/repositories': repositoryList([
         { ...REPO, id: 'repo_1', name: 'a/frozen', frozen: 'new_owner', archived: true },
         { ...REPO, id: 'repo_2', name: 'b/suspended', app: 'suspended' },
-        { id: null, name: 'c/none', app: 'not_installed', permission: null, archived: false, frozen: null, team: null, project: { id: 'prj_1', name: 'c' } },
-        { id: null, name: 'd/lost', app: 'not_installed', permission: null, archived: false, frozen: null, team: null, take_back: 'repo_3', project: { id: 'prj_3', name: 'd' } },
-        { id: null, name: 'folder', app: null, permission: null, archived: false, frozen: null, team: null, project: { id: 'prj_2', name: 'folder' } },
+        { id: null, name: 'c/none', origin: 'github.com/c/none', app: 'not_installed', permission: null, archived: false, frozen: null, team: null, project: { id: 'prj_1', name: 'c' } },
+        { id: null, name: 'd/lost', origin: 'github.com/d/lost', app: 'not_installed', permission: null, archived: false, frozen: null, team: null, take_back: 'repo_3', project: { id: 'prj_3', name: 'd' } },
+        { id: null, name: 'folder', origin: null, app: null, permission: null, archived: false, frozen: null, team: null, project: { id: 'prj_2', name: 'folder' } },
       ]),
     });
-    renderAt('/');
+    renderAt('/repositories');
     expect((await rows()).map((l) => l.textContent)).toEqual([
-      'c/noneYour notesApp not installed',
-      'd/lostYour notesNo access on GitHub',
-      'folderYour notes',
-      'a/frozenNo notes yetTeam sync stoppedArchived',
-      'b/suspendedNo notes yetApp suspended',
+      'NGitHub: c/noneYour notesApp not installed',
+      'LGitHub: d/lostYour notesNo access on GitHub',
+      'FfolderYour notes',
+      'FGitHub: a/frozenNo notes yetTeam sync stoppedArchived',
+      'SGitHub: b/suspendedNo notes yetApp suspended',
     ]);
   });
 
   it('filters a long list by name', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/repositories': repositoryList(Array.from({ length: 12 }, (_, i) => ({ ...REPO, id: `repo_${i}`, name: `acme/r${i}` }))) });
-    renderAt('/');
-    await userEvent.type(await screen.findByRole('searchbox', { name: 'Filter' }), 'R11');
-    expect((await rows()).map((l) => l.textContent)).toEqual(['acme/r11No notes yet']);
-    await userEvent.type(screen.getByRole('searchbox'), 'x');
+    renderAt('/repositories');
+    await userEvent.type(await screen.findByRole('searchbox', { name: 'Find a repository' }), 'R11');
+    expect((await rows()).map((l) => l.textContent)).toEqual(['RGitHub: acme/r11No notes yet']);
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Find a repository' }), 'x');
     expect(main().getByText('No repository matches.')).toHaveAttribute('role', 'status');
   });
 
   it('keeps the filter field while it filters, also when the list got short', async () => {
     const many = Array.from({ length: 10 }, (_, i) => ({ ...REPO, id: `repo_${i}`, name: `acme/r${i}` }));
     mockApi({ ...signedIn, 'GET /v1/dash/repositories': repositoryList(many), 'POST /v1/dash/repositories/refresh': repositoryList(many.slice(0, 9)) });
-    renderAt('/');
-    await userEvent.type(await screen.findByRole('searchbox'), 'r9');
+    renderAt('/repositories');
+    await userEvent.type(await screen.findByRole('searchbox', { name: 'Find a repository' }), 'r9');
     await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     await screen.findByText('No repository matches.');
-    await userEvent.clear(screen.getByRole('searchbox'));
+    await userEvent.clear(screen.getByRole('searchbox', { name: 'Find a repository' }));
     expect(await rows()).toHaveLength(9);
   });
 
   it('says what to do when there is nothing', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/repositories': repositoryList([]) });
-    renderAt('/');
+    renderAt('/repositories');
     expect(await screen.findByRole('heading', { name: 'No repositories yet' })).toBeInTheDocument();
   });
 
@@ -79,10 +80,10 @@ describe('Repositories page', () => {
         return repositoryList([{ ...REPO, name: 'acme/new' }]);
       },
     });
-    renderAt('/');
+    renderAt('/repositories');
     await rows();
     await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
-    await waitFor(async () => expect((await rows()).map((l) => l.textContent)).toEqual(['acme/newNo notes yet']));
+    await waitFor(async () => expect((await rows()).map((l) => l.textContent)).toEqual(['NGitHub: acme/newNo notes yet']));
     await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('We could not refresh the list');
     expect(await rows()).toHaveLength(1);
@@ -99,7 +100,7 @@ describe('Repositories page', () => {
   });
 
   it.each([
-    ['a new GitHub sign-in', { status: 'sign_in_again' }, /Your GitHub sign-in ended.*team sync and repositories that a repository plan pays for can stop/s, 'Sign in with GitHub again', '/auth/github/start?return_to=%2F'],
+    ['a new GitHub sign-in', { status: 'sign_in_again' }, /Your GitHub sign-in ended.*team sync and repositories that a repository plan pays for can stop/s, 'Sign in with GitHub again', '/auth/github/start?return_to=%2Frepositories'],
     [
       'a new single sign-on',
       { problems: [{ owner: 'acme', reason: 'sign_in', url: 'https://github.com/orgs/acme/sso?x=1' }] },
@@ -109,7 +110,7 @@ describe('Repositories page', () => {
     ],
   ])('asks for %s and keeps the known list', async (_what, extra, text, link, href) => {
     mockApi({ ...signedIn, 'GET /v1/dash/repositories': repositoryList(REPOSITORIES, extra) });
-    renderAt('/');
+    renderAt('/repositories');
     expect(await rows()).toHaveLength(2);
     expect(main().getByText(text)).toBeInTheDocument();
     expect(main().getByRole('link', { name: link })).toHaveAttribute('href', href);
@@ -121,7 +122,7 @@ describe('Repositories page', () => {
     ['there are more than fit', { truncated: true }, /more repositories than this list can hold/],
   ])('says so when %s', async (_what, extra, text) => {
     mockApi({ ...signedIn, 'GET /v1/dash/repositories': repositoryList(REPOSITORIES, extra) });
-    renderAt('/');
+    renderAt('/repositories');
     expect(await rows()).toHaveLength(2);
     expect(main().getAllByRole('status').some((n) => text.test(n.textContent!))).toBe(true);
   });
@@ -134,34 +135,6 @@ describe('Repository page', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'acme/app' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'No notes yet' })).toBeInTheDocument();
     expect(screen.getByText('mental sync')).toBeInTheDocument();
-  });
-
-  it('lists my notes as text and loads more', async () => {
-    mockApi({
-      ...signedIn,
-      [NOTES]: ok({ notes: [note(1, { title: '<img src=x onerror=alert(1)>', kind: 'decision', status: 'accepted' }), note(2, { kind: 'hop', at: '2026-03-01' })], next: 7 }),
-      [`${NOTES}?before=7`]: ok({ notes: [note(3)], next: null }),
-    });
-    renderAt(`/repositories/${PROJECT}`);
-    const list = await screen.findByRole('list', { name: 'Notes' });
-    const items = () => within(list).getAllByRole('listitem').map((n) => n.textContent);
-    expect(items()[0]).toMatch(/^<img src=x onerror=alert\(1\)>Decision · .*accepted$/);
-    expect(document.querySelector('main img')).toBeNull();
-    expect(items()[1]).toMatch(/Journal · .*\b1\b.*2026|Journal · .*2026.*\b1\b/);
-    await userEvent.click(screen.getByRole('button', { name: 'Show more' }));
-    await waitFor(() => expect(items()).toHaveLength(3));
-    expect(within(list).getAllByRole('listitem')[2]).toHaveFocus();
-    expect(screen.queryByRole('button', { name: 'Show more' })).not.toBeInTheDocument();
-  });
-
-  it('shows an empty project, and a failed load with a retry', async () => {
-    let up = false;
-    mockApi({ ...signedIn, [NOTES]: () => (up ? ok({ notes: [], next: null }) : fail(500, 'internal')) });
-    renderAt(`/repositories/${PROJECT}`);
-    const retry = await screen.findByRole('button', { name: 'Try again' });
-    up = true;
-    await userEvent.click(retry);
-    expect(await screen.findByRole('heading', { name: 'No notes here yet' })).toBeInTheDocument();
   });
 
   it.each([
@@ -210,7 +183,7 @@ describe('Repository page', () => {
     expect(dialog.getByRole('button', { name: 'Delete synced notes' })).toBeDisabled();
     await userEvent.type(dialog.getByRole('textbox'), 'mental');
     await userEvent.click(dialog.getByRole('button', { name: 'Delete synced notes' }));
-    await waitFor(() => expect(window.location.pathname).toBe('/'));
+    await waitFor(() => expect(window.location.pathname).toBe('/repositories'));
     expect(api.calls.find((c) => c.method === 'POST')!.body).toEqual({ confirm: 'mental' });
   });
 

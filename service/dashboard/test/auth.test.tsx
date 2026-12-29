@@ -39,10 +39,11 @@ describe('navigation and sign out', () => {
   it('shows the nav and calls /auth/logout on Sign out', async () => {
     const api = mockApi({ ...signedIn, 'POST /auth/logout': ok() });
     renderAt('/');
-    await screen.findByRole('heading', { name: 'Repositories' });
+    await screen.findByRole('heading', { name: 'Home' });
     const nav = screen.getByRole('navigation', { name: 'Main' });
-    expect(nav).toHaveTextContent('RepositoriesDevicesSettings');
-    expect(within(nav).getByRole('link', { name: 'Repositories' })).toHaveAttribute('aria-current', 'page');
+    expect(within(nav).getAllByRole('link').map((l) => l.textContent)).toEqual(['Home', 'Notes', 'Repositories', 'Devices'].map((name) => expect.stringContaining(name)));
+    expect(within(nav).getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'page');
+    await userEvent.click(screen.getByRole('button', { name: /^Account/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
     expect(api.count('POST', '/auth/logout')).toBe(1);

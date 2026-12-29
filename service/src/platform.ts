@@ -69,6 +69,8 @@ export interface CodePlatform {
   readonly host: string;
   /** True when this server has the credentials it needs to sign people in. */
   readonly configured: boolean;
+  /** The address of the profile picture of a person or an organization. */
+  avatarUrl(id: string): string;
   /** The platform page that asks the person to authorize Mental, with a PKCE S256 challenge. */
   startSignIn(state: string, challenge: string): URL;
   /** Trades the code of a finished authorization for tokens and reads who signed in. @throws PlatformError */

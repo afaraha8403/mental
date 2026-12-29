@@ -1,9 +1,12 @@
 import { useState } from 'react';
 import { api, type Notice } from '../api';
 import { formatTime, useAction } from '../hooks';
+import { emoji } from '../emoji';
+import { icons } from '../icons';
 import { Link } from '../router';
 import { useSession } from '../session';
 import { Badge, LiveNotice, Section } from '../ui';
+import { platformName } from './Devices';
 
 /** Kinds that may mean someone else got in. They stand out until read. */
 const SECURITY_KINDS = new Set(['device.approved_by_device', 'device.approved_in_browser', 'device.cloned']);
@@ -22,7 +25,7 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 export function noticeText(n: Notice): string {
   const d = n.detail;
   const device = str(d.device_name) || str(d.name);
-  const platform = str(d.platform);
+  const platform = platformName(str(d.platform));
   switch (n.kind) {
     case 'device.approved_by_device': {
       const by = str(d.approved_by_name) || str(d.approver_name);
@@ -58,7 +61,7 @@ function securityAdvice(n: Notice) {
     );
   return (
     <>
-      If this wasn’t you, <Link to="/devices">revoke the device</Link> and sign out of every browser in Settings → Sign-in & security. Then check your GitHub account, because it signs in to Mental.
+      If this wasn’t you, <Link to="/devices">revoke the device</Link> and <Link to="/settings/security">sign out everywhere</Link>. Then check your GitHub account, because it signs in to Mental.
     </>
   );
 }
@@ -68,6 +71,8 @@ function securityAdvice(n: Notice) {
  * unread security notice is a device this browser session approved: then it is a calm line with a review link.
  */
 export function SecurityNoticeBanner({ notices }: { notices: Notice[] }) {
+  const { refresh } = useSession();
+  const { busy, error, run } = useAction();
   const open = notices.filter((n) => !n.read && isSecurityNotice(n));
   if (open.length === 0) return null;
   if (open.every(isOwnApproval)) {
@@ -77,7 +82,17 @@ export function SecurityNoticeBanner({ notices }: { notices: Notice[] }) {
       <section className="calm" aria-label="New computer">
         <p>
           {what} from this browser. Not you? <Link to="/settings/security#notices">Review</Link>
+          {error && <span role="alert"> {error}</span>}
         </p>
+        <button
+          type="button"
+          className="btn quiet small"
+          disabled={busy}
+          onClick={() => void run(() => Promise.all(open.map((n) => api.markNoticeRead(n.id))), 'We could not save that. Try again.').then((ok) => (ok ? refresh() : undefined))}
+        >
+          {icons.close}
+          Dismiss
+        </button>
       </section>
     );
   }
@@ -97,16 +112,30 @@ export function NoticeList({ notices }: { notices: Notice[] }) {
   const [done, setDone] = useState('');
   const { busy, error, run } = useAction();
 
-  async function markRead(n: Notice) {
+  const unread = notices.filter((n) => !n.read);
+
+  async function markRead(...list: Notice[]) {
     setDone('');
-    if (await run(() => api.markNoticeRead(n.id), 'We could not mark that notice as read. Try again.')) {
+    if (await run(() => Promise.all(list.map((n) => api.markNoticeRead(n.id))), 'We could not mark that notice as read. Try again.')) {
       setDone('Marked as read.');
       await refresh();
     }
   }
 
   return (
-    <Section title="Notices" id="notices">
+    <Section
+      title="Notices"
+      id="notices"
+      icon={emoji.notice}
+      action={
+        unread.length > 1 && (
+          <button type="button" className="btn quiet small" disabled={busy} onClick={() => void markRead(...unread)}>
+            {icons.checkAll}
+            Mark all {unread.length} as read
+          </button>
+        )
+      }
+    >
       <LiveNotice message={done} />
       {error && (
         <p role="alert" className="error">
@@ -116,14 +145,14 @@ export function NoticeList({ notices }: { notices: Notice[] }) {
       {notices.length === 0 ? (
         <p>Nothing to report.</p>
       ) : (
-        <ul className="list">
+        <ul className="list notices">
           {notices.map((n) => (
             <li key={n.id} className={`item${isSecurityNotice(n) && !n.read && !isOwnApproval(n) ? ' security' : ''}`}>
               <p>
                 {isSecurityNotice(n) && !n.read && (isOwnApproval(n) ? <Badge>From this browser</Badge> : <Badge tone="danger">Security</Badge>)} {noticeText(n)}
               </p>
-              {isSecurityNotice(n) && !n.read && !isOwnApproval(n) && (
-                <p role="note" className="warning">
+              {isSecurityNotice(n) && !n.read && (
+                <p role="note" className={isOwnApproval(n) ? 'row-sub' : 'warning'}>
                   {securityAdvice(n)}
                 </p>
               )}
@@ -134,11 +163,12 @@ export function NoticeList({ notices }: { notices: Notice[] }) {
               {!n.read && (
                 <button
                   type="button"
-                  className="btn secondary"
+                  className="btn secondary small"
                   aria-label={`Mark as read: ${noticeText(n)}`}
                   disabled={busy}
                   onClick={() => void markRead(n)}
                 >
+                  {icons.check}
                   Mark as read
                 </button>
               )}

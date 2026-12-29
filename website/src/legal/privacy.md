@@ -1,6 +1,6 @@
 # Privacy
 
-**In force from 28 December 2026.**
+**In force from 29 December 2026.**
 
 Mental keeps your project notes on your computer. Mental Pro is an optional hosted service. It copies your records between your computers, and it can share new records with your team.
 
@@ -31,6 +31,8 @@ Cloudflare delivers both sites. To do that, it processes your IP address, your b
 
 We use no advertising, no analytics and no tracking across sites. We do not sell personal information. We do not share it for advertising.
 
+The web app shows profile pictures from GitHub. Your browser gets them from GitHub, which sees your IP address.
+
 The web app sets two cookies. Both are necessary to sign in:
 
 | Cookie | Purpose | Lifetime |
@@ -46,11 +48,12 @@ Your browser can also remember your color theme and your choice of tabs in the d
 | --- | --- |
 | GitHub user ID, login, verified primary email address and optional display name | Identify your account and send security notices |
 | GitHub access tokens, encrypted | Check which repositories you can push to |
-| Device name, platform, ID, and who approved it | Connect your computers and let you revoke them |
+| Device name, platform, ID, who approved it, and when it was last in use | Connect your computers and let you revoke them |
 | Browser details, shortened IP address and country of a sign-in or a device request | Let you check a request before you approve it, and protect your account |
 | The IP address of a person who enters a wrong device code | Stop attempts to guess codes |
 | Repository names, owners and your permission on them | List your repositories and decide who can use team sync |
 | Project names and repository addresses | Connect the same project on different computers |
+| One small icon, logo or favicon from a repository that you sync, if it has one | Show it as the picture of the repository, to you and to the people in its team sync |
 | Your access request, its optional message, your plan and your notices | Manage the preview |
 | Who turned team sync on or off, who joined, left or was removed, and when | Manage team sync |
 | Synced records: text, author, device and time | Sync your records and give you an export |
@@ -71,7 +74,7 @@ When you ask for access, we get an email with your GitHub login or email address
 - **Link or sync.** `mental project link` and `mental sync` can send the project name and the repository address, also without a plan.
 - **Background sync.** After the first sync, Mental syncs the project in the background.
 
-Sync does not send your time tracking, your configuration, your API keys, your login file, repository files or diffs.
+Sync does not send your time tracking, your configuration, your API keys, your login file or diffs. From the files of a repository, it sends only the one small icon in the table above.
 
 Before an upload, Mental looks for secrets and for paths to your home folder. It holds a record back when it finds one. The check can miss a secret. It does not remove an earlier copy from the server. **Do not write passwords, tokens or keys into your records.**
 

@@ -30,7 +30,7 @@ export const ME = {
 };
 
 export const DEVICES = [
-  { id: 'dev_aaaaaaaaaaaaaaaaaaaa', name: 'work-laptop', platform: 'linux', created_at: NOW - 86_400_000, revoked_at: null },
+  { id: 'dev_aaaaaaaaaaaaaaaaaaaa', name: 'work-laptop', platform: 'linux', created_at: NOW - 86_400_000, last_seen_at: NOW - 7_200_000, revoked_at: null },
   { id: 'dev_bbbbbbbbbbbbbbbbbbbb', name: 'old-mac', platform: 'darwin', created_at: NOW - 9 * 86_400_000, revoked_at: NOW - 3_600_000 },
 ];
 
@@ -58,17 +58,53 @@ export const PROJECTS = [
 
 /** `GET /v1/dash/repositories`: two repositories, the first with synced notes. */
 export const REPOSITORIES = [
-  { id: 'repo_aaaaaaaaaaaaaaaaaaaa', name: 'balacode/mental', app: 'installed', permission: 'admin', archived: false, frozen: null, team: null, project: { id: PROJECTS[0]!.id, name: 'mental' }, take_back: null },
-  { id: 'repo_bbbbbbbbbbbbbbbbbbbb', name: 'acme/app', app: 'installed', permission: 'push', archived: false, frozen: null, team: null, project: null, take_back: null },
+  { id: 'repo_aaaaaaaaaaaaaaaaaaaa', name: 'balacode/mental', avatar: null, icon: null, origin: 'github.com/balacode/mental', app: 'installed', permission: 'admin', archived: false, frozen: null, team: null, project: { id: PROJECTS[0]!.id, name: 'mental' }, take_back: null },
+  { id: 'repo_bbbbbbbbbbbbbbbbbbbb', name: 'acme/app', avatar: null, icon: null, origin: 'github.com/acme/app', app: 'installed', permission: 'push', archived: false, frozen: null, team: null, project: null, take_back: null },
 ];
 export const repositoryList = (repositories: object[] = REPOSITORIES, extra: object = {}) =>
   ok({ status: 'current', checked_at: NOW - 60_000, problems: [], truncated: false, repositories, ...extra });
+
+const PERSON = { id: ME.account.id, name: 'ada', avatar: null, me: true };
+const PLACE = { id: PROJECTS[0]!.id, name: 'balacode/mental', avatar: null, icon: null, origin: 'github.com/balacode/mental' };
+
+/** One note of `GET /v1/dash/notes`, by the viewer in the first project. */
+export const feedNote = (key: string, extra: object = {}) => ({
+  key,
+  kind: 'note',
+  title: `Title ${key}`,
+  status: null,
+  at: '2026-03-02T10:00:00.000Z',
+  tags: [],
+  topic: null,
+  excerpt: `Text of ${key}`,
+  author: PERSON,
+  repository: PLACE,
+  team: null,
+  sharing: null,
+  ...extra,
+});
+export const EMPTY_SUMMARY = { total: 0, kinds: {}, statuses: {}, tags: [], people: [] };
+/** `GET /v1/dash/notes` */
+export const feed = (notes: object[], extra: { next?: string | null; summary?: object; missing?: object[] } = {}) =>
+  ok({ notes, next: null, missing: [], ...extra, summary: { ...EMPTY_SUMMARY, total: notes.length, ...extra.summary } });
+/** `GET /v1/dash/home`: one repository with one note. */
+export const HOME = {
+  repositories: [{ ...PLACE, total: 1, open: 0, last_at: NOW - 60_000, days: { [new Date(NOW).toISOString().slice(0, 10)]: 1 }, kinds: { note: 1 }, latest: feedNote('a'), people: [] }],
+  recent: [feedNote('a')],
+  open: { total: 0, notes: [] },
+  working: [],
+  missing: [],
+};
+export const EMPTY_HOME = { ...HOME, repositories: [], recent: [] };
 
 /** Signed-in routes. Spread into `mockApi` and override per test. */
 export const signedIn: Record<string, Handler> = {
   'GET /v1/dash/me': ok(ME),
   'GET /v1/dash/devices': ok({ devices: DEVICES }),
   'GET /v1/dash/repositories': repositoryList(),
+  'GET /v1/dash/home': ok(HOME),
+  'GET /v1/dash/notes': feed(HOME.recent),
+  [`GET /v1/dash/notes?in=${PLACE.id}`]: feed(HOME.recent),
 };
 
 /** Replaces global fetch with a route table keyed `"METHOD /path?query"`. Unmatched calls fail the test. */
@@ -105,4 +141,9 @@ export function stubClipboard(fail = false) {
   });
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
   return writeText;
+}
+
+/** Makes every media query match, or none. */
+export function stubMedia(matches: boolean) {
+  vi.stubGlobal('matchMedia', (media: string) => ({ matches, media, addEventListener() {}, removeEventListener() {} }));
 }

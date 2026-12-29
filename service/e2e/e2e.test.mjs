@@ -100,9 +100,7 @@ async function signIn(email, viewport, { pro = true } = {}) {
   const page = await ctx.newPage();
   await page.goto(`${base()}/`);
   await continueWithGitHub(page, gitHubUser(email).login);
-  // On a phone the navigation sits in the closed menu, so the Menu button is what shows you are signed in.
-  if (viewport && viewport.width < 900) await page.getByRole("button", { name: "Menu" }).waitFor();
-  else await page.getByRole("navigation", { name: "Main" }).waitFor();
+  await page.getByRole("navigation", { name: "Main" }).waitFor();
   const { id } = (await dash(ctx, "GET", "/v1/dash/me")).json.account;
   const created = !seenAccounts.has(id);
   seenAccounts.add(id);
@@ -131,6 +129,9 @@ async function approveInBrowser(page, code, expectName) {
   await page.getByRole("button", { name: "Approve", exact: true }).click();
   await page.getByRole("heading", { name: "Device approved" }).waitFor();
 }
+
+/** Opens the list of revoked devices, which is folded. */
+const showRevoked = (page) => page.locator("summary", { hasText: /\d+ revoked/ }).click();
 
 /** Pairs a home through the browser and returns its credentials. */
 async function pair(h, page, name) {
@@ -216,7 +217,7 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
     assert.equal(me.json.pro.active, false, "a new account has no Pro");
     server.grantPro(EMAIL1);
     assert.equal((await dash(ctx, "GET", "/v1/dash/me")).json.pro.active, true, "an explicit grant gives Pro");
-    for (const [path, heading] of [["/devices", "Devices"], ["/settings", "Settings"]]) {
+    for (const [path, heading] of [["/", "Home"], ["/notes", "Notes"], ["/repositories", "Repositories"], ["/devices", "Devices"], ["/settings", "Settings"]]) {
       await page.goto(base() + path);
       await page.reload();
       await page.getByRole("heading", { name: heading, level: 1 }).waitFor();
@@ -366,6 +367,7 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
     await page.goto(`${base()}/devices`);
     await page.getByRole("button", { name: "Revoke e2e-device-B" }).click();
     await page.getByRole("button", { name: "Yes, revoke" }).click();
+    await showRevoked(page);
     const item = page.locator("li.item", { hasText: "e2e-device-B" });
     await item.locator(".badge.danger").waitFor();
     const before = readJournalBytes(s.B.bundle);
@@ -389,6 +391,7 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
     assert.equal((await deviceApi(s.devA.token, "GET", "/v1/me")).status, 401);
     await s.page1.goto(`${base()}/devices`);
     // Device B shows "Approved by e2e-device-A", so match the item by its own heading, not by any text.
+    await showRevoked(s.page1);
     const item = s.page1.locator("li.item").filter({ has: s.page1.getByRole("heading", { name: "e2e-device-A", exact: true }) });
     await item.locator(".badge.danger").waitFor();
     const { env: st } = await cliJson(s.A, ["pro", "status", "--json"]);
@@ -517,6 +520,17 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
     await page.getByRole("button", { name: "Rename e2e-device-C" }).click();
     await labelled(page, "devices (rename form)");
     await noOverflow(page, "devices (rename form)");
+    for (const [path, heading] of [["/", "Home"], ["/notes", "Notes"], ["/repositories", "Repositories"]]) {
+      await page.goto(base() + path);
+      await page.getByRole("heading", { name: heading, level: 1 }).waitFor();
+      await page.getByText(/^Loading/).first().waitFor({ state: "detached" });
+      await labelled(page, path);
+      await noOverflow(page, path);
+      await axe(page, path);
+    }
+    await page.getByRole("button", { name: /^Account/ }).click();
+    await page.getByRole("button", { name: "Sign out" }).waitFor();
+    await axe(page, "account menu");
     for (const section of ["", "/security", "/plan", "/data"]) {
       await page.goto(`${base()}/settings${section}`);
       await page.getByRole("tabpanel").getByRole("heading").first().waitFor();
@@ -587,7 +601,8 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
     assert.equal((await deviceApi(devD.token, "GET", "/v1/me")).status, 200);
 
     await one.page.goto(`${base()}/settings/data`);
-    const del = one.page.getByRole("button", { name: "Delete my account" });
+    await one.page.getByRole("button", { name: "Delete account" }).click();
+    const del = one.page.getByRole("dialog").getByRole("button", { name: "Delete my account" });
     assert.equal(await del.isDisabled(), true, "delete needs the typed confirmation");
     await one.page.getByLabel("Type DELETE to confirm").fill("DELETE");
     await del.click();
@@ -710,10 +725,11 @@ describe("Mental Pro identity end to end", { concurrency: false }, () => {
     const after = await sync(s.P1);
     assert.ok(after.pushed >= 1, "the next sync succeeds and pushes");
     s.p1prj = after.project.serverProjectId;
-    await acct.page.reload();
-    const flipped = await proBanner(acct.page);
-    assert.equal(flipped.state, "active");
-    assert.match(flipped.text, /Pro is active/);
+    await acct.page.goto(`${base()}/devices`);
+    await acct.page.getByRole("heading", { name: "Devices", level: 1 }).waitFor();
+    assert.equal(await acct.page.getByRole("complementary", { name: "Pro status" }).count(), 0, "an active account sees no banner");
+    await acct.page.goto(`${base()}/settings/plan`);
+    await acct.page.getByText(/^Pro is active/).waitFor();
   });
 
   test("25. grace: pull works and pushes pause with the date; after grace every sync is 402", async () => {
@@ -801,8 +817,8 @@ describe("Mental Pro identity end to end", { concurrency: false }, () => {
 
     await page.goto(`${base()}/devices`);
     const item = (name) => page.locator("li.item").filter({ has: page.getByRole("heading", { name, exact: true }) });
-    await item("e2e-lin-B").getByText("Approved by e2e-lin-A").waitFor();
-    await item("e2e-lin-A").getByText("Approved in browser").waitFor();
+    await item("e2e-lin-B").getByText("Linux · approved by e2e-lin-A").waitFor();
+    await item("e2e-lin-A").getByText("Linux · approved in a browser").waitFor();
     const review = page.getByRole("link", { name: /Review it in Settings/ });
     await review.waitFor();
     assert.equal(await review.getAttribute("href"), "/settings/security#notices");
@@ -811,6 +827,7 @@ describe("Mental Pro identity end to end", { concurrency: false }, () => {
     await item("e2e-lin-A").getByRole("button", { name: "Revoke e2e-lin-A" }).click();
     await page.getByLabel(/e2e-lin-B/).check();
     await page.getByRole("button", { name: "Yes, revoke" }).click();
+    await showRevoked(page);
     await item("e2e-lin-A").locator(".badge.danger").waitFor();
     await item("e2e-lin-B").locator(".badge.danger").waitFor();
     for (const [h, name] of [[s.LA, "A"], [s.LB, "B"]]) {
@@ -978,8 +995,8 @@ describe("Mental Pro onboarding end to end", { concurrency: false }, () => {
     const acct = await signIn(email, undefined, { pro: false });
     const page = acct.page;
 
-    // The first sign-in ends on the repositories with the checklist, not on an empty Devices page.
-    await page.getByRole("heading", { name: "Repositories", level: 1 }).waitFor();
+    // The first sign-in ends on the start page with the checklist, not on an empty Devices page.
+    await page.getByRole("heading", { name: "Home", level: 1 }).waitFor();
     assert.equal(new URL(page.url()).pathname, "/");
     await page.getByRole("heading", { name: "Get started", level: 2 }).waitFor();
     await page.getByText("0 of 3 steps done.").waitFor();
@@ -1011,15 +1028,14 @@ describe("Mental Pro onboarding end to end", { concurrency: false }, () => {
     const closed = server.d1("SELECT r.closed_at FROM pro_access_requests r JOIN account_emails e ON e.account_id = r.account_id WHERE e.email_norm = '" + email + "'");
     assert.ok(closed[0].closed_at > 0, "grant closed the request");
     await page.reload();
-    await page.getByText("Pro is active").waitFor();
-    assert.equal((await proBanner(page)).state, "active");
+    await page.getByRole("heading", { name: "Get started", level: 2 }).waitFor();
+    assert.equal(await page.getByRole("complementary", { name: "Pro status" }).count(), 0);
     assert.equal(await page.getByRole("button", { name: /access/i }).count(), 0);
 
     // Connect a computer through /device: the next step shows, the checklist ticks, and the notice is a calm line.
     const h = makeHome({ origin: origin() });
     const { run, code } = await startLogin(h, "e2e-onboard-laptop");
     await page.goto(`${base()}/device`);
-    await page.getByText("Step 2 of 3: Connect this computer").waitFor();
     const input = page.getByLabel("Code from your terminal");
     await input.click();
     await input.pressSequentially(code);
@@ -1028,7 +1044,7 @@ describe("Mental Pro onboarding end to end", { concurrency: false }, () => {
     await page.getByRole("heading", { name: "Device approved" }).waitFor();
     assert.equal(await page.getByText("mental sync", { exact: true }).count(), 1);
     assert.equal((await run.done).status, 0);
-    await page.getByRole("link", { name: "Go to Repositories" }).click();
+    await page.getByRole("link", { name: "Go to Home" }).click();
     await page.getByText("2 of 3 steps done.").waitFor();
     await page.getByText("New computer e2e-onboard-laptop connected from this browser.").waitFor();
     assert.equal(await page.getByText("A security notice needs your attention.").count(), 0, "no red alarm for your own approval");
@@ -1042,13 +1058,20 @@ describe("Mental Pro onboarding end to end", { concurrency: false }, () => {
     // The first sync puts the repository on the start page, and its page lists the notes.
     await cliJson(h, ["decide", "--title", "Use <b>sqlite</b>", "--body", "Simple.", "--tag", "t1", "--json"]);
     await journal(h, "First hop");
-    await sync(h);
+    writeFileSync(join(h.root, "favicon.svg"), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 0h8v8H0z"/></svg>');
+    git(h.root, ["add", "favicon.svg"], h.home);
+    assert.equal((await sync(h)).icon, "favicon.svg");
     const gh = server.github.fake;
     const { login } = (await dash(acct.ctx, "GET", "/v1/dash/me")).json.github;
     const name = (await ownProjects(acct.ctx))[0].repository;
     await page.reload();
-    await page.getByRole("link", { name: new RegExp(`^${name}.*App not installed`) }).waitFor();
+    await page.getByRole("region", { name: "What happened" }).getByText("Use <b>sqlite</b>", { exact: true }).waitFor();
     assert.equal(await page.getByRole("heading", { name: "Get started" }).count(), 0, "the checklist is done");
+    await page.goto(`${base()}/repositories`);
+    const row = page.getByRole("link", { name: new RegExp(`${name}.*`) });
+    await row.getByText("App not installed").waitFor();
+    // The picture comes from the repository itself, and the browser can draw it.
+    await waitFor(() => row.locator("img").first().evaluate((img) => /\/icon\?v=/.test(img.src) && img.naturalWidth > 0), { what: "the icon of the repository" });
     gh.addRepo({ owner: "e2e", name: name.split("/")[1] });
     gh.setPermission(name, login, "write");
     gh.install("e2e");
@@ -1056,11 +1079,14 @@ describe("Mental Pro onboarding end to end", { concurrency: false }, () => {
       await page.getByRole("button", { name: "Refresh" }).click();
       return (await page.getByText("App not installed").count()) === 0;
     }, { timeout: 20_000, what: "the app to show as installed" });
-    await page.getByRole("link", { name: new RegExp(`^${name}`) }).click();
+    await row.click();
     await page.getByRole("heading", { name, level: 1 }).waitFor();
-    const notes = page.getByRole("list", { name: "Notes" });
-    await notes.getByText("Use <b>sqlite</b>", { exact: true }).waitFor();
-    await notes.getByText(/First hop/).waitFor();
+    await page.getByText("2 notes", { exact: true }).waitFor();
+    await page.getByRole("link", { name: /Use <b>sqlite<\/b>/ }).click();
+    await page.getByRole("article", { name: "Note" }).getByText("Simple.").waitFor();
+    await page.getByRole("searchbox", { name: "Search notes" }).fill("hop");
+    await page.getByText("1 of 2 notes").waitFor();
+    await page.getByRole("link", { name: /First hop/ }).waitFor();
     await acct.ctx.close();
     rmSync(h.home, { recursive: true, force: true });
   });
@@ -1086,7 +1112,7 @@ describe("Mental Pro GitHub sign-in end to end", { concurrency: false }, () => {
     await continueWithGitHub(page, gh.login);
     assert.equal(new URL(page.url()).pathname, "/device", "GitHub sign-in returns to /device");
     const me = (await dash(ctx, "GET", "/v1/dash/me")).json;
-    assert.deepEqual(me.github, { login: gh.login });
+    assert.equal(me.github.login, gh.login);
     assert.equal(me.account.emails[0].email, email, "the verified primary GitHub email becomes the account email");
     server.grantPro(email);
 
@@ -1121,7 +1147,7 @@ describe("Mental Pro GitHub sign-in end to end", { concurrency: false }, () => {
     await p1.goto(`${base()}/`);
     const callback = await continueWithGitHub(p1, gh.login);
     const first = (await dash(ctx1, "GET", "/v1/dash/me")).json;
-    assert.deepEqual(first.github, { login: gh.login });
+    assert.equal(first.github.login, gh.login);
     await p1.goto(callback);
     await p1.getByRole("heading", { name: "This sign-in expired" }).waitFor();
 
@@ -1138,7 +1164,7 @@ describe("Mental Pro GitHub sign-in end to end", { concurrency: false }, () => {
     await continueWithGitHub(p2, `renamed-${rid}`);
     const renamed = (await dash(ctx2, "GET", "/v1/dash/me")).json;
     assert.equal(renamed.account.id, first.account.id, "same account after the rename");
-    assert.deepEqual(renamed.github, { login: `renamed-${rid}` });
+    assert.equal(renamed.github.login, `renamed-${rid}`);
 
     // A GitHub user whose email another account had gets the address, never that account.
     const owner = await signIn(uniq("ghowner"), undefined, { pro: false });
@@ -1154,7 +1180,7 @@ describe("Mental Pro GitHub sign-in end to end", { concurrency: false }, () => {
     assert.equal(ownerMe.github.login, gitHubUser(owner.account.email).login, "the owner keeps the account");
     assert.deepEqual(ownerMe.account.emails, []);
     await owner.page.goto(`${base()}/`);
-    await owner.page.getByText(`@${ownerMe.github.login}`).first().waitFor();
+    await owner.page.getByRole("button", { name: `Account: @${ownerMe.github.login}` }).waitFor();
     for (const c of [ctx1, ctx2, ctx3, owner.ctx]) await c.close();
   });
 });
@@ -1195,8 +1221,8 @@ describe("Mental Pro team sync end to end", { concurrency: false }, () => {
     s.tsPaul = paul;
 
     // The plan of the repository pays for both, also for their own sync.
-    await ali.page.goto(`${base()}/`);
-    await ali.page.getByRole("link", { name: new RegExp(name) }).click();
+    await ali.page.goto(`${base()}/repositories`);
+    await ali.page.getByRole("main").getByRole("link", { name: new RegExp(name) }).first().click();
     await ali.page.getByRole("tab", { name: "Team" }).click();
     await tab(ali).getByText(/needs a plan for this repository/).waitFor();
     server.grantRepo(name);
@@ -1212,7 +1238,7 @@ describe("Mental Pro team sync end to end", { concurrency: false }, () => {
     // The CLI does not know the page of the repository before somebody turned team sync on, so it opens the list.
     assert.equal(new URL(lead.env.data.url).pathname, "/repositories");
     await ali.page.goto(lead.env.data.url);
-    await ali.page.getByRole("link", { name: new RegExp(name) }).click();
+    await ali.page.getByRole("main").getByRole("link", { name: new RegExp(name) }).first().click();
     await ali.page.getByRole("tab", { name: "Team" }).click();
     await click(ali, "Turn on team sync");
     await tab(ali).getByText(/Nobody has joined yet/).waitFor();
@@ -1242,17 +1268,16 @@ describe("Mental Pro team sync end to end", { concurrency: false }, () => {
     // The web shows the same to Paul, with the author.
     const id = new URL(url).pathname.split("/")[2];
     await paul.page.goto(`${base()}/repositories/${id}`);
-    await click(paul, "Team");
-    const list = paul.page.getByRole("list", { name: "Notes" });
-    await list.getByText("Fresh decision of Ali").waitFor();
-    assert.match(await list.innerText(), new RegExp(`${ali.login} · Decision`));
-    assert.doesNotMatch(await list.innerText(), /Old decision|Secret thought/);
+    const line = paul.page.getByRole("link", { name: /Fresh decision of Ali/ });
+    await line.waitFor();
+    assert.match(await line.innerText(), new RegExp(ali.login));
+    assert.doesNotMatch(await paul.page.getByRole("main").innerText(), new RegExp(`Old decision of ${ali.login}|Secret thought`));
 
     // Ali picks the older decision on the page.
     await ali.page.goto(url);
     await click(ali, "Show my older notes");
     const older = ali.page.getByRole("list", { name: "Older notes" });
-    await older.getByText(`Old decision of ${ali.login}`).waitFor();
+    await older.getByText(`Old decision of ${ali.login}`, { exact: true }).waitFor();
     assert.doesNotMatch(await older.innerText(), /Secret thought|Fresh decision/);
     await ali.page.getByRole("checkbox", { name: new RegExp(`Old decision of ${ali.login}`) }).check();
     await axeCheck(ali.page, "team tab with older notes");

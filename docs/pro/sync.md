@@ -36,6 +36,8 @@ synced shop (prj_HQpsdwdjCSTArwm9pcI6): pushed 5, pulled 0
 linked: created
 ```
 
+If the repository has an icon, a line `repository picture:` names the file that the web app now shows for it. See [the picture of a repository](app.md#the-picture-of-a-repository).
+
 To see how the last sync went, also without a connection:
 
 ```bash

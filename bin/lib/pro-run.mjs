@@ -93,8 +93,10 @@ function remove(file) {
  *   failures?: number,
  *   retryAt?: string,
  *   lastOkAt?: string | null,
+ *   icon?: string | null,
  * }} SyncState
  * `failures` counts failed runs in a row; `retryAt` is when a background run may try again.
+ * `icon` is the hash of the repository icon that the server has.
  */
 
 /** @param {string} home @param {string} id @param {NodeJS.ProcessEnv} env */

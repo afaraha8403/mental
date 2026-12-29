@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { ApiError } from './api';
 import { useSession } from './session';
 
@@ -35,7 +35,8 @@ export function useLoad<T>(fn: () => Promise<T>, fallback: string): [Load<T>, ()
       live = false;
     };
   }, [tick, expire, fallback]);
-  return [state, () => setTick((n) => n + 1)];
+  const reload = useCallback(() => setTick((n) => n + 1), []);
+  return [state, reload];
 }
 
 /**
@@ -87,4 +88,61 @@ const dayFmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 /** A calendar date with no time of day. */
 export function formatDate(ms: number): string {
   return dayFmt.format(new Date(ms));
+}
+
+const longDayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+const longDayYearFmt = new Intl.DateTimeFormat(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+const clockFmt = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
+
+/** The time of day. */
+export const formatClock = (ms: number): string => clockFmt.format(new Date(ms));
+
+const dayOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+
+/** A day as the heading of a list: "Today", "Yesterday", or its name and date. */
+export function formatDay(ms: number, now = Date.now()): string {
+  const day = new Date(ms);
+  const ago = Math.round((dayOf(new Date(now)) - dayOf(day)) / 86_400_000);
+  if (ago === 0) return 'Today';
+  if (ago === 1) return 'Yesterday';
+  return (day.getFullYear() === new Date(now).getFullYear() ? longDayFmt : longDayYearFmt).format(day);
+}
+
+/** How long ago, in short: "just now", "12 min ago", "3 h ago", "2 days ago", then the date. */
+export function formatAgo(ms: number, now = Date.now()): string {
+  const min = Math.floor((now - ms) / 60_000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
+  if (min < 24 * 60) return `${Math.floor(min / 60)} h ago`;
+  const days = Math.floor(min / (24 * 60));
+  if (days < 7) return days === 1 ? '1 day ago' : `${days} days ago`;
+  return formatDate(ms);
+}
+
+/** Whether the media query matches now, also after a change of the window. */
+export function useMedia(media: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia?.(media).matches ?? false);
+  useEffect(() => {
+    const list = window.matchMedia?.(media);
+    if (!list) return;
+    const onChange = () => setMatches(list.matches);
+    onChange();
+    list.addEventListener('change', onChange);
+    return () => list.removeEventListener('change', onChange);
+  }, [media]);
+  return matches;
+}
+
+/** Moves the focus to a search box when the person types `/` outside a field. */
+export function useSlash(box: RefObject<HTMLInputElement | null>) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const at = e.target instanceof HTMLElement ? e.target : null;
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || at?.closest('input, textarea, select, dialog, [contenteditable]')) return;
+      e.preventDefault();
+      box.current?.focus();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [box]);
 }

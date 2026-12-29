@@ -345,6 +345,8 @@ export function createProClient({ server, token = null, reloadToken = undefined,
     listProjects: (origin) => request("GET", `/v1/projects${origin ? `?origin=${encodeURIComponent(origin)}` : ""}`),
     /** @param {{ name: string, kind: string, origin?: string, reuse?: boolean }} project `reuse`: answer the project that has the origin, when there is one. */
     createProject: (project) => request("POST", "/v1/projects", { body: project }),
+    /** Stores the picture of a repository, in base64. Null removes it. @param {string} projectId @param {string | null} data */
+    putIcon: (projectId, data) => request("PUT", `/v1/projects/${encodeURIComponent(projectId)}/icon`, { body: { data } }),
     /** @param {string} projectId @param {object[]} changes */
     push: (projectId, changes) => request("POST", `/v1/spaces/${encodeURIComponent(projectId)}/push`, { body: { changes } }),
     /**

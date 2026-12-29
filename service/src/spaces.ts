@@ -1,4 +1,4 @@
-import { type Ctx, readBearer } from "./auth";
+import { type Ctx, markSeen, readBearer } from "./auth";
 import { sha256Hex } from "./crypto";
 import { projectPro, requireSpacePro } from "./entitlements";
 import { ApiError, ok, readText } from "./http";
@@ -83,7 +83,7 @@ export async function authorizeProject(
   // One round trip: an idle sync is this read plus one call to the space.
   const [found, entitled] = await ctx.env.DB.batch([
     ctx.env.DB.prepare(
-      `SELECT d.id AS device_id, d.account_id, d.token_hash, d.prev_token_hash, p.id AS project_id, p.repository_id,
+      `SELECT d.id AS device_id, d.account_id, d.token_hash, d.prev_token_hash, d.last_seen_at, p.id AS project_id, p.repository_id,
        r.full_name AS repository, t.disabled_at IS NULL AS sync_on, r.frozen_reason IS NOT 'new_owner' AND NOT COALESCE(a2.checked_at > 0 AND a2.permission NOT IN ('push', 'admin'), 0) AS may_share, m.status, m.generation, t.repository_id IS NOT NULL AS has_sync
      FROM devices d
      JOIN accounts a ON a.id = d.account_id AND a.deleted_at IS NULL
@@ -102,6 +102,7 @@ export async function authorizeProject(
         account_id: string;
         token_hash: string;
         prev_token_hash: string | null;
+        last_seen_at: number | null;
         project_id: string | null;
         repository_id: string | null;
         repository: string | null;
@@ -118,6 +119,7 @@ export async function authorizeProject(
   if (row.token_hash === tokenHash && row.prev_token_hash) {
     await retirePreviousToken(ctx.env, row.device_id, tokenHash, row.prev_token_hash);
   }
+  await markSeen(ctx.env, row.device_id, row.last_seen_at);
   if (!row.project_id) throw new ApiError(403, "forbidden");
   if (pro) {
     let plan = pro.state(entitled.results);

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { useAction } from '../hooks';
+import { icons } from '../icons';
 import { useRouter } from '../router';
 import { Dialog, Section } from '../ui';
 
@@ -38,7 +39,8 @@ export function DeleteProject({
   return (
     <>
       <Section title={title} tone="danger" description={description}>
-        <button type="button" className="btn danger" onClick={() => setOpen(true)}>
+        <button type="button" className="btn secondary" onClick={() => setOpen(true)}>
+          {icons.trash}
           {title}
         </button>
       </Section>
@@ -61,6 +63,7 @@ export function DeleteProject({
           )}
           <div className="btn-group">
             <button type="submit" className="btn danger" disabled={busy || confirm !== project.name}>
+              {icons.trash}
               {busy ? 'Deleting…' : title}
             </button>
             <button type="button" className="btn secondary" onClick={close}>

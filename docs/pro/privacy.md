@@ -11,7 +11,7 @@ This page explains the technical details. The [Privacy notice](https://getmental
 
 - **Your own synced notes:** your paired computers and the Mental service. Anyone signed in to your web account can export the full text, including private notes.
 - **Shared team notes:** members who joined and have GitHub write or admin access can download full copies while team access is active. Leaving or taking notes back cannot undo a manual copy.
-- **The web app at `app.getmental.dev`:** the **Notes** tab lists titles and metadata, not note bodies.
+- **The web app at `app.getmental.dev`:** a browser that is signed in to your account can search and read your notes in full. It can also read what your teams share with you.
 - **T3 Code thread links:** Mental removes them from frontmatter and automatic journal references in team copies. Links you type in the body can still reach teammates.
 
 ## What leaves your computer
@@ -22,9 +22,11 @@ This page explains the technical details. The [Privacy notice](https://getmental
 | --- | --- |
 | Device pairing | Device name, platform, shortened IP address and country |
 | Own sync | Daily journal entries, decisions, attention items, notes and `status/current.md`, including private records, commit IDs and paths recorded in them |
+| Repository picture | `mental sync` sends one small icon, logo or favicon that git tracks in the repository, when there is one. People who joined its team sync can see it |
+| Each use of a device token | When the server last saw that computer, to within 10 minutes |
 | Team sync | [Eligible records](team.md#what-stays-private) and [presence](awareness.md), including commit subjects, file names, focus, tags, plan path and recent branches |
 
-`--private` keeps a record out of team sync, not your own sync. Mental does not sync repository files, diffs, time tracking, configuration, caches or conflict copies. Text you put in a record can still reach the server.
+`--private` keeps a record out of team sync, not your own sync. Apart from that one picture, Mental does not sync repository files. It also does not sync diffs, time tracking, configuration, caches or conflict copies. Text you put in a record can still reach the server.
 
 Before upload, Mental scans records and file names for keys, tokens, `.env` values, passwords and common home paths. The scan does not change your files or catch every secret or path. Holding back an edit does not remove an earlier copy from the server or team. See [Records held back as a possible secret](sync.md#records-held-back-as-a-possible-secret).
 
@@ -35,6 +37,7 @@ Mental Pro runs on Cloudflare Workers. Cloudflare D1 stores account metadata. Cl
 | Data | Storage | Kept |
 | --- | --- | --- |
 | Account, notice email, encrypted GitHub tokens, devices, memberships, account plans and access requests | Cloudflare D1 | Until removed or you delete your account |
+| The picture of a repository | Cloudflare D1 | Until a sync replaces or removes it, or the project is deleted |
 | Your synced records | Cloudflare Durable Object, one per project | Until deleted. Removing a journal entry locally does not delete it from the server |
 | Shared team copies | Cloudflare Durable Object, one per repository | Until withdrawn or deleted. Leaving can keep past copies |
 | Presence | Team space, one record per device | Until replaced, you leave, an admin removes you or the team space is deleted |
@@ -56,6 +59,7 @@ Deletion markers keep the record key, author and device IDs, but not the body. M
 - Mental tries to restrict `~/.mental/pro.json` to your user account. If login warns about permissions, fix them or run `mental logout`.
 - Sync tries to renew device tokens after 7 days. Reuse of a retired token triggers the [copied credentials alarm](devices.md#copied-credentials-alarm) after a 30-minute grace period, while its hash remains.
 - Browser cookies use `Secure`, `HttpOnly`, and `SameSite=Lax`. The web app enforces HTTPS, blocks framing, and sets a content security policy.
+- Profile pictures come from GitHub (`avatars.githubusercontent.com`). Your browser asks GitHub for them, without a referrer. A repository picture is served so that no script in it can run.
 - Incoming GitHub webhooks require a valid signature.
 - Security emails come from `no-reply@getmental.dev` when Mental has a verified notice address. They contain no tokens or sign-in links.
 - Joining or leaving team sync requires a signed-in browser session, not just a paired device.

@@ -20,14 +20,14 @@ npm i -g github:afaraha8403/mental
 > Update with the same command. `npm i -g @balacode/mental` installs the version without Mental Pro, and sync stops on that computer. The preview can show the same version number as the npm package. `mental pro status` works only in the preview.
 
 2. Open `https://app.getmental.dev` in your browser and select **Continue with GitHub**.
-3. If the top bar shows **No Pro**, select **Request access** to ask for an account plan.
+3. If the top of the page shows **No Pro**, select **Request access** to ask for an account plan.
 
-![The Repositories page in the web app showing the No Pro banner, Request access button, and Get started checklist](../../website/public/docs/app-start-light.webp)
+![The Home page in the web app showing the No Pro banner, Request access button, and Get started](../../website/public/docs/app-start-light.webp)
 
 > [!NOTE]
-> A maintainer turns Pro access on by hand during the preview, and Mental sends no email or notice when it starts. Reload `https://app.getmental.dev` from time to time. When Pro is active, the line at the top of the page shows the badge **Pro**.
+> A maintainer turns Pro access on by hand during the preview, and Mental sends no email or notice when it starts. Reload `https://app.getmental.dev` from time to time. When Pro is active, the line **No Pro** is gone. The menu under your profile picture then shows the badge **Pro**.
 
-You can connect your computer while you wait for Pro, or wait until the badge appears. If your repository already has a repository plan, you do not need an account plan.
+You can connect your computer while you wait for Pro, or wait until Pro is active. If your repository already has a repository plan, you do not need an account plan.
 
 ## Step 2: Connect your first computer
 
@@ -83,9 +83,9 @@ last sync: 2026-12-26T20:43:29.905Z (foreground) pushed 4, pulled 0
 
 3. Open the repository in the web app to confirm your records arrived.
 
-![The Repository Notes tab in the web app showing synced note titles, kinds, and dates](../../website/public/docs/app-notes-light.webp)
+![The Notes page in the web app with a list of synced notes and one of them open](../../website/public/docs/app-notes-light.webp)
 
-The **Notes** tab lists titles, kinds, dates and status. To read the full text, use Mental on your computer.
+Choose a note to read its full text. [The web app](app.md#notes) explains the search and the filters.
 
 ## Step 4: Connect your second computer
 

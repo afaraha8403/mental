@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { api, type AccessRequest, type ProState } from './api';
 import { formatDate, useAction } from './hooks';
+import { icons } from './icons';
 import { useSession } from './session';
 import { Badge } from './ui';
 
@@ -10,6 +11,7 @@ export const MENTAL_PACKAGE = 'github:afaraha8403/mental';
 export interface TabSpec {
   id: string;
   label: string;
+  icon?: ReactNode;
   content: ReactNode;
 }
 
@@ -37,12 +39,10 @@ export function Tabs({
   };
   const refs = useRef<Record<string, HTMLButtonElement | null>>({});
   const current = tabs.find((t) => t.id === active) ?? tabs[0]!;
-  const first = useRef(true);
 
   // On a narrow screen the tab row scrolls sideways: keep the chosen tab in view.
   useEffect(() => {
-    if (first.current) first.current = false;
-    else refs.current[current.id]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    refs.current[current.id]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [current.id]);
 
   function onKey(e: KeyboardEvent, index: number) {
@@ -73,6 +73,7 @@ export function Tabs({
             onClick={() => setActive(t.id)}
             onKeyDown={(e) => onKey(e, i)}
           >
+            {t.icon}
             {t.label}
           </button>
         ))}
@@ -119,6 +120,7 @@ export function RequestAccess({ request }: { request: AccessRequest | null }) {
     return (
       <span className="request-state">
         <button type="button" className="btn secondary" disabled>
+          {icons.check}
           Access requested
         </button>
         <span className="muted">Requested on {formatDate(request.created_at)}. The maintainer will review it.</span>
@@ -132,6 +134,7 @@ export function RequestAccess({ request }: { request: AccessRequest | null }) {
   return (
     <span className="request-state">
       <button type="button" className="btn" disabled={busy} onClick={() => void ask()}>
+        {icons.send}
         {busy ? 'Requesting…' : 'Request access'}
       </button>
       {error && (
@@ -151,31 +154,17 @@ export function repositoryProMessage(repositories: { name: string }[]): string {
 }
 
 /**
- * Account-level Pro line inside the status area. Static text, so it is not announced on each navigation.
- * Without Pro it also offers Request access.
- * An account with no Pro of its own that can push to a repository with a plan reads "Pro through acme/app" and offers no request.
+ * Account-level line inside the status area for an account whose Pro ended or that has none, with Request access.
+ * Static text, so it is not announced on each navigation. Someone with Pro, also through the plan of a
+ * repository, sees nothing here: Settings has the details.
  */
-export function ProBanner({
-  pro,
-  request,
-  repositories,
-}: {
-  pro: ProState;
-  request: AccessRequest | null;
-  repositories: { id: string; name: string }[];
-}) {
-  if (pro.state !== 'active' && repositories.length > 0)
-    return (
-      <aside className="probanner active" aria-label="Pro status" data-pro="repository">
-        <Badge tone="ok">Pro</Badge>
-        <span>{repositoryProMessage(repositories)}</span>
-      </aside>
-    );
+export function ProBanner({ pro, request, repositories }: { pro: ProState; request: AccessRequest | null; repositories: { id: string; name: string }[] }) {
+  if (pro.state === 'active' || repositories.length > 0) return null;
   return (
     <aside className={`probanner ${pro.state}`} aria-label="Pro status" data-pro={pro.state}>
-      <Badge tone={pro.state === 'active' ? 'ok' : 'warn'}>{pro.state === 'none' ? 'No Pro' : pro.state === 'grace' ? 'Pro ended' : 'Pro'}</Badge>
+      <Badge tone="warn">{pro.state === 'none' ? 'No Pro' : 'Pro ended'}</Badge>
       <span>{proMessage(pro)}</span>
-      {pro.state !== 'active' && <RequestAccess request={request} />}
+      <RequestAccess request={request} />
     </aside>
   );
 }

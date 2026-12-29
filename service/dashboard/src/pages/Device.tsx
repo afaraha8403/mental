@@ -1,11 +1,13 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, type DeviceRequest } from '../api';
 import { describeError, formatTime } from '../hooks';
+import { icons } from '../icons';
 import { accountLabel, useSession } from '../session';
 import { Link } from '../router';
 import { CopyBlock, Notice, PageHeader } from '../ui';
+import { platformName } from './Devices';
 
-const STEP = 'Step 2 of 3: Connect this computer';
+const CRUMB = <Link to="/devices">Devices</Link>;
 
 const ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ';
 
@@ -35,6 +37,7 @@ type Phase =
 export function DevicePage() {
   const { state, expire, refresh } = useSession();
   const signedInAs = accountLabel(state);
+  const field = useRef<HTMLInputElement>(null);
   const [input, setInput] = useState('');
   const [phase, setPhase] = useState<Phase>({ step: 'enter' });
   const [busy, setBusy] = useState(false);
@@ -45,6 +48,7 @@ export function DevicePage() {
     const code = normalizeUserCode(input);
     if (!code) {
       setError('That is not a valid code. It has 8 letters, like BCDF-GHJK.');
+      field.current?.focus();
       return;
     }
     setBusy(true);
@@ -84,7 +88,7 @@ export function DevicePage() {
   if (phase.step === 'done') {
     return (
       <section className="card narrow">
-        <PageHeader crumb={phase.outcome === 'approved' ? STEP : undefined} title={phase.outcome === 'approved' ? 'Device approved' : 'Request denied'} />
+        <PageHeader crumb={CRUMB} title={phase.outcome === 'approved' ? 'Device approved' : 'Request denied'} />
         {phase.outcome === 'approved' ? (
           <>
             <Notice tone="success">You can go back to your terminal. It finishes signing in within a few seconds.</Notice>
@@ -98,7 +102,8 @@ export function DevicePage() {
         <div className="actions">
           {phase.outcome === 'approved' && (
             <Link to="/" className="btn">
-              Go to Repositories
+              {icons.back}
+              Go to Home
             </Link>
           )}
           <button
@@ -122,7 +127,7 @@ export function DevicePage() {
     const pending = request.status === 'pending' && request.expires_at > Date.now();
     return (
       <section className="card">
-        <PageHeader crumb={STEP} title="Approve a device" />
+        <PageHeader crumb={CRUMB} title="Approve a device" />
         {signedInAs && (
           <p>
             Signed in as <strong>{signedInAs}</strong>. Approving gives this device access to this account.
@@ -136,7 +141,7 @@ export function DevicePage() {
             <span>{request.name}</span> <span className="muted">(chosen by the requesting machine, not verified)</span>
           </dd>
           <dt>Platform</dt>
-          <dd>{request.platform}</dd>
+          <dd>{platformName(request.platform)}</dd>
           <dt>Network</dt>
           <dd className="mono">{request.ip_prefix}</dd>
           <dt>Country</dt>
@@ -170,9 +175,11 @@ export function DevicePage() {
             )}
             <div className="btn-group">
               <button type="button" className="btn" disabled={busy} onClick={() => decide('approved')}>
+                {icons.check}
                 Approve
               </button>
               <button type="button" className="btn danger" disabled={busy} onClick={() => decide('denied')}>
+                {icons.close}
                 Deny
               </button>
             </div>
@@ -202,7 +209,7 @@ export function DevicePage() {
 
   return (
     <section className="card narrow">
-      <PageHeader crumb={STEP} title="Approve a device" />
+      <PageHeader crumb={CRUMB} title="Approve a device" />
       <p>
         Run <code>mental auth login</code> in your terminal, then type the code it shows. Approving gives that computer
         access to your Mental Pro account.
@@ -211,6 +218,7 @@ export function DevicePage() {
         <div className="field">
           <label htmlFor="user-code">Code from your terminal</label>
           <input
+            ref={field}
             id="user-code"
             className="mono code-input"
             autoComplete="off"

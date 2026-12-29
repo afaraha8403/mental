@@ -99,9 +99,11 @@ synced shop (prj_m6JwqYRE81xOH5kGWNeJ): pushed 0, pulled 0
 teammates: 1 record(s) stored, 0 removed (read-only cache outside your project files)
 ```
 
-In the web app, the **Notes** tab now has a switch. **Mine** shows **Shared** or **Private** where applicable. A note with no badge is only yours. **Shared earlier** means that you left the team sync or lost access, and the team still has the version from before. Your later changes to that note do not reach the team until you share it again. **Team** lists what everybody shares, with the author.
+In the web app, the **Notes** tab has your notes and those of your teammates in one list, with the author. Choose a person above the list to see only their notes.
 
-![The Notes tab with Team selected: three shared notes, each with its author, kind and date](../../website/public/docs/app-team-notes-light.webp)
+Your own notes can have a badge. **Shared** means that the team gets the note, and **Private** that you marked it so. A note with no badge is only yours. **Shared earlier** means that you left the team sync or lost access, and the team still has the version from before. Your later changes to that note do not reach the team until you share it again.
+
+![The Notes tab of a repository in team sync, with notes of two people and the badge Shared](../../website/public/docs/app-team-notes-light.webp)
 
 ## What stays private
 
@@ -124,7 +126,7 @@ Mental strips T3 Code thread links from frontmatter and automatic journal refere
 ## Share older notes
 
 > [!CAUTION]
-> Read the notes before you share them. Your team reads the whole text, and the web app shows only titles. Look for money, hours, clients and people. You can take a note back later, but a teammate can have copied it by then.
+> Read the notes before you share them. Your team reads the whole text, and the list shows only titles. Look for money, hours, clients and people. You can take a note back later, but a teammate can have copied it by then.
 
 > [!WARNING]
 > The web app shares the version on the server. Run `mental sync` first, so that your newest edit is there. `mental team share` syncs by itself, and refuses a record whose newest edit did not reach the server.

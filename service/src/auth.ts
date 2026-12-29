@@ -103,24 +103,38 @@ export function readBearer(request: Request): string {
   return match[1];
 }
 
+/** A device writes down that it was here at most this often. */
+export const SEEN_EVERY_MS = 10 * 60 * 1000;
+
+/** Saves when a device used its token, for the list of devices. It is extra: a failure never stops the request. */
+export async function markSeen(env: Env, deviceId: string, last: number | null): Promise<void> {
+  const now = Date.now();
+  if (last !== null && now - last < SEEN_EVERY_MS) return;
+  await env.DB.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?")
+    .bind(now, deviceId)
+    .run()
+    .catch(() => {});
+}
+
 /**
  * Resolves the Bearer device token with one D1 read. The current token and the
  * previous token of a pending rotation both match. The first use of a rotated
- * token retires the previous one (one write, once per rotation).
+ * token retires the previous one (one write, once per rotation). See also {@link markSeen}.
  *
  * @throws 401 when missing, unknown or revoked; 401 `device_cloned` when a retired token is presented (see {@link rejectToken}).
  */
 export async function requireDevice(ctx: Ctx): Promise<DevicePrincipal> {
   const hash = await sha256Hex(readBearer(ctx.request));
   const row = await ctx.env.DB.prepare(
-    "SELECT d.id, d.account_id, d.name, d.token_hash, d.prev_token_hash FROM devices d JOIN accounts a ON a.id = d.account_id WHERE (d.token_hash = ?1 OR d.prev_token_hash = ?1) AND d.revoked_at IS NULL AND a.deleted_at IS NULL",
+    "SELECT d.id, d.account_id, d.name, d.token_hash, d.prev_token_hash, d.last_seen_at FROM devices d JOIN accounts a ON a.id = d.account_id WHERE (d.token_hash = ?1 OR d.prev_token_hash = ?1) AND d.revoked_at IS NULL AND a.deleted_at IS NULL",
   )
     .bind(hash)
-    .first<{ id: string; account_id: string; name: string; token_hash: string; prev_token_hash: string | null }>();
+    .first<{ id: string; account_id: string; name: string; token_hash: string; prev_token_hash: string | null; last_seen_at: number | null }>();
   if (!row) return rejectToken(ctx.env, hash);
   note({ account: row.account_id, device: row.id });
   const previous = row.token_hash !== hash;
   if (!previous && row.prev_token_hash) await retirePreviousToken(ctx.env, row.id, hash, row.prev_token_hash);
+  await markSeen(ctx.env, row.id, row.last_seen_at);
   return { accountId: row.account_id, deviceId: row.id, deviceName: row.name, tokenHash: hash, previous, currentHash: row.token_hash };
 }
 
@@ -140,6 +154,12 @@ export function checkOrigin(request: Request, url: URL): void {
 /** Applies the coarse per-key abuse shield. @throws 429 when the key is over its limit. */
 export async function shield(env: Env, key: string): Promise<void> {
   const { success } = await env.AUTH_LIMIT.limit({ key });
+  if (!success) throw new ApiError(429, "rate_limited", "Too many requests");
+}
+
+/** Like {@link shield} for pages that a signed-in person reads, with room for every filter and every opened note. */
+export async function shieldReads(env: Env, accountId: string): Promise<void> {
+  const { success } = await env.READ_LIMIT.limit({ key: accountId });
   if (!success) throw new ApiError(429, "rate_limited", "Too many requests");
 }
 

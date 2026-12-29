@@ -1,20 +1,24 @@
 import { useState } from 'react';
 import { api, ApiError, type Me, type Repository } from '../api';
 import { formatDate, useAction, useLoad } from '../hooks';
+import { emoji } from '../emoji';
+import { hostOf, icons } from '../icons';
+import { RepoPicture } from '../people';
+import { useRepositories } from '../repositories';
 import { Link, useRouter } from '../router';
-import { CopyBlock, LoadError, Notice, PageHeader, Section } from '../ui';
+import { CopyBlock, EmptyState, LoadError, Notice, PageHeader, Section, Skeleton } from '../ui';
 import { proMessage, RequestAccess, Tabs } from '../widgets';
 import { DeleteProject } from './DeleteProject';
-import { OwnNotes, TeamNotes } from './NoteList';
-import { ListProblems, lostAccess, RepositoryBadges } from './Repositories';
+import { NoteBrowser } from './NoteBrowser';
+import { ListProblems, lostAccess, placeId, RepositoryBadges } from './Repositories';
 import { TeamTab } from './RepositoryTeam';
 
 /** The tabs of the repository page, with the last part of the address of each. */
 export const REPOSITORY_TABS = [
-  { id: 'notes', label: 'Notes', path: '' },
-  { id: 'team', label: 'Team', path: 'team' },
-  { id: 'plan', label: 'Plan', path: 'plan' },
-  { id: 'settings', label: 'Settings', path: 'settings' },
+  { id: 'notes', label: 'Notes', path: '', icon: emoji.notes },
+  { id: 'team', label: 'Team', path: 'team', icon: emoji.team },
+  { id: 'plan', label: 'Plan', path: 'plan', icon: emoji.plan },
+  { id: 'settings', label: 'Settings', path: 'settings', icon: emoji.settings },
 ] as const;
 
 type TabId = (typeof REPOSITORY_TABS)[number]['id'];
@@ -27,29 +31,23 @@ const FROZEN: Record<NonNullable<Repository['frozen']>, string> = {
 
 const RIGHTS: Record<NonNullable<Repository['permission']>, string> = { read: 'Read', push: 'Write', admin: 'Admin' };
 
-/** The own notes. Someone in the team sync can switch to those of the team. */
+/** The own notes, with those of the team for someone in the team sync. */
 function NotesTab({ repository: r }: { repository: Repository }) {
-  const [whose, setWhose] = useState<'me' | 'team'>('me');
-  const joined = r.team === 'joined' && !r.frozen;
-  const own = r.project ? (
-    <OwnNotes project={r.project.id} joined={joined} />
-  ) : (
-    <Section title="No notes yet" description="Run this in the repository on your computer. Your notes then show up here and on your other computers.">
-      <CopyBlock text="mental sync" label="Copy sync command" />
-    </Section>
-  );
-  if (!joined) return own;
+  if (!r.project && r.team !== 'joined')
+    return (
+      <Section title="No notes yet" icon={emoji.command} description="Run this in the repository on your computer. Your notes then show up here and on your other computers.">
+        <CopyBlock text="mental sync" label="Copy sync command" />
+      </Section>
+    );
   return (
-    <div className="stack">
-      <div className="segment" role="group" aria-label="Whose notes">
-        {(['me', 'team'] as const).map((w) => (
-          <button key={w} type="button" aria-pressed={whose === w} onClick={() => setWhose(w)}>
-            {w === 'me' ? 'Mine' : 'Team'}
-          </button>
-        ))}
-      </div>
-      {whose === 'me' ? own : <TeamNotes repository={r.id!} />}
-    </div>
+    <NoteBrowser
+      place={placeId(r)}
+      empty={
+        <EmptyState title="No notes here yet" icon={emoji.notes}>
+          {r.team === 'joined' ? 'What you or a teammate writes in this repository shows up here after the next sync.' : 'Notes that you write with Mental in this repository show up here after the next sync.'}
+        </EmptyState>
+      }
+    />
   );
 }
 
@@ -71,9 +69,9 @@ function PlanTab({ repository, me }: { repository: Repository; me: Me }) {
   const plan = load.status === 'ready' && load.data !== 'unconfirmed' ? load.data : null;
   return (
     <div className="stack">
-      <Section title="This repository">
+      <Section title="This repository" icon={emoji.repository}>
         {load.status === 'loading' ? (
-          <p role="status">Loading plan…</p>
+          <Skeleton label="Loading plan…" rows={1} />
         ) : load.status === 'error' ? (
           <LoadError message={load.message} onRetry={reload} />
         ) : unconfirmed ? (
@@ -86,7 +84,7 @@ function PlanTab({ repository, me }: { repository: Repository; me: Me }) {
           <p>This repository has no plan of its own. Your own sync here uses your plan. Team sync needs a plan for the repository.</p>
         )}
       </Section>
-      <Section title="Your account">
+      <Section title="Your account" icon={emoji.person}>
         <p>{proMessage(me.pro)}</p>
         {me.pro.state !== 'active' && load.status !== 'loading' && !plan?.active && <RequestAccess request={me.access_request} />}
       </Section>
@@ -94,8 +92,8 @@ function PlanTab({ repository, me }: { repository: Repository; me: Me }) {
   );
 }
 
-/** `onChecked` reads the repository again after GitHub was asked: someone else can have installed the app since the stored list. */
-function AppState({ repository: r, onChecked }: { repository: Repository; onChecked: () => void }) {
+/** `onChecked` asks GitHub: someone else can have installed the app since the stored list. */
+function AppState({ repository: r, onChecked }: { repository: Repository; onChecked: () => Promise<void> }) {
   const [checked, setChecked] = useState(false);
   const { busy, error, run } = useAction();
   const lost = lostAccess(r);
@@ -116,6 +114,7 @@ function AppState({ repository: r, onChecked }: { repository: Repository; onChec
       <div className="actions">
         {!lost && (
           <a className="btn" href={api.installUrl(r.project?.id)}>
+            {icons.github}
             Install the app on GitHub
           </a>
         )}
@@ -125,12 +124,12 @@ function AppState({ repository: r, onChecked }: { repository: Repository; onChec
           disabled={busy}
           onClick={() =>
             void run(async () => {
-              await api.refreshRepositories();
+              await onChecked();
               setChecked(true);
-              onChecked();
             }, 'We could not ask GitHub. Try again.')
           }
         >
+          {icons.refresh}
           {busy ? 'Checking…' : 'Check again'}
         </button>
       </div>
@@ -145,11 +144,11 @@ function AppState({ repository: r, onChecked }: { repository: Repository; onChec
   );
 }
 
-function SettingsTab({ repository: r, onChecked }: { repository: Repository; onChecked: () => void }) {
+function SettingsTab({ repository: r, onChecked }: { repository: Repository; onChecked: () => Promise<void> }) {
   return (
     <div className="stack">
       {r.app !== null && (
-        <Section title="GitHub" description="Mental reads the name of the repository and your access to it. It does not ask GitHub for your code.">
+        <Section title="GitHub" icon={icons.github} description="Mental reads the name of the repository and your access to it. It does not ask GitHub for your code.">
           {r.permission && (
             <dl className="facts compact">
               <dt>Your access</dt>
@@ -165,7 +164,7 @@ function SettingsTab({ repository: r, onChecked }: { repository: Repository; onC
           title="Delete synced notes"
           description={`Deletes your notes of this repository from Mental Pro.${r.app === null ? '' : ' The copies that you share with a team go too, and you leave its team sync.'} The notes on your computers stay. It cannot be undone.`}
           scope="from Mental Pro"
-          after="/"
+          after="/repositories"
         />
       ) : (
         r.app === null && <p>There is nothing to set here.</p>
@@ -177,15 +176,15 @@ function SettingsTab({ repository: r, onChecked }: { repository: Repository; onC
 /** One repository: the notes, the team sync, the plan, and settings. `id` is that of the own project or of the repository. */
 export function RepositoryPage({ id, tab, me }: { id: string; tab: TabId; me: Me }) {
   const { path, navigate } = useRouter();
-  const [load, reload] = useLoad(api.repositories, 'We could not load this repository.');
-  const crumb = <Link to="/">Repositories</Link>;
+  const { load, reload, refresh } = useRepositories();
+  const crumb = <Link to="/repositories">Repositories</Link>;
   const repository = load.status === 'ready' ? load.data.repositories.find((r) => r.project?.id === id || r.id === id || r.take_back === id) : undefined;
 
   if (load.status !== 'ready')
     return (
       <div className="page">
         <PageHeader title="Repository" crumb={crumb} />
-        {load.status === 'loading' ? <p role="status">Loading repository…</p> : <LoadError message={load.message} onRetry={reload} />}
+        {load.status === 'loading' ? <Skeleton label="Loading repository…" /> : <LoadError message={load.message} onRetry={reload} />}
       </div>
     );
   if (!repository)
@@ -197,20 +196,34 @@ export function RepositoryPage({ id, tab, me }: { id: string; tab: TabId; me: Me
       </div>
     );
 
+  const host = hostOf(repository.origin);
   const panel = {
     notes: <NotesTab repository={repository} />,
-    team: <TeamTab key={repository.id} repository={repository} install={<AppState repository={repository} onChecked={reload} />} onChange={reload} />,
+    team: <TeamTab key={repository.id} repository={repository} install={<AppState repository={repository} onChecked={refresh} />} onChange={reload} />,
     plan: <PlanTab repository={repository} me={me} />,
-    settings: <SettingsTab repository={repository} onChecked={reload} />,
+    settings: <SettingsTab repository={repository} onChecked={refresh} />,
   };
   return (
     <div className="page">
-      <PageHeader title={repository.name} crumb={crumb} meta={<RepositoryBadges repository={repository} />} />
+      <PageHeader
+        title={repository.name}
+        crumb={crumb}
+        picture={<RepoPicture repository={repository} size={56} />}
+        meta={<RepositoryBadges repository={repository} />}
+        actions={
+          host?.url && (
+            <a className="btn secondary" href={host.url} target="_blank" rel="noopener noreferrer">
+              {host.mark}
+              Open on {host.name}
+            </a>
+          )
+        }
+      />
       <ListProblems list={load.data} returnTo={path} owner={repository.name.split('/')[0]} />
       {repository.frozen && <Notice>{FROZEN[repository.frozen]} Your own notes are not affected.</Notice>}
       <Tabs
         label="Repository sections"
-        tabs={REPOSITORY_TABS.map((t) => ({ id: t.id, label: t.label, content: panel[t.id] }))}
+        tabs={REPOSITORY_TABS.map((t) => ({ id: t.id, label: t.label, icon: t.icon, content: panel[t.id] }))}
         selected={tab}
         onSelect={(next) => navigate(`/repositories/${encodeURIComponent(id)}${next === 'notes' ? '' : `/${next}`}`)}
       />

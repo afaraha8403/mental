@@ -133,7 +133,7 @@ describe('Team tab: in the team sync', () => {
     [{ copies: 3, withdrawals: 0, reason: null }, []],
   ])('says what waits only when something stops it', async (waiting, texts) => {
     open({ waiting });
-    await screen.findByRole('heading', { name: 'You are in this team sync' });
+    await screen.findByRole('heading', { name: 'People' });
     for (const t of texts) expect(screen.getByText(t)).toBeInTheDocument();
     if (texts.length === 0) expect(screen.queryByText(/wait/)).not.toBeInTheDocument();
   });
@@ -226,28 +226,6 @@ describe('Team tab: in the team sync', () => {
     await userEvent.click(await button('Delete the old team notes and continue'));
     expect(await screen.findByText(/continues with an empty team space/)).toBeInTheDocument();
     expect(sent()).toEqual([['/confirm', { start_empty: false }], ['/confirm', { start_empty: true }]]);
-  });
-});
-
-describe('Notes tab in a team sync', () => {
-  const note = (key: string, extra: object) => ({ key, kind: 'note', title: key, status: null, at: '2026-03-02T10:00:00.000Z', ...extra });
-
-  it('marks what is shared, and switches to the notes of the team with their authors', async () => {
-    mockApi({
-      ...signedIn,
-      'GET /v1/dash/repositories': repositoryList([{ ...REPO, team: 'joined' }]),
-      [`GET /v1/dash/projects/${PROJECT}/notes`]: ok({ notes: [note('one', { sharing: 'team' }), note('two', { sharing: 'private' }), note('three', { sharing: null })], next: null }),
-      [`GET ${TEAM}/notes`]: ok({ notes: [note('<b>theirs</b>', { author: { id: 'b', name: 'ben', me: false } }), note('one', { author: { id: 'a', name: 'ada', me: true } })], next: null }),
-    });
-    renderAt(`/repositories/${PROJECT}`);
-    const items = async () => within(await screen.findByRole('list', { name: 'Notes' })).getAllByRole('listitem').map((n) => n.textContent);
-    const own = await items();
-    expect(own[0]).toMatch(/^one.*Shared$/);
-    expect(own[1]).toMatch(/^two.*Private$/);
-    expect(own[2]).not.toMatch(/Shared|Private/);
-    await userEvent.click(screen.getByRole('button', { name: 'Team' }));
-    await waitFor(async () => expect((await items())[0]).toMatch(/^<b>theirs<\/b>ben · Note/));
-    expect((await items())[1]).toMatch(/^oneYou · Note/);
   });
 });
 

@@ -2,11 +2,11 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { AGENT_PROMPT } from '../src/pages/GetStarted';
-import { DEVICE_REQUEST, DEVICES, ME, NOW, fail, mockApi, ok, renderAt, signedIn, stubClipboard, repositoryList } from './helpers';
+import { DEVICE_REQUEST, DEVICES, ME, NOW, fail, mockApi, ok, renderAt, signedIn, stubClipboard, repositoryList, EMPTY_HOME } from './helpers';
 
 const pro = (active: boolean) => ({ active, source: active ? 'account' : null, ends_at: null, grace_until: null });
 const me = (extra: object = {}) => ok({ ...ME, pro: pro(true), notices: [], access_request: null, ...extra });
-const none = { 'GET /v1/dash/devices': ok({ devices: [] }), 'GET /v1/dash/repositories': repositoryList([]) };
+const none = { 'GET /v1/dash/devices': ok({ devices: [] }), 'GET /v1/dash/repositories': repositoryList([]), 'GET /v1/dash/home': ok(EMPTY_HOME) };
 /** The steps are in the second tab. */
 const byHand = async () => userEvent.click(await screen.findByRole('tab', { name: 'By hand' }));
 const stepItem = (name: string) => screen.getByRole('heading', { name: new RegExp(`^${name}`) }).closest('li')!;
@@ -58,12 +58,12 @@ describe('Get started checklist', () => {
   it('goes away once a repository syncs', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': me() });
     renderAt('/');
-    expect(await screen.findByRole('list', { name: 'Repositories' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'What happened' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Get started' })).not.toBeInTheDocument();
   });
 
   it('offers a retry when the page cannot be loaded', async () => {
-    mockApi({ ...signedIn, ...none, 'GET /v1/dash/me': me(), 'GET /v1/dash/repositories': fail(500, 'internal') });
+    mockApi({ ...signedIn, ...none, 'GET /v1/dash/me': me(), 'GET /v1/dash/home': fail(500, 'internal') });
     renderAt('/');
     expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
@@ -105,11 +105,12 @@ describe('copy button', () => {
 describe('/device next step', () => {
   const lookup = '/v1/dash/device?user_code=BCDF-GHJK';
 
-  it('says which step this is, and after approval shows mental sync and a link to the repositories', async () => {
+  it('leads back to the devices, and after approval shows mental sync and a link to the start page', async () => {
     const writeText = stubClipboard();
     const api = mockApi({ ...signedIn, ['GET ' + lookup]: ok({ request: DEVICE_REQUEST }), 'POST /v1/dash/device/approve': ok() });
     renderAt('/device');
-    expect(await screen.findByText('Step 2 of 3: Connect this computer')).toBeInTheDocument();
+    await screen.findByLabelText('Code from your terminal');
+    expect(within(screen.getByRole('main')).getByRole('link', { name: 'Devices' })).toHaveAttribute('href', '/devices');
     expect(screen.getByText(/Approving gives that computer access to your Mental Pro account/)).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText('Code from your terminal'), 'bcdfghjk');
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
@@ -120,7 +121,7 @@ describe('/device next step', () => {
     expect(screen.getByText('mental sync')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Copy sync command' }));
     expect(writeText).toHaveBeenCalledWith('mental sync');
-    expect(screen.getByRole('link', { name: 'Go to Repositories' })).toHaveAttribute('href', '/');
+    expect(screen.getByRole('link', { name: 'Go to Home' })).toHaveAttribute('href', '/');
     // The approval wrote a notice, so the account is re-read for the status area.
     await waitFor(() => expect(api.count('GET', '/v1/dash/me')).toBe(2));
   });
@@ -133,7 +134,7 @@ describe('/device next step', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Deny' }));
     expect(await screen.findByRole('heading', { name: 'Request denied' })).toBeInTheDocument();
     expect(screen.queryByText('mental sync')).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Go to Repositories' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Go to Home' })).not.toBeInTheDocument();
   });
 });
 

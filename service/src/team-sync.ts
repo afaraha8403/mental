@@ -1,5 +1,6 @@
 import { type Ctx, requireSession, shield } from "./auth";
 import { ApiError, ok, readJson } from "./http";
+import { workingIn } from "./home";
 import { noticeStatement } from "./identity";
 import type { CodePlatform } from "./platform";
 import { type RepositoryStanding, refused, repositoryStanding, teamAccess } from "./repo-access";
@@ -76,13 +77,16 @@ async function describe(c: Caller, s: RepositoryStanding) {
        FROM team_syncs t JOIN repositories r ON r.id = t.repository_id WHERE t.repository_id = ?`,
     ).bind(c.repositoryId),
     c.env.DB.prepare(
-      `SELECT m.account_id AS id, ${name} AS name, k.login, m.status, m.joined_at
+      `SELECT m.account_id AS id, ${name} AS name, k.login, k.provider_user_id AS user_id, m.status, m.joined_at
        FROM memberships m JOIN repositories r ON r.id = m.repository_id JOIN accounts a ON a.id = m.account_id AND a.deleted_at IS NULL ${connection}
        WHERE m.repository_id = ?1 AND (m.status = 'joined' OR (m.status = 'removed' AND ?2)) ORDER BY m.status, m.joined_at, m.account_id`,
     ).bind(c.repositoryId, s.permission === "admin" ? 1 : 0),
   ]);
   const project = s.status === null ? null : await ownProject(c.env, c.accountId, c.repositoryId);
   const waiting: Waiting | null = project ? await spaceStub(c.env, project).waiting() : null;
+  // Whom the viewer works with now is for people in the team sync, like the notes.
+  const access = s.syncOn && s.status === "joined" ? await teamAccess(c.env, c.platform, c.accountId, c.repositoryId, "read") : null;
+  const working = access?.allowed ? await workingIn(teamSpace(c.env, c.repositoryId, access.spaceGeneration)) : null;
   const t = sync.results[0] as { enabled_at: number; disabled_at: number | null; admin_lock: number; enabled_by: string | null; disabled_by: string | null } | undefined;
   return {
     team: {
@@ -96,7 +100,12 @@ async function describe(c: Caller, s: RepositoryStanding) {
       status: s.status,
       waiting,
       plan: { active: s.plan.active, grace_until: s.plan.grace_until },
-      people: (people.results as { id: string; name: string; login: string | null; status: string; joined_at: number }[]).map((p) => ({ ...p, me: p.id === c.accountId })),
+      people: (people.results as { id: string; name: string; login: string | null; user_id: string | null; status: string; joined_at: number }[]).map(({ user_id, ...p }) => ({
+        ...p,
+        avatar: user_id ? c.platform.avatarUrl(user_id) : null,
+        me: p.id === c.accountId,
+        working: working?.get(p.id) ?? null,
+      })),
     },
   };
 }

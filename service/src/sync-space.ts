@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { DurableObject } from "cloudflare:workers";
 import { sha256Hex } from "./crypto";
+import { HEAD_LENGTH, noteRow, type NoteRow, searchText } from "./note-text";
 import { github } from "./platform-github";
 import { type TeamRefusal, teamAccess } from "./repo-access";
 import { withoutT3Refs } from "./t3-refs";
@@ -221,30 +222,68 @@ const COUNTERS = ["last_seq", "stored_bytes", "live_keys", "total_rows", "purged
 /** The running numbers of a space, read once per call and written back once. */
 type Counters = Record<(typeof COUNTERS)[number], number>;
 
-/** The start of a note: enough to read its title, without the whole body. */
-export interface NoteHead {
-  key: string;
-  kind: string;
-  seq: number;
-  updated_at: number;
+/** A {@link NoteRow} with what decides who gets the note. */
+export interface ListedNote extends NoteRow {
+  author_id: string;
   /** 1 when its author marked it private. */
   marked_private: number;
   shared_from: number | null;
   /** The key of its copy in the team space. */
   team_key: string;
-  head: string;
+  /** With `written_at`, its place in the list. */
+  seq: number;
 }
 
-/** SQL for {@link NoteHead.marked_private}. A journal entry from before the marks were sent says nothing about privacy. */
+/** What a list of notes is narrowed to. All of `words`, in lower case, must be in the title, the tags or the text. */
+export interface NoteFilter {
+  author?: string;
+  kinds?: string[];
+  status?: string;
+  tag?: string;
+  words?: string[];
+}
+
+/** `author`: only what this account wrote, `except`: only what others did. `join`: only what its author could share under that join and has not. */
+export interface NoteQuery {
+  author?: string;
+  except?: string;
+  join?: number | null;
+  filter?: NoteFilter;
+  /** The `next` of the page before. */
+  before?: string | null;
+  limit: number;
+}
+
+/** What there is to choose from in a list, before its {@link NoteFilter}. */
+export interface NoteSummary {
+  total: number;
+  kinds: Record<string, number>;
+  /** Of decisions and attention items. */
+  statuses: Record<string, number>;
+  /** The most used, the first one most. */
+  tags: { tag: string; count: number }[];
+  authors: Record<string, number>;
+  /** Notes written on each of the last {@link SUMMARY_DAYS} days (UTC) that has any. */
+  days: Record<string, number>;
+  /** When something was synced last. */
+  last_at: number | null;
+}
+
+export interface NoteList {
+  notes: ListedNote[];
+  next: string | null;
+  summary: NoteSummary;
+}
+
+/** SQL for {@link ListedNote.marked_private}. A journal entry from before the marks were sent says nothing about privacy. */
 const MARKED_PRIVATE = "(visibility = 'private' AND NOT (kind = 'hop' AND seq <= (SELECT CAST(v AS INTEGER) FROM meta WHERE k = 'marks_from')))";
 /** SQL for the records that a list of notes shows. */
 const LISTED = "deleted = 0 AND kind IN ('hop', 'decision', 'attention', 'note')";
-
-/** A {@link NoteHead} of a team space, with the person who wrote it. */
-export type TeamNoteHead = Omit<NoteHead, "marked_private" | "shared_from" | "team_key"> & { author_id: string };
-
-/** Characters of a body in a {@link NoteHead}. The frontmatter that the CLI writes is shorter. */
-export const HEAD_LENGTH = 8000;
+/** Most records that a list reads, the last synced ones, and most characters of text that a search reads. */
+const LIST_ROWS = 5000;
+const SEARCH_CHARS = 32 * 1024 * 1024;
+const SUMMARY_DAYS = 84;
+const SUMMARY_TAGS = 20;
 
 /** One page of records, oldest change first. */
 type Page = { changes: ChangeRecord[]; last_seq: number; more: boolean };
@@ -858,22 +897,78 @@ export class SyncSpace extends DurableObject<Env> {
     return this.page(this.live(), accountId, since, limit, true);
   }
 
-  /**
-   * The newest `limit` notes with `seq < before` that the account itself wrote: no status, no presence, nothing
-   * deleted. With `join` only those that it could share under that join and has not.
-   */
-  noteHeads(accountId: string, before: number, limit: number, join: number | null = null): NoteHead[] {
+  /** The notes that `query` asks for, the last written first, and the summary of all of them before the filter. */
+  notes({ author, except, join = null, filter = {}, before, limit }: NoteQuery): NoteList {
+    this.live();
+    const { kinds, status, tag, words = [], author: wanted } = filter;
+    const rows = this.ctx.storage.sql.exec<Omit<ListedNote, keyof NoteRow> & Record<string, SqlStorageValue> & { key: string; kind: string; updated_at: number; head: string }>(
+      `SELECT key, kind, author_id, seq, updated_at, shared_from, CASE kind WHEN 'hop' THEN COALESCE(shared_hash, key) ELSE key END AS team_key,
+         ${words.length > 0 ? "body" : `substr(body, 1, ${HEAD_LENGTH})`} AS head, ${MARKED_PRIVATE} AS marked_private
+       FROM records INDEXED BY records_seq
+       WHERE ${LISTED} AND (?1 IS NULL OR author_id = ?1) AND (?2 IS NULL OR author_id != ?2)
+         AND (?3 IS NULL OR (COALESCE(shared_from, -1) NOT IN (${REPLACED}, ?3) AND NOT ${MARKED_PRIVATE})) ORDER BY seq DESC LIMIT ${LIST_ROWS}`,
+      author ?? null,
+      except ?? null,
+      join,
+    );
+    const found: ListedNote[] = [];
+    const summary: NoteSummary = { total: 0, kinds: {}, statuses: {}, tags: [], authors: {}, days: {}, last_at: null };
+    const tags: Record<string, number> = {};
+    const add = (counts: Record<string, number>, name: string) => (counts[name] = (counts[name] ?? 0) + 1);
+    const firstDay = Date.now() - SUMMARY_DAYS * 24 * 60 * 60 * 1000;
+    let read = 0;
+    for (const { head, updated_at, ...record } of rows) {
+      read += head.length;
+      if (read > SEARCH_CHARS) break;
+      const row = noteRow({ ...record, updated_at }, head, words);
+      const at = row.written_at;
+      summary.total++;
+      summary.last_at ??= updated_at;
+      add(summary.kinds, row.kind);
+      add(summary.authors, record.author_id);
+      if (row.status && (row.kind === "decision" || row.kind === "attention")) add(summary.statuses, row.status);
+      for (const t of row.tags) add(tags, t);
+      if (at > firstDay) add(summary.days, new Date(at).toISOString().slice(0, 10));
+      if ((kinds && !kinds.includes(row.kind)) || (status && row.status !== status) || (tag && !row.tags.includes(tag)) || (wanted && record.author_id !== wanted)) continue;
+      if (words.length > 0) {
+        const text = searchText(row, head);
+        if (!words.every((w) => text.includes(w))) continue;
+      }
+      found.push({ ...row, ...record });
+    }
+    summary.tags = Object.entries(tags)
+      .map(([name, count]) => ({ tag: name, count }))
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
+      .slice(0, SUMMARY_TAGS);
+    found.sort((a, b) => b.written_at - a.written_at || b.seq - a.seq);
+    const [lastAt, lastSeq] = before?.split(".").map(Number) ?? [];
+    const rest = before ? found.filter((n) => n.written_at < lastAt || (n.written_at === lastAt && n.seq < lastSeq)) : found;
+    const notes = rest.slice(0, limit);
+    const last = notes.at(-1);
+    return { notes, next: last && rest.length > limit ? `${last.written_at}.${last.seq}` : null, summary };
+  }
+
+  /** One listed note of an author with its whole text, or null. */
+  noteWithText(authorId: string, key: string): { note: ListedNote; body: string } | null {
+    this.live();
+    const [row] = this.ctx.storage.sql
+      .exec<Omit<ListedNote, keyof NoteRow> & Record<string, SqlStorageValue> & { key: string; kind: string; updated_at: number; body: string }>(
+        `SELECT key, kind, author_id, seq, updated_at, shared_from, CASE kind WHEN 'hop' THEN COALESCE(shared_hash, key) ELSE key END AS team_key, body, ${MARKED_PRIVATE} AS marked_private
+         FROM records WHERE author_id = ?1 AND key = ?2 AND ${LISTED}`,
+        authorId,
+        key,
+      )
+      .toArray();
+    if (!row) return null;
+    const { body, updated_at, ...record } = row;
+    return { note: { ...noteRow({ ...record, updated_at }, body), ...record }, body };
+  }
+
+  /** A team space: what each computer of the people said last about the work on it, the newest first. */
+  presences(): { author_id: string; updated_at: number; body: string }[] {
     this.live();
     return this.ctx.storage.sql
-      .exec<NoteHead & Record<string, SqlStorageValue>>(
-        `SELECT key, kind, seq, updated_at, shared_from, CASE kind WHEN 'hop' THEN COALESCE(shared_hash, key) ELSE key END AS team_key, substr(body, 1, ${HEAD_LENGTH}) AS head, ${MARKED_PRIVATE} AS marked_private
-         FROM records INDEXED BY records_seq
-         WHERE seq < ?1 AND author_id = ?2 AND ${LISTED} AND (?4 IS NULL OR (COALESCE(shared_from, -1) NOT IN (${REPLACED}, ?4) AND NOT ${MARKED_PRIVATE})) ORDER BY seq DESC LIMIT ?3`,
-        before,
-        accountId,
-        limit,
-        join,
-      )
+      .exec<{ author_id: string; updated_at: number; body: string }>("SELECT author_id, updated_at, body FROM records WHERE kind = 'presence' AND deleted = 0 ORDER BY updated_at DESC LIMIT 500")
       .toArray();
   }
 
@@ -884,19 +979,6 @@ export class SyncSpace extends DurableObject<Env> {
       .exec<{ key: string }>("SELECT key FROM records WHERE author_id = ?1 AND deleted = 0 AND key IN (SELECT value FROM json_each(?2))", authorId, JSON.stringify(keys))
       .toArray()
       .map((r) => r.key);
-  }
-
-  /** A team space: the newest `limit` notes with `seq < before`, of everyone. */
-  teamHeads(before: number, limit: number): TeamNoteHead[] {
-    this.live();
-    return this.ctx.storage.sql
-      .exec<TeamNoteHead & Record<string, SqlStorageValue>>(
-        `SELECT author_id, key, kind, seq, updated_at, substr(body, 1, ${HEAD_LENGTH}) AS head
-         FROM records INDEXED BY records_seq WHERE seq < ?1 AND ${LISTED} ORDER BY seq DESC LIMIT ?2`,
-        before,
-        limit,
-      )
-      .toArray();
   }
 
   /** One page of what the account wrote itself (`own`), or of what the others did. */

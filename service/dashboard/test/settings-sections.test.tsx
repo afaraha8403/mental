@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { ME, NOW, mockApi, ok, renderAt, signedIn } from './helpers';
 
-const tabNames = () => screen.getAllByRole('tab').map((t) => t.textContent);
+const tabNames = () => screen.getAllByRole('tab').map((t) => t.textContent!.replace(/^\P{L}+/u, ''));
 
 describe('Settings sections', () => {
   it('shows four tabs, with Profile open at /settings', async () => {
@@ -14,7 +14,6 @@ describe('Settings sections', () => {
     expect(screen.getByRole('tab', { name: 'Profile' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByLabelText(/^Display name/)).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'GitHub' })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('Sign-in & security holds GitHub, sessions and notices', async () => {
@@ -95,13 +94,5 @@ describe('the Review link of a security notice', () => {
     await userEvent.click(link);
     expect(window.location.pathname).toBe('/settings/security');
     expect(await screen.findByRole('heading', { name: 'Notices' })).toBeInTheDocument();
-  });
-});
-
-describe('sidebar footer', () => {
-  it('links the signed-in email to Profile', async () => {
-    mockApi(signedIn);
-    renderAt('/devices');
-    expect(await screen.findByRole('link', { name: 'Account: ada@example.com' })).toHaveAttribute('href', '/settings');
   });
 });

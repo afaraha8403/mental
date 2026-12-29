@@ -1,6 +1,7 @@
 import { Component, type ReactNode, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { icons } from './icons';
 import './styles.css';
 
 /** Shows a failure of a page. Without it React leaves a blank page. */
@@ -21,6 +22,7 @@ class PageFailure extends Component<{ children: ReactNode }, { error: unknown }>
           <code>{String(this.state.error)}</code>
         </p>
         <button type="button" className="btn" onClick={() => window.location.reload()}>
+          {icons.refresh}
           Load again
         </button>
       </main>

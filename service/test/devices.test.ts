@@ -47,7 +47,30 @@ describe("dashboard device management", () => {
     expect(Object.keys(byId).sort()).toEqual([a.deviceId, b.deviceId].sort());
     expect(byId[a.deviceId]).toMatchObject({ name: "alpha", platform: "linux", revoked_at: null });
     expect(byId[b.deviceId].revoked_at).toBeGreaterThan(0);
-    expect(Object.keys(byId[a.deviceId]).sort()).toEqual(["approved_by_device_id", "approved_by_name", "children", "cloned_at", "created_at", "id", "name", "platform", "revoked_at"]);
+    expect(Object.keys(byId[a.deviceId]).sort()).toEqual(["approved_by_device_id", "approved_by_name", "children", "cloned_at", "created_at", "id", "last_seen_at", "name", "platform", "revoked_at"]);
+  });
+
+  it("says when a device last used its token, and writes that at most every ten minutes", async () => {
+    const s = await signIn();
+    const d = await pairDevice(s, "laptop");
+    const seen = async () => (await call("/v1/dash/devices", { cookie: s.cookie })).body.devices[0].last_seen_at;
+    const set = (at: number) => db().prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").bind(at, d.deviceId).run();
+    await db().prepare("UPDATE devices SET last_seen_at = NULL WHERE id = ?").bind(d.deviceId).run();
+    expect(await seen()).toBeNull();
+    await call("/v1/me", { bearer: d.token });
+    expect(Date.now() - (await seen())).toBeLessThan(60_000);
+
+    const recent = Date.now() - 5 * 60_000;
+    await set(recent);
+    await call("/v1/me", { bearer: d.token });
+    expect(await seen()).toBe(recent);
+
+    // A sync goes another way than the other calls.
+    const project = await call("/v1/projects", { json: { name: "app", kind: "repo", origins: [] }, bearer: d.token });
+    await grantPro("account", s.accountId);
+    await set(Date.now() - 11 * 60_000);
+    await call(`/v1/spaces/${project.body.project.id}/push`, { json: { changes: [] }, bearer: d.token });
+    expect(Date.now() - (await seen())).toBeLessThan(60_000);
   });
 
   it("reports cloned_at: null for a normal device and the time a copy of its token was caught", async () => {

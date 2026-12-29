@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from '../router';
-import { agentMarks } from '../icons';
+import { agentMarks, icons } from '../icons';
 import { Badge, CopyBlock, CopyButton, Section } from '../ui';
 import { MENTAL_PACKAGE, Tabs } from '../widgets';
 
@@ -42,6 +42,7 @@ function AgentSetup() {
       <div className="actions">
         <CopyButton text={AGENT_PROMPT} label="Copy prompt" />
         <Link to="/device" className="btn secondary">
+          {icons.key}
           Enter the code
         </Link>
       </div>
@@ -76,6 +77,7 @@ export function GetStarted({ computers, synced }: { computers: number; synced: n
           <CopyBlock text="mental auth login" label="Copy login command" />
           <div className="actions">
             <Link to="/device" className="btn">
+              {icons.key}
               Enter the code
             </Link>
           </div>

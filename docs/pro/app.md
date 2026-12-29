@@ -1,16 +1,34 @@
 # The web app
 
-Use `https://app.getmental.dev` to sign in, approve computers, manage team sync, and export or delete your data. The **Notes** tab shows titles and metadata, not note bodies.
+Use `https://app.getmental.dev` to read and search your notes and those of your team, approve computers, manage team sync, and export or delete your data. You cannot edit or delete one note there. Write with Mental on your computer.
 
-The left menu holds **Repositories**, **Devices**, **Settings**, and **Sign out**. On narrow screens, open it with the **Menu** button. The top bar shows your account plan badge on every page except the Plan pages, plus security notices until you mark them read. The header also has a **Docs** link and a light or dark theme button.
+![The Home page with what the team works on, what happened, what needs an answer, the last 7 days and the repositories](../../website/public/docs/app-home-light.webp)
 
-| Status bar badge | What it means |
+## Find your way
+
+The top of each page has four places: **Home**, **Notes**, **Repositories** and **Devices**. On a phone they are at the bottom of the screen. The row below shows the repositories that you sync, up to 12, one click away.
+
+Your profile picture opens a menu with **Settings**, **Docs** and **Sign out**. Next to it is the button for a light or dark theme. **Search all notes** is on every page without its own search. Press `/` to go to the search field.
+
+The signs are the ones of the CLI:
+
+| Sign | Meaning |
 | --- | --- |
-| Pro | Your account has active Pro, or a repository plan covers one or more repositories |
-| Pro ended | Your account plan ended. Own sync is read-only for 14 days unless a repository plan covers it |
-| No Pro | No active plan appears here. Check the repository's **Plan** tab for read-only access or click **Request access** |
+| 📓 | Journal |
+| 🎯 | Decision |
+| 🚦 | Attention item |
+| 📝 | Note |
 
-You can export your own full note text, but you cannot edit or delete individual notes in the web app. To read your notes in a browser, run `mental dashboard` on your computer. See [The local dashboard](../dashboard.md).
+People have a round picture, which is their profile picture on GitHub. When somebody changes it there, it changes here within a few minutes. Repositories have a square one. See [the picture of a repository](#the-picture-of-a-repository).
+
+When your plan is missing or ended, a line at the top says so:
+
+| Badge | What it means |
+| --- | --- |
+| No Pro | No plan is active. Click **Request access**, or check the **Plan** tab of the repository |
+| Pro ended | Your account plan ended. Own sync is read-only for 14 days unless a repository plan covers it |
+
+A security notice also shows there until you read it. A computer that you connected from this browser is only a calm line. Click **Review** if you did not do it, or **Dismiss**.
 
 ## Sign in
 
@@ -20,13 +38,19 @@ Open `https://app.getmental.dev` and click **Continue with GitHub**. GitHub is t
 
 See [GitHub sign-in and app](github.md) for what Mental reads from GitHub.
 
-## First visit and Get started
+## Home
 
-Your first visit opens **Repositories** with a **Get started** checklist. It has three steps: install the preview build, connect a computer with `mental login`, and run `mental sync` in a repository.
+Your first visit opens **Home** with a **Get started** checklist. It has three steps: install the preview build, connect a computer, and run `mental sync` in a repository. **With your agent** has a prompt that lets your coding agent do them. **By hand** has the commands.
 
-![The Repositories page before setup, showing the three Get started steps above a list of repositories](../../website/public/docs/app-start-light.webp)
+![The Home page before setup, showing Get started with the prompt for a coding agent](../../website/public/docs/app-start-light.webp)
 
-The checklist disappears when you have a connected computer and a server project, even if the project is empty. Click **Refresh** to reload your list from GitHub, or **Add repositories** to install the Mental app on more repositories.
+The checklist goes away when a computer is connected and a repository syncs. Then **Home** shows:
+
+- **Your team works on:** what each teammate worked on in the last 3 days, with the branch and the agent.
+- **What happened:** the newest notes of all your repositories, by day.
+- **Needs an answer:** open decisions and attention items, also those of your team.
+- **Notes in the last 7 days:** how many there are for each day.
+- **Repositories:** the ones that synced last, with the number of notes of each kind.
 
 ## Approve a computer
 
@@ -36,13 +60,43 @@ When you run `mental login`, the terminal gives you an 8-letter code. Open `http
 
 Check the device name, platform, network, and country. Click **Deny** if someone else sent you the code or page. See [Computers and profiles](devices.md) for headless pairing and device management.
 
+## Notes
+
+**Notes** has every note that you synced, and what your teams share with you. Choose a note to read its full text. On a wide screen, the list and the note stand side by side.
+
+![The Notes page with the list on the left and a decision open on the right](../../website/public/docs/app-notes-light.webp)
+
+To find a note:
+
+- **Search** looks in the title, the tags and the text. Every word must be in the note. The app marks the words that it found.
+- **Kind** shows only journal entries, decisions, attention items or notes. You can choose more than one.
+- **People, repository, status and tag** narrow the list more. On a phone they are behind **Filters**.
+
+The address of the page holds your search, your filters and the open note. You can keep it as a bookmark. The list loads 50 notes at a time. Click **Show more** for the next ones.
+
 ## Repositories and their badges
 
-The list includes repositories available through the Mental app and your own projects. **Your notes** means a project exists, even if it has no records yet.
+The list has the repositories with the Mental app, and your own projects. The ones that you sync come first, the last synced at the top. Each shows its number of notes by kind, what is new this week, what is open, and the newest note.
 
-![The Repositories page after syncing acme/shop, with Your notes shown above repositories that have No notes yet](../../website/public/docs/app-repositories-light.webp)
+![The Repositories page with synced repositories first and others below](../../website/public/docs/app-repositories-light.webp)
 
-A **Filter** field appears when the list reaches 10 repositories. Mental caches the list for 10 minutes and refreshes at most once every 10 seconds when you click **Refresh**. Mental fetches up to 3,000 repositories from GitHub and also lists your synced projects.
+Use **Find a repository** and the buttons **All**, **Synced**, **Team sync** and **Not synced** to narrow the list. **Refresh** reloads it from GitHub. **Add repositories** installs the Mental app on more repositories. Mental caches the list for 10 minutes and refreshes at most once every 10 seconds. It fetches up to 3,000 repositories from GitHub and also lists your synced projects.
+
+### The picture of a repository
+
+A repository shows its own icon when it has one. Mental asks GitHub for no code, so `mental sync` finds the icon on your computer and sends it. It looks for a file with a name such as `icon`, `logo` or `favicon` that git tracks. The file must be an SVG, PNG, WebP or ICO of at most 128 KB and about square. The one nearest to the root of the repository wins.
+
+`mental sync` prints the file that it sent:
+
+```text
+repository picture: public/favicon.svg
+```
+
+Without an icon, the repository shows the picture of its owner on GitHub, or its first letter. Teammates who joined the team sync see your icon when they have none of their own.
+
+The small mark on the corner says where the code is: GitHub, GitLab, Bitbucket, Codeberg, Gitea, or git for another server.
+
+### Badges
 
 | Badge | Meaning |
 | --- | --- |
@@ -60,21 +114,21 @@ A person whom an admin removed from team sync sees no team sync badge on that ro
 
 Click a repository such as `acme/shop` to open its four tabs: **Notes**, **Team**, **Plan**, and **Settings**.
 
+The button next to the name opens the code on GitHub, or on the service where it is.
+
 ### Notes
 
-The **Notes** tab lists titles, kinds, status, and timestamps, 50 per page with **Show more**. The four kinds are `Journal`, `Decision`, `Attention`, and `Note`. It never displays note text.
+The **Notes** tab has the same search and filters as the page **Notes**, for this repository only. In a team sync it has your notes and those of your teammates in one list. Choose a person to see only theirs.
 
-![The Notes tab of acme/shop listing synced titles, kinds, timestamps, and status badges without note bodies](../../website/public/docs/app-notes-light.webp)
+Your own note can show **Shared**, **Shared earlier**, **Private** or no badge. [Team sync](team.md#how-one-note-reaches-the-team) explains them.
 
-Before you join team sync, the tab shows your own titles only. After you join, a **Mine** and **Team** switch appears. Under **Mine**, a note can show **Shared**, **Shared earlier**, **Private** or no badge. [Join team sync](team.md) explains them. Under **Team**, each row shows the kind, the date, and who wrote it.
-
-Your own titles remain available after a plan ends. Team titles require team read access.
+Your own notes stay readable after a plan ends. Team notes need team read access. If the app cannot get them, it says why.
 
 ### Team
 
 The **Team** tab controls team sync for that repository. Turning it on requires GitHub write access and an active repository plan. Only an admin can turn it back on after an admin turns it off.
 
-![The Team tab of acme/shop showing membership status, older notes ready to share, the People list, Leave team sync, and Turn off team sync](../../website/public/docs/app-team-light.webp)
+![The Team tab of acme/shop with the people, older notes ready to share, Leave team sync, and Turn off team sync](../../website/public/docs/app-team-light.webp)
 
 GitHub repository admins can also remove a member, or let a removed member join again. They can confirm a new owner after a transfer, or turn team sync off for everyone. Admins see a **Removed** badge next to removed members. See [Share with your team](team.md).
 
@@ -92,11 +146,11 @@ On GitHub repositories, **Settings** shows the app installation status and your 
 
 ## Devices
 
-Open **Devices** to inspect every computer paired with your account. Each card shows its platform, how it was approved, and when it was created.
+Open **Devices** to inspect every computer paired with your account. Each card shows its platform, how it was approved, when it was connected and when Mental last saw it. That time can be up to 10 minutes old.
 
 ![The Devices page listing two connected computers with Rename, Revoke, and Revoke all devices controls](../../website/public/docs/app-devices-light.webp)
 
-You can rename a connected computer, revoke one computer, or revoke all computers at once. Revoked computers stay in the list with a **Revoked** badge. Mental also shows **Credentials copied** if it detected reuse of a retired token. See [Computers and profiles](devices.md).
+You can rename a connected computer, revoke one computer, or revoke all computers at once. Revoked computers stay on the page in a closed list below the others. Mental also shows **Credentials copied** if it detected reuse of a retired token. See [Computers and profiles](devices.md).
 
 ## Settings
 

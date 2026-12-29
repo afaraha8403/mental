@@ -4,7 +4,7 @@ import { icons } from './icons';
 
 /**
  * Page title row: the focusable `h1` (it also sets the document title), an optional description,
- * optional badges under the title, a breadcrumb or an eyebrow line above it and actions on the right.
+ * optional badges under the title, a picture before it, a breadcrumb or an eyebrow line above it and actions on the right.
  */
 export function PageHeader({
   title,
@@ -13,6 +13,7 @@ export function PageHeader({
   meta,
   crumb,
   eyebrow,
+  picture,
 }: {
   title: string;
   description?: ReactNode;
@@ -20,11 +21,14 @@ export function PageHeader({
   meta?: ReactNode;
   crumb?: ReactNode;
   eyebrow?: string;
+  /** Stands before the title. */
+  picture?: ReactNode;
 }) {
   const heading = usePageHeading(title);
   return (
     <div className="page-header">
-      <div>
+      {picture}
+      <div className="page-title">
         {crumb && <p className="crumb">{crumb}</p>}
         {eyebrow && <p className="eyebrow">{eyebrow}</p>}
         <h1 ref={heading} tabIndex={-1}>
@@ -47,12 +51,17 @@ export function Section({
   description,
   id,
   tone,
+  icon,
+  action,
   form,
   children,
 }: {
   title: string;
   description?: ReactNode;
   id?: string;
+  icon?: ReactNode;
+  /** Stands at the end of the title row. */
+  action?: ReactNode;
   tone?: 'danger';
   form?: { onSubmit: (e: FormEvent) => void };
   children: ReactNode;
@@ -61,8 +70,12 @@ export function Section({
   const className = `section${tone ? ` ${tone}-zone` : ''}`;
   const head = (
     <div className="section-head">
-      <h2 id={headingId}>{title}</h2>
-      {description && <p>{description}</p>}
+      {icon && <span className="section-icon">{icon}</span>}
+      <div>
+        <h2 id={headingId}>{title}</h2>
+        {description && <p>{description}</p>}
+      </div>
+      {action && <div className="section-action">{action}</div>}
     </div>
   );
   if (form)
@@ -81,9 +94,10 @@ export function Section({
 }
 
 /** What a list shows when it has nothing yet: a short title, one explaining sentence, an optional next step. */
-export function EmptyState({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
+export function EmptyState({ title, icon, children, action }: { title: string; icon?: ReactNode; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className="empty">
+      {icon && <span className="empty-icon">{icon}</span>}
       <h2>{title}</h2>
       {children && <p>{children}</p>}
       {action}
@@ -94,8 +108,13 @@ export function EmptyState({ title, children, action }: { title: string; childre
 export type Tone = 'neutral' | 'ok' | 'warn' | 'danger';
 
 /** A small status label. CSS writes it in sentence case, so pass the text as the data has it. */
-export function Badge({ tone = 'neutral', children }: { tone?: Tone; children: ReactNode }) {
-  return <span className={tone === 'neutral' ? 'badge' : `badge ${tone}`}>{children}</span>;
+export function Badge({ tone = 'neutral', icon, children }: { tone?: Tone; icon?: ReactNode; children: ReactNode }) {
+  return (
+    <span className={tone === 'neutral' ? 'badge' : `badge ${tone}`}>
+      {icon}
+      <span>{children}</span>
+    </span>
+  );
 }
 
 const ICON = { success: '✓', error: '!', info: 'i' } as const;
@@ -131,6 +150,21 @@ export function LiveNotice({ message }: { message: string }) {
   );
 }
 
+/** Grey lines in the shape of a list, while it loads. `label` says what loads. */
+export function Skeleton({ label, rows = 5 }: { label: string; rows?: number }) {
+  return (
+    <div className="skeleton" role="status">
+      <span className="sr-only">{label}</span>
+      {Array.from({ length: rows }, (_, i) => (
+        <span key={i} className="skeleton-row" aria-hidden="true">
+          <span />
+          <span />
+        </span>
+      ))}
+    </div>
+  );
+}
+
 /** A failed load with its message and a retry button. */
 export function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
@@ -138,6 +172,7 @@ export function LoadError({ message, onRetry }: { message: string; onRetry: () =
       <p className="error">{message}</p>
       <div className="actions">
         <button type="button" className="btn secondary" onClick={onRetry}>
+          {icons.refresh}
           Try again
         </button>
       </div>

@@ -62,3 +62,19 @@ export function Redirect({ to }: { to: string }) {
   useEffect(() => navigate(to, { replace: true }), [navigate, to]);
   return null;
 }
+
+/** The query of the current address, and a way to change some of it. An empty value takes its name out. */
+export function useQuery(): [URLSearchParams, (patch: Record<string, string | null | undefined>, opts?: { replace?: boolean }) => void, (patch: Record<string, string | null | undefined>) => string] {
+  const { path, search, navigate } = useRouter();
+  const params = useMemo(() => new URLSearchParams(search), [search]);
+  const href = useCallback(
+    (patch: Record<string, string | null | undefined>) => {
+      const next = new URLSearchParams(search);
+      for (const [name, value] of Object.entries(patch)) value ? next.set(name, value) : next.delete(name);
+      return `${path}${next.size > 0 ? `?${next}` : ''}`;
+    },
+    [path, search],
+  );
+  const set = useCallback((patch: Record<string, string | null | undefined>, opts?: { replace?: boolean }) => navigate(href(patch), opts), [href, navigate]);
+  return [params, set, href];
+}

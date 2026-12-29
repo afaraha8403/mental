@@ -2,13 +2,20 @@ import type { ReactNode } from 'react';
 import { GitHubDone, SignIn } from './pages/Auth';
 import { DevicePage } from './pages/Device';
 import { DevicesPage } from './pages/Devices';
+import { HomePage } from './pages/Home';
+import { NotesPage } from './pages/Notes';
 import { RepositoriesPage } from './pages/Repositories';
 import { RepositoryPage, REPOSITORY_TABS } from './pages/Repository';
 import { legacyAccountTarget, SETTINGS_SECTIONS, SettingsPage } from './pages/Settings';
+import { icons } from './icons';
+import { isBackFromGitHub } from './repositories';
 import { Link, Redirect, Router, useRouter } from './router';
 import { SessionProvider, useSession } from './session';
 import { Shell } from './Shell';
 import { LoadError, PageHeader } from './ui';
+
+/** The pages that a person comes back to after they sign in. */
+const RETURN_TO = /^\/(?:device|notes|repositories(?:\/.*)?)$/;
 
 function Message({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -20,7 +27,7 @@ function Message({ title, children }: { title: string; children: ReactNode }) {
 }
 
 function Routes() {
-  const { path } = useRouter();
+  const { path, search } = useRouter();
   const { state, refresh } = useSession();
 
   if (path === '/auth/github/done') return <GitHubDone />;
@@ -36,20 +43,24 @@ function Routes() {
         <LoadError message={state.message} onRetry={() => void refresh()} />
       </Message>
     );
-  if (state.status === 'out') return <SignIn returnTo={path === '/device' || path.startsWith('/repositories/') ? path : '/'} />;
+  if (state.status === 'out') return <SignIn returnTo={RETURN_TO.test(path) ? path + (path === '/device' ? '' : search) : '/'} />;
 
   const repository = /^\/repositories\/([^/]+)(?:\/([^/]+))?$/.exec(path);
   const tab = repository && REPOSITORY_TABS.find((t) => t.path === (repository[2] ?? ''));
   if (tab) return <RepositoryPage id={decodeURIComponent(repository[1]!)} tab={tab.id} me={state.me} key={repository[1]} />;
 
   if (path === '/account' || path.startsWith('/account/')) return <Redirect to={legacyAccountTarget(path, window.location.hash)} />;
-  // The address that the CLI opens when it does not know the repository yet.
-  if (path === '/repositories') return <Redirect to="/" />;
+  // GitHub sends the person here from its install page.
+  if (path === '/' && isBackFromGitHub()) return <Redirect to={`/repositories${search}`} />;
   const settings = SETTINGS_SECTIONS.find((s) => s.path === path);
   if (settings) return <SettingsPage me={state.me} section={settings.id} />;
 
   switch (path) {
     case '/':
+      return <HomePage />;
+    case '/notes':
+      return <NotesPage />;
+    case '/repositories':
       return <RepositoriesPage />;
     case '/devices':
       return <DevicesPage />;
@@ -60,7 +71,8 @@ function Routes() {
         <Message title="Page not found">
           <div className="actions">
             <Link to="/" className="btn">
-              Back to Repositories
+              {icons.back}
+              Back to Home
             </Link>
           </div>
         </Message>

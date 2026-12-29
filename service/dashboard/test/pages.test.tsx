@@ -4,14 +4,15 @@ import { describe, expect, it } from 'vitest';
 import { DEVICES, ME, NOW, fail, mockApi, ok, renderAt, signedIn } from './helpers';
 
 describe('devices', () => {
-  it('lists devices with created date and revoked state', async () => {
+  it('lists devices with when they were seen last and the revoked ones', async () => {
     mockApi(signedIn);
     renderAt('/devices');
     await screen.findByRole('heading', { name: 'old-mac' });
     const items = screen.getAllByRole('listitem');
     const laptop = items.find((i) => within(i).queryByRole('heading', { name: 'work-laptop' }))!;
     const mac = items.find((i) => within(i).queryByRole('heading', { name: 'old-mac' }))!;
-    expect(within(laptop).getByText('Created')).toBeInTheDocument();
+    expect(within(laptop).getByText('Connected')).toBeInTheDocument();
+    expect(within(laptop).getByText(/^Last seen/)).toHaveTextContent(/Last seen 2 (hours|hr\.?|h) ago/);
     expect(within(laptop).queryByText('Revoked')).not.toBeInTheDocument();
     expect(within(laptop).getByRole('button', { name: /Revoke/ })).toBeInTheDocument();
     expect(within(mac).getAllByText('Revoked').length).toBeGreaterThan(0);
@@ -89,10 +90,13 @@ describe('devices', () => {
 });
 
 describe('account', () => {
+  const openDelete = async () => userEvent.click(await screen.findByRole('button', { name: /^Delete (my )?account/ }));
+
   it('shows the notice address', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': ok({ ...ME, pro: { active: true, source: 'account', ends_at: null, grace_until: null } }) });
     renderAt('/settings/security');
-    expect(await screen.findByText('ada@example.com')).toBeInTheDocument();
+    await screen.findByRole('heading', { name: 'GitHub' });
+    expect(within(screen.getByRole('main')).getByText('ada@example.com')).toBeInTheDocument();
   });
 
   it('shows the preview plan on the Plan section', async () => {
@@ -118,7 +122,8 @@ describe('account', () => {
   it('deletes only after the exact word DELETE, then returns to sign in', async () => {
     const api = mockApi({ ...signedIn, 'POST /v1/dash/account/delete': ok({ finished: true }) });
     renderAt('/settings/data');
-    const button = await screen.findByRole('button', { name: 'Delete my account' });
+    await openDelete();
+    const button = within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete my account' });
     const input = screen.getByLabelText('Type DELETE to confirm');
     expect(button).toBeDisabled();
     for (const wrong of ['delete', 'DELETE ', 'DELET']) {
@@ -138,8 +143,9 @@ describe('account', () => {
   it('says that the account is closed when some data is still to be deleted', async () => {
     mockApi({ ...signedIn, 'POST /v1/dash/account/delete': ok({ finished: false }) });
     renderAt('/settings/data');
-    await userEvent.type(await screen.findByLabelText('Type DELETE to confirm'), 'DELETE');
-    await userEvent.click(screen.getByRole('button', { name: 'Delete my account' }));
+    await openDelete();
+    await userEvent.type(screen.getByLabelText('Type DELETE to confirm'), 'DELETE');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete my account' }));
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent(/account is closed.*every hour until it is done/);
   });
@@ -147,8 +153,9 @@ describe('account', () => {
   it('keeps the account screen and promises nothing when the call fails', async () => {
     mockApi({ ...signedIn, 'POST /v1/dash/account/delete': fail(500, 'internal') });
     renderAt('/settings/data');
-    await userEvent.type(await screen.findByLabelText('Type DELETE to confirm'), 'DELETE');
-    await userEvent.click(screen.getByRole('button', { name: 'Delete my account' }));
+    await openDelete();
+    await userEvent.type(screen.getByLabelText('Type DELETE to confirm'), 'DELETE');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete my account' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('We could not confirm that your account is deleted');
   });
 });

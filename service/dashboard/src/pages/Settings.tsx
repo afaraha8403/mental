@@ -1,9 +1,12 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, type Me } from '../api';
 import { describeError, useAction } from '../hooks';
+import { emoji } from '../emoji';
+import { icons } from '../icons';
+import { Avatar } from '../people';
 import { useRouter } from '../router';
 import { useSession } from '../session';
-import { LiveNotice, PageHeader, Section } from '../ui';
+import { Dialog, LiveNotice, PageHeader, Section } from '../ui';
 import { proMessage, repositoryProMessage, RequestAccess, Tabs } from '../widgets';
 import { NoticeList } from './Notices';
 
@@ -23,6 +26,7 @@ function DisplayName({ current, login }: { current: string | null; login: string
   const [name, setName] = useState(current ?? '');
   const [invalid, setInvalid] = useState('');
   const [saved, setSaved] = useState(false);
+  const field = useRef<HTMLInputElement>(null);
   const { busy, error, run } = useAction();
 
   async function save(e: FormEvent) {
@@ -30,7 +34,10 @@ function DisplayName({ current, login }: { current: string | null; login: string
     setSaved(false);
     const problem = validateDisplayName(name);
     setInvalid(problem ?? '');
-    if (problem) return;
+    if (problem) {
+      field.current?.focus();
+      return;
+    }
     const next = name.trim();
     if (await run(() => api.setDisplayName(next), 'We could not save your name. Try again.')) {
       setName(next);
@@ -53,6 +60,7 @@ function DisplayName({ current, login }: { current: string | null; login: string
       <div className="field">
         <label htmlFor="display-name">Display name (optional)</label>
         <input
+          ref={field}
           id="display-name"
           value={name}
           placeholder={login ?? undefined}
@@ -68,7 +76,8 @@ function DisplayName({ current, login }: { current: string | null; login: string
         </p>
       )}
       <LiveNotice message={saved ? 'Name saved.' : ''} />
-      <button type="submit" className="btn" disabled={busy}>
+      <button type="submit" className="btn" disabled={busy || !name.trim()}>
+        {icons.check}
         {busy ? 'Saving…' : 'Save name'}
       </button>
     </Section>
@@ -78,7 +87,7 @@ function DisplayName({ current, login }: { current: string | null; login: string
 function GitHubIdentity({ me }: { me: Me }) {
   const email = (me.account.emails.find((m) => m.is_primary) ?? me.account.emails[0])?.email;
   return (
-    <Section title="GitHub" description="GitHub is how you sign in. Mental reads your repository names, your permission on them, and your email address. It does not ask GitHub for your code.">
+    <Section title="GitHub" icon={icons.github} description="GitHub is how you sign in. Mental reads your repository names, your permission on them, and your email address. It does not ask GitHub for your code.">
       <dl className="facts">
         {me.github && (
           <>
@@ -119,13 +128,14 @@ function SignOutEverywhere() {
   }
 
   return (
-    <Section title="Sessions" description="Sign out of every browser where you are signed in, including this one. Paired devices stay connected.">
+    <Section title="Sessions" icon={emoji.device} description="Sign out of every browser where you are signed in, including this one. Paired devices stay connected.">
       {error && (
         <p role="alert" className="error">
           {error}
         </p>
       )}
       <button type="button" className="btn secondary" disabled={busy} onClick={() => void signOutEverywhere()}>
+        {icons.signOut}
         {busy ? 'Signing out…' : 'Sign out everywhere'}
       </button>
     </Section>
@@ -135,9 +145,16 @@ function SignOutEverywhere() {
 function DeleteAccount() {
   const { expire } = useSession();
   const { navigate } = useRouter();
+  const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  function close() {
+    setOpen(false);
+    setConfirm('');
+    setError('');
+  }
 
   async function remove(e: FormEvent) {
     e.preventDefault();
@@ -161,27 +178,40 @@ function DeleteAccount() {
       tone="danger"
       description="This permanently deletes your account, your devices and all synced project data. It cannot be undone. Local Mental notes on your computers are not touched."
     >
-      <form onSubmit={remove} noValidate>
-        <div className="field">
-          <label htmlFor="confirm-delete">Type DELETE to confirm</label>
-          <input
-            id="confirm-delete"
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
-            autoComplete="off"
-            autoCapitalize="characters"
-            spellCheck={false}
-          />
-        </div>
-        {error && (
-          <p role="alert" className="error">
-            {error}
-          </p>
-        )}
-        <button type="submit" className="btn danger" disabled={busy || confirm !== 'DELETE'}>
-          {busy ? 'Deleting…' : 'Delete my account'}
-        </button>
-      </form>
+      <button type="button" className="btn secondary" onClick={() => setOpen(true)}>
+        {icons.trash}
+        Delete account
+      </button>
+      <Dialog open={open} title="Delete account" onClose={close}>
+        <form onSubmit={remove} noValidate>
+          <p>This cannot be undone. Export your data first if you want to keep a copy of what is on the server.</p>
+          <div className="field">
+            <label htmlFor="confirm-delete">Type DELETE to confirm</label>
+            <input
+              id="confirm-delete"
+              value={confirm}
+              onChange={(e) => setConfirm(e.target.value)}
+              autoComplete="off"
+              autoCapitalize="characters"
+              spellCheck={false}
+            />
+          </div>
+          {error && (
+            <p role="alert" className="error">
+              {error}
+            </p>
+          )}
+          <div className="btn-group">
+            <button type="submit" className="btn danger" disabled={busy || confirm !== 'DELETE'}>
+              {icons.trash}
+              {busy ? 'Deleting…' : 'Delete my account'}
+            </button>
+            <button type="button" className="btn secondary" onClick={close}>
+              Keep it
+            </button>
+          </div>
+        </form>
+      </Dialog>
     </Section>
   );
 }
@@ -189,7 +219,7 @@ function DeleteAccount() {
 function PlanSection({ me }: { me: Me }) {
   const lent = me.pro.state !== 'active' && me.repository_pro.length > 0;
   return (
-    <Section title="Plan">
+    <Section title="Plan" icon={emoji.plan}>
       <p>{proMessage(me.pro)}</p>
       {lent && <p>{repositoryProMessage(me.repository_pro)}</p>}
       {me.pro.state !== 'active' && !lent && <RequestAccess request={me.access_request} />}
@@ -217,6 +247,27 @@ export function legacyAccountTarget(path: string, hash: string): string {
   return section.path + hash;
 }
 
+/** Who this account is, as teammates see it. */
+function Identity({ me }: { me: Me }) {
+  const email = (me.account.emails.find((m) => m.is_primary) ?? me.account.emails[0])?.email;
+  return (
+    <div className="identity">
+      <Avatar src={me.github?.avatar ?? null} name={me.github?.login ?? email ?? null} size={64} />
+      <div>
+        <p className="identity-name">{me.account.display_name ?? me.github?.login ?? email}</p>
+        {me.github && (
+          <p className="muted">
+            <a href={`https://github.com/${me.github.login}`} target="_blank" rel="noopener noreferrer">
+              @{me.github.login}
+            </a>
+            . Your team sees this picture and name. Both come from GitHub.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** Account settings in four sections: Profile, Sign-in & security, Plan and Data. Each section has its own URL. */
 export function SettingsPage({ me, section }: { me: Me; section: SettingsSection }) {
   const { navigate } = useRouter();
@@ -230,11 +281,18 @@ export function SettingsPage({ me, section }: { me: Me; section: SettingsSection
     {
       id: 'profile',
       label: 'Profile',
-      content: <DisplayName current={me.account.display_name} login={me.github?.login ?? null} />,
+      icon: emoji.person,
+      content: (
+        <div className="stack">
+          <Identity me={me} />
+          <DisplayName current={me.account.display_name} login={me.github?.login ?? null} />
+        </div>
+      ),
     },
     {
       id: 'security',
       label: 'Sign-in & security',
+      icon: emoji.security,
       content: (
         <div className="stack">
           <GitHubIdentity me={me} />
@@ -243,10 +301,11 @@ export function SettingsPage({ me, section }: { me: Me; section: SettingsSection
         </div>
       ),
     },
-    { id: 'plan', label: 'Plan', content: <PlanSection me={me} /> },
+    { id: 'plan', label: 'Plan', icon: emoji.plan, content: <PlanSection me={me} /> },
     {
       id: 'data',
       label: 'Data',
+      icon: emoji.data,
       content: (
         <div className="stack">
           <Section
@@ -254,6 +313,7 @@ export function SettingsPage({ me, section }: { me: Me; section: SettingsSection
             description="Download everything Mental Pro holds for you: your projects and every record in them, as one JSON file. Large accounts take a moment to start downloading."
           >
             <a className="btn secondary" href={api.exportUrl} download>
+              {icons.download}
               Export my data
             </a>
           </Section>

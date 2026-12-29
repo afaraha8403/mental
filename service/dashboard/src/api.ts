@@ -54,7 +54,7 @@ export interface Me {
   notices: Notice[];
   access_request: AccessRequest | null;
   /** The GitHub user that signs in to this account. */
-  github: { login: string } | null;
+  github: { login: string; avatar: string | null } | null;
 }
 
 export interface DeviceRequest {
@@ -86,6 +86,8 @@ export interface Device {
   children: string[];
   /** When a copy of this device's token was caught (Appendix F7); null otherwise. */
   cloned_at: number | null;
+  /** When it last used its token, to within ten minutes; null for never. */
+  last_seen_at: number | null;
 }
 
 /** An organization whose repositories GitHub does not show Mental now. */
@@ -101,6 +103,12 @@ export interface Repository {
   /** Null while the repository is known only from an own project. */
   id: string | null;
   name: string;
+  /** The profile picture of the owner, when Mental has seen the repository on GitHub. */
+  avatar: string | null;
+  /** The icon that the CLI found in the repository. */
+  icon: string | null;
+  /** Where the code is, as `host/path`. Null for a project without a remote. */
+  origin: string | null;
   /** Null when the project is not a repository on GitHub. */
   app: 'installed' | 'suspended' | 'not_installed' | null;
   permission: 'read' | 'push' | 'admin' | null;
@@ -125,29 +133,139 @@ export interface RepositoryList {
   repositories: Repository[];
 }
 
-/** One line of the note list. `at` is an ISO time, or only a day (YYYY-MM-DD) for a journal entry. */
+/** Someone whose notes or work the viewer sees. */
+export interface Person {
+  id: string;
+  /** Null for someone who deleted their account. */
+  name: string | null;
+  avatar: string | null;
+  me: boolean;
+}
+
+export type NoteKind = 'hop' | 'decision' | 'attention' | 'note';
+
+/** One line of a list of notes. `at` is an ISO time, or only a day (YYYY-MM-DD) for a journal entry. */
 export interface NoteRow {
   key: string;
-  kind: 'hop' | 'decision' | 'attention' | 'note';
+  kind: NoteKind;
   title: string;
   status: string | null;
   at: string;
+  /** When it was written, in milliseconds. */
+  written_at: number;
+  tags: string[];
+  /** Of an attention item: `question`, `concern`, `direction` or `thread`. */
+  topic: string | null;
+  /** The first words of the text, or in a search the words around the first match. */
+  excerpt: string;
 }
 
-/** One of the viewer's own notes. `sharing`: `team` when the team gets it, `earlier` when the team still has the version from before the viewer left or was removed, `private` when it is marked so, null when only the viewer has it. */
+/** `team`: the team gets it, `earlier`: the team still has the version from before the viewer left or was removed, `private`: marked so, null: only the viewer has it. */
+export type Sharing = 'team' | 'earlier' | 'private' | null;
+
+/** One of the viewer's own notes. */
 export interface OwnNote extends NoteRow {
-  sharing: 'team' | 'earlier' | 'private' | null;
+  sharing: Sharing;
 }
 
-/** A note that someone shares with the team. */
-export interface TeamNote extends NoteRow {
-  author: { id: string; name: string | null; me: boolean };
+/** A repository, as other data names it. `id` is the one in the address of its page. */
+export interface Place {
+  id: string;
+  name: string;
+  /** The profile picture of the owner. */
+  avatar: string | null;
+  /** The icon that the CLI found in the repository. */
+  icon: string | null;
+  /** Where the code is, as `host/path`. */
+  origin: string | null;
+}
+
+/** A note of any repository. */
+export interface FeedNote extends NoteRow {
+  author: Person;
+  repository: Place;
+  /** The repository whose team shares it, or null for one of the viewer's own. */
+  team: string | null;
+  /** Only on the viewer's own notes in {@link api.feed}. */
+  sharing?: Sharing;
+}
+
+/** A note with its text. */
+export interface NoteText {
+  note: NoteRow & { author?: Person; sharing?: Sharing };
+  /** Markdown. */
+  text: string;
+  /** The app that wrote it. */
+  via: string | null;
+  paths: string[];
+  /** Of a journal entry: the next step. */
+  resume: string | null;
 }
 
 /** `next` is the `before` of the following page; null at the end. */
 export interface NotePage<T> {
   notes: T[];
-  next: number | null;
+  next: string | null;
+}
+
+/** A team sync that the viewer is in, but whose notes cannot be read now. `reason` is a refusal of the server without its `team_`. */
+export interface MissingTeam {
+  id: string;
+  name: string;
+  reason: string;
+}
+
+/** What narrows a list of notes. `in`: a repository, `by`: an author. */
+export interface NoteFilter {
+  in?: string;
+  by?: string;
+  q?: string;
+  kind?: string;
+  status?: string;
+  tag?: string;
+}
+
+export interface FeedPage extends NotePage<FeedNote> {
+  /** What there is to filter by, before the filter. */
+  summary: {
+    total: number;
+    kinds: Record<string, number>;
+    statuses: Record<string, number>;
+    tags: { tag: string; count: number }[];
+    people: (Person & { count: number })[];
+  };
+  missing: MissingTeam[];
+}
+
+/** What someone works on now, as their computer said last. */
+export interface Working {
+  text: string | null;
+  branch: string | null;
+  via: string | null;
+  at: number;
+}
+
+/** A repository on the start page. */
+export interface PlaceSummary extends Place {
+  total: number;
+  open: number;
+  /** When something was synced last. */
+  last_at: number | null;
+  /** Notes written on each day (YYYY-MM-DD) of the last 12 weeks that has any. */
+  days: Record<string, number>;
+  /** How many notes there are of each kind. */
+  kinds: Partial<Record<NoteKind, number>>;
+  latest: FeedNote | null;
+  people: Person[];
+}
+
+/** What happened in everything the viewer syncs, and in every team they are in. */
+export interface Home {
+  repositories: PlaceSummary[];
+  recent: FeedNote[];
+  open: { total: number; notes: FeedNote[] };
+  working: (Working & { person: Person; repository: Place })[];
+  missing: MissingTeam[];
 }
 
 /** Someone in the team sync of a repository. Only admins get the removed ones. */
@@ -155,9 +273,12 @@ export interface TeamPerson {
   id: string;
   name: string | null;
   login: string | null;
+  avatar: string | null;
   status: 'joined' | 'removed';
   joined_at: number;
   me: boolean;
+  /** Null when they said nothing in the last days, or when the viewer has not joined. */
+  working: Working | null;
 }
 
 /** The team sync of one repository, as the viewer finds it. */
@@ -214,6 +335,11 @@ async function request<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?
 
 const post = (path: string, body?: unknown) => request<{ ok: true }>('POST', path, body);
 const enc = encodeURIComponent;
+/** The query of an address, without what has no value. */
+export function query(values: Record<string, string | undefined>): string {
+  const params = new URLSearchParams(Object.entries(values).filter((v): v is [string, string] => !!v[1]));
+  return params.size > 0 ? `?${params}` : '';
+}
 const teamPath = (repository: string) => `/v1/dash/repositories/${enc(repository)}/team`;
 /** A raw JSON envelope. Each mapper below narrows it into the typed shapes above. */
 type Raw = Record<string, any>;
@@ -269,7 +395,7 @@ async function toMe(): Promise<Me> {
     repository_pro: Array.isArray(r.repository_pro) ? (r.repository_pro as Me['repository_pro']) : [],
     notices: ((r.notices ?? []) as Raw[]).map(toNotice),
     access_request: r.access_request ?? null,
-    github: r.github && typeof r.github.login === 'string' ? { login: r.github.login as string } : null,
+    github: r.github && typeof r.github.login === 'string' ? { login: r.github.login as string, avatar: r.github.avatar ?? null } : null,
   };
 }
 
@@ -299,6 +425,7 @@ export const api = {
         approved_by_name: d.approved_by_name ?? null,
         children: Array.isArray(d.children) ? (d.children as string[]) : [],
         cloned_at: d.cloned_at ?? null,
+        last_seen_at: d.last_seen_at ?? null,
       })),
     };
   },
@@ -311,12 +438,13 @@ export const api = {
   refreshRepositories: () => request<RepositoryList>('POST', '/v1/dash/repositories/refresh', {}),
   /** Plain link, not fetch: it goes on to GitHub's install page, with the repository of `project` selected. */
   installUrl: (project?: string) => `/v1/dash/repositories/install${project ? `?project=${enc(project)}` : ''}`,
-  /** With `older`, only the notes that the viewer can still share with the team they joined. */
-  notes: (project: string, { before, older }: { before?: number; older?: boolean } = {}) => {
-    const query = [older && 'older=1', before && `before=${before}`].filter(Boolean).join('&');
-    return request<NotePage<OwnNote>>('GET', `/v1/dash/projects/${enc(project)}/notes${query && `?${query}`}`);
-  },
-  teamNotes: (repository: string, before?: number) => request<NotePage<TeamNote>>('GET', `${teamPath(repository)}/notes${before ? `?before=${before}` : ''}`),
+  home: () => request<Home>('GET', '/v1/dash/home'),
+  /** The notes of every repository of the viewer, the last written first. */
+  feed: (filter: NoteFilter, before?: string) => request<FeedPage>('GET', `/v1/dash/notes${query({ ...filter, before })}`),
+  /** The viewer's own notes that they can still share with the team they joined. */
+  olderNotes: (project: string, before?: string) => request<NotePage<OwnNote>>('GET', `/v1/dash/projects/${enc(project)}/notes${query({ older: '1', before })}`),
+  note: (project: string, key: string) => request<NoteText>('GET', `/v1/dash/projects/${enc(project)}/note${query({ key })}`),
+  teamNote: (repository: string, author: string, key: string) => request<NoteText>('GET', `${teamPath(repository)}/note${query({ author, key })}`),
   teamSync: async (repository: string) => (await request<{ team: TeamSync }>('GET', teamPath(repository))).team,
   turnTeamOn: (repository: string) => post(`${teamPath(repository)}/on`, {}),
   turnTeamOff: (repository: string, delete_notes: boolean) => post(`${teamPath(repository)}/off`, { delete_notes }),

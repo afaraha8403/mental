@@ -102,7 +102,7 @@ describe("GET /auth/github/callback: sign in", () => {
     expect(await decryptToken(env, { accountId: acc!.id, provider: "github", host: "github.com" }, "access", tok!.access_enc)).toMatch(/^ghu_/);
 
     const me = await call("/v1/dash/me", { cookie: setCookie(cb.headers, SESSION) });
-    expect(me.body.github).toEqual({ login });
+    expect(me.body.github).toEqual({ login, avatar: `https://avatars.githubusercontent.com/u/${user.id}?s=96&v=4` });
     assertNoLeak(cb.body, me.body, cb.headers.get("Location"), tok);
   });
 
@@ -174,7 +174,7 @@ describe("GET /auth/github/callback: sign in", () => {
     expect(await emailsOf((await accountOf(user.id))!.id)).toEqual([]);
     const me = await call("/v1/dash/me", { cookie: setCookie(cb.headers, SESSION) });
     expect(me.body.account.emails).toEqual([]);
-    expect(me.body.github).toEqual({ login });
+    expect(me.body.github).toEqual({ login, avatar: `https://avatars.githubusercontent.com/u/${user.id}?s=96&v=4` });
   });
 
   it("follows the address on GitHub, and keeps the old one when GitHub does not answer", async () => {

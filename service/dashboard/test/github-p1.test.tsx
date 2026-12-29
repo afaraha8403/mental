@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { api } from '../src/api';
 import { ME, fail, mockApi, ok, renderAt, signedIn } from './helpers';
@@ -28,7 +28,7 @@ describe('An account without an email address', () => {
   it('is named by its GitHub login in the navigation', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': ok({ ...ME, account: { ...ME.account, emails: [] }, github: { login: 'octo' } }) });
     renderAt('/');
-    expect(await screen.findByRole('link', { name: 'Account: @octo' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Account: @octo' })).toBeInTheDocument();
   });
 });
 
@@ -48,8 +48,8 @@ describe('GitHub done page', () => {
 
 describe('Settings: GitHub', () => {
   it('maps github from /v1/dash/me', async () => {
-    mockApi({ 'GET /v1/dash/me': ok({ ...ME, github: { login: 'octo' } }) });
-    expect((await api.me()).github).toEqual({ login: 'octo' });
+    mockApi({ 'GET /v1/dash/me': ok({ ...ME, github: { login: 'octo', avatar: 'https://avatars.githubusercontent.com/u/1?s=96' } }) });
+    expect((await api.me()).github).toEqual({ login: 'octo', avatar: 'https://avatars.githubusercontent.com/u/1?s=96' });
     mockApi({ 'GET /v1/dash/me': ok(ME) });
     expect((await api.me()).github).toBeNull();
   });
@@ -57,8 +57,10 @@ describe('Settings: GitHub', () => {
   it('shows the GitHub user and the notice address, with nothing to edit', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': ok({ ...ME, github: { login: 'octo' } }) });
     renderAt('/settings/security');
-    expect(await screen.findByText('@octo')).toBeInTheDocument();
-    expect(screen.getByText('ada@example.com')).toBeInTheDocument();
-    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    await screen.findByRole('heading', { name: 'GitHub' });
+    const main = within(screen.getByRole('main'));
+    expect(main.getByText('@octo')).toBeInTheDocument();
+    expect(main.getByText('ada@example.com')).toBeInTheDocument();
+    expect(main.queryByRole('textbox')).not.toBeInTheDocument();
   });
 });
