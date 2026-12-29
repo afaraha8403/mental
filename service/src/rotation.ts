@@ -2,6 +2,7 @@ import { type Ctx, requireDevice } from "./auth";
 import { newToken, sha256Hex } from "./crypto";
 import { ApiError, ok } from "./http";
 import { mailVerifiedEmails, noticeStatement } from "./identity";
+import { appOrigin, formatMailTime, renderMailHtml } from "./mail-html";
 
 /**
  * How long a retired token is answered with a plain 401 `token_rotated` before
@@ -11,10 +12,6 @@ import { mailVerifiedEmails, noticeStatement } from "./identity";
  * is 30 minutes; the CLI also re-reads its profile token on `token_rotated`.
  */
 export const RETIRED_GRACE_MS = 30 * 60 * 1000;
-
-function escapeHtml(text: string): string {
-  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-}
 
 /**
  * Moves the previous token to the history table and clears it from the device.
@@ -85,10 +82,24 @@ async function markCloned(env: Env, deviceId: string, accountId: string, name: s
   if (flip.meta.changes !== 1) return; // a parallel request already raised the alarm
   await noticeStatement(env, accountId, "device.cloned", { device_id: deviceId, device_name: name }).run();
   const when = new Date(now).toISOString();
+  const dash = `${appOrigin(env)}/devices`;
   await mailVerifiedEmails(env, accountId, {
     subject: "A Mental device was signed out because its credentials were copied",
-    text: `At ${when} an old sign-in of your device "${name}" was used after the device had already renewed it. That means its credentials were copied to another machine. Mental signed "${name}" out, so the copy and the original both stopped working.\n\nOn your own machine, run "mental login" to sign in again. If you did not copy those credentials, someone else may have had access to that machine: open the dashboard and review your devices.`,
-    html: `<p>At ${when} an old sign-in of your device &quot;${escapeHtml(name)}&quot; was used after the device had already renewed it. That means its credentials were copied to another machine. Mental signed &quot;${escapeHtml(name)}&quot; out, so the copy and the original both stopped working.</p><p>On your own machine, run <code>mental login</code> to sign in again. If you did not copy those credentials, someone else may have had access to that machine: open the dashboard and review your devices.</p>`,
+    text: `At ${when} an old sign-in of your device "${name}" was used after the device had already renewed it. That means its credentials were copied to another machine. Mental signed "${name}" out, so the copy and the original both stopped working.\n\nOn your own machine, run "mental login" to sign in again. If you did not copy those credentials, someone else may have had access to that machine: open the dashboard and review your devices.\n\n${dash}`,
+    html: renderMailHtml({
+      preheader: `Mental signed ${name} out because its credentials were copied.`,
+      heading: "Device signed out",
+      icon: "⚠️",
+      paragraphs: [
+        `An old sign-in of your device "${name}" was used after the device had already renewed it. That means its credentials were copied to another machine. Mental signed "${name}" out, so the copy and the original both stopped working.`,
+        "On your own machine, run mental login to sign in again. If you did not copy those credentials, someone else may have had access to that machine: open the dashboard and review your devices.",
+      ],
+      facts: [
+        { label: "Device", value: name },
+        { label: "When", value: formatMailTime(when) },
+      ],
+      action: { label: "Open devices", href: dash },
+    }),
   });
 }
 

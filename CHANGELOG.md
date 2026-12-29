@@ -142,6 +142,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mental doctor` says in the Pro network row that team sync also shares presence (branch, touched paths, focus).
 
 ### Changes
+- Mental Pro mail now uses the Mental logo, a heading, a details table, and a button. This covers device approval, a copied device, and a Pro access request.
 - Mental Pro dashboard: app.getmental.dev now has the design of getmental.dev: its colours, logo, header, buttons, cards and command boxes. It starts in the light theme, and a switch in the header changes to dark and remembers it. A test compares the colours of the two, so they stay the same.
 - Mental Pro service: a sync costs far less. For a space of 5,000 records, a page of 500 reads 509 rows (before: 11,003), a cold start 2 (before: 5,001), and a push of 100 new records writes 304 rows (before: 700). Authorization is one database round trip.
 - Mental Pro service: `push` and `changes` name `account_id` and `device_id`; `changes` also returns `purged_seq`, and a conflict names the `visibility` of the server's record.

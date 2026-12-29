@@ -75,6 +75,8 @@ describe("POST /v1/device/rotate", () => {
     expect(JSON.parse(found[0].detail_json)).toEqual({ device_id: device.deviceId, device_name: "laptop" });
     const mail = await lastMail(session.email);
     expect(mail.subject).toMatch(/copied/);
+    expect(mail.html).toContain("https://getmental.dev/logo.png");
+    expect(mail.html).toContain("Open devices");
     for (const text of [mail.text, mail.html]) {
       expect(text).not.toMatch(/mtl_dev_/);
       expect(text).not.toContain(device.token);

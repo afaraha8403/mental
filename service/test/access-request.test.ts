@@ -5,7 +5,7 @@ const REQUEST = "/v1/pro/access-request";
 const OPERATOR = "operator@example.com";
 
 async function operatorMail() {
-  return (await call<{ messages: { subject: string; text: string }[] }>(`/v1/dev/outbox?to=${OPERATOR}`)).body.messages;
+  return (await call<{ messages: { subject: string; text: string; html: string }[] }>(`/v1/dev/outbox?to=${OPERATOR}`)).body.messages;
 }
 
 describe("POST /v1/pro/access-request", () => {
@@ -67,10 +67,22 @@ describe("POST /v1/pro/access-request", () => {
     expect(mails[0]!.text).toContain(s.email);
     expect(mails[0]!.text).toContain("please");
     expect(mails[0]!.text).toContain(`grant --account ${s.accountId} --remote`);
+    expect(mails[0]!.html).toContain("https://getmental.dev/logo.png");
+    expect(mails[0]!.html).toContain("please");
+    expect(mails[0]!.html).not.toContain("<script");
 
     const t = await signIn();
     expect((await call(REQUEST, { json: {}, cookie: t.cookie })).status).toBe(200);
     expect((await operatorMail()).length).toBe(before + 1);
+  });
+
+  it("escapes a request message in the operator HTML mail", async () => {
+    const s = await signIn();
+    const env = envWith({ OPERATOR_EMAIL: OPERATOR });
+    await call(REQUEST, { json: { message: "<script>alert(1)</script>" }, cookie: s.cookie, env });
+    const mail = (await operatorMail())[0]!;
+    expect(mail.html).not.toContain("<script>alert(1)</script>");
+    expect(mail.html).toContain("&#60;script&#62;alert(1)&#60;/script&#62;");
   });
 
   it("still succeeds and stores the request when the mail fails", async () => {

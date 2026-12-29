@@ -97,6 +97,8 @@ describe("device lineage", () => {
       expect(mail!.html).not.toContain("mtl_");
       expect(mail!.html).not.toContain("<b>evil");
       expect(mail!.html).toContain("&#60;b&#62;evil");
+      expect(mail!.html).toContain("https://getmental.dev/logo.png");
+      expect(mail!.html).toContain("Open devices");
     }
     expect((await outbox(unverified)).some((m) => m.subject.includes("new device"))).toBe(false);
   });

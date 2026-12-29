@@ -2,6 +2,7 @@ import { type Ctx, requireDevice, requireSession } from "./auth";
 import { newId } from "./crypto";
 import { ApiError, ok } from "./http";
 import { sendMail } from "./mail";
+import { appOrigin, formatMailTime, renderMailHtml } from "./mail-html";
 
 /** Notice kinds an account can receive (Appendix F3). `detail_json` never holds a token. */
 export type NoticeKind =
@@ -27,11 +28,6 @@ export const SECURITY_KINDS_SQL = SECURITY_NOTICE_KINDS.map((k) => `'${k}'`).joi
 
 const MAX_NOTICES_SHOWN = 50;
 const MAX_ALSO = 50;
-
-/** Escapes text for an HTML mail body. */
-export function escapeHtml(text: string): string {
-  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-}
 
 /** A prepared `account_notices` insert, to run in the same batch as the change it records. `sessionHash` names the dashboard session that caused it, if a browser did. `only`: a condition in SQL, without which nothing is written. */
 export function noticeStatement(
@@ -223,10 +219,29 @@ export async function announceNewDevice(
       : { device_name: requested.name, platform: requested.platform, network: where.network, country: where.country },
     approver ? null : sessionHash,
   ).run();
+  const dash = `${appOrigin(env)}/devices`;
   await mailVerifiedEmails(env, accountId, {
     subject: "A new device was approved for your Mental account",
-    text: `${via}, at ${when}.${from}\n\n${approver ? "If this was you, no action is needed. " : ""}${IF_NOT_YOU}`,
-    html: `<p>${escapeHtml(via)}, at ${when}.${escapeHtml(from)}</p><p>${approver ? "If this was you, no action is needed. " : ""}${escapeHtml(IF_NOT_YOU)}</p>`,
+    text: `${via}, at ${when}.${from}\n\n${approver ? "If this was you, no action is needed. " : ""}${IF_NOT_YOU}\n\n${dash}`,
+    html: renderMailHtml({
+      preheader: `A new device, ${requested.name}, was approved for your Mental account.`,
+      heading: "New device approved",
+      icon: "💻",
+      paragraphs: [
+        `${via}.`,
+        approver ? `If this was you, no action is needed. ${IF_NOT_YOU}` : IF_NOT_YOU,
+      ],
+      facts: [
+        { label: "Device", value: requested.name },
+        { label: "Platform", value: requested.platform ?? "" },
+        { label: "When", value: formatMailTime(when) },
+        { label: "Approved by", value: approver ? approver.name : "a signed-in browser" },
+        { label: "Network", value: !approver && where.network ? where.network : "" },
+        { label: "Country", value: !approver && where.country ? where.country : "" },
+      ],
+      action: { label: "Open devices", href: dash },
+      note: "Check your GitHub account as well, because it signs in to Mental.",
+    }),
   });
 }
 

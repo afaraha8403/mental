@@ -2,6 +2,7 @@ import { type Ctx, requireSession, shield } from "./auth";
 import { newId } from "./crypto";
 import { ApiError, ok, readJson } from "./http";
 import { sendMail } from "./mail";
+import { appOrigin, renderMailHtml } from "./mail-html";
 
 const MAX_MESSAGE = 500;
 
@@ -52,10 +53,26 @@ async function mailOperator(env: Env, accountId: string, request: AccessRequest)
     )
       .bind(accountId)
       .first<{ who: string | null }>();
+    const who = row?.who ?? "An account";
+    const grant = `node scripts/pro.mjs grant --account ${accountId} --remote`;
     await sendMail(env, {
       to: env.OPERATOR_EMAIL,
       subject: "Mental Pro access request",
-      text: `${row?.who ?? "An account"} asked for Mental Pro access.\n\n${request.message ? `Message:\n${request.message}\n\n` : ""}Grant it with: node scripts/pro.mjs grant --account ${accountId} --remote\n`,
+      text: `${who} asked for Mental Pro access.\n\n${request.message ? `Message:\n${request.message}\n\n` : ""}Grant it with: ${grant}\n`,
+      html: renderMailHtml({
+        preheader: `${who} asked for Mental Pro access.`,
+        heading: "Pro access request",
+        icon: "✉",
+        paragraphs: [
+          `${who} asked for Mental Pro access.`,
+          request.message ? `Message: ${request.message}` : "They sent no message.",
+        ],
+        facts: [
+          { label: "Account", value: who },
+          { label: "Grant", value: grant },
+        ],
+        action: { label: "Open the dashboard", href: `${appOrigin(env)}/` },
+      }),
     });
   } catch (error) {
     console.error("access request mail failed", error instanceof Error ? error.name : typeof error);
