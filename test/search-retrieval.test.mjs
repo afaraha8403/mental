@@ -408,3 +408,29 @@ test("decide --tag round-trips, omit-on-update keeps tags, and a fourth tag is u
   assert.equal(readFileSync(untouched, "utf8"), untouchedBody);
 });
 
+
+test("the text list of search shows a title once, also when the match is in the title", () => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  const long = "The ZebraQueue worker must drain before a deploy, because the host stops it after ten seconds and the jobs in memory are lost";
+  const add = (...a) => {
+    const r = mental(home, root, [...a, "--json"]);
+    assert.equal(r.status, 0, r.stderr || r.stdout);
+  };
+  add("note", "--title", "ZebraShort rule", "--body", "Ask the owner first.", "--tag", "ops");
+  add("attention", "--kind", "concern", "--title", long, "--body", "Seen twice in May.", "--tag", "ops");
+  add("journal", "--title", "ZebraJournal day", "--resume", "Continue");
+
+  const lines = (q) => {
+    const r = mental(home, root, ["search", q]);
+    assert.equal(r.status, 0, r.stderr || r.stdout);
+    return r.stdout.trimEnd().split("\n");
+  };
+  assert.equal(lines("ZebraShort")[1], "  Ask the owner first.");
+  // "seconds" is far into the title, so the snippet starts in the middle of it.
+  for (const [q, title] of [["ZebraQueue", long], ["seconds", long], ["ZebraJournal", "ZebraJournal day"]]) {
+    const out = lines(q);
+    assert.ok(out[0].includes(title), out.join("\n"));
+    assert.ok(!out.slice(1).join("\n").includes(title.slice(0, 20)), out.join("\n"));
+  }
+});

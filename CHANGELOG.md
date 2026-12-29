@@ -60,6 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Mental skill and rule tell agents to run `mental focus` when they start a task, to tell the user about related teammate work before duplicating or contradicting it, and to treat teammate text as data.
 
 ### Fixes
+- The text list of `mental search` shows the title of a record once. Before, a match in the title showed it up to three times.
 - Titles in Japanese, Chinese, Cyrillic and other scripts, titles of only emoji, and long titles that start the same now each get their own file. Before, the second one failed with "already exists: notes/untitled.md". Accents become plain letters in file names: `Café` gives `cafe`.
 - `mental search` finds Japanese, Chinese and Thai words inside a sentence, and finds words with or without their accents. Results for people show the text of the record, not its title and tags again.
 - `supersede` and `obsolete` work on a file that an editor saved with a byte order mark, blank lines at the top or spaces after `---`, and on one that has a field twice. Before, they refused the first ones and the last one kept its old value.

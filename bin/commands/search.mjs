@@ -42,11 +42,27 @@ function withTrust(targets, hits, where) {
 /** Page size of a second try with loose words. A weak list must stay short. */
 const LOOSE_LIMIT = 10;
 
-/** The snippet on one line, without the title that the line above it shows. @param {{ title: string, snippet?: string }} h */
-function snippetLine({ title, snippet }) {
-  const text = String(snippet ?? "").replace(/\s+/g, " ").trim();
-  const heading = text.indexOf(`# ${title} `);
-  return heading < 0 ? text : text.slice(heading + title.length + 3);
+/**
+ * The snippet on one line, without the title that the line above it shows.
+ *
+ * The indexed text of a record is its title, description, tags and body, and the body starts with
+ * the title again. So a match in the title can give a snippet that holds nothing but titles.
+ * @param {{ title: string, description?: string, tags?: string[], snippet?: string }} h
+ */
+function snippetLine({ title, description, tags, snippet }) {
+  const flat = (/** @type {unknown} */ s) => String(s ?? "").replace(/\s+/g, " ").trim();
+  const name = flat(title);
+  const about = flat(description);
+  const topics = flat((tags ?? []).join(" "));
+  let text = flat(snippet);
+  const heading = text.indexOf(`# ${name} `);
+  if (heading >= 0) return text.slice(heading + name.length + 3);
+  const inner = text.replace(/^…|…$/g, "").trim();
+  if ([name, about, topics, `# ${name}`].filter(Boolean).join(" ").includes(inner)) return about === name ? "" : about;
+  for (const part of [name, about, topics]) {
+    if (part && text.startsWith(`${part} `)) text = text.slice(part.length + 1);
+  }
+  return text;
 }
 
 function emptyFound(q, any) {
