@@ -12,7 +12,7 @@ describe('Settings sections', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
     expect(tabNames()).toEqual(['Profile', 'Sign-in & security', 'Plan', 'Data']);
     expect(screen.getByRole('tab', { name: 'Profile' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByLabelText('Display name')).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Display name/)).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'GitHub' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page');
   });
@@ -66,7 +66,7 @@ describe('/account redirects', () => {
   it('/account opens Profile', async () => {
     mockApi(signedIn);
     renderAt('/account');
-    expect(await screen.findByLabelText('Display name')).toBeInTheDocument();
+    expect(await screen.findByLabelText(/^Display name/)).toBeInTheDocument();
     expect(window.location.pathname).toBe('/settings');
   });
 

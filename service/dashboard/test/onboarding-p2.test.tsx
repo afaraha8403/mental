@@ -1,11 +1,14 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
+import { AGENT_PROMPT } from '../src/pages/GetStarted';
 import { DEVICE_REQUEST, DEVICES, ME, NOW, fail, mockApi, ok, renderAt, signedIn, stubClipboard, repositoryList } from './helpers';
 
 const pro = (active: boolean) => ({ active, source: active ? 'account' : null, ends_at: null, grace_until: null });
 const me = (extra: object = {}) => ok({ ...ME, pro: pro(true), notices: [], access_request: null, ...extra });
 const none = { 'GET /v1/dash/devices': ok({ devices: [] }), 'GET /v1/dash/repositories': repositoryList([]) };
+/** The steps are in the second tab. */
+const byHand = async () => userEvent.click(await screen.findByRole('tab', { name: 'By hand' }));
 const stepItem = (name: string) => screen.getByRole('heading', { name: new RegExp(`^${name}`) }).closest('li')!;
 
 describe('Get started checklist', () => {
@@ -13,18 +16,19 @@ describe('Get started checklist', () => {
     mockApi({ ...signedIn, ...none, 'GET /v1/dash/me': me() });
     renderAt('/');
     expect(await screen.findByRole('heading', { name: 'Get started' })).toBeInTheDocument();
+    await byHand();
     expect(screen.getByText('0 of 3 steps done.')).toBeInTheDocument();
     expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent?.trim())).toEqual([
-      'Install Mental',
+      'Install or update Mental',
       'Connect this computer',
       'Sync a repository',
     ]);
     expect(screen.getByText('npm i -g github:afaraha8403/mental')).toBeInTheDocument();
-    expect(screen.getByText('mental login')).toBeInTheDocument();
-    expect(screen.getByText('mental sync')).toBeInTheDocument();
+    expect(screen.getByText('mental auth login')).toBeInTheDocument();
+    expect(screen.getAllByText('mental sync')).toHaveLength(2);
     expect(screen.getByRole('link', { name: 'Enter the code' })).toHaveAttribute('href', '/device');
     expect(screen.queryByText('Done')).not.toBeInTheDocument();
-    expect(stepItem('Install Mental')).toHaveClass('current');
+    expect(stepItem('Install or update Mental')).toHaveClass('current');
   });
 
   it('ticks Install and Connect once a computer is connected, and ignores revoked devices', async () => {
@@ -36,8 +40,9 @@ describe('Get started checklist', () => {
     });
     renderAt('/');
     await screen.findByRole('heading', { name: 'Get started' });
+    await byHand();
     expect(screen.getByText('2 of 3 steps done.')).toBeInTheDocument();
-    expect(within(stepItem('Install Mental')).getByText('Done')).toBeInTheDocument();
+    expect(within(stepItem('Install or update Mental')).getByText('Done')).toBeInTheDocument();
     expect(within(stepItem('Connect this computer')).getByText('1 computer is connected.')).toBeInTheDocument();
     expect(within(stepItem('Sync a repository')).queryByText('Done')).not.toBeInTheDocument();
     expect(stepItem('Sync a repository')).toHaveClass('current');
@@ -64,12 +69,25 @@ describe('Get started checklist', () => {
   });
 });
 
+describe('setup with an agent', () => {
+  it('opens first, and copies a prompt that leaves the approval to the person', async () => {
+    const writeText = stubClipboard();
+    mockApi({ ...signedIn, ...none, 'GET /v1/dash/me': me() });
+    renderAt('/');
+    await userEvent.click(await screen.findByRole('button', { name: 'Copy prompt' }));
+    expect(writeText).toHaveBeenCalledWith(AGENT_PROMPT);
+    for (const part of ['npm i -g github:afaraha8403/mental', 'mental auth login --no-open', 'Never approve it for me', 'mental sync']) expect(AGENT_PROMPT).toContain(part);
+    expect(screen.getByRole('link', { name: 'Enter the code' })).toHaveAttribute('href', '/device');
+  });
+});
+
 describe('copy button', () => {
   it('copies the command and announces it through a status region', async () => {
     const writeText = stubClipboard();
     mockApi({ ...signedIn, ...none, 'GET /v1/dash/me': me() });
     renderAt('/');
-    await userEvent.click(await screen.findByRole('button', { name: 'Copy install command' }));
+    await byHand();
+    await userEvent.click(screen.getByRole('button', { name: 'Copy install command' }));
     expect(writeText).toHaveBeenCalledWith('npm i -g github:afaraha8403/mental');
     expect(await screen.findByText('Copied')).toHaveAttribute('role', 'status');
   });
@@ -78,7 +96,8 @@ describe('copy button', () => {
     stubClipboard(true);
     mockApi({ ...signedIn, ...none, 'GET /v1/dash/me': me() });
     renderAt('/');
-    await userEvent.click(await screen.findByRole('button', { name: 'Copy login command' }));
+    await byHand();
+    await userEvent.click(screen.getByRole('button', { name: 'Copy login command' }));
     expect(await screen.findByText(/Copy failed/)).toHaveAttribute('role', 'status');
   });
 });

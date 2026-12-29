@@ -33,9 +33,9 @@ export function noticeText(n: Notice): string {
       return `${device ? `The device “${device}”` : 'A new device'}${platform ? ` (${platform})` : ''} was approved from a signed-in browser${network ? ` on network ${network}${str(d.country) ? ` (${str(d.country)})` : ''}` : ''}.`;
     }
     case 'device.revoked_all':
-      return 'Every device on your account was revoked. Each machine must run mental login again.';
+      return 'Every device on your account was revoked. Each machine must run mental auth login again.';
     case 'device.cloned':
-      return `${device ? `“${device}”: ` : ''}This device's credentials were copied to another machine; both were signed out. Run mental login on your devices.`;
+      return `${device ? `“${device}”: ` : ''}This device's credentials were copied to another machine; both were signed out. Run mental auth login on your devices.`;
     case 'team.on':
       return `Team sync was turned on for ${str(d.repository) || 'a repository'} that you administer. Nobody shares notes there before they join.`;
     case 'team.removed':
@@ -52,7 +52,7 @@ function securityAdvice(n: Notice) {
   if (n.kind === 'device.cloned')
     return (
       <>
-        Run <code>mental login</code> on each of your devices. If you did not copy the credentials yourself, treat the
+        Run <code>mental auth login</code> on each of your devices. If you did not copy the credentials yourself, treat the
         other machine as hostile and check your GitHub account, because it signs in to Mental.
       </>
     );

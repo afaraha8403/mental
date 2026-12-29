@@ -122,7 +122,7 @@ export function RepositoriesPage() {
     <div className="page">
       <PageHeader
         title="Repositories"
-        description="Repositories with the Mental app, and everything you sync."
+        description="Everything you sync, and the repositories with the Mental GitHub app. Your own notes sync without the app. A team needs it: Add repositories opens GitHub, where you choose the repositories."
         actions={
           <>
             <button

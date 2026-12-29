@@ -27,26 +27,26 @@ describe('account: display name', () => {
       },
     });
     renderAt('/settings');
-    const input = await screen.findByLabelText('Display name');
+    const input = await screen.findByLabelText(/^Display name/);
     expect(input).toHaveValue('');
     await userEvent.type(input, '  Ada L  ');
     await userEvent.click(screen.getByRole('button', { name: 'Save name' }));
     expect(await screen.findByText('Name saved.')).toBeInTheDocument();
     expect(api.calls.find((c) => c.path === '/v1/dash/account/name')!.body).toEqual({ display_name: 'Ada L' });
     expect(api.count('GET', '/v1/dash/me')).toBe(2);
-    expect(screen.getByLabelText('Display name')).toHaveValue('Ada L');
+    expect(screen.getByLabelText(/^Display name/)).toHaveValue('Ada L');
   });
 
   it('prefills the current name', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': ok({ ...ME, account: { ...ME.account, display_name: 'ada' } }) });
     renderAt('/settings');
-    expect(await screen.findByLabelText('Display name')).toHaveValue('ada');
+    expect(await screen.findByLabelText(/^Display name/)).toHaveValue('ada');
   });
 
   it('refuses an invalid name without calling the server and ties the error to the field', async () => {
     const api = mockApi(signedIn);
     renderAt('/settings');
-    const input = await screen.findByLabelText('Display name');
+    const input = await screen.findByLabelText(/^Display name/);
     await userEvent.type(input, 'ada@home');
     await userEvent.click(screen.getByRole('button', { name: 'Save name' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Use only letters');
@@ -58,7 +58,7 @@ describe('account: display name', () => {
   it('shows a server refusal', async () => {
     mockApi({ ...signedIn, 'POST /v1/dash/account/name': fail(400, 'bad_request') });
     renderAt('/settings');
-    await userEvent.type(await screen.findByLabelText('Display name'), 'ada');
+    await userEvent.type(await screen.findByLabelText(/^Display name/), 'ada');
     await userEvent.click(screen.getByRole('button', { name: 'Save name' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('We could not save your name');
   });

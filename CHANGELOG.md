@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Features
+- `mental auth login`, `mental auth logout` and `mental auth status` sign this computer in and out of Mental Pro and show the sign-in, as other CLIs do. `mental login` and `mental logout` stay as short forms.
+- Mental Pro dashboard: "Get started" has a prompt to paste into your coding agent, which then installs, signs in and syncs. The steps by hand say where to run each command, and why the install comes from GitHub. The Repositories page says what "Add repositories" is for, and Settings says that your GitHub name is used when you set no display name.
 - `mental pro report` prints what a person needs to look into a Mental Pro failure: versions, ids, counts, the last sync and the last 60 lines of a new log in the cache folder. It holds no token, email address or note text. The log also records background syncs, which have no screen, and the reason when this computer cannot write a record.
 - Mental Pro: each answer of the server names its request (`X-Request-Id`), and the CLI and the web app show it as `Reference: req_…` when something fails on the server. The server writes one log line for each request, with ids, counts and the error. It no longer stores the full IP address, the city and the full URL of each visit in the log of Cloudflare.
 - The website has a final Privacy notice and Terms and Conditions. The sign-in page of Mental Pro links to both. The website also stops storing the IP address and city of each visit in its log.

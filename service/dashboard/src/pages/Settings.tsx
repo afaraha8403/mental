@@ -18,7 +18,7 @@ export function validateDisplayName(name: string): string | null {
   return null;
 }
 
-function DisplayName({ current }: { current: string | null }) {
+function DisplayName({ current, login }: { current: string | null; login: string | null }) {
   const { refresh } = useSession();
   const [name, setName] = useState(current ?? '');
   const [invalid, setInvalid] = useState('');
@@ -43,14 +43,19 @@ function DisplayName({ current }: { current: string | null }) {
   return (
     <Section
       title="Your name"
-      description="The Team page shows this name next to your GitHub name. Everywhere else your team sees your GitHub name."
+      description={
+        login
+          ? `Your team sees your GitHub name, @${login}. You do not have to do anything here. Add a display name only if you want the Team page to show another name next to it.`
+          : 'The Team page shows this name next to your GitHub name. Everywhere else your team sees your GitHub name.'
+      }
       form={{ onSubmit: save }}
     >
       <div className="field">
-        <label htmlFor="display-name">Display name</label>
+        <label htmlFor="display-name">Display name (optional)</label>
         <input
           id="display-name"
           value={name}
+          placeholder={login ?? undefined}
           onChange={(e) => setName(e.target.value)}
           autoComplete="nickname"
           aria-invalid={message ? true : undefined}
@@ -225,7 +230,7 @@ export function SettingsPage({ me, section }: { me: Me; section: SettingsSection
     {
       id: 'profile',
       label: 'Profile',
-      content: <DisplayName current={me.account.display_name} />,
+      content: <DisplayName current={me.account.display_name} login={me.github?.login ?? null} />,
     },
     {
       id: 'security',

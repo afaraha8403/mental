@@ -232,3 +232,29 @@ test("networkStatus lists the pro row, active only with valid credentials", () =
   saveProCredentials(home, { server: "https://app.getmental.dev", deviceId: "dev_1", token: `mtl_dev_${"a".repeat(32)}` });
   assert.equal(row().active, true);
 });
+
+test("auth login, status and logout do what login, pro status and logout do", async () => {
+  const fake = await startFakeProServer({ approveAfterPolls: 1 });
+  try {
+    const { home, root } = makeHome();
+    const auth = (...args) => mentalAsync(home, root, ["auth", ...args, "--json"], env(fake));
+    assert.equal(envelope(await auth("status")).data.loggedIn, false);
+    const login = envelope(await auth("login", "--no-open", "--name", "laptop"));
+    assert.equal(login.data.device.name, "laptop");
+    assert.equal(loadProCredentials(home).server, fake.url);
+    assert.equal(envelope(await auth("status")).data.loggedIn, true);
+    assert.equal(envelope(await auth("logout")).data.revoked, true);
+    assert.equal(existsSync(proCredentialsPath(home)), false);
+  } finally {
+    await fake.close();
+  }
+});
+
+test("auth refuses an unknown command and a flag of another command", async () => {
+  const { home, root } = makeHome();
+  for (const args of [["auth"], ["auth", "toString"], ["auth", "login", "--all"], ["auth", "logout", "--name", "x"]]) {
+    const r = await mentalAsync(home, root, [...args, "--json"], {});
+    assert.equal(r.status, 2, args.join(" "));
+    assert.equal(envelope(r).error.code, "usage");
+  }
+});

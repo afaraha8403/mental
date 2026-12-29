@@ -2,6 +2,31 @@
 
 These commands sign in to Mental Pro, sync projects, manage profiles and links, share with a team, and check overlap. See [CLI commands](../cli.md) for global flags and exit codes.
 
+## auth
+
+Sign in, sign out, and see who is signed in on this computer. You can run it in any folder.
+
+<!-- cli:auth -->
+```text
+mental auth login [--profile <name>] [--no-open] [--name <device>] | auth logout [--profile <name>] [--all] | auth status
+```
+
+| Flag | What it does |
+| --- | --- |
+| `--profile <value>` | Mental Pro identity profile (default: the default profile; a project uses the profile it is pinned to). Names: a-z, 0-9, -, up to 32 characters |
+| `--no-open` | login: print the code and URL; do not open a browser |
+| `--name <value>` | login: device name shown on the dashboard (default: host name) |
+| `--token <value>` | login: use an existing device token instead of the browser. Pass `-` to read it from stdin (recommended: an argument shows in the process list). A fresh login sends the token to MENTAL_PRO_SERVER when that variable is set, so set it only to a server you trust |
+| `--approve <value>` | login: approve another device's login code from this logged-in machine |
+| `--all` | logout: revoke every device of the account (this one included), then remove the profile |
+<!-- /cli -->
+
+```bash
+mental auth login --name laptop
+```
+
+`mental login` and `mental logout` are the short forms. They take the same flags and do the same work. `mental auth status` prints the same text as `mental pro status`.
+
 ## login
 
 Sign this computer in to Mental Pro with a browser pairing code, a login token on `stdin`, or another computer's approval code.

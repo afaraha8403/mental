@@ -121,7 +121,7 @@ function DeviceItem({ device, all, onChanged }: { device: Device; all: Device[];
             <p role="note" className="warning">
               Its credentials were copied to another machine on{' '}
               <time dateTime={new Date(device.cloned_at).toISOString()}>{formatTime(device.cloned_at)}</time>, so it was
-              signed out. Run <code>mental login</code> on this device.
+              signed out. Run <code>mental auth login</code> on this device.
             </p>
           )}
           {error && (
@@ -149,7 +149,7 @@ function DeviceItem({ device, all, onChanged }: { device: Device; all: Device[];
           {mode === 'revoke' && (
             <div className="confirm" role="group" aria-label={`Confirm revoking ${device.name}`}>
               <p>
-                Revoke <strong>{device.name}</strong>? It stops syncing right away and must run <code>mental login</code>{' '}
+                Revoke <strong>{device.name}</strong>? It stops syncing right away and must run <code>mental auth login</code>{' '}
                 again.
               </p>
               {children.length > 0 && (
@@ -225,7 +225,7 @@ function RevokeAll({ onDone }: { onDone: () => void }) {
       description={
         <>
           Use this if you think a device or a copy of its credentials is no longer yours. Every device stops syncing at
-          once, and every machine must run <code>mental login</code> again. Browser sign-ins are not affected.
+          once, and every machine must run <code>mental auth login</code> again. Browser sign-ins are not affected.
         </>
       }
     >
@@ -292,7 +292,7 @@ export function DevicesPage() {
       {load.status === 'ready' &&
         (load.data.devices.length === 0 ? (
           <EmptyState title="No devices yet">
-            Run <code>mental login</code> in a terminal to add one.
+            Run <code>mental auth login</code> in a terminal to add one.
           </EmptyState>
         ) : (
           <>

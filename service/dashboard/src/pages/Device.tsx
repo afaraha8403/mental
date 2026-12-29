@@ -31,7 +31,7 @@ type Phase =
   | { step: 'review'; code: string; request: DeviceRequest; viewerCountry: string | null }
   | { step: 'done'; outcome: 'approved' | 'denied' };
 
-/** Pairing page: the user types the code shown by `mental login`, then approves or denies. */
+/** Pairing page: the user types the code shown by `mental auth login`, then approves or denies. */
 export function DevicePage() {
   const { state, expire, refresh } = useSession();
   const signedInAs = accountLabel(state);
@@ -55,7 +55,7 @@ export function DevicePage() {
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) expire();
       else if (err instanceof ApiError && err.status === 404)
-        setError('We could not find that code. It may have expired. Check it, or run `mental login` again.');
+        setError('We could not find that code. It may have expired. Check it, or run `mental auth login` again.');
       else setError(describeError(err, 'Something went wrong. Try again in a moment.'));
     } finally {
       setBusy(false);
@@ -74,7 +74,7 @@ export function DevicePage() {
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) expire();
       else if (err instanceof ApiError && err.status === 409)
-        setError('This request was already handled. Run `mental login` again if you still need to sign in.');
+        setError('This request was already handled. Run `mental auth login` again if you still need to sign in.');
       else setError(describeError(err, 'Something went wrong. Try again in a moment.'));
     } finally {
       setBusy(false);
@@ -157,7 +157,7 @@ export function DevicePage() {
         {pending ? (
           <>
             <p className="warning" role="note">
-              Only approve if you just ran <code>mental login</code> on this device yourself.
+              Only approve if you just ran <code>mental auth login</code> on this device yourself.
             </p>
             <p className="warning">
               This request came from another machine, not from this browser. If someone you do not know sent you
@@ -180,7 +180,7 @@ export function DevicePage() {
         ) : (
           <p role="alert" className="error">
             {request.status === 'pending'
-              ? 'This request has expired. Run `mental login` again.'
+              ? 'This request has expired. Run `mental auth login` again.'
               : `This request was already ${request.status}.`}
           </p>
         )}
@@ -204,7 +204,7 @@ export function DevicePage() {
     <section className="card narrow">
       <PageHeader crumb={STEP} title="Approve a device" />
       <p>
-        Run <code>mental login</code> in your terminal, then type the code it shows. Approving gives that computer
+        Run <code>mental auth login</code> in your terminal, then type the code it shows. Approving gives that computer
         access to your Mental Pro account.
       </p>
       <form onSubmit={lookup} noValidate>

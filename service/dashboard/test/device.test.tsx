@@ -28,7 +28,7 @@ describe('/device', () => {
     expect(screen.getByText(/Canada \(CA\)/)).toBeInTheDocument();
     expect(screen.getByText('linux')).toBeInTheDocument();
     expect(screen.getByRole('note')).toHaveTextContent(
-      'Only approve if you just ran mental login on this device yourself.',
+      'Only approve if you just ran mental auth login on this device yourself.',
     );
     expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Deny' })).toBeInTheDocument();

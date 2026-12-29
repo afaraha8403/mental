@@ -71,6 +71,7 @@ export const COMMANDS = {
   track: async () => (await import("./commands/track.mjs")).cmdTrack,
   schema: async () => (await import("./commands/schema.mjs")).cmdSchema,
   completion: async () => (await import("./commands/completion.mjs")).cmdCompletion,
+  auth: async () => (await import("./commands/auth.mjs")).cmdAuth,
   login: async () => (await import("./commands/login.mjs")).cmdLogin,
   logout: async () => (await import("./commands/login.mjs")).cmdLogout,
   sync: async () => (await import("./commands/sync.mjs")).cmdSync,

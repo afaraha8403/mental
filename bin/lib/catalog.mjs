@@ -589,6 +589,23 @@ export const CATALOG = {
     rest: { name: "sub", summary: "glance|start|stop|focus|discard|amend|report|export", mcpName: "sub" },
     mcp: true,
   },
+  auth: {
+    name: "auth",
+    group: "Setup",
+    summary: "Mental Pro preview: `auth login` pairs this machine with your Pro account, `auth logout` ends that, and `auth status` shows it. `mental login` and `mental logout` are the short forms. Works from any folder.",
+    usage: `${CMD} auth login [--profile <name>] [--no-open] [--name <device>] | auth logout [--profile <name>] [--all] | auth status`,
+    examples: [`${CMD} auth login`, `${CMD} auth login --name my-laptop`, `${CMD} auth status`, `${CMD} auth logout`],
+    flags: [
+      v("profile", { summary: "Mental Pro identity profile (default: the default profile; a project uses the profile it is pinned to). Names: a-z, 0-9, -, up to 32 characters" }),
+      b("no-open", { summary: "login: print the code and URL; do not open a browser" }),
+      v("name", { summary: "login: device name shown on the dashboard (default: host name)" }),
+      v("token", { summary: "login: use an existing device token instead of the browser. Pass `-` to read it from stdin (recommended: an argument shows in the process list). A fresh login sends the token to MENTAL_PRO_SERVER when that variable is set, so set it only to a server you trust" }),
+      v("approve", { summary: "login: approve another device's login code from this logged-in machine" }),
+      b("all", { summary: "logout: revoke every device of the account (this one included), then remove the profile" }),
+    ],
+    effects: "non_idempotent",
+    rest: { name: "sub", summary: "login, logout or status", required: true },
+  },
   login: {
     name: "login",
     group: "Setup",
