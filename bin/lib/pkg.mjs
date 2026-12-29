@@ -14,6 +14,9 @@ export const NAME = pkg.name;
 export const CMD = Object.keys(pkg.bin ?? {})[0] ?? "mental";
 export const VERSION = pkg.version;
 
+/** What `npm i -g` needs to install this build. The npm package has no Mental Pro yet, so it would remove it. */
+export const PREVIEW = "github:afaraha8403/mental";
+
 /** Plugin-discovered skills (bootstrap). Full procedure lives in `skill/mental`. */
 export const SKILLS_DIR = join(PKG_ROOT, "skills");
 export const RULES_DIR = join(PKG_ROOT, "rules");

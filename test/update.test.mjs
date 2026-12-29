@@ -41,11 +41,12 @@ test("checkForUpdate pins MENTAL_NPM_LATEST without npm", () => {
   assert.equal(r.latest, "9.9.9");
 });
 
-test("updateHint names the package and both versions", () => {
+test("updateHint keeps Mental Pro: it installs the preview, not the npm package", () => {
   const msg = updateHint("0.2.2", "0.3.0");
   assert.match(msg, /0\.2\.2/);
   assert.match(msg, /0\.3\.0/);
-  assert.match(msg, new RegExp(NAME.replace("/", "\\/")));
+  assert.match(msg, /Run `npm i -g github:afaraha8403\/mental`, then `mental doctor`/);
+  assert.match(msg, /`npm i -g @balacode\/mental` removes Mental Pro/);
 });
 
 test("doctor warns when npm latest is ahead of this CLI", () => {

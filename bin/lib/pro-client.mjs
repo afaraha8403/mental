@@ -2,7 +2,7 @@
  * Mental Pro HTTP client. The only module that talks to the Pro server.
  * Every request ends in bounded time and never throws anything but `ProError`.
  */
-import { VERSION } from "./pkg.mjs";
+import { PREVIEW, VERSION } from "./pkg.mjs";
 
 /** Server used when neither `pro.json` nor `MENTAL_PRO_SERVER` names one. */
 export const DEFAULT_PRO_SERVER = "https://app.getmental.dev";
@@ -35,7 +35,7 @@ const HTTP_CODES = {
 
 /** Hints shown next to each typed error. */
 const HINTS = {
-  upgrade_required: "Update the CLI: npm i -g github:afaraha8403/mental",
+  upgrade_required: `Update the CLI: npm i -g ${PREVIEW}`,
   unauthorized: "Run `mental login` again.",
   device_cloned: "Run `mental login`.",
   token_rotated: "Run the command again.",

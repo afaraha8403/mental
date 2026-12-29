@@ -13,7 +13,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { spawnSyncShim, win32SpawnCommand } from "./install-recipe.mjs";
-import { NAME, PKG_ROOT, VERSION } from "./pkg.mjs";
+import { NAME, PKG_ROOT, PREVIEW, VERSION } from "./pkg.mjs";
 import { cacheMentalDir } from "./watermark.mjs";
 
 /** How often to re-ask npm when this CLI thinks it is current. */
@@ -305,10 +305,9 @@ export function checkForUpdate(opts = {}) {
 /**
  * @param {string} current
  * @param {string} latest
- * @param {string} [pkg]
  */
-export function updateHint(current, latest, pkg = NAME) {
-  return `CLI ${current}; npm ${latest}. Run \`npm i -g ${pkg}\`, then \`mental doctor\`. Existing Windows installs from Mental 0.8.1 or older run \`mental-repair.cmd\` once after npm updates.`;
+export function updateHint(current, latest) {
+  return `CLI ${current}; npm ${latest}. Run \`npm i -g ${PREVIEW}\`, then \`mental doctor\`. This is the Mental Pro preview: \`npm i -g ${NAME}\` removes Mental Pro. Existing Windows installs from Mental 0.8.1 or older run \`mental-repair.cmd\` once after npm updates.`;
 }
 
 /**

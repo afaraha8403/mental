@@ -16,6 +16,9 @@ The npm package of Mental does not include Mental Pro yet. Install the preview b
 npm i -g github:afaraha8403/mental
 ```
 
+> [!WARNING]
+> Update with the same command. `npm i -g @balacode/mental` installs the version without Mental Pro, and sync stops on that computer. The preview can show the same version number as the npm package. `mental pro status` works only in the preview.
+
 2. Open `https://app.getmental.dev` in your browser and select **Continue with GitHub**.
 3. If the top bar shows **No Pro**, select **Request access** to ask for an account plan.
 

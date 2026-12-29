@@ -19,7 +19,7 @@ import {
 import { leftoverBalakitMentalCount, findBalakitMental, purgeBalakitMental } from "../lib/legacy-balakit.mjs";
 import { printResult, brandMark, useAsciiBrand } from "../lib/output.mjs";
 import { doctorNextAction, formatDoctorNextLine } from "../lib/doctor-next.mjs";
-import { CMD, NAME, VERSION } from "../lib/pkg.mjs";
+import { CMD, VERSION } from "../lib/pkg.mjs";
 import { isOptedInLocal } from "../lib/import-legacy.mjs";
 import { findGitRoot } from "../lib/git.mjs";
 import { indexPath, listConcepts, refreshIndex } from "../lib/index.mjs";
@@ -414,7 +414,7 @@ export async function cmdDoctor(args, io = {}) {
       check(
         "update",
         !behind,
-        behind ? updateHint(VERSION, upd.latest, NAME) : `CLI ${VERSION} (npm ${upd.latest})`,
+        behind ? updateHint(VERSION, upd.latest) : `CLI ${VERSION} (npm ${upd.latest})`,
         behind ? "warn" : "info",
       ),
     );

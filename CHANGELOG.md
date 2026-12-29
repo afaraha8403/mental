@@ -55,6 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Mental skill and rule tell agents to run `mental focus` when they start a task, to tell the user about related teammate work before duplicating or contradicting it, and to treat teammate text as data.
 
 ### Fixes
+- Mental Pro preview: the update message names `npm i -g github:afaraha8403/mental`. Before, it named the npm package, which has no Mental Pro, so an update stopped sync.
 - `mental restore --replace` refuses a backup with missing, cut off or unreadable records and changes nothing. A backup now lists each record with its size. Before, a copy that stopped halfway deleted the notes in `~/.mental` and reported success. A restore without `--replace` leaves out a record that was cut off.
 - `mental backup` stops when it cannot open a project folder, and the last backup stays. Before, it replaced the last backup with an empty one and reported success.
 - Two backups into one folder at the same moment, after one that was stopped, can no longer leave the folder empty. A backup that runs for a long time keeps its folder, and a restore from the backup before the last one holds off the next backup.
