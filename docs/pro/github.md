@@ -50,6 +50,8 @@ Install the Mental app on `acme/shop` when you want team sync, a repository plan
 
 If GitHub lets you request installation, an organization owner must approve it. Your own sync can continue with an account plan. Mental sends no notice when an owner approves the request, so click **Refresh** on **Repositories** after approval.
 
+When another person installs the app, your list can stay old for 10 minutes. If the **Team** tab says **Team sync needs the Mental app**, click **Check again**.
+
 ### Single sign-on (SSO)
 
 If GitHub requests a new SAML session, **Repositories** displays a single sign-on banner. Sign in to the organization on GitHub, using the link if shown, then click **Refresh** in Mental.

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api, ApiError, type Me, type Repository } from '../api';
-import { formatDate, useLoad } from '../hooks';
+import { formatDate, useAction, useLoad } from '../hooks';
 import { Link, useRouter } from '../router';
 import { CopyBlock, LoadError, Notice, PageHeader, Section } from '../ui';
 import { proMessage, RequestAccess, Tabs } from '../widgets';
@@ -94,7 +94,10 @@ function PlanTab({ repository, me }: { repository: Repository; me: Me }) {
   );
 }
 
-function AppState({ repository: r }: { repository: Repository }) {
+/** `onChecked` reads the repository again after GitHub was asked: someone else can have installed the app since the stored list. */
+function AppState({ repository: r, onChecked }: { repository: Repository; onChecked: () => void }) {
+  const [checked, setChecked] = useState(false);
+  const { busy, error, run } = useAction();
   if (r.app === 'installed') return <p>The Mental app is installed on this repository.</p>;
   if (r.app === 'suspended') return <p>The Mental app is suspended for this repository. Someone who manages the app can unsuspend it in the GitHub settings.</p>;
   return (
@@ -107,12 +110,33 @@ function AppState({ repository: r }: { repository: Repository }) {
         <a className="btn" href={api.installUrl(r.project?.id)}>
           Install the app on GitHub
         </a>
+        <button
+          type="button"
+          className="btn secondary"
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              await api.refreshRepositories();
+              setChecked(true);
+              onChecked();
+            }, 'We could not ask GitHub. Try again.')
+          }
+        >
+          {busy ? 'Checking…' : 'Check again'}
+        </button>
       </div>
+      {error ? (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      ) : (
+        <p role="status">{checked && !busy && 'GitHub still does not show the app for this repository. A new installation can take a few seconds.'}</p>
+      )}
     </>
   );
 }
 
-function SettingsTab({ repository: r }: { repository: Repository }) {
+function SettingsTab({ repository: r, onChecked }: { repository: Repository; onChecked: () => void }) {
   return (
     <div className="stack">
       {r.app !== null && (
@@ -123,7 +147,7 @@ function SettingsTab({ repository: r }: { repository: Repository }) {
               <dd>{RIGHTS[r.permission]}</dd>
             </dl>
           )}
-          <AppState repository={r} />
+          <AppState repository={r} onChecked={onChecked} />
         </Section>
       )}
       {r.project ? (
@@ -166,9 +190,9 @@ export function RepositoryPage({ id, tab, me }: { id: string; tab: TabId; me: Me
 
   const panel = {
     notes: <NotesTab repository={repository} />,
-    team: <TeamTab repository={repository} install={<AppState repository={repository} />} onChange={reload} />,
+    team: <TeamTab key={repository.id} repository={repository} install={<AppState repository={repository} onChecked={reload} />} onChange={reload} />,
     plan: <PlanTab repository={repository} me={me} />,
-    settings: <SettingsTab repository={repository} />,
+    settings: <SettingsTab repository={repository} onChecked={reload} />,
   };
   return (
     <div className="page">

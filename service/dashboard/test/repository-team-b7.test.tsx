@@ -83,6 +83,25 @@ describe('Team tab: on, off and joining', () => {
     expect(await screen.findByRole('link', { name: link })).toHaveAttribute('href', href);
   });
 
+  it('finds the app that someone else installed a moment ago, without a wait for the stored list', async () => {
+    const row = { ...REPO, team: null, project: PROJECTS[0] };
+    const missing = repositoryList([{ ...row, id: null, app: 'not_installed', permission: null }]);
+    let stored = missing;
+    let onGitHub = missing;
+    mockApi({
+      ...signedIn,
+      'GET /v1/dash/repositories': () => stored,
+      'POST /v1/dash/repositories/refresh': () => (stored = onGitHub),
+      [`GET ${TEAM}`]: ok({ team: state(OFF) }),
+    });
+    renderAt(`/repositories/${PROJECT}/team`);
+    await userEvent.click(await button('Check again'));
+    expect(await screen.findByText(/GitHub still does not show the app/)).toBeInTheDocument();
+    onGitHub = repositoryList([row]);
+    await userEvent.click(await button('Check again'));
+    expect(await button('Turn on team sync')).toBeInTheDocument();
+  });
+
   it('lets a person who lost their right on GitHub take their notes back', async () => {
     const { sent } = open({}, { [`POST ${TEAM}/leave`]: ok() }, { id: null, app: 'not_installed', permission: null, team: null, take_back: REPO.id });
     await userEvent.click(await button('Take my notes back'));

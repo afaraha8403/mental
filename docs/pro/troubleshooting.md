@@ -47,7 +47,7 @@ Open `https://app.getmental.dev` to see which cause applies:
 | Banner saying your GitHub sign-in ended | GitHub authorization expired or was revoked, and only the repository plan pays for your sync | Click **Sign in with GitHub again**, then run `mental sync` |
 | Banner saying the Mental app is suspended | A GitHub owner suspended the app, and only the repository plan pays for your sync | Ask an owner to unsuspend it on GitHub, click **Refresh**, then run `mental sync` |
 | Banner asking for single sign-on | Your organization requires a fresh SAML SSO session | Sign in to the organization on GitHub, click **Refresh**, then run `mental sync` |
-| **App not installed** in **Repositories** or `Read` on repository **Settings** | The app was removed or you lost write access on GitHub | Reinstall the app, restore write access on GitHub, or request an account plan |
+| **App not installed** in **Repositories** or `Read` on repository **Settings** | The app was removed or you lost write access on GitHub | If someone installed the app a moment ago, click **Check again** on the **Team** tab. Otherwise, reinstall the app, restore write access on GitHub, or request an account plan |
 
 During the 14-day read-only period, `mental sync` exits 0. If you have changes to upload, it prints a line like this:
 
