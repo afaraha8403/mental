@@ -175,7 +175,7 @@ describe('Home', () => {
 });
 
 describe('the time of a journal entry', () => {
-  const entry = (title: string, written: number) => new Date(noteDay(feedNote('j', { kind: 'hop', at: '2026-12-29', title, written_at: written })));
+  const entry = (title: string, written: number) => new Date(noteDay({ ...feedNote('j'), kind: 'hop', at: '2026-12-29', title, written_at: written }));
 
   it('is not later than its sync when the writer is in another time zone', () => {
     expect(entry('19:56 — Backfilled', new Date(2026, 11, 29, 15, 22).getTime())).toEqual(new Date(2026, 11, 29, 14, 56));
