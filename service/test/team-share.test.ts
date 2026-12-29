@@ -650,8 +650,14 @@ describe("delivery", () => {
 
   it("drops the copies of a join that is over", async () => {
     const { id, ada } = await pair();
+    // Nothing goes to the team while the repository is archived, so the person leaves first in every run.
+    await run("UPDATE repositories SET archived = 1 WHERE id = ?", id);
     await ada.note("notes/a.md", "a", { join: 1 });
+    await ada.deliver();
+    expect(await outbox(ada)).toHaveLength(1);
     await ada.act("leave");
+    await run("UPDATE repositories SET archived = 0 WHERE id = ?", id);
+    await ada.own.retryOutbox();
     await ada.deliver();
     expect(await outbox(ada)).toEqual([]);
     expect(await stored(id)).toEqual([]);
