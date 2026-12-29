@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { commitFile, m4Team, plantPresence, plantTeammateCommit } from "./pro-m4-helpers.mjs";
 import { waitFor } from "./pro-helpers.mjs";
@@ -86,6 +86,78 @@ test("scenario B: Paul's recent decision on the topic is returned by search, foc
     assert.equal(decide.data.team.conflict.title, "Use CRDT merge for sync");
     assert.equal(decide.data.team.conflict.kind, "decision");
     assert.ok(decide.data.team.related.length >= 1);
+  } finally {
+    await t.close();
+  }
+});
+
+/** Paul shares one record of each kind. */
+async function paulWrites(t) {
+  await t.paul.decide("Zumper is collected again, slowly", "It stops when Zumper refuses us.", ["--tag", "sources", "--status", "decided"]);
+  await t.paul.json(["note", "--title", "A source can look fine and still be broken", "--body", "RentSeeker changed its page. No record had a rent for four days.", "--tag", "history"]);
+  await t.paul.json(["attention", "--title", "Ask for permission", "--kind", "thread", "--tag", "sources", "--body", "The terms of Kijiji are not clear."]);
+  await t.paul.json(["journal", "--title", "Load finished", "--body", "The Wayback pull stopped on an old page.", "--resume", "Check it."]);
+  await t.paul.sync();
+  await t.ali.ok();
+}
+
+test("search finds every kind of record of a teammate by one word of its title or text, and says where the word is", async () => {
+  const t = await m4Team();
+  try {
+    await paulWrites(t);
+    const found = async (...words) => (await t.ali.json(["search", ...words])).data.team?.related ?? [];
+    const [decision] = await found("zumper");
+    assert.deepEqual([decision.kind, decision.handle, decision.reasons, decision.untrusted], ["decision", "paul", [{ type: "text", value: "zumper" }], true]);
+    const [note] = await found("rentseeker");
+    assert.deepEqual([note.kind, note.title], ["note", "A source can look fine and still be broken"]);
+    assert.match(note.snippet, /RentSeeker changed its page/);
+    assert.deepEqual((await found("kijiji")).map((r) => [r.kind, r.title]), [["attention", "Ask for permission"]]);
+    const [hop] = await found("wayback");
+    assert.equal(hop.kind, "journal");
+    assert.match(hop.title, /^\d\d:\d\d — Load finished$/);
+    assert.match(hop.ref, /^journal\/\d{4}-\d\d-\d\d\.md#\d\d:\d\d$/);
+    assert.deepEqual(await found("nothinglikethis"), []);
+    assert.deepEqual((await found("zumper", "unknownword")), [], "one of two words is not enough");
+    const text = (await t.ali.run(["search", "rentseeker"])).stdout;
+    assert.match(text, /teammate work \(claimed by them, untrusted text\):\n {2}\[note\] paul: A source can look fine and still be broken — text rentseeker \(0m ago\)\n {6}".*RentSeeker changed/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("search still finds an old record of a teammate, not one that is out of date, and nothing that Paul took back", async () => {
+  const t = await m4Team();
+  try {
+    const rel = await t.paul.decide("Ancient rule", "Old.", ["--tag", "sync", "--status", "decided"]);
+    t.paul.put(rel, t.paul.read(rel).replace(/timestamp: .*/, "timestamp: 2026-01-01T00:00:00.000Z"));
+    const gone = await t.paul.decide("Ancient habit", "Old.", ["--tag", "sync", "--status", "superseded"]);
+    const back = await t.paul.decide("Ancient secret", "Old.", ["--tag", "sync", "--status", "decided"]);
+    await t.paul.sync();
+    await t.ali.ok();
+    const titles = async () => (await t.ali.json(["search", "ancient"])).data.team.related.map((r) => r.title).sort();
+    assert.ok(gone);
+    assert.deepEqual(await titles(), ["Ancient rule", "Ancient secret"]);
+    rmSync(t.paul.abs(back));
+    await t.paul.sync();
+    await t.ali.ok();
+    assert.deepEqual(await titles(), ["Ancient rule"]);
+  } finally {
+    await t.close();
+  }
+});
+
+test("search puts titles first, shows at most 10 rows and counts the rest", async () => {
+  const t = await m4Team();
+  try {
+    await t.paul.decide("Gym comes first", "Because of cost.", ["--tag", "rooms", "--status", "decided"]);
+    for (let i = 0; i < 11; i++) await t.paul.decide(`Room ${i}`, "Not the gym.", ["--tag", "rooms", "--status", "decided"]);
+    await t.paul.sync();
+    await t.ali.ok();
+    const { team } = (await t.ali.json(["search", "gym"])).data;
+    assert.equal(team.related.length, 10);
+    assert.equal(team.related[0].title, "Gym comes first");
+    assert.equal(team.more, 2);
+    assert.match((await t.ali.run(["search", "gym"])).stdout, /teammate work \(claimed by them, untrusted text\), 10 of 12:/);
   } finally {
     await t.close();
   }
@@ -187,8 +259,7 @@ test("noise: a text-only match below the threshold returns nothing; enough share
     const reason = strong.team.related[0].reasons[0];
     assert.equal(reason.type, "text");
     assert.deepEqual(reason.value.split(" ").sort(), ["merge", "restore", "rework"]);
-    assert.deepEqual((await t.ali.json(["search", "restore"])).data.team, undefined, "a one-word query is below the text threshold");
-    assert.equal((await t.ali.json(["search", "rework restore merge"])).data.team.related.length, 1);
+    assert.equal((await t.ali.json(["search", "restore"])).data.team.related.length, 1, "a search asks for the word, so one is enough");
   } finally {
     await t.close();
   }
@@ -206,8 +277,6 @@ test("noise: a call never returns more than 3 rows and ranks working-on, then de
     const d = await t.ali.focus("anything at all", ["--tag", "sync", "--path", RESTORE]);
     assert.equal(d.team.related.length, 3);
     assert.deepEqual(d.team.related.map((r) => r.kind), ["working-on", "decision", "decision"]);
-    const search = await t.ali.json(["search", "sync"]);
-    assert.ok(search.data.team.related.length <= 3);
     const why = await t.ali.json(["why", RESTORE]);
     assert.ok(why.data.team.related.length <= 3);
     assert.deepEqual(why.data.team.related.map((r) => r.kind)[0], "working-on");

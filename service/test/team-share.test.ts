@@ -280,6 +280,34 @@ describe("the lists on the web", () => {
     expect((await call(`/v1/dash/repositories/${id}/team/share`, { json: { keys: ["notes/b.md"] }, cookie: ada.session.cookie })).body.error.code).toBe("team_not_joined");
   });
 
+  it("says which notes the team still has from a join that is over", async () => {
+    const { ada } = await pair();
+    const own = `projects/${ada.project}/notes`;
+    const sharing = async (query = "") => Object.fromEntries((await list(ada, own + query)).body.notes.map((n: { key: string; sharing: string | null }) => [n.key, n.sharing]));
+    await ada.note("notes/a.md", doc("A"), { join: 1 });
+    await ada.note("notes/p.md", doc("P"), { join: 1, visibility: "private" });
+    // The team gets a journal entry without its links, so under another key.
+    const hop = await ada.hop(`2026-12-01\n10:00 Hop\nVia: ${THREAD}`, { join: 1 });
+    await ada.deliver();
+    expect(await sharing()).toEqual({ "notes/a.md": "team", "notes/p.md": "private", [hop.key]: "team" });
+
+    await ada.act("leave");
+    await ada.note("notes/left.md", doc("Left"), { join: 1 });
+    const kept = { "notes/a.md": "earlier", "notes/p.md": "private", [hop.key]: "earlier", "notes/left.md": null };
+    expect(await sharing()).toEqual(kept);
+    await ada.act("join");
+    expect(await sharing()).toEqual(kept);
+    expect(await sharing("?older=1")).toEqual({ "notes/a.md": "earlier", [hop.key]: "earlier", "notes/left.md": null });
+
+    await ada.share("notes/a.md");
+    expect(await sharing()).toEqual({ ...kept, "notes/a.md": "team" });
+    await ada.act("off");
+    expect(await sharing()).toEqual({ "notes/a.md": null, "notes/p.md": "private", [hop.key]: null, "notes/left.md": null });
+    await ada.act("on");
+    await ada.act("leave", { withdraw: true });
+    expect(await sharing()).toEqual({ "notes/a.md": null, "notes/p.md": "private", [hop.key]: null, "notes/left.md": null });
+  });
+
   it("shows the notes of the team with their authors, only to the people who joined", async () => {
     const { id, ada, ben } = await pair();
     await ada.note("notes/a.md", doc("From Ada"), { join: 1 });

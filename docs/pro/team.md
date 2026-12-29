@@ -99,7 +99,7 @@ synced shop (prj_m6JwqYRE81xOH5kGWNeJ): pushed 0, pulled 0
 teammates: 1 record(s) stored, 0 removed (read-only cache outside your project files)
 ```
 
-In the web app, the **Notes** tab now has a switch. **Mine** shows **Shared** or **Private** where applicable. Older unshared notes can have no badge. **Team** lists what everybody shares, with the author.
+In the web app, the **Notes** tab now has a switch. **Mine** shows **Shared** or **Private** where applicable. A note with no badge is only yours. **Shared earlier** means that you left the team sync or lost access, and the team still has the version from before. Your later changes to that note do not reach the team until you share it again. **Team** lists what everybody shares, with the author.
 
 ![The Notes tab with Team selected: three shared notes, each with its author, kind and date](../../website/public/docs/app-team-notes-light.webp)
 
@@ -123,6 +123,9 @@ Mental strips T3 Code thread links from frontmatter and automatic journal refere
 
 ## Share older notes
 
+> [!CAUTION]
+> Read the notes before you share them. Your team reads the whole text, and the web app shows only titles. Look for money, hours, clients and people. You can take a note back later, but a teammate can have copied it by then.
+
 > [!WARNING]
 > The web app shares the version on the server. Run `mental sync` first, so that your newest edit is there. `mental team share` syncs by itself, and refuses a record whose newest edit did not reach the server.
 
@@ -137,6 +140,8 @@ mental team share decisions/2026-12-26-use-idempotency-keys-for-payments.md note
 shared with the team of acme/shop: 1
 not shared: notes/the-payment-sandbox-needs-tls-1-2.md (marked private)
 ```
+
+The list and the command leave out everything under [what stays private](#what-stays-private). The command names the reason, for example `a concern stays private`.
 
 Mental refuses records marked private on the server. Removing the mark can share a previously shared note again.
 

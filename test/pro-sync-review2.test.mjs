@@ -160,8 +160,7 @@ test("text a teammate took back is gone from the search index right after the sy
   paul.put("decisions/merger.md", text(""));
   await paul.sync();
   await ali.sync();
-  await ali.run(["search", "Xylophone", "--json"]);
-  await ali.run(["related", "Xylophone", "--json"]);
+  await ali.run(["focus", "Xylophone plan merger", "--json"]);
   const rows = () => {
     const db = new DatabaseSync(ali.cache());
     try {

@@ -6,7 +6,7 @@ import { CopyBlock, LoadError, Notice, PageHeader, Section } from '../ui';
 import { proMessage, RequestAccess, Tabs } from '../widgets';
 import { DeleteProject } from './DeleteProject';
 import { OwnNotes, TeamNotes } from './NoteList';
-import { ListProblems, RepositoryBadges } from './Repositories';
+import { ListProblems, lostAccess, RepositoryBadges } from './Repositories';
 import { TeamTab } from './RepositoryTeam';
 
 /** The tabs of the repository page, with the last part of the address of each. */
@@ -98,18 +98,27 @@ function PlanTab({ repository, me }: { repository: Repository; me: Me }) {
 function AppState({ repository: r, onChecked }: { repository: Repository; onChecked: () => void }) {
   const [checked, setChecked] = useState(false);
   const { busy, error, run } = useAction();
+  const lost = lostAccess(r);
   if (r.app === 'installed') return <p>The Mental app is installed on this repository.</p>;
   if (r.app === 'suspended') return <p>The Mental app is suspended for this repository. Someone who manages the app can unsuspend it in the GitHub settings.</p>;
   return (
     <>
-      <p>The Mental app is not installed on this repository, or you have no access to it on GitHub. Your own notes sync without the app. Sharing notes with a team needs it.</p>
-      <p>
-        GitHub can suggest <strong>All repositories</strong>. To add only this one, choose <strong>Only select repositories</strong> there and pick {r.name}.
-      </p>
+      {lost ? (
+        <p>You cannot push to {r.name} on GitHub now. Ask its owner to let you in again, then check again here. If you can still push to it, the Mental app is gone from the repository. Your own notes are not affected.</p>
+      ) : (
+        <>
+          <p>The Mental app is not installed on this repository, or you have no access to it on GitHub. Your own notes sync without the app. Sharing notes with a team needs it.</p>
+          <p>
+            GitHub can suggest <strong>All repositories</strong>. To add only this one, choose <strong>Only select repositories</strong> there and pick {r.name}.
+          </p>
+        </>
+      )}
       <div className="actions">
-        <a className="btn" href={api.installUrl(r.project?.id)}>
-          Install the app on GitHub
-        </a>
+        {!lost && (
+          <a className="btn" href={api.installUrl(r.project?.id)}>
+            Install the app on GitHub
+          </a>
+        )}
         <button
           type="button"
           className="btn secondary"
@@ -130,7 +139,7 @@ function AppState({ repository: r, onChecked }: { repository: Repository; onChec
           {error}
         </p>
       ) : (
-        <p role="status">{checked && !busy && 'GitHub still does not show the app for this repository. A new installation can take a few seconds.'}</p>
+        <p role="status">{checked && !busy && (lost ? 'GitHub still says that you cannot push to this repository.' : 'GitHub still does not show the app for this repository. A new installation can take a few seconds.')}</p>
       )}
     </>
   );

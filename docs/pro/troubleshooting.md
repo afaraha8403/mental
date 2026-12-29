@@ -47,7 +47,7 @@ Open `https://app.getmental.dev` to see which cause applies:
 | Banner saying your GitHub sign-in ended | GitHub authorization expired or was revoked, and only the repository plan pays for your sync | Click **Sign in with GitHub again**, then run `mental sync` |
 | Banner saying the Mental app is suspended | A GitHub owner suspended the app, and only the repository plan pays for your sync | Ask an owner to unsuspend it on GitHub, click **Refresh**, then run `mental sync` |
 | Banner asking for single sign-on | Your organization requires a fresh SAML SSO session | Sign in to the organization on GitHub, click **Refresh**, then run `mental sync` |
-| **App not installed** in **Repositories** or `Read` on repository **Settings** | The app was removed or you lost write access on GitHub | If someone installed the app a moment ago, click **Check again** on the **Team** tab. Otherwise, reinstall the app, restore write access on GitHub, or request an account plan |
+| **App not installed** in **Repositories** or `Read` on repository **Settings** | The app is not on the repository, or you have only read access on GitHub | If someone installed the app a moment ago, click **Check again** on the **Team** tab. Otherwise, reinstall the app, restore write access on GitHub, or request an account plan |
 
 During the 14-day read-only period, `mental sync` exits 0. If you have changes to upload, it prints a line like this:
 
@@ -101,9 +101,10 @@ Pulls still work during those 14 days. Run `mental sync` when a plan returns to 
 | `This project has no git origin, so Mental cannot match it to a Pro project.` | The repository has no `origin` remote | Run `mental project link --create`, then `mental sync` (on other computers use `mental sync --project prj_…`) |
 | `No Pro project has the origin github.com/acme/shop.` | No server project matches this remote yet | Check the profile and origin before creating a project with `mental project link --create` |
 | `2 Pro projects match github.com/acme/shop.` | Two server projects share the same git remote | Run `mental sync --project prj_…` with the project ID you want |
+| **No access on GitHub** in **Repositories** | You were in the team sync, and you cannot push to the repository now | Ask its owner to let you in again, then click **Check again** on the **Team** tab. If you can still push to it, the Mental app is gone from the repository |
 | `This device cannot see the Pro project prj_Max1mRT6wLqkXI2xOKTN.` | The project ID belongs to another account or has a typo | Check the ID with `mental pro status` on a synced computer, or link with `--profile` |
 | `The personal bundle can only link to a personal project.` / `A repo cannot link to the personal project.` | `--project` points to the wrong kind of project | Use a repository project ID inside a repository and a personal ID outside one |
-| `This account has no personal project yet.` | First sync outside any repository needs creation once | Run `mental project link --create`, then `mental sync` |
+| `This folder is not in a git repository, so there is nothing here to sync.` | You ran `mental sync` outside a repository | Go to the folder of your repository and run it there. To sync the notes that you keep outside repositories, run `mental project link --create` once, then `mental sync` |
 | ``This account already has a personal project. Run `mental project link` without --create.`` | A personal project already exists on this account | Run `mental project link`, then `mental sync` |
 | `forbidden` / `This device has no access to that project.` | Synced notes were deleted in the web app, or the project belongs to another account | Check the account first. Run `mental project unlink`, then `mental sync` only if you want to upload local notes again |
 | `An account can own at most 50 projects` | You reached the 50-project limit | In the web app, open a repository that you no longer sync, then click **Settings → Delete synced notes** |
@@ -136,6 +137,7 @@ Pulls still work during those 14 days. Run `mental sync` when a plan returns to 
 | `You have not joined the team sync of this repository.` | You ran `mental team share` before joining | Run `mental team join`, join in the web app, then run `mental sync` before sharing |
 | `This repository has no team sync.` / `Team sync is not on for this repository.` | Team sync is off or the repository is not on `github.com` | Turn team sync on in the **Team** tab (needs a repository plan on `github.com`) |
 | `not shared: notes/the-payment-sandbox-needs-tls-1-2.md (marked private)` | The server record contains a privacy marker | Review [what stays private](team.md#what-stays-private) before changing the marker |
+| `not shared: … (a concern stays private)`, or `direction`, `from:` or `--no-redact` as the reason | Mental never shares these records, also when nobody marked them private | Write a new note with the part that the team can read |
 | `not shared: notes/missing.md (not found on the server)` | There is no record with this path | Check the path with `mental list` |
 | ``not shared: notes/vendor.md (the text here is not on the server; `mental sync` says why)`` | Your newest edit was held back, refused, or is waiting. Mental does not share an older text instead | Run `mental sync`, fix what it names, and run `mental team share` again |
 | `status/current.md is not a note, a decision, an attention item or a journal day.` | The argument is not a shareable record | Pass a path like `decisions/use-idempotency-keys.md` or a date `YYYY-MM-DD` |

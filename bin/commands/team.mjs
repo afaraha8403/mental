@@ -9,6 +9,7 @@ import { createProClient, ProError, resolveStoredServer } from "../lib/pro-clien
 import { proLog } from "../lib/pro-log.mjs";
 import { isConceptKey, readConceptFile, safeConceptPath, sha256, STATUS_KEY } from "../lib/pro-concepts.mjs";
 import { headingTime, readJournalFile } from "../lib/pro-hops.mjs";
+import { parseFrontmatter } from "../lib/okf.mjs";
 import { openLedger } from "../lib/pro-ledger.mjs";
 import { chooseProfile } from "../lib/pro-profile.mjs";
 import { resolveProTarget } from "../lib/pro-run.mjs";
@@ -148,6 +149,16 @@ const REFUSED = {
   not_sent: "the text here is not on the server; `mental sync` says why",
 };
 
+/** Why a record stays private, for a person who never marked it. @param {string} root @param {string} key */
+function whyPrivate(root, key) {
+  const path = isConceptKey(key) ? safeConceptPath(root, key) : null;
+  const { data } = parseFrontmatter((path && readConceptFile(path).text) || "");
+  if (data.visibility && data.visibility !== "team") return REFUSED.private;
+  if (data.from) return "it has `from:`, and what a person said stays private";
+  if (data.kind === "concern" || data.kind === "direction") return `a ${data.kind} stays private`;
+  return data.redact === undefined ? REFUSED.private : "it was written with --no-redact, so it stays private";
+}
+
 /**
  * True for a record whose text here is not what the server has: held back, refused, or waiting. Sharing it
  * would show the team an older text. A key that neither side knows is left to the server.
@@ -216,14 +227,14 @@ async function share(args, io, names) {
     for (let i = 0; i < keys.length; i += SHARE_BATCH) {
       const res = await client.share(serverProjectId, keys.slice(i, i + SHARE_BATCH));
       for (const key of res.shared ?? []) if (wanted.has(key)) shared.push(wanted.get(key));
-      for (const r of res.refused ?? []) if (wanted.has(r?.key)) refused.push({ name: wanted.get(r.key), reason: r.reason });
+      for (const r of res.refused ?? []) if (wanted.has(r?.key)) refused.push({ name: wanted.get(r.key), reason: r.reason, ...(r.reason === "private" ? { why: whyPrivate(root, r.key) } : {}) });
     }
   } catch (err) {
     if (!(err instanceof ProError)) throw err;
     return fail({ code: err.code, message: err.message, ...(err.hint ? { hint: err.hint } : {}) });
   }
   printResult(stdout, args, true, { repository: info.repository, shared, refused }, undefined, (d) =>
-    [`shared with the team of ${d.repository}: ${d.shared.length}`, ...d.refused.map((r) => `not shared: ${r.name} (${REFUSED[r.reason] ?? plain(r.reason)})`)].join("\n"),
+    [`shared with the team of ${d.repository}: ${d.shared.length}`, ...d.refused.map((r) => `not shared: ${r.name} (${r.why ?? REFUSED[r.reason] ?? plain(r.reason)})`)].join("\n"),
   );
   return refused.length > 0 && shared.length === 0 ? 1 : 0;
 }

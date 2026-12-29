@@ -134,9 +134,9 @@ export interface NoteRow {
   at: string;
 }
 
-/** One of the viewer's own notes. `sharing`: `team` when the team gets it, `private` when it is marked so, null when only the viewer has it. */
+/** One of the viewer's own notes. `sharing`: `team` when the team gets it, `earlier` when the team still has the version from before the viewer left or was removed, `private` when it is marked so, null when only the viewer has it. */
 export interface OwnNote extends NoteRow {
-  sharing: 'team' | 'private' | null;
+  sharing: 'team' | 'earlier' | 'private' | null;
 }
 
 /** A note that someone shares with the team. */

@@ -118,10 +118,10 @@ const QUERY = "auth session token cache rework";
 test("fix 4: an emptied overlay resets the peer text index on the next text query", async () => {
   const t = await hostileTeam();
   try {
-    await t.ali.json(["search", QUERY]);
-    assert.ok(ftsRows(t.ali) > 0, "the search populated the text index");
+    await t.ali.focus(QUERY);
+    assert.ok(ftsRows(t.ali) > 0, "the focus populated the text index");
     rmSync(join(t.ali.projectDir, "peers"), { recursive: true, force: true });
-    await t.ali.json(["search", QUERY]);
+    await t.ali.focus(QUERY);
     assert.equal(ftsRows(t.ali), 0, "no peers left, no text rows left");
   } finally {
     await t.close();
@@ -131,7 +131,7 @@ test("fix 4: an emptied overlay resets the peer text index on the next text quer
 test("fix 4: leaving the team sync empties the peer text index", async () => {
   const t = await hostileTeam();
   try {
-    await t.ali.json(["search", QUERY]);
+    await t.ali.focus(QUERY);
     assert.ok(ftsRows(t.ali) > 0);
     t.fake.leave(t.sync, t.ali.account);
     await t.ali.ok();

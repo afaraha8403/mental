@@ -4,7 +4,7 @@ import { describeError, formatDate, formatTime, useAction, useLoad } from '../ho
 import { useRouter } from '../router';
 import { Badge, CopyBlock, Dialog, LiveNotice, LoadError, Notice, Section } from '../ui';
 import { githubStartUrl } from './Auth';
-import { NoteTitle, useNotePages } from './NoteList';
+import { NoteTitle, SharingBadge, useNotePages } from './NoteList';
 
 const REFUSED: Record<string, string> = {
   team_no_access: 'Team sync needs write access to this repository on GitHub, and the Mental app on it. GitHub says that one of them is missing.',
@@ -234,6 +234,8 @@ function OlderNotes({ id, project, onDone }: { id: string; project: string; onDo
   );
 }
 
+const STAYS_PRIVATE = 'Not listed, because they stay private: notes marked private, concerns, directions, and notes that name who said something.';
+
 function OlderList({ id, project, onDone }: { id: string; project: string; onDone: (message: string) => void }) {
   const pages = useNotePages<OwnNote>((before) => api.notes(project, { before, older: true }), 'We could not load your older notes.');
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
@@ -241,7 +243,7 @@ function OlderList({ id, project, onDone }: { id: string; project: string; onDon
   const base = useId();
   if (pages.load.status === 'loading') return <p role="status">Loading notes…</p>;
   if (pages.load.status === 'error') return <LoadError message={pages.load.message} onRetry={pages.reload} />;
-  if (pages.notes.length === 0) return <p>There is nothing left to share. Notes that you marked private are not listed.</p>;
+  if (pages.notes.length === 0) return <p>There is nothing left to share. {STAYS_PRIVATE}</p>;
   const all = picked.size === pages.notes.length;
 
   function toggle(key: string) {
@@ -265,6 +267,10 @@ function OlderList({ id, project, onDone }: { id: string; project: string; onDon
 
   return (
     <div className="stack">
+      <Notice>
+        Your team reads the whole text of what you share, and this list shows only titles. Look first for money, hours, clients and people. You can take a note back later, but a teammate can have copied it by then.
+      </Notice>
+      <p className="muted">{STAYS_PRIVATE}</p>
       <div className="check">
         <input type="checkbox" id={`${base}-all`} checked={all} onChange={() => setPicked(new Set(all ? [] : pages.notes.map((n) => n.key)))} />
         <label htmlFor={`${base}-all`}>Pick all {pages.notes.length} shown</label>
@@ -275,6 +281,11 @@ function OlderList({ id, project, onDone }: { id: string; project: string; onDon
             <label className="row-pick" htmlFor={`${base}-${i}`}>
               <input type="checkbox" id={`${base}-${i}`} checked={picked.has(n.key)} onChange={() => toggle(n.key)} />
               <NoteTitle note={n} />
+              {n.sharing === 'earlier' && (
+                <span className="row-badges">
+                  <SharingBadge note={n} joined />
+                </span>
+              )}
             </label>
           </li>
         ))}

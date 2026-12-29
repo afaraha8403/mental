@@ -51,7 +51,8 @@ A **Filter** field appears when the list reaches 10 repositories. Mental caches 
 | Team sync stopped | A new owner, removed app, or deleted repository stopped team sync |
 | Archived | The repository is archived on GitHub |
 | App suspended | A GitHub owner suspended the Mental app |
-| App not installed | You sync this repository, but the Mental app is not installed or access ended |
+| App not installed | You sync this repository, but the Mental app is not installed on it, or you have no access to it |
+| No access on GitHub | You were in its team sync, and GitHub says that you cannot push to it now |
 
 A person whom an admin removed from team sync sees no team sync badge on that row.
 
@@ -65,7 +66,7 @@ The **Notes** tab lists titles, kinds, status, and timestamps, 50 per page with 
 
 ![The Notes tab of acme/shop listing synced titles, kinds, timestamps, and status badges without note bodies](../../website/public/docs/app-notes-light.webp)
 
-Before you join team sync, the tab shows your own titles only. After you join, a **Mine** and **Team** switch appears. Under **Mine**, a note can show **Shared**, **Private** or no badge. Under **Team**, each row shows the kind, the date, and who wrote it.
+Before you join team sync, the tab shows your own titles only. After you join, a **Mine** and **Team** switch appears. Under **Mine**, a note can show **Shared**, **Shared earlier**, **Private** or no badge. [Join team sync](team.md) explains them. Under **Team**, each row shows the kind, the date, and who wrote it.
 
 Your own titles remain available after a plan ends. Team titles require team read access.
 

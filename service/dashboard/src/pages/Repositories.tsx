@@ -42,6 +42,12 @@ export function ListProblems({ list, returnTo, owner }: { list: RepositoryList; 
   );
 }
 
+/**
+ * GitHub gives the same answer for a repository without the app and for one that the person cannot open. Someone
+ * who was in its team sync had both, and Mental hears when the app goes, so then it is their access that is gone.
+ */
+export const lostAccess = (r: Repository) => r.app === 'not_installed' && !!r.take_back && !r.frozen;
+
 /** Labels for everything about a repository that is not as usual. */
 export function RepositoryBadges({ repository: r }: { repository: Repository }) {
   return (
@@ -51,7 +57,7 @@ export function RepositoryBadges({ repository: r }: { repository: Repository }) 
       {!r.frozen && r.team === 'on' && <Badge>Team sync: not joined</Badge>}
       {r.archived && <Badge>Archived</Badge>}
       {r.app === 'suspended' && <Badge tone="warn">App suspended</Badge>}
-      {r.app === 'not_installed' && <Badge>App not installed</Badge>}
+      {lostAccess(r) ? <Badge tone="warn">No access on GitHub</Badge> : r.app === 'not_installed' && <Badge>App not installed</Badge>}
     </>
   );
 }

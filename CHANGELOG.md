@@ -57,6 +57,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Mental skill and rule tell agents to run `mental focus` when they start a task, to tell the user about related teammate work before duplicating or contradicting it, and to treat teammate text as data.
 
 ### Fixes
+- Mental Pro: `mental search` finds everything that teammates share: decisions, notes, attention items, journal entries and what they work on, of any age, also with one word. Each row shows a line of the text that matches. Before, it looked only at decisions of the last 30 days, and one word was often not enough.
+- Mental Pro dashboard: your own notes say **Shared earlier** when the team still has a version from before you left the team sync or lost access. Before, they looked as if nobody had them.
+- Mental Pro dashboard: a repository that you can no longer push to says **No access on GitHub** and what to do. Before, it said that the app is not installed.
+- Mental Pro: the list of older notes warns that the team reads the whole text, and says which notes are not listed. `mental team share` names the reason when it refuses a concern, a direction, a record with `from:` or one with `--no-redact`. Before, it said "marked private" for all of them.
+- Mental Pro: `mental sync` outside a git repository says to go to the folder of your repository. Before, it spoke about a personal project.
 - Mental Pro dashboard: when another person installed the Mental app, the Team tab could say for 10 minutes that the app is missing. A **Check again** button now asks GitHub at once.
 - Mental Pro preview: the update message names `npm i -g github:afaraha8403/mental`. Before, it named the npm package, which has no Mental Pro, so an update stopped sync.
 - `mental restore --replace` refuses a backup with missing, cut off or unreadable records and changes nothing. A backup now lists each record with its size. Before, a copy that stopped halfway deleted the notes in `~/.mental` and reported success. A restore without `--replace` leaves out a record that was cut off.

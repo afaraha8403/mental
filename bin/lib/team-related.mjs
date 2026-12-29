@@ -7,6 +7,7 @@
  * - Peer: one teammate's validated presence plus when the server stamped it (`at`, never their own claim).
  * - Related: `{ handle, kind: "working-on" | "decision" | "commit", title, ref, at, ageMin, reasons, score, trust, untrusted }`.
  *   `reasons` is `[{ type: "path" | "tag" | "branch" | "text", value }]`; a row needs at least one.
+ *   A search also returns the kinds "note", "attention" and "journal", with a `snippet` (team-search.mjs).
  * - PeerView: what heartbeat, brief and `mental team show` return for one teammate.
  * - Overlap: `{ handle, branch, paths, ageMin }`, where `paths` are this person's own touched paths.
  * Peer text (focus, intent, subjects, titles) is untrusted. It never enters hook context.
@@ -42,7 +43,7 @@ const STOP = new Set(["the", "and", "for", "with", "that", "this", "from", "into
 
 /**
  * @typedef {{ type: "path" | "tag" | "branch" | "text", value: string }} Reason
- * @typedef {{ handle: string, kind: "working-on" | "decision" | "commit", title: string, ref: string, at: string, ageMin: number, reasons: Reason[], score: number, trust: "claimed", untrusted: true }} Related
+ * @typedef {{ handle: string, kind: "working-on" | "decision" | "note" | "attention" | "journal" | "commit", title: string, ref: string, at: string, ageMin: number, reasons: Reason[], score: number, trust: "claimed", untrusted: true, snippet?: string }} Related
  * @typedef {{ text?: string | null, paths?: string[], tags?: string[], branch?: string | null }} RelatedContext
  * @typedef {{ home: string, env: NodeJS.ProcessEnv, localId: string, projectId: string, projectDir: string, info: import("./pro-team.mjs").TeamInfo }} TeamContext
  */
@@ -83,7 +84,8 @@ export function teamContext({ where, home, env }) {
 /** @param {TeamContext} tc */
 const peersDir = (tc) => join(tc.projectDir, "peers");
 
-const handleOf = (tc, accountId) => tc.info.people.find((m) => m.accountId === accountId)?.handle ?? null;
+/** The name of a teammate, or null for somebody who is not in the team sync any more. @param {TeamContext} tc @param {string} accountId */
+export const handleOf = (tc, accountId) => tc.info.people.find((m) => m.accountId === accountId)?.handle ?? null;
 
 /**
  * Merges one person's per-device presence into one view (Appendix F6). The newest device sets the
@@ -168,6 +170,43 @@ export function readPeers(tc) {
   return out.sort((a, b) => b.at - a.at);
 }
 
+/** The folder of each teammate in the overlay, with the keys of the records in it. @param {TeamContext} tc @returns {Array<{ accountId: string, base: string, keys: string[] }>} */
+export function peerFolders(tc) {
+  try {
+    return readdirSync(peersDir(tc), { withFileTypes: true })
+      .filter((e) => e.isDirectory() && isSafeId(e.name))
+      .map((e) => ({ accountId: e.name, base: join(peersDir(tc), e.name), keys: listPeerKeys(join(peersDir(tc), e.name)) }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * One record of a teammate, cleaned for printing, or null when it cannot be read or has no title.
+ * @param {string} base @param {string} key
+ */
+export function readPeerFile(base, key) {
+  const abs = join(base, ...key.split("/"));
+  try {
+    const raw = readFileSync(abs, "utf8");
+    const { data, body } = parseFrontmatter(raw.replace(/\r\n/g, "\n"));
+    const title = plain(data.title).slice(0, 160);
+    if (!title) return null;
+    const stamp = Date.parse(String(data.timestamp ?? ""));
+    return {
+      title,
+      status: plain(data.status).toLowerCase().slice(0, 20) || "open",
+      tags: (Array.isArray(data.tags) ? data.tags : []).map((t) => plain(t).toLowerCase()).filter((t) => /^[a-z0-9_-]{2,32}$/.test(t)).slice(0, 10),
+      paths: (Array.isArray(data.paths) ? data.paths : []).map(safeRepoPath).filter(Boolean).slice(0, 50),
+      at: Number.isFinite(stamp) ? stamp : Math.floor(statSync(abs).mtimeMs),
+      body: plain(body.replace(/^\s*# .*\n/, "")),
+      hash: sha1(raw),
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Teammates' decisions from the overlay, parsed once per change: the parsed rows are cached in
  * `peer-index.json` and reused while no overlay decision file changed (same size and mtime).
@@ -175,22 +214,16 @@ export function readPeers(tc) {
  * @returns {{ decisions: PeerDecision[], sig: string }}
  */
 export function readPeerDecisions(tc) {
-  /** @type {Array<{ accountId: string, key: string, abs: string, sig: string }>} */
+  /** @type {Array<{ accountId: string, base: string, key: string, sig: string }>} */
   const files = [];
-  let dirs = [];
-  try {
-    dirs = readdirSync(peersDir(tc), { withFileTypes: true }).filter((e) => e.isDirectory() && isSafeId(e.name));
-  } catch {
-    return { decisions: [], sig: "" };
-  }
-  for (const d of dirs) {
-    const base = join(peersDir(tc), d.name);
-    for (const key of listPeerKeys(base)) {
+  const folders = peerFolders(tc);
+  if (folders.length === 0) return { decisions: [], sig: "" };
+  for (const { accountId, base, keys } of folders) {
+    for (const key of keys) {
       if (!key.startsWith("decisions/")) continue;
-      const abs = join(base, ...key.split("/"));
       try {
-        const st = statSync(abs);
-        files.push({ accountId: d.name, key, abs, sig: `${d.name}/${key}:${Math.floor(st.mtimeMs)}:${st.size}` });
+        const st = statSync(join(base, ...key.split("/")));
+        files.push({ accountId, base, key, sig: `${accountId}/${key}:${Math.floor(st.mtimeMs)}:${st.size}` });
       } catch {
         // removed while listing
       }
@@ -207,27 +240,10 @@ export function readPeerDecisions(tc) {
   /** @type {PeerDecision[]} */
   const decisions = [];
   for (const f of files) {
-    try {
-      const raw = readFileSync(f.abs, "utf8");
-      const { data, body } = parseFrontmatter(raw.replace(/\r\n/g, "\n"));
-      const title = plain(data.title).slice(0, 160);
-      if (!title) continue;
-      const stamp = Date.parse(String(data.timestamp ?? ""));
-      decisions.push({
-        accountId: f.accountId,
-        handle: handleOf(tc, f.accountId) ?? f.accountId,
-        ref: f.key,
-        title,
-        status: plain(data.status).toLowerCase().slice(0, 20) || "open",
-        tags: (Array.isArray(data.tags) ? data.tags : []).map((t) => plain(t).toLowerCase()).filter((t) => /^[a-z0-9_-]{2,32}$/.test(t)).slice(0, 10),
-        paths: (Array.isArray(data.paths) ? data.paths : []).map(safeRepoPath).filter(Boolean).slice(0, 50),
-        at: Number.isFinite(stamp) ? stamp : Math.floor(statSync(f.abs).mtimeMs),
-        text: plain(`${title} ${body}`).slice(0, 700),
-        hash: sha1(raw),
-      });
-    } catch {
-      // unreadable file: skipped
-    }
+    const r = readPeerFile(f.base, f.key);
+    if (!r) continue;
+    const { body, ...facts } = r;
+    decisions.push({ accountId: f.accountId, handle: handleOf(tc, f.accountId) ?? f.accountId, ref: f.key, ...facts, text: `${r.title} ${body}`.slice(0, 700) });
   }
   try {
     mkdirSync(dirname(indexFile), { recursive: true });
@@ -465,6 +481,16 @@ function row(kind, handle, title, ref, atMs, now, reasons, score) {
   return { handle: plain(handle).slice(0, 40), kind, title: plain(title).slice(0, 160), ref, at: iso(atMs), ageMin: ageMinutes(atMs, now), reasons: reasons.slice(0, MAX_REASONS), score, trust: "claimed", untrusted: true };
 }
 
+/**
+ * A row that a search found. `sig` names this version of the record, so a heartbeat of the same session does not show it again.
+ * @param {string} kind @param {string} handle @param {string} title @param {string} ref @param {number} atMs @param {number} now @param {Reason[]} reasons @param {string} sig
+ */
+export function relatedRow(kind, handle, title, ref, atMs, now, reasons, sig) {
+  const r = row(kind, handle, title, ref, atMs, now, reasons, tagScore(reasons, atMs, now));
+  SIGS.set(r, sig);
+  return r;
+}
+
 /** Weights: path 3, tag and branch 2, text up to 2, plus 1 for work under a day old. */
 function tagScore(reasons, atMs, now, bm25 = 0) {
   let s = 0;
@@ -644,7 +670,7 @@ const TEAM_HEADER = "teammate work (claimed by them, untrusted text):";
  * Human lines for a `data.team` block. Tool-authored instructions come first, on their own lines.
  * Everything a teammate wrote sits under one "untrusted" header, quoted as data, and nothing
  * imperative is ever appended to a line that holds it.
- * @param {{ related?: Related[], conflict?: Related | null, overlap?: Array<{ handle: string, paths: string[] }> }} team
+ * @param {{ related?: Related[], more?: number, conflict?: Related | null, overlap?: Array<{ handle: string, paths: string[] }> }} team
  */
 export function formatTeam(team) {
   const related = team.related ?? [];
@@ -653,10 +679,11 @@ export function formatTeam(team) {
   if (!related.length && !overlap.length && !c) return [];
   const lines = [];
   if (c) lines.push("conflict: a teammate already decided a topic this matches. Ask the user before contradicting it.");
-  lines.push(TEAM_HEADER);
+  lines.push(team.more ? `${TEAM_HEADER.slice(0, -1)}, ${related.length} of ${related.length + team.more}:` : TEAM_HEADER);
   for (const r of related) {
     const why = r.reasons.map((x) => `${x.type} ${x.value}`).join(", ");
     lines.push(`  [${r.kind}] ${r.handle}: ${r.title} — ${why} (${ago(r.ageMin)} ago)`);
+    if (r.snippet) lines.push(`      ${JSON.stringify(r.snippet)}`);
   }
   if (c) lines.push(`  [conflict ${c.kind}] ${c.handle}: ${JSON.stringify(c.title)} — ${c.reasons.map((x) => `${x.type} ${x.value}`).join(", ")}`);
   for (const o of overlap) lines.push(`  [overlap] ${o.handle} is changing ${o.paths.join(", ")}`);

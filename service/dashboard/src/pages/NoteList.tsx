@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, type NotePage, type NoteRow } from '../api';
+import { api, type NotePage, type NoteRow, type OwnNote } from '../api';
 import { formatDate, formatTime, useAction, useLoad, type Load } from '../hooks';
 import { Badge, EmptyState, LoadError } from '../ui';
 
@@ -94,6 +94,13 @@ function Pages<T extends NoteRow>({ pages, intro, empty, author, badges }: { pag
   );
 }
 
+/** Says who gets a note. `joined`: the person takes part in the team sync now. */
+export function SharingBadge({ note, joined }: { note: OwnNote; joined: boolean }) {
+  if (note.sharing === 'team') return <Badge tone="ok">Shared</Badge>;
+  if (note.sharing === 'earlier') return <Badge tone="warn">Shared earlier</Badge>;
+  return joined && note.sharing === 'private' ? <Badge>Private</Badge> : null;
+}
+
 /** The person's own notes of a project. `joined`: also says which ones the team gets. */
 export function OwnNotes({ project, joined }: { project: string; joined: boolean }) {
   const pages = useNotePages((before) => api.notes(project, { before }), 'We could not load your notes.');
@@ -102,12 +109,14 @@ export function OwnNotes({ project, joined }: { project: string; joined: boolean
       pages={pages}
       intro={
         <>
-          {joined ? 'Your team gets the notes marked Shared. The others are only yours.' : 'These notes are not shared with anyone.'} The last synced come first. To read one, run{' '}
+          {joined ? 'Your team gets the notes marked Shared.' : 'What you write here is not shared with anyone now.'}
+          {pages.notes.some((n) => n.sharing === 'earlier') && ' Shared earlier means: the team still has the version from your last time in the team sync, not your later changes.'}
+          {joined && ' The others are only yours.'} The last synced come first. To read one, run{' '}
           <code>mental dashboard</code> on your computer.
         </>
       }
       empty={<EmptyState title="No notes here yet">Notes that you write with Mental in this repository show up here after the next sync.</EmptyState>}
-      badges={(n) => (n.sharing === 'team' ? <Badge tone="ok">Shared</Badge> : joined && n.sharing === 'private' ? <Badge>Private</Badge> : null)}
+      badges={(n) => <SharingBadge note={n} joined={joined} />}
     />
   );
 }

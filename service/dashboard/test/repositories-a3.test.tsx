@@ -29,12 +29,14 @@ describe('Repositories page', () => {
         { ...REPO, id: 'repo_1', name: 'a/frozen', frozen: 'new_owner', archived: true },
         { ...REPO, id: 'repo_2', name: 'b/suspended', app: 'suspended' },
         { id: null, name: 'c/none', app: 'not_installed', permission: null, archived: false, frozen: null, team: null, project: { id: 'prj_1', name: 'c' } },
+        { id: null, name: 'd/lost', app: 'not_installed', permission: null, archived: false, frozen: null, team: null, take_back: 'repo_3', project: { id: 'prj_3', name: 'd' } },
         { id: null, name: 'folder', app: null, permission: null, archived: false, frozen: null, team: null, project: { id: 'prj_2', name: 'folder' } },
       ]),
     });
     renderAt('/');
     expect((await rows()).map((l) => l.textContent)).toEqual([
       'c/noneYour notesApp not installed',
+      'd/lostYour notesNo access on GitHub',
       'folderYour notes',
       'a/frozenNo notes yetTeam sync stoppedArchived',
       'b/suspendedNo notes yetApp suspended',

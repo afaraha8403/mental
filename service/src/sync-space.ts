@@ -230,6 +230,8 @@ export interface NoteHead {
   /** 1 when its author marked it private. */
   marked_private: number;
   shared_from: number | null;
+  /** The key of its copy in the team space. */
+  team_key: string;
   head: string;
 }
 
@@ -239,7 +241,7 @@ const MARKED_PRIVATE = "(visibility = 'private' AND NOT (kind = 'hop' AND seq <=
 const LISTED = "deleted = 0 AND kind IN ('hop', 'decision', 'attention', 'note')";
 
 /** A {@link NoteHead} of a team space, with the person who wrote it. */
-export type TeamNoteHead = Omit<NoteHead, "marked_private" | "shared_from"> & { author_id: string };
+export type TeamNoteHead = Omit<NoteHead, "marked_private" | "shared_from" | "team_key"> & { author_id: string };
 
 /** Characters of a body in a {@link NoteHead}. The frontmatter that the CLI writes is shorter. */
 export const HEAD_LENGTH = 8000;
@@ -864,7 +866,7 @@ export class SyncSpace extends DurableObject<Env> {
     this.live();
     return this.ctx.storage.sql
       .exec<NoteHead & Record<string, SqlStorageValue>>(
-        `SELECT key, kind, seq, updated_at, shared_from, substr(body, 1, ${HEAD_LENGTH}) AS head, ${MARKED_PRIVATE} AS marked_private
+        `SELECT key, kind, seq, updated_at, shared_from, CASE kind WHEN 'hop' THEN COALESCE(shared_hash, key) ELSE key END AS team_key, substr(body, 1, ${HEAD_LENGTH}) AS head, ${MARKED_PRIVATE} AS marked_private
          FROM records INDEXED BY records_seq
          WHERE seq < ?1 AND author_id = ?2 AND ${LISTED} AND (?4 IS NULL OR (COALESCE(shared_from, -1) NOT IN (${REPLACED}, ?4) AND NOT ${MARKED_PRIVATE})) ORDER BY seq DESC LIMIT ?3`,
         before,
@@ -873,6 +875,15 @@ export class SyncSpace extends DurableObject<Env> {
         join,
       )
       .toArray();
+  }
+
+  /** A team space: which of `keys` it still has of one author. */
+  liveKeys(authorId: string, keys: string[]): string[] {
+    this.live();
+    return this.ctx.storage.sql
+      .exec<{ key: string }>("SELECT key FROM records WHERE author_id = ?1 AND deleted = 0 AND key IN (SELECT value FROM json_each(?2))", authorId, JSON.stringify(keys))
+      .toArray()
+      .map((r) => r.key);
   }
 
   /** A team space: the newest `limit` notes with `seq < before`, of everyone. */

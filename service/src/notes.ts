@@ -19,9 +19,9 @@ export interface NoteRow {
   at: string;
 }
 
-/** One of the person's own notes. `sharing`: `team` when the team gets it, `private` when its author marked it so, null for one that only the person has. */
+/** One of the person's own notes. `sharing`: `team` when the team gets it, `earlier` when the team still has the version from a join that is over, `private` when its author marked it so, null for one that only the person has. */
 export interface OwnNoteRow extends NoteRow {
-  sharing: "team" | "private" | null;
+  sharing: "team" | "earlier" | "private" | null;
 }
 
 function unquote(raw: string): string {
@@ -77,16 +77,22 @@ export async function dashNotes(ctx: Ctx): Promise<Response> {
   const { accountId } = await requireSession(ctx);
   const project = await ownedProject(ctx.env, accountId, ctx.params.id);
   const before = beforeParam(ctx);
-  const joined = await ctx.env.DB.prepare(
-    `SELECT m.generation FROM projects p JOIN team_syncs t ON t.repository_id = p.repository_id AND t.disabled_at IS NULL
-       JOIN memberships m ON m.repository_id = p.repository_id AND m.account_id = p.owner_id AND m.status = 'joined' WHERE p.id = ? AND p.owner_type = 'account'`,
+  const team = await ctx.env.DB.prepare(
+    `SELECT p.repository_id, t.space_generation, m.generation, m.status = 'joined' AS joined
+     FROM projects p JOIN team_syncs t ON t.repository_id = p.repository_id AND t.disabled_at IS NULL
+       JOIN memberships m ON m.repository_id = p.repository_id AND m.account_id = p.owner_id
+     WHERE p.id = ? AND p.owner_type = 'account'`,
   )
     .bind(project.id)
-    .first<{ generation: number }>();
+    .first<{ repository_id: string; space_generation: number; generation: number; joined: number }>();
+  const join = team?.joined ? team.generation : null;
   const older = ctx.url.searchParams.get("older") === "1";
-  if (older && !joined) throw refused("not_joined");
-  const { heads, next } = page(await liveSpace(spaceStub(ctx.env, project.id).noteHeads(accountId, before, PAGE + 1, older ? joined!.generation : null)));
-  const sharing = (h: NoteHead) => (h.marked_private ? "private" : joined && h.shared_from === joined.generation ? "team" : null);
+  if (older && join === null) throw refused("not_joined");
+  const { heads, next } = page(await liveSpace(spaceStub(ctx.env, project.id).noteHeads(accountId, before, PAGE + 1, older ? join : null)));
+  const earlier = heads.filter((h) => h.shared_from && h.shared_from !== join && !h.marked_private).map((h) => h.team_key);
+  // Only the team space knows whether these copies stayed when that join ended.
+  const kept = new Set(team && earlier.length > 0 ? await liveSpace(teamSpace(ctx.env, team.repository_id, team.space_generation).liveKeys(accountId, earlier)) : []);
+  const sharing = (h: NoteHead) => (h.marked_private ? "private" : join !== null && h.shared_from === join ? "team" : h.shared_from && kept.has(h.team_key) ? "earlier" : null);
   return ok({ notes: heads.map((h): OwnNoteRow => ({ ...noteRow(h), sharing: sharing(h) })), next });
 }
 

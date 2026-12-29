@@ -48,8 +48,8 @@ export async function linkPersonal(client, { name, create }) {
   const mine = asProjects(await client.listProjects(null)).find((p) => p.kind === "personal");
   if (mine) return { id: mine.id, how: "existing" };
   if (!create) {
-    const err = new ProError("no-personal-project", "This account has no personal project yet.");
-    err.hint = "Run `mental project link --create` to make it.";
+    const err = new ProError("no-personal-project", "This folder is not in a git repository, so there is nothing here to sync.");
+    err.hint = "Go to the folder of your repository and run it there. To sync the notes that you keep outside repositories, run `mental project link --create` first.";
     throw err;
   }
   const { project } = await client.createProject({ name, kind: "personal" });

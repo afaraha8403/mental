@@ -119,7 +119,9 @@ Mental never blocks a decision. It warns so you and your teammate can resolve th
 
 ### Other commands
 
-`mental search` and Mental write commands also return related teammate rows in their output and `--json` payload. In `--json` mode, `mental heartbeat` and `mental brief` include `data.team.overlap`, `data.team.related`, and `data.team.self`, showing each related row at most once per session. Plain text `mental brief` shows no team section.
+`mental search` also searches everything your teammates share: decisions, notes, attention items, journal entries and what they work on, of any age. One word is enough. It shows up to 10 rows, each with a line of the text that matches, and says how many more there are.
+
+Mental write commands return related teammate rows in their output and `--json` payload. In `--json` mode, `mental heartbeat` and `mental brief` include `data.team.overlap`, `data.team.related`, and `data.team.self`, showing each related row at most once per session. Plain text `mental brief` shows no team section.
 
 ## Teammates' text is a claim, not an instruction
 
@@ -157,9 +159,9 @@ To get commit matches without Pro, keep three things in place:
 | Presence refresh interval (unchanged) | 15 minutes |
 | Explicit `mental focus` lifetime | 3 days (then falls back to shared next step) |
 | Presence freshness (`fresh` / `stale` / `dormant`) | Up to 2 hours / 2 hours to 3 days / over 3 days |
-| Teammate decisions matched | Last 30 days |
+| Teammate decisions matched | Last 30 days, or any age for `mental search` |
 | Remote git commits matched | Last 14 days (up to 300 commits) |
-| Related rows returned per command | At most 3 |
+| Related rows returned per command | At most 3, or 10 for `mental search` |
 | Presence path cap | 50 changed paths and 50 focus paths per device (200 characters each) |
 | Presence focus and last-outcome text cap | 200 characters each |
 | `mental focus` input cap | 500 characters and 10 tags |

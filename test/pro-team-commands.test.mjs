@@ -86,6 +86,18 @@ test("team share names what it could not share", withOld(async (t, ali) => {
   assert.deepEqual(t.sharedKeys(ali), ["notes/old.md"]);
 }));
 
+test("team share says why a note stays private that nobody marked private", withOld(async (t, ali) => {
+  ali.put("attention/said.md", conceptText({ type: "Attention", title: "Said", extra: "kind: thread\nfrom: Paul\n" }));
+  ali.put("attention/worry.md", conceptText({ type: "Attention", title: "Worry", extra: "kind: concern\n" }));
+  ali.put("notes/raw.md", conceptText({ title: "Raw", extra: "redact: false\n" }));
+  const { stdout } = await ali.run(["team", "share", "attention/said.md", "attention/worry.md", "notes/raw.md", "notes/private.md"]);
+  assert.match(stdout, /attention\/said\.md \(it has `from:`, and what a person said stays private\)/);
+  assert.match(stdout, /attention\/worry\.md \(a concern stays private\)/);
+  assert.match(stdout, /notes\/raw\.md \(it was written with --no-redact, so it stays private\)/);
+  assert.match(stdout, /notes\/private\.md \(marked private\)/);
+  assert.deepEqual(t.sharedKeys(ali), []);
+}));
+
 test("team share never shares an older copy when the newest edit or entry stayed on this computer", withOld(async (t, ali) => {
   const secret = `token: ghp_${"a".repeat(36)}`;
   ali.put("notes/old.md", conceptText({ title: "Old", body: secret }));

@@ -8,11 +8,9 @@ import { catalogRoot } from "./heartbeat.mjs";
 import { resolveBundle } from "./resolve.mjs";
 import { decisionConflict, formatTeam, overlapWith, relatedWork, sessionDedupe, teamContext } from "./team-related.mjs";
 import { normalizeTags } from "./team-presence.mjs";
+import { searchTeam } from "./team-search.mjs";
 
 const homeOf = (args) => args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
-
-/** Words of a query that could be tags, so `search sync` finds a teammate's decision tagged `sync`. @param {string} q */
-const tagGuesses = (q) => normalizeTags(String(q).toLowerCase().split(/[^a-z0-9_-]+/).filter(Boolean));
 
 /**
  * The `data.team` block for one surface, or null when there is nothing to say.
@@ -39,8 +37,9 @@ export function teamBlock(surface, kind, args) {
   const team = {};
   if (surface === "search") {
     const q = Array.isArray(args.queries) ? args.queries.join(" ") : (args.rest ?? []).join(" ");
-    const related = relatedWork({ tc, env, ctx: { text: q, tags: tagGuesses(q) } });
-    if (related.length) team.related = sessionDedupe(tc.localId, related, { home, env });
+    const { rows, more } = searchTeam(tc, q);
+    if (rows.length) team.related = sessionDedupe(tc.localId, rows, { home, env });
+    if (more) team.more = more;
   } else {
     const title = String(kind === "park" ? f.attention || f.title || "" : f.title || "");
     const text = [title, f.body, f.resume, f.outcome, f.description].filter((x) => typeof x === "string").join(" ");

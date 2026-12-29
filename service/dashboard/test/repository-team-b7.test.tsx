@@ -104,6 +104,8 @@ describe('Team tab: on, off and joining', () => {
 
   it('lets a person who lost their right on GitHub take their notes back', async () => {
     const { sent } = open({}, { [`POST ${TEAM}/leave`]: ok() }, { id: null, app: 'not_installed', permission: null, team: null, take_back: REPO.id });
+    expect(await screen.findByText(/You cannot push to .* on GitHub now/)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Install the app on GitHub' })).not.toBeInTheDocument();
     await userEvent.click(await button('Take my notes back'));
     await waitFor(() => expect(sent()).toEqual([['/leave', { withdraw: true }]]));
   });
@@ -137,7 +139,7 @@ describe('Team tab: in the team sync', () => {
   });
 
   it('shares the older notes that the person ticks', async () => {
-    const note = (key: string) => ({ key, kind: 'note', title: `Title ${key}`, status: null, at: '2026-03-02T10:00:00.000Z', sharing: null });
+    const note = (key: string) => ({ key, kind: 'note', title: `Title ${key}`, status: null, at: '2026-03-02T10:00:00.000Z', sharing: key === 'b' ? 'earlier' : null });
     let left = ['a', 'b', 'c'];
     const { sent } = open(
       {},
@@ -152,6 +154,9 @@ describe('Team tab: in the team sync', () => {
     );
     await userEvent.click(await button('Show my older notes'));
     expect(await button('Share with the team')).toBeDisabled();
+    expect(screen.getByText(/Your team reads the whole text/)).toBeInTheDocument();
+    expect(screen.getByText(/they stay private: notes marked private, concerns/)).toBeInTheDocument();
+    expect(within(screen.getByRole('list', { name: 'Older notes' })).getAllByRole('listitem').map((li) => /Shared earlier/.test(li.textContent!))).toEqual([false, true, false]);
     await userEvent.click(screen.getByRole('checkbox', { name: /Title a/ }));
     await userEvent.click(screen.getByRole('checkbox', { name: /Title c/ }));
     await userEvent.click(await button('Share 2 notes with the team'));

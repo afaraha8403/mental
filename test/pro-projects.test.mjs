@@ -136,7 +136,8 @@ test("a non-git personal bundle syncs to the account's single personal project",
 
     const early = await pa.json(["sync"]);
     assert.equal(early.error.code, "no-personal-project");
-    assert.match(early.error.hint, /--create/);
+    assert.match(early.error.message, /not in a git repository/);
+    assert.match(early.error.hint, /^Go to the folder of your repository.*--create/);
     assert.equal(fake.requests("POST", "/v1/projects").length, 0);
 
     const made = await pa.json(["project", "link", "--create"]);
