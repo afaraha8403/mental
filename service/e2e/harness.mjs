@@ -29,7 +29,7 @@ export function freePort() {
 /**
  * Builds the dashboard, applies migrations to a fresh state dir and starts wrangler.
  * Also starts a fake GitHub on 127.0.0.1 and points the Worker's GitHub App settings at it.
- * @returns {Promise<{ base: string, port: number, github: Awaited<ReturnType<typeof startFakeGitHub>>, outbox: (email: string) => Promise<any[]>, grantPro: (email: string) => void, grantRepo: (name: string) => void, revokePro: (email: string) => void, d1: (sql: string) => any[], stop: () => void, log: () => string }>}
+ * @returns {Promise<{ base: string, port: number, github: Awaited<ReturnType<typeof startFakeGitHub>>, operatorEmail: string, outbox: (email: string) => Promise<any[]>, grantPro: (email: string) => void, grantRepo: (name: string) => void, revokePro: (email: string) => void, d1: (sql: string) => any[], stop: () => void, log: () => string }>}
  */
 export async function startServer() {
   const cleanups = [];
@@ -69,6 +69,7 @@ export async function startServer() {
         `GITHUB_WEBHOOK_SECRET=${randomBytes(16).toString("hex")}`,
         `GITHUB_WEB_BASE=${github.webBase}`,
         `GITHUB_API_BASE=${github.apiBase}`,
+        "OPERATOR_EMAIL=operator@e2e.test",
         "",
       ].join("\n"),
     );
@@ -146,7 +147,7 @@ export async function startServer() {
       const out = execFileSync(WRANGLER, ["d1", "execute", "mental-pro", "--local", "--persist-to", state, "--command", sql, "--json"], { cwd: SERVICE, env: { ...env, WRANGLER_LOG: "log" }, stdio: "pipe", encoding: "utf8" });
       return JSON.parse(out.slice(out.indexOf("[")))[0].results;
     };
-    return { base, port, github, outbox, grantPro, grantRepo, revokePro, d1, stop, log: () => out };
+    return { base, port, github, operatorEmail: "operator@e2e.test", outbox, grantPro, grantRepo, revokePro, d1, stop, log: () => out };
   } catch (err) {
     stop();
     throw err;

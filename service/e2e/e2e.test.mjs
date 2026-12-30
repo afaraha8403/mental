@@ -133,6 +133,30 @@ async function approveInBrowser(page, code, expectName) {
 /** Opens the list of revoked devices, which is folded. */
 const showRevoked = (page) => page.locator("summary", { hasText: /\d+ revoked/ }).click();
 
+/**
+ * Opens one HTML mail in Chromium and checks the branded layout a person sees:
+ * logo, heading, action button, and the fallback URL.
+ */
+async function assertBrandedMail(mail, { heading, action, href, contains = [] }) {
+  assert.ok(mail.html, "mail has an HTML body");
+  assert.doesNotMatch(`${mail.text}${mail.html}`, /mtl_dev_/, "the mail never carries a token");
+  const page = await browser.newPage();
+  try {
+    await page.setContent(mail.html, { waitUntil: "domcontentloaded" });
+    await page.getByRole("img", { name: "Mental" }).waitFor();
+    // The mail heading is a table cell, not an h1, so mail clients keep the layout.
+    await page.getByText(heading, { exact: true }).waitFor();
+    const button = page.getByRole("link", { name: action, exact: true });
+    await button.waitFor();
+    assert.equal(await button.getAttribute("href"), href);
+    await page.getByRole("link", { name: href, exact: true }).waitFor();
+    // The inbox preheader is hidden and often repeats the same words, so match the visible body.
+    for (const text of contains) await page.getByText(text).filter({ visible: true }).first().waitFor();
+  } finally {
+    await page.close();
+  }
+}
+
 /** Pairs a home through the browser and returns its credentials. */
 async function pair(h, page, name) {
   const { run, code } = await startLogin(h, name);
@@ -246,6 +270,13 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
     s.devA = loadProCredentials(s.A.home);
     await s.page1.goto(`${base()}/devices`);
     await s.page1.getByRole("heading", { name: "e2e-device-A" }).waitFor();
+    const approved = await waitFor(async () => (await server.outbox(EMAIL1)).find((m) => /new device was approved/i.test(m.subject)), { what: "browser device approval mail" });
+    await assertBrandedMail(approved, {
+      heading: "New device approved",
+      action: "Open devices",
+      href: `${base()}/devices`,
+      contains: ["e2e-device-A"],
+    });
     // A used code cannot be approved a second time.
     const again = await dash(s.ctx1, "POST", "/v1/dash/device/approve", { user_code: code });
     assert.equal(again.status, 409);
@@ -810,10 +841,15 @@ describe("Mental Pro identity end to end", { concurrency: false }, () => {
     assert.ok(notice);
     assert.equal(notice.detail.device_name, "e2e-lin-B");
     assert.equal(notice.detail.approved_by_name, "e2e-lin-A");
-    const mail = await waitFor(async () => (await server.outbox(email)).find((m) => /new device was approved/i.test(m.subject)), { what: "device approval mail" });
+    const mail = await waitFor(async () => (await server.outbox(email)).find((m) => /new device was approved/i.test(m.subject) && m.text.includes("e2e-lin-B")), { what: "device approval mail" });
     assert.match(mail.text, /e2e-lin-A/);
     assert.match(mail.text, /e2e-lin-B/);
-    assert.doesNotMatch(`${mail.text}${mail.html}`, /mtl_dev_/, "the mail never carries a token");
+    await assertBrandedMail(mail, {
+      heading: "New device approved",
+      action: "Open devices",
+      href: `${base()}/devices`,
+      contains: ["e2e-lin-A", "e2e-lin-B"],
+    });
 
     await page.goto(`${base()}/devices`);
     const item = (name) => page.locator("li.item").filter({ has: page.getByRole("heading", { name, exact: true }) });
@@ -1015,6 +1051,13 @@ describe("Mental Pro onboarding end to end", { concurrency: false }, () => {
     assert.equal(await page.getByRole("button", { name: "Access requested" }).isDisabled(), true);
     const open = server.d1("SELECT r.message, r.closed_at FROM pro_access_requests r JOIN account_emails e ON e.account_id = r.account_id WHERE e.email_norm = '" + email + "'");
     assert.deepEqual(open, [{ message: null, closed_at: null }], "one open request");
+    const requestMail = await waitFor(async () => (await server.outbox(server.operatorEmail)).find((m) => m.subject === "Mental Pro access request" && m.text.includes(email)), { what: "operator access-request mail" });
+    await assertBrandedMail(requestMail, {
+      heading: "Pro access request",
+      action: "Open the dashboard",
+      href: `${base()}/`,
+      contains: [email, "They sent no message."],
+    });
 
     // A second click is impossible, and the API returns the same request.
     const again = await dash(acct.ctx, "POST", "/v1/pro/access-request", {});
@@ -1469,5 +1512,33 @@ describe("Mental Pro team sync end to end", { concurrency: false }, () => {
     await sync(second);
     for (const key of [old, fresh]) assert.equal(readFileSync(join(second.bundle, key), "utf8"), readFileSync(join(store, key), "utf8"), key);
     await noa.ctx.close();
+  });
+});
+
+describe("Mental Pro mail end to end", { concurrency: false }, () => {
+  test("42. a copied device token signs the device out and mails the branded cloned-device notice", async () => {
+    const email = uniq("clone");
+    const acct = await signIn(email, undefined);
+    const home = makeHome({ origin: origin() });
+    s.clone = home;
+    const device = await pair(home, acct.page, "e2e-clone-laptop");
+    const rotated = await deviceApi(device.token, "POST", "/v1/device/rotate", { body: {} });
+    assert.equal(rotated.status, 200, JSON.stringify(rotated.json));
+    assert.equal((await deviceApi(rotated.json.token, "GET", "/v1/me")).status, 200);
+    server.d1(`UPDATE device_token_history SET retired_at = retired_at - ${30 * 60 * 1000 + 1000} WHERE device_id = '${device.deviceId}'`);
+    const copy = await deviceApi(device.token, "GET", "/v1/me");
+    assert.equal(copy.status, 401);
+    assert.equal(copy.json.error.code, "device_cloned");
+    const mail = await waitFor(async () => (await server.outbox(email)).find((m) => /copied/i.test(m.subject)), { what: "cloned-device mail" });
+    await assertBrandedMail(mail, {
+      heading: "Device signed out",
+      action: "Open devices",
+      href: `${base()}/devices`,
+      contains: ["e2e-clone-laptop"],
+    });
+    const notice = (await dash(acct.ctx, "GET", "/v1/dash/me")).json.notices.find((n) => n.kind === "device.cloned");
+    assert.ok(notice);
+    assert.equal(notice.detail.device_name, "e2e-clone-laptop");
+    await acct.ctx.close();
   });
 });
