@@ -25,13 +25,16 @@ export function Router({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('popstate', onPop);
   }, []);
   const navigate = useCallback((to: string, opts?: { replace?: boolean }) => {
-    if (opts?.replace) window.history.replaceState(null, '', to);
-    else window.history.pushState(null, '', to);
+    if (opts?.replace) window.history.replaceState(window.history.state, '', to);
+    else window.history.pushState({ entry: crypto.randomUUID() }, '', to);
     setLoc(read());
   }, []);
   const value = useMemo(() => ({ ...loc, navigate }), [loc, navigate]);
   return <RouterContext.Provider value={value}>{children}</RouterContext.Provider>;
 }
+
+/** Which entry of the history is open. It stays the same when the address of the entry is replaced. */
+export const historyEntry = (): string => (window.history.state as { entry?: string } | null)?.entry ?? 'first';
 
 export function useRouter(): RouterValue {
   const ctx = useContext(RouterContext);

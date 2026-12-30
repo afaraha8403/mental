@@ -1,21 +1,16 @@
-import { useMemo, type ReactNode } from 'react';
+import { useMemo } from 'react';
+import { newThisWeek } from '../activity';
 import { api, type PlaceSummary, type Repository, type RepositoryList } from '../api';
-import { formatAgo, formatTime, useAction, useLoad } from '../hooks';
-import { emoji } from '../emoji';
+import { Block } from '../blocks';
+import { formatAgo, formatTime, useAction } from '../hooks';
 import { icons } from '../icons';
-import { KindCounts, KindIcon, noteTitle } from '../notes';
+import { lastUsed, KindCounts, KindIcon, noteDay, noteTitle } from '../notes';
 import { AvatarStack, personName, RepoPicture } from '../people';
+import { isSynced, placeId, repositoryPath, shortName } from '../places';
 import { useRepositories } from '../repositories';
 import { Link, useQuery } from '../router';
 import { Badge, EmptyState, LoadError, Notice, PageHeader, Skeleton } from '../ui';
-import { newThisWeek } from '../week';
 import { githubStartUrl } from './Auth';
-
-/** The id of a repository in addresses and in lists of notes. */
-export const placeId = (r: Repository) => r.project?.id ?? r.id!;
-
-/** The page of a repository. An own project keeps its address when the repository leaves the list. */
-export const repositoryPath = (r: Repository) => `/repositories/${placeId(r)}`;
 
 /** What stands between Mental and a current list, with the way out. With `owner`, only what concerns that owner. */
 export function ListProblems({ list, returnTo, owner }: { list: RepositoryList; returnTo: string; owner?: string }) {
@@ -75,8 +70,6 @@ export function RepositoryBadges({ repository: r }: { repository: Repository }) 
   );
 }
 
-const isSynced = (r: Repository) => r.project !== null || r.team === 'joined';
-
 const SHOW = [
   { id: '', label: 'All', has: () => true },
   { id: 'synced', label: 'Synced', has: isSynced },
@@ -95,52 +88,63 @@ export function RepositoryName({ name }: { name: string }) {
   );
 }
 
-function RepositoryRow({ repository: r, about }: { repository: Repository; about?: PlaceSummary }) {
+const owner = (name: string) => name.slice(0, Math.max(0, name.lastIndexOf('/')));
+
+/** A repository that the person syncs: its picture, who is in it, the newest note and what waits. */
+function RepositoryCard({ repository: r, about }: { repository: Repository; about?: PlaceSummary }) {
   const fresh = about ? newThisWeek(about.days) : 0;
   const latest = about?.latest;
   return (
     <li>
-      <Link to={repositoryPath(r)} className="repo-row">
-        <RepoPicture repository={r} size={44} named />
-        <span className="row-main">
-          <span className="row-title">
-            <RepositoryName name={r.name} />
+      <Link to={repositoryPath(r)} className="repo-card">
+        <span className="repo-card-head">
+          <RepoPicture repository={r} size={48} named />
+          <span className="repo-card-name">
+            <span className="owner">{owner(r.name) && `${owner(r.name)}/`}</span>
+            <strong>{shortName(r.name)}</strong>
           </span>
-          {about && about.total > 0 ? (
-            <span className="repo-facts">
-              <KindCounts kinds={about.kinds} />
-              {fresh > 0 && <span>{fresh} new this week</span>}
-              {about.open > 0 && <span>{about.open} open</span>}
-              {about.last_at && <span>synced {formatAgo(about.last_at)}</span>}
-            </span>
-          ) : (
-            <span className="row-sub">{r.project ? 'Your notes' : 'No notes yet'}</span>
-          )}
-          {latest && (
-            <span className="repo-latest">
-              <KindIcon kind={latest.kind} />
-              <span>
-                {personName(latest.author)}: {noteTitle(latest)}
+          {about && <AvatarStack people={about.people} size={26} />}
+        </span>
+        {latest ? (
+          <span className="repo-card-latest">
+            <KindIcon kind={latest.kind} />
+            <span>
+              <span className="repo-card-title">{noteTitle(latest)}</span>
+              <span className="repo-card-by">
+                {personName(latest.author)}, {formatAgo(noteDay(latest))}
               </span>
             </span>
-          )}
-        </span>
+          </span>
+        ) : (
+          <span className="repo-card-latest muted">{r.project ? 'Your notes' : 'No notes yet'}</span>
+        )}
         <span className="row-badges">
+          {about && about.open > 0 && <span className="badge warn">{about.open} open</span>}
           <RepositoryBadges repository={r} />
         </span>
-        {about && <AvatarStack people={about.people} size={28} />}
-        <span className="go">{icons.chevronRight}</span>
+        <span className="repo-card-foot">
+          {about && about.total > 0 && <KindCounts kinds={about.kinds} />}
+          {fresh > 0 && <span className="fresh">{fresh} new this week</span>}
+        </span>
       </Link>
     </li>
   );
 }
 
-function Group({ title, children }: { title: string; children: ReactNode }) {
+function RepositoryRow({ repository: r }: { repository: Repository }) {
   return (
-    <section aria-label={title}>
-      <h2 className="group-title">{title}</h2>
-      {children}
-    </section>
+    <li>
+      <Link to={repositoryPath(r)} className="repo-row">
+        <RepoPicture repository={r} size={32} named />
+        <span className="repo-row-name">
+          <RepositoryName name={r.name} />
+        </span>
+        <span className="row-badges">
+          <RepositoryBadges repository={r} />
+        </span>
+        <span className="go">{icons.chevronRight}</span>
+      </Link>
+    </li>
   );
 }
 
@@ -149,15 +153,13 @@ function List({ repositories, about }: { repositories: Repository[]; about: Map<
   const text = params.get('q') ?? '';
   const show = SHOW.find((s) => s.id === (params.get('show') ?? '')) ?? SHOW[0]!;
   const wanted = text.trim().toLowerCase();
-  const last = (r: Repository) => about.get(placeId(r))?.last_at ?? 0;
+  const last = (r: Repository) => lastUsed(about.get(placeId(r)));
   const found = repositories.filter((r) => r.name.toLowerCase().includes(wanted) && show.has(r)).sort((a, b) => last(b) - last(a) || a.name.localeCompare(b.name));
-  const groups = [
-    { title: 'Synced', rows: found.filter(isSynced) },
-    { title: 'Not synced yet', rows: found.filter((r) => !isSynced(r)) },
-  ].filter((g) => g.rows.length > 0);
+  const synced = found.filter(isSynced);
+  const rest = found.filter((r) => !isSynced(r));
   return (
-    <div className="stack">
-      <div className="filters-row">
+    <>
+      <div className="toolbar-row">
         <div className="search">
           {icons.search}
           <input type="search" aria-label="Find a repository" placeholder="Find a repository" value={text} onChange={(e) => set({ q: e.target.value }, { replace: true })} autoComplete="off" spellCheck={false} />
@@ -165,22 +167,34 @@ function List({ repositories, about }: { repositories: Repository[]; about: Map<
         <div className="segment" role="group" aria-label="Show">
           {SHOW.map((s) => (
             <button key={s.id} type="button" aria-pressed={show === s} onClick={() => set({ show: s.id }, { replace: true })}>
-              {s.label} <span className="chip-count">{repositories.filter(s.has).length}</span>
+              {s.label} <span className="toggle-count">{repositories.filter(s.has).length}</span>
             </button>
           ))}
         </div>
       </div>
-      {groups.length === 0 && <p role="status">No repository matches.</p>}
-      {groups.map((g) => (
-        <Group key={g.title} title={g.title}>
-          <ul className="repos" aria-label={g.title}>
-            {g.rows.map((r) => (
-              <RepositoryRow key={placeId(r)} repository={r} about={about.get(placeId(r))} />
+      {found.length === 0 && <p role="status">No repository matches.</p>}
+      {synced.length > 0 && (
+        <Block title="Synced">
+          <ul className="repo-cards" aria-label="Synced">
+            {synced.map((r) => (
+              <RepositoryCard key={placeId(r)} repository={r} about={about.get(placeId(r))} />
             ))}
           </ul>
-        </Group>
-      ))}
-    </div>
+        </Block>
+      )}
+      {rest.length > 0 && (
+        <Block title="Not synced yet">
+          <p className="muted">
+            Run <code>mental sync</code> in one of them to see its notes here.
+          </p>
+          <ul className="repo-rows" aria-label="Not synced yet">
+            {rest.map((r) => (
+              <RepositoryRow key={placeId(r)} repository={r} />
+            ))}
+          </ul>
+        </Block>
+      )}
+    </>
   );
 }
 
@@ -195,9 +209,8 @@ function Returned({ action }: { action: string | null }) {
 /** Every repository with the Mental app, and every project the person syncs. */
 export function RepositoriesPage() {
   const [params] = useQuery();
-  const { load, reload, refresh } = useRepositories();
-  // The counts and pictures are extra: the list is complete without them.
-  const [home] = useLoad(api.home, '');
+  // The counts and pictures from Home are extra: the list is complete without them.
+  const { load, reload, refresh, home } = useRepositories();
   const about = useMemo(() => new Map(home.status === 'ready' ? home.data.repositories.map((r) => [r.id, r]) : []), [home]);
   const asking = useAction();
   const list = load.status === 'ready' ? load.data : null;
@@ -206,20 +219,20 @@ export function RepositoriesPage() {
     <div className="page">
       <PageHeader
         title="Repositories"
-        description="What you sync, and the repositories with the Mental GitHub app. Your own notes sync without the app. A team needs it."
         actions={
           <>
-            <button type="button" className="btn secondary" disabled={asking.busy || !list} onClick={() => void asking.run(refresh, 'We could not refresh the list. Try again.')}>
+            <button type="button" className="btn secondary compact" disabled={asking.busy || !list} onClick={() => void asking.run(refresh, 'We could not refresh the list. Try again.')}>
               {icons.refresh}
-              {asking.busy ? 'Refreshing…' : 'Refresh'}
+              <span>{asking.busy ? 'Refreshing…' : 'Refresh'}</span>
             </button>
-            <a className="btn" href={api.installUrl()}>
+            <a className="btn compact" href={api.installUrl()}>
               {icons.plus}
-              Add repositories
+              <span>Add repositories</span>
             </a>
           </>
         }
       />
+      <div className="body">
       {asking.error && (
         <p role="alert" className="error">
           {asking.error}
@@ -233,14 +246,16 @@ export function RepositoriesPage() {
           <ListProblems list={list} returnTo="/repositories" />
           {list.truncated && <Notice>You have more repositories than this list can hold. A repository you sync is always here.</Notice>}
           {list.repositories.length === 0 ? (
-            <EmptyState title="No repositories yet" icon={emoji.repository}>
+            <EmptyState title="No repositories yet" icon={icons.folder}>
               Add repositories opens GitHub, where you choose the ones you want to see here. The ones you sync show up on their own. Mental never reads your code.
             </EmptyState>
           ) : (
             <List repositories={list.repositories} about={about} />
           )}
+          <p className="muted aside">Your own notes sync without the Mental GitHub app. A team needs it. Add repositories opens GitHub, where you choose which ones have the app.</p>
         </>
       )}
+      </div>
     </div>
   );
 }

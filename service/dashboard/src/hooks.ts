@@ -67,12 +67,38 @@ export function useAction() {
   return { busy, error, setError, run };
 }
 
+/** The last answer that worked, so a read in the background that fails takes nothing off the page. */
+export function useKept<T>(load: Load<T>): Load<T> {
+  const kept = useRef(load);
+  if (load.status === 'ready' || kept.current.status !== 'ready') kept.current = load;
+  return kept.current;
+}
+
+/** What is older than this is read again when the person comes back to it. */
+export const STALE_MS = 30_000;
+
+/** Runs `read` when the person comes back to the tab after a while. */
+export function useReturn(read: () => void) {
+  const latest = useRef(read);
+  latest.current = read;
+  useEffect(() => {
+    let last = Date.now();
+    const onChange = () => {
+      if (document.visibilityState === 'hidden' || Date.now() - last <= STALE_MS) return;
+      last = Date.now();
+      latest.current();
+    };
+    document.addEventListener('visibilitychange', onChange);
+    return () => document.removeEventListener('visibilitychange', onChange);
+  }, []);
+}
+
 /** Sets the document title and moves focus to the page heading on mount. */
 export function usePageHeading(title: string) {
   const ref = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     document.title = `${title} · Mental Pro`;
-    ref.current?.focus();
+    ref.current?.focus({ preventScroll: true });
   }, [title]);
   return ref;
 }

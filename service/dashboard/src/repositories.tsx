@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, type RepositoryList } from './api';
-import { useLoad, type Load } from './hooks';
+import { api, type Home, type RepositoryList } from './api';
+import { STALE_MS, useKept, useLoad, type Load } from './hooks';
 import { useRouter } from './router';
 
 interface RepositoriesValue {
@@ -9,31 +9,45 @@ interface RepositoriesValue {
   reload: () => void;
   /** Asks GitHub now, and shows its answer everywhere. Rejects when that fails. */
   refresh: () => Promise<void>;
+  /** What happened in everything the person syncs. The sidebar and the start page show the same answer. */
+  home: Load<Home>;
+  reloadHome: () => void;
 }
-
-/** A list older than this is read again when the person opens another page. */
-const STALE_MS = 30_000;
 
 const RepositoriesContext = createContext<RepositoriesValue | null>(null);
 
 /** Whether GitHub just sent the person back from its install page, so the stored list is out of date. */
 export const isBackFromGitHub = () => new URLSearchParams(window.location.search).has('setup_action');
 
-/** Holds the list of repositories for the navigation and every page of a signed-in person. */
+/** Holds the list of repositories and what happened in them, for the navigation and every page of a signed-in person. */
 export function RepositoriesProvider({ children }: { children: ReactNode }) {
-  const [load, reloadList] = useLoad(() => (isBackFromGitHub() ? api.refreshRepositories() : api.repositories()), 'We could not load your repositories.');
+  const [list, reloadList] = useLoad(() => (isBackFromGitHub() ? api.refreshRepositories() : api.repositories()), 'We could not load your repositories.');
+  const [news, reloadHome] = useLoad(api.home, 'We could not load your start page.');
+  const load = useKept(list);
+  const home = useKept(news);
   const [fresh, setFresh] = useState<RepositoryList | null>(null);
   const readAt = useRef(Date.now());
   const { path } = useRouter();
   useEffect(() => {
     setFresh(null);
     readAt.current = Date.now();
-  }, [load]);
+  }, [list]);
+  const catchUp = useCallback(() => {
+    if (document.visibilityState === 'hidden' || Date.now() - readAt.current <= STALE_MS) return;
+    readAt.current = Date.now();
+    reloadList();
+    reloadHome();
+  }, [reloadList, reloadHome]);
+  useEffect(catchUp, [path, catchUp]);
   useEffect(() => {
-    if (Date.now() - readAt.current > STALE_MS) reloadList();
-  }, [path, reloadList]);
+    document.addEventListener('visibilitychange', catchUp);
+    return () => document.removeEventListener('visibilitychange', catchUp);
+  }, [catchUp]);
   const refresh = useCallback(async () => setFresh(await api.refreshRepositories()), []);
-  const value = useMemo((): RepositoriesValue => ({ load: fresh ? { status: 'ready', data: fresh } : load, reload: reloadList, refresh }), [fresh, load, reloadList, refresh]);
+  const value = useMemo(
+    (): RepositoriesValue => ({ load: fresh ? { status: 'ready', data: fresh } : load, reload: reloadList, refresh, home, reloadHome }),
+    [fresh, load, reloadList, refresh, home, reloadHome],
+  );
   return <RepositoriesContext.Provider value={value}>{children}</RepositoriesContext.Provider>;
 }
 

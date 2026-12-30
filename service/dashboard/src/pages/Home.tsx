@@ -1,82 +1,100 @@
-import { useId, type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
+import { Activity, addDays, newThisWeek } from '../activity';
 import { api, type FeedNote, type Home } from '../api';
-import { emoji } from '../emoji';
-import { useLoad, formatAgo } from '../hooks';
+import { AtWork, Block, OpenItems, Stream } from '../blocks';
+import { formatAgo, useLoad } from '../hooks';
 import { icons } from '../icons';
-import { byDay, Byline, KindCounts, KindIcon, noteRef, noteTitle, shortName, StatusBadge, Via } from '../notes';
-import { Avatar, AvatarStack, personName, RepoPicture } from '../people';
+import { lastUsed, KindCounts, noteRef } from '../notes';
+import { AvatarStack, RepoPicture } from '../people';
+import { shortName } from '../places';
 import { useRepositories } from '../repositories';
 import { Link } from '../router';
-import { Badge, EmptyState, LoadError, PageHeader, Skeleton } from '../ui';
-import { newThisWeek, Week } from '../week';
+import { EmptyState, LoadError, PageHeader, Skeleton } from '../ui';
 import { GetStarted } from './GetStarted';
 import { MissingTeams } from './NoteBrowser';
 
-const OPEN_SHOWN = 5;
-const RECENT_SHOWN = 12;
+const OPEN_SHOWN = 6;
+const RECENT_SHOWN = 20;
+/** Most recent notes in one answer of the server. */
+const RECENT_SENT = 30;
 const PLACES_SHOWN = 6;
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-const readAt = (n: FeedNote) => `/notes?note=${encodeURIComponent(noteRef(n))}`;
+const todayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
 
-function Line({ note: n, style }: { note: FeedNote; style: 'clock' | 'ago' }) {
+const VISIT = 'mental-last-visit';
+/** A return within this time is the same visit, so what was new stays marked. */
+const VISIT_MS = 30 * 60_000;
+
+/** When the visit before this one ended, on this browser. Null on the first one, or when the browser stores nothing. */
+function lastVisit(now = Date.now()): number | null {
+  try {
+    const { before = null, seen = null } = JSON.parse(localStorage.getItem(VISIT) ?? '{}') as { before?: number | null; seen?: number | null };
+    const next = seen !== null && now - seen > VISIT_MS ? seen : before;
+    localStorage.setItem(VISIT, JSON.stringify({ before: next, seen: now }));
+    return next;
+  } catch {
+    return null;
+  }
+}
+
+/** The state of everything in a few short sentences, what is new for the person first. Each figure goes to what it counts. */
+function Briefing({ home, unseen, more }: { home: Home; unseen: number; more: boolean }) {
+  const active = home.repositories.map((r) => newThisWeek(r.days)).filter((n) => n > 0);
+  const notes = active.reduce((sum, n) => sum + n, 0);
+  const people = new Set(home.working.map((w) => w.person.id)).size;
+  const parts: ReactNode[] = [];
+  if (unseen > 0)
+    parts.push(
+      <>
+        <Link to="/notes">{`${unseen}${more ? '+' : ''} ${unseen === 1 ? 'new note' : 'new notes'}`}</Link> from your team since your last visit.
+      </>,
+    );
+  if (home.open.total > 0)
+    parts.push(
+      <>
+        <Link to="/notes?status=open">{count(home.open.total, 'item needs', 'items need')}</Link> an answer.
+      </>,
+    );
+  if (people > 0) parts.push(<>{count(people, 'teammate is', 'teammates are')} at work.</>);
+  if (unseen === 0)
+    parts.push(
+      notes === 0 ? (
+        <>Nothing new in the last 7 days.</>
+      ) : (
+        <>
+          <Link to="/notes">{count(notes, 'new note', 'new notes')}</Link> this week in {count(active.length, 'repository', 'repositories')}.
+        </>
+      ),
+    );
   return (
-    <li>
-      <Link to={readAt(n)} className="note-row">
-        <KindIcon kind={n.kind} label />
-        <span className="note-main">
-          <span className="note-title">{noteTitle(n)}</span>
-          <span className="note-foot">
-            <Byline note={n} place style={style} />
-            {style === 'clock' && <StatusBadge note={n} />}
-          </span>
-        </span>
-      </Link>
-    </li>
+    <div className="briefing">
+      <p className="overline">{todayFmt.format(Date.now())}</p>
+      <p className="briefing-text">
+        {parts.map((p, i) => (
+          <span key={i}>{p} </span>
+        ))}
+      </p>
+    </div>
   );
 }
 
-/** A part of the page under a line, without a frame. */
-function Block({ title, icon, action, children }: { title: string; icon: ReactNode; action?: ReactNode; children: ReactNode }) {
-  const id = useId();
+function Places({ repositories }: { repositories: Home['repositories'] }) {
+  const shown = [...repositories].sort((a, b) => lastUsed(b) - lastUsed(a)).slice(0, PLACES_SHOWN);
   return (
-    <section className="block" aria-labelledby={id}>
-      <div className="block-head">
-        <h2 id={id}>
-          {icon}
-          {title}
-        </h2>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-function Working({ working }: { working: Home['working'] }) {
-  if (working.length === 0) return null;
-  return (
-    <Block title="Your team works on" icon={emoji.team}>
-      <ul className="working">
-        {working.map((w) => (
-          <li key={`${w.repository.id} ${w.person.id}`} className="work-card">
-            <Avatar src={w.person.avatar} name={w.person.name} size={40} />
-            <div>
-              <p className="work-who">
-                <strong>{personName(w.person)}</strong> <time dateTime={new Date(w.at).toISOString()}>{formatAgo(w.at)}</time>
-              </p>
-              <p className="work-text">{w.text ?? 'Has not said what they work on'}</p>
-              <p className="work-where">
-                <Link to={`/repositories/${w.repository.id}`}>{shortName(w.repository.name)}</Link>
-                {w.branch && (
-                  <span>
-                    {icons.branch}
-                    <span className="mono">{w.branch}</span>
-                  </span>
-                )}
-                {w.via && <Via via={w.via} />}
-              </p>
-            </div>
+    <Block title="Repositories" className="home-places" action={<Link to="/repositories">See all</Link>}>
+      <ul className="mini-places">
+        {shown.map((r) => (
+          <li key={r.id}>
+            <Link to={`/repositories/${r.id}`}>
+              <RepoPicture repository={r} size={36} named />
+              <span className="mini-main">
+                <span className="mini-name">{shortName(r.name)}</span>
+                <span className="mini-sub">{lastUsed(r) ? formatAgo(lastUsed(r)) : 'Nothing synced yet'}</span>
+              </span>
+              <AvatarStack people={r.people} size={22} />
+              <KindCounts kinds={r.kinds} total />
+            </Link>
           </li>
         ))}
       </ul>
@@ -84,79 +102,35 @@ function Working({ working }: { working: Home['working'] }) {
   );
 }
 
-function Places({ repositories }: { repositories: Home['repositories'] }) {
-  const shown = [...repositories].sort((a, b) => (b.last_at ?? 0) - (a.last_at ?? 0)).slice(0, PLACES_SHOWN);
-  return (
-    <Block title="Repositories" icon={emoji.repository} action={<Link to="/repositories">See all</Link>}>
-      <ul className="places">
-        {shown.map((r) => {
-          const fresh = newThisWeek(r.days);
-          return (
-            <li key={r.id}>
-              <Link to={`/repositories/${r.id}`} className="place">
-                <RepoPicture repository={r} size={36} named />
-                <span className="place-main">
-                  <span className="place-name">{shortName(r.name)}</span>
-                  <KindCounts kinds={r.kinds} />
-                </span>
-                <AvatarStack people={r.people} size={22} />
-                {fresh > 0 && <Badge>{fresh} new</Badge>}
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
-    </Block>
-  );
-}
-
-/** What happened this week, in one sentence. */
-function summary(home: Home): string {
-  const active = home.repositories.map((r) => newThisWeek(r.days)).filter((n) => n > 0);
-  const notes = active.reduce((sum, n) => sum + n, 0);
-  const week = notes === 0 ? 'Nothing new in the last 7 days.' : `${count(notes, 'new note', 'new notes')} in ${count(active.length, 'repository', 'repositories')} in the last 7 days.`;
-  return home.open.total === 0 ? week : `${week} ${count(home.open.total, 'item is', 'items are')} open.`;
-}
-
 function Overview({ home }: { home: Home }) {
-  const recent = home.recent.slice(0, RECENT_SHOWN);
-  const days: Record<string, number> = {};
-  for (const r of home.repositories) for (const [day, n] of Object.entries(r.days)) days[day] = (days[day] ?? 0) + n;
+  const before = useMemo(lastVisit, []);
+  const isNew = (n: FeedNote) => before !== null && n.written_at > before && !n.author.me;
+  // The server sends only the newest ones. When the person has seen none of them, there can be more.
+  const more = home.recent.length >= RECENT_SENT && home.recent.every((n) => before !== null && n.written_at > before);
+  const open = home.open.notes.slice(0, OPEN_SHOWN);
+  const cards = new Set(open.map(noteRef));
+  const recent = home.recent.filter((n) => !cards.has(noteRef(n))).slice(0, RECENT_SHOWN);
   return (
     <>
+      <Briefing home={home} unseen={home.recent.filter(isNew).length} more={more} />
       <MissingTeams missing={home.missing} />
-      <Working working={home.working} />
-      <div className="home-grid">
-        <div className="home-main">
-          <Block title="What happened" icon={emoji.journal} action={<Link to="/notes">See all notes</Link>}>
-            <div className="days">
-              {byDay(recent).map((d) => (
-                <section key={d.day} aria-label={d.day}>
-                  <h3 className="day">{d.day}</h3>
-                  <ul className="notes plain">
-                    {d.notes.map((n) => (
-                      <Line key={noteRef(n)} note={n} style="clock" />
-                    ))}
-                  </ul>
-                </section>
-              ))}
-            </div>
-          </Block>
-        </div>
-        <div className="home-side">
-          <Block title="Needs an answer" icon={emoji.attention} action={home.open.total > 0 && <Link to="/notes?status=open">{home.open.total > OPEN_SHOWN ? `See all ${home.open.total}` : 'See all'}</Link>}>
-            {home.open.notes.length === 0 ? (
-              <p className="muted">No decision or attention item is open.</p>
-            ) : (
-              <ul className="notes plain">
-                {home.open.notes.slice(0, OPEN_SHOWN).map((n) => (
-                  <Line key={noteRef(n)} note={n} style="ago" />
-                ))}
-              </ul>
-            )}
-          </Block>
-          <Block title="Notes in the last 7 days" icon={emoji.time}>
-            <Week days={days} />
+      {open.length > 0 && (
+        <Block title="Needs an answer" count={home.open.total} action={<Link to="/notes?status=open">{home.open.total > OPEN_SHOWN ? `See all ${home.open.total}` : 'See all'}</Link>}>
+          <OpenItems notes={open} place />
+        </Block>
+      )}
+      <div className="split">
+        <Block title="What happened" action={<Link to="/notes">See all notes</Link>}>
+          {recent.length === 0 ? <p className="muted">{cards.size > 0 ? 'Nothing else yet.' : 'No note has reached Mental Pro yet.'}</p> : <Stream notes={recent} place isNew={isNew} />}
+        </Block>
+        <div className="split-side">
+          {home.working.length > 0 && (
+            <Block title="At work now">
+              <AtWork working={home.working} place />
+            </Block>
+          )}
+          <Block title="Activity" className="home-activity">
+            <Activity days={addDays(home.repositories.map((r) => r.days))} />
           </Block>
           <Places repositories={home.repositories} />
         </div>
@@ -165,36 +139,45 @@ function Overview({ home }: { home: Home }) {
   );
 }
 
-/** The start page: the setup until it is done, then what teammates work on, what is open and what happened. */
+/** The start page: the setup until it is done, then what waits for the person, who works on what and what happened. */
 export function HomePage() {
-  const [load, reload] = useLoad(async () => {
-    const [home, { devices }] = await Promise.all([api.home(), api.devices()]);
-    return { home, computers: devices.filter((d) => d.revoked_at === null).length };
-  }, 'We could not load your start page.');
-  const { load: list } = useRepositories();
+  const [devices, reloadDevices] = useLoad(async () => (await api.devices()).devices.filter((d) => d.revoked_at === null).length, 'We could not load your start page.');
+  const { load: list, home: news, reloadHome } = useRepositories();
   const synced = list.status === 'ready' ? list.data.repositories.filter((r) => r.project).length : 0;
-  const home = load.status === 'ready' ? load.data.home : null;
-  const ready = load.status === 'ready' && (list.status !== 'loading' || load.data.home.repositories.length > 0);
+  const home = news.status === 'ready' ? news.data : null;
+  const failed = news.status === 'error' ? news : devices.status === 'error' ? devices : null;
+  const ready = home !== null && (home.repositories.length > 0 || (devices.status === 'ready' && list.status !== 'loading'));
 
   return (
     <div className="page">
-      <PageHeader title="Home" description={home && home.repositories.length > 0 ? summary(home) : undefined} />
-      {load.status === 'error' && <LoadError message={load.message} onRetry={reload} />}
-      {load.status !== 'error' && !ready && <Skeleton label="Loading your start page…" />}
-      {ready && load.status === 'ready' && (
-        <>
-          <GetStarted computers={load.data.computers} synced={Math.max(synced, home!.repositories.length)} />
-          {home!.recent.length > 0 || home!.repositories.length > 0 ? (
-            <Overview home={home!} />
-          ) : (
-            load.data.computers > 0 && (
-              <EmptyState title="Nothing here yet" icon={emoji.journal}>
-                What you and your team write shows up here after the first sync.
-              </EmptyState>
-            )
-          )}
-        </>
-      )}
+      <PageHeader title="Home" />
+      <div className="body home">
+        {failed && !ready && (
+          <LoadError
+            message={failed.message}
+            onRetry={() => {
+              reloadHome();
+              reloadDevices();
+            }}
+          />
+        )}
+        {!failed && !ready && <Skeleton label="Loading your start page…" />}
+        {ready && (
+          <>
+            {devices.status === 'ready' && <GetStarted computers={devices.data} synced={Math.max(synced, home.repositories.length)} />}
+            {home.recent.length > 0 || home.repositories.length > 0 ? (
+              <Overview home={home} />
+            ) : (
+              devices.status === 'ready' &&
+              devices.data > 0 && (
+                <EmptyState title="Nothing here yet" icon={icons.notes}>
+                  What you and your team write shows up here after the first sync.
+                </EmptyState>
+              )
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }

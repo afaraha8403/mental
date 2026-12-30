@@ -22,7 +22,7 @@ npm i -g github:afaraha8403/mental
 2. Open `https://app.getmental.dev` in your browser and select **Continue with GitHub**.
 3. If the top of the page shows **No Pro**, select **Request access** to ask for an account plan.
 
-![The Home page in the web app showing the No Pro banner, Request access button, and Get started](../../website/public/docs/app-start-light.webp)
+![The Home page in the web app showing the No Pro line, the Request access button, and Get started](../../website/public/docs/app-start-light.webp)
 
 > [!NOTE]
 > A maintainer turns Pro access on by hand during the preview, and Mental sends no email or notice when it starts. Reload `https://app.getmental.dev` from time to time. When Pro is active, the line **No Pro** is gone. The menu under your profile picture then shows the badge **Pro**.

@@ -4,7 +4,7 @@ import { describeError, formatTime } from '../hooks';
 import { icons } from '../icons';
 import { accountLabel, useSession } from '../session';
 import { Link } from '../router';
-import { CopyBlock, Notice, PageHeader } from '../ui';
+import { CopyBlock, Notice, CardHeader } from '../ui';
 import { platformName } from './Devices';
 
 const CRUMB = <Link to="/devices">Devices</Link>;
@@ -88,7 +88,7 @@ export function DevicePage() {
   if (phase.step === 'done') {
     return (
       <section className="card narrow">
-        <PageHeader crumb={CRUMB} title={phase.outcome === 'approved' ? 'Device approved' : 'Request denied'} />
+        <CardHeader crumb={CRUMB} title={phase.outcome === 'approved' ? 'Device approved' : 'Request denied'} />
         {phase.outcome === 'approved' ? (
           <>
             <Notice tone="success">You can go back to your terminal. It finishes signing in within a few seconds.</Notice>
@@ -127,7 +127,7 @@ export function DevicePage() {
     const pending = request.status === 'pending' && request.expires_at > Date.now();
     return (
       <section className="card">
-        <PageHeader crumb={CRUMB} title="Approve a device" />
+        <CardHeader crumb={CRUMB} title="Approve a device" />
         {signedInAs && (
           <p>
             Signed in as <strong>{signedInAs}</strong>. Approving gives this device access to this account.
@@ -209,7 +209,7 @@ export function DevicePage() {
 
   return (
     <section className="card narrow">
-      <PageHeader crumb={CRUMB} title="Approve a device" />
+      <CardHeader crumb={CRUMB} title="Approve a device" />
       <p>
         Run <code>mental auth login</code> in your terminal, then type the code it shows. Approving gives that computer
         access to your Mental Pro account.

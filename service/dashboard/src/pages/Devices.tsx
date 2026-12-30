@@ -1,7 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, type Device } from '../api';
 import { describeError, formatAgo, formatDate, formatTime, useLoad } from '../hooks';
-import { emoji } from '../emoji';
 import { icons } from '../icons';
 import { Link } from '../router';
 import { useSession } from '../session';
@@ -106,7 +105,7 @@ function DeviceItem({ device, all, onChanged }: { device: Device; all: Device[];
       ) : (
         <>
           <div className="device-head">
-            <span className={revoked ? 'device-icon off' : 'device-icon'}>{emoji.device}</span>
+            <span className={revoked ? 'device-icon off' : 'device-icon'}>{icons.laptop}</span>
             <div>
               <h2>{device.name}</h2>
               <p className="row-sub">
@@ -320,23 +319,22 @@ export function DevicesPage() {
     <div className="page">
       <PageHeader
         title="Devices"
-        description={
-          <>
-            The computers signed in to your account. To add one, run <code>mental auth login</code> on it.
-          </>
-        }
         actions={
-          <Link to="/device" className="btn">
+          <Link to="/device" className="btn compact">
             {icons.key}
-            Enter a code
+            <span>Enter a code</span>
           </Link>
         }
       />
+      <div className="body">
+      <p className="intro">
+        The computers signed in to your account. To add one, run <code>mental auth login</code> on it, then enter its code here.
+      </p>
       <LiveNotice message={message} />
       {load.status === 'loading' && <Skeleton label="Loading devices…" rows={3} />}
       {load.status === 'error' && <LoadError message={load.message} onRetry={reload} />}
       {load.status === 'ready' && all.length === 0 && (
-        <EmptyState title="No devices yet" icon={emoji.device}>
+        <EmptyState title="No devices yet" icon={icons.laptop}>
           Run <code>mental auth login</code> in a terminal. It shows a code. Enter it here to connect the computer.
         </EmptyState>
       )}
@@ -352,6 +350,7 @@ export function DevicesPage() {
         </details>
       )}
       {all.length > 0 && <RevokeAll onDone={reload} />}
+      </div>
     </div>
   );
 }

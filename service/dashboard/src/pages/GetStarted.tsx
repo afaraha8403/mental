@@ -119,7 +119,7 @@ export function GetStarted({ computers, synced }: { computers: number; synced: n
     </ol>
   );
   return (
-    <Section title="Get started" description={`${steps.filter((s) => s.done).length} of ${steps.length} steps done.`}>
+    <Section title="Get started" icon={icons.terminal} description={`${steps.filter((s) => s.done).length} of ${steps.length} steps done.`}>
       <Tabs
         label="How to set up"
         tabs={[

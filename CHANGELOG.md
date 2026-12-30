@@ -8,8 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Features
-- Mental Pro web app: a new layout and a **Home** page. Home shows what your teammates work on, what happened, what needs an answer, and the last 7 days. The pages are at the top of the screen, or at the bottom on a phone, and the repositories that you sync are one click away from everywhere.
-- Mental Pro web app: read and search your notes. A search looks in the title, the tags and the text of every repository, and of what your teams share. Filter by kind, person, repository, status and tag. The note opens next to the list. The address holds the search, the filters and the note, so Back and bookmarks work.
+- Mental Pro web app: a new design. A sidebar holds the pages and your repositories, with the number of items that need an answer. **Home** starts with one line about what is new, what needs an answer and who is at work. Then it shows the open items, what happened by person, and the activity of the last 12 weeks.
+- Mental Pro web app: each repository has an **Overview** that starts with **Pick up here**, the next step from the newest journal entry.
+- Mental Pro web app: read and search your notes. A search looks in the title, the tags and the text of every repository, and of what your teams share. Filter by kind, person, repository, status and tag. The note opens next to the list, and `j` and `k` go to the next and the previous one. The address holds the search, the filters and the note, so Back and bookmarks work.
+- Mental Pro web app: **Board** shows decisions and attention items in one column for each status.
+- Mental Pro web app: press Ctrl K, or `/`, on any page to go to a page, a repository or a note.
+- Mental Pro web app: **Copy for agent** copies a note as text for your coding agent. For an open item, the text also says how to record the answer.
+- Mental Pro web app: Back returns to the place on the page where you were. The lists read new notes when you come back to the tab.
 - Mental Pro web app: pictures. People have their GitHub picture, repositories have their own icon, and a small mark says whether the code is on GitHub, GitLab or another service. Journal entries, decisions, attention items and notes have the same signs as in the CLI.
 - Mental Pro: `mental sync` finds the icon, logo or favicon that git tracks in the repository and sends it, at most 128 KB, so that the web app can show it. Teammates in the team sync see it, too. It is the only repository file that Mental sends.
 - Mental Pro web app: the Devices page says when each computer was last seen.

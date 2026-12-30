@@ -215,6 +215,9 @@ after(async () => {
   for (const v of Object.values(s)) if (v && typeof v === "object" && typeof v.home === "string") rmSync(v.home, { recursive: true, force: true });
 });
 
+/** The link of a repository. Its card has the owner and the name on two lines, which a browser reads with a space between them. */
+const named = (repository) => new RegExp(repository.replace("/", "/\\s?"));
+
 describe("Mental Pro M1 end to end", { concurrency: false }, () => {
   test("1. browser sign-in through GitHub: starting it signs nobody in, finishing it does, cookie is HttpOnly", async () => {
     const ctx = await browser.newContext();
@@ -551,7 +554,7 @@ describe("Mental Pro M1 end to end", { concurrency: false }, () => {
     await page.getByRole("button", { name: "Rename e2e-device-C" }).click();
     await labelled(page, "devices (rename form)");
     await noOverflow(page, "devices (rename form)");
-    for (const [path, heading] of [["/", "Home"], ["/notes", "Notes"], ["/repositories", "Repositories"]]) {
+    for (const [path, heading] of [["/", "Home"], ["/notes", "Notes"], ["/notes?view=board", "Notes"], ["/repositories", "Repositories"]]) {
       await page.goto(base() + path);
       await page.getByRole("heading", { name: heading, level: 1 }).waitFor();
       await page.getByText(/^Loading/).first().waitFor({ state: "detached" });
@@ -1108,10 +1111,11 @@ describe("Mental Pro onboarding end to end", { concurrency: false }, () => {
     const { login } = (await dash(acct.ctx, "GET", "/v1/dash/me")).json.github;
     const name = (await ownProjects(acct.ctx))[0].repository;
     await page.reload();
-    await page.getByRole("region", { name: "What happened" }).getByText("Use <b>sqlite</b>", { exact: true }).waitFor();
+    await page.getByRole("region", { name: "Needs an answer" }).getByText("Use <b>sqlite</b>", { exact: true }).waitFor();
+    await page.getByRole("region", { name: "What happened" }).getByText("First hop").first().waitFor();
     assert.equal(await page.getByRole("heading", { name: "Get started" }).count(), 0, "the checklist is done");
     await page.goto(`${base()}/repositories`);
-    const row = page.getByRole("link", { name: new RegExp(`${name}.*`) });
+    const row = page.getByRole("main").getByRole("link", { name: named(name) });
     await row.getByText("App not installed").waitFor();
     // The picture comes from the repository itself, and the browser can draw it.
     await waitFor(() => row.locator("img").first().evaluate((img) => /\/icon\?v=/.test(img.src) && img.naturalWidth > 0), { what: "the icon of the repository" });
@@ -1124,12 +1128,22 @@ describe("Mental Pro onboarding end to end", { concurrency: false }, () => {
     }, { timeout: 20_000, what: "the app to show as installed" });
     await row.click();
     await page.getByRole("heading", { name, level: 1 }).waitFor();
+    // The page of a repository starts with where the work stopped, and has every note in its own tab.
+    await page.getByRole("region", { name: "Pick up here" }).getByText("First hop").first().waitFor();
+    await page.getByRole("tab", { name: "Notes" }).click();
     await page.getByText("2 notes", { exact: true }).waitFor();
     await page.getByRole("link", { name: /Use <b>sqlite<\/b>/ }).click();
     await page.getByRole("article", { name: "Note" }).getByText("Simple.").waitFor();
     await page.getByRole("searchbox", { name: "Search notes" }).fill("hop");
     await page.getByText("1 of 2 notes").waitFor();
     await page.getByRole("link", { name: /First hop/ }).waitFor();
+    // The palette finds a note from any page.
+    await page.goto(`${base()}/devices`);
+    await page.getByRole("heading", { name: "Devices", level: 1 }).waitFor();
+    await page.keyboard.press("Control+k");
+    await page.getByRole("combobox", { name: "Search all notes" }).fill("sqlite");
+    await page.getByRole("option", { name: /Use <b>sqlite<\/b>/ }).click();
+    await page.getByRole("article", { name: "Note" }).getByText("Simple.").waitFor();
     await acct.ctx.close();
     rmSync(h.home, { recursive: true, force: true });
   });
@@ -1265,7 +1279,7 @@ describe("Mental Pro team sync end to end", { concurrency: false }, () => {
 
     // The plan of the repository pays for both, also for their own sync.
     await ali.page.goto(`${base()}/repositories`);
-    await ali.page.getByRole("main").getByRole("link", { name: new RegExp(name) }).first().click();
+    await ali.page.getByRole("main").getByRole("link", { name: named(name) }).first().click();
     await ali.page.getByRole("tab", { name: "Team" }).click();
     await tab(ali).getByText(/needs a plan for this repository/).waitFor();
     server.grantRepo(name);
@@ -1281,7 +1295,7 @@ describe("Mental Pro team sync end to end", { concurrency: false }, () => {
     // The CLI does not know the page of the repository before somebody turned team sync on, so it opens the list.
     assert.equal(new URL(lead.env.data.url).pathname, "/repositories");
     await ali.page.goto(lead.env.data.url);
-    await ali.page.getByRole("main").getByRole("link", { name: new RegExp(name) }).first().click();
+    await ali.page.getByRole("main").getByRole("link", { name: named(name) }).first().click();
     await ali.page.getByRole("tab", { name: "Team" }).click();
     await click(ali, "Turn on team sync");
     await tab(ali).getByText(/Nobody has joined yet/).waitFor();
@@ -1310,7 +1324,7 @@ describe("Mental Pro team sync end to end", { concurrency: false }, () => {
 
     // The web shows the same to Paul, with the author.
     const id = new URL(url).pathname.split("/")[2];
-    await paul.page.goto(`${base()}/repositories/${id}`);
+    await paul.page.goto(`${base()}/repositories/${id}/notes`);
     const line = paul.page.getByRole("link", { name: /Fresh decision of Ali/ });
     await line.waitFor();
     assert.match(await line.innerText(), new RegExp(ali.login));
@@ -1366,7 +1380,7 @@ describe("Mental Pro team sync end to end", { concurrency: false }, () => {
       await p.page.goto(url);
       await tab(p).getByRole("heading").first().waitFor();
       await noOverflow(p.page, `team tab of ${p.login}`);
-      for (const part of ["", "/plan", "/settings"]) {
+      for (const part of ["", "/notes", "/plan", "/settings"]) {
         await p.page.goto(url.replace(/\/team$/, part));
         await p.page.getByRole("tabpanel").filter({ hasNotText: /Loading/, hasText: /\w/ }).waitFor();
         await noOverflow(p.page, `repository page${part} of ${p.login}`);

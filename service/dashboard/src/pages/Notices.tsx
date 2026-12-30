@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { api, type Notice } from '../api';
 import { formatTime, useAction } from '../hooks';
-import { emoji } from '../emoji';
 import { icons } from '../icons';
 import { Link } from '../router';
 import { useSession } from '../session';
@@ -126,7 +125,7 @@ export function NoticeList({ notices }: { notices: Notice[] }) {
     <Section
       title="Notices"
       id="notices"
-      icon={emoji.notice}
+      icon={icons.bell}
       action={
         unread.length > 1 && (
           <button type="button" className="btn quiet small" disabled={busy} onClick={() => void markRead(...unread)}>

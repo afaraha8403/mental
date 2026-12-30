@@ -7,28 +7,12 @@ const sign = (text: string): ReactNode => (
 );
 
 /**
- * The signs of things, the same as in the CLI (bin/lib/output.mjs) and in its local dashboard. An action has a line icon
- * from icons.tsx instead. All are decoration: the text beside them carries the name.
+ * The signs of the kinds of notes, the same as in the CLI (bin/lib/output.mjs). Everything else has a line icon from
+ * icons.tsx. All are decoration: the text beside them carries the name.
  */
 export const emoji = {
   journal: sign('📓'),
   decision: sign('🎯'),
   attention: sign('🚦'),
   note: sign('📝'),
-  home: sign('🧭'),
-  notes: sign('📚'),
-  repository: sign('📁'),
-  device: sign('💻'),
-  settings: sign('⚙️'),
-  time: sign('⏱️'),
-  search: sign('🔎'),
-  sync: sign('🔄'),
-  command: sign('⚡'),
-  plan: sign('🧾'),
-  data: sign('📦'),
-  security: sign('🛡️'),
-  team: sign('👥'),
-  person: sign('👤'),
-  notice: sign('📬'),
-  tag: sign('🏷️'),
 };

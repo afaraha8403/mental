@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react';
-import type { FeedNote, NoteKind, NoteRow, Sharing } from './api';
+import type { FeedNote, NoteKind, NoteRow, PlaceSummary, Sharing } from './api';
 import { formatAgo, formatClock, formatDate, formatDay, formatTime } from './hooks';
 import { emoji } from './emoji';
 import { agentMarks, icons } from './icons';
 import { Avatar, personName } from './people';
+import { shortName } from './places';
 import { Badge } from './ui';
 
 /** The kinds of notes, in the order of the filters. */
@@ -18,7 +19,7 @@ export const kindOf = (kind: NoteKind) => KINDS.find((k) => k.id === kind) ?? KI
 /** The sign of a kind, the same as in the CLI. The name of the kind stands beside it, or is read out with `label`. */
 export function KindIcon({ kind, label = false }: { kind: NoteKind; label?: boolean }) {
   return (
-    <span className="kind" title={label ? kindOf(kind).label : undefined}>
+    <span className={`kind kind-${kind}`} title={label ? kindOf(kind).label : undefined}>
       {kindOf(kind).icon}
       {label && <span className="sr-only">{kindOf(kind).label}: </span>}
     </span>
@@ -45,6 +46,9 @@ export function noteDay(n: NoteRow): number {
   const ahead = n.written_at === Date.parse(`${clock}Z`) ? 0 : at - n.written_at;
   return ahead > HOUR / 12 ? at - Math.ceil(ahead / HOUR) * HOUR : at;
 }
+
+/** When something was written here last. A place without notes counts from its last sync. */
+export const lastUsed = (place?: PlaceSummary) => (place?.latest ? noteDay(place.latest) : (place?.last_at ?? 0));
 
 const hasClock = (n: NoteRow) => n.at.length !== 10 || JOURNAL_TIME.test(n.title);
 
@@ -73,8 +77,17 @@ export function StatusBadge({ note }: { note: NoteRow }) {
   return <Badge tone={STATUS_TONE[note.status] ?? 'neutral'}>{note.status}</Badge>;
 }
 
-/** Says who gets one of the viewer's own notes. Nothing for one that is only theirs without a mark. */
-export function SharingBadge({ sharing }: { sharing?: Sharing }) {
+/** Says who gets one of the viewer's own notes. Nothing for one that is only theirs without a mark. `small`: only the sign, with the words for a screen reader. */
+export function SharingBadge({ sharing, small = false }: { sharing?: Sharing; small?: boolean }) {
+  if (small && (sharing === 'team' || sharing === 'private')) {
+    const text = sharing === 'team' ? 'Shared' : 'Private';
+    return (
+      <span className="sharing" title={text}>
+        {sharing === 'team' ? icons.users : icons.lock}
+        <span className="sr-only">{text}</span>
+      </span>
+    );
+  }
   if (sharing === 'team') return <Badge icon={icons.users}>Shared</Badge>;
   if (sharing === 'earlier')
     return (
@@ -96,11 +109,21 @@ export function Via({ via }: { via: string }) {
   );
 }
 
-/** How many notes there are of each kind. */
-export function KindCounts({ kinds }: { kinds: Partial<Record<NoteKind, number>> }) {
+/** How many notes there are of each kind. `total`: the sum, with the kinds for a pointer and a screen reader. */
+export function KindCounts({ kinds, total = false }: { kinds: Partial<Record<NoteKind, number>>; total?: boolean }) {
+  const some = KINDS.filter((k) => kinds[k.id]);
+  if (total) {
+    const sum = some.reduce((n, k) => n + kinds[k.id]!, 0);
+    return (
+      <span className="kind-total" title={some.map((k) => `${kinds[k.id]} ${k.many.toLowerCase()}`).join(', ')}>
+        {sum}
+        <span className="sr-only"> {sum === 1 ? 'note' : 'notes'}</span>
+      </span>
+    );
+  }
   return (
     <span className="kind-counts">
-      {KINDS.filter((k) => kinds[k.id]).map((k) => (
+      {some.map((k) => (
         <span key={k.id} title={k.many}>
           {k.icon}
           {kinds[k.id]}
@@ -111,17 +134,14 @@ export function KindCounts({ kinds }: { kinds: Partial<Record<NoteKind, number>>
   );
 }
 
-/** The part of a repository name after its owner. */
-export const shortName = (name: string) => name.slice(name.lastIndexOf('/') + 1);
-
 /** Who wrote a note, where and when, as one line. */
-export function Byline({ note: n, place, style }: { note: FeedNote; place: boolean; style: 'clock' | 'ago' }) {
+export function Byline({ note: n, place, style }: { note: FeedNote; place: boolean; style: 'clock' | 'ago' | 'none' }) {
   return (
     <span className="byline">
       <Avatar src={n.author.avatar} name={n.author.name} size={18} />
       <span>{personName(n.author)}</span>
       {place && <span className="byline-place">{shortName(n.repository.name)}</span>}
-      <NoteTime note={n} style={style} />
+      {style !== 'none' && <NoteTime note={n} style={style} />}
     </span>
   );
 }

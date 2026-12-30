@@ -4,7 +4,7 @@ import { DEVICES, ME, mockApi, ok, renderAt, signedIn, repositoryList, EMPTY_HOM
 
 const pro = (active: boolean) => ({ active, source: active ? 'account' : null, ends_at: null, grace_until: null });
 const me = (extra: object = {}) => ok({ ...ME, entitlements: [], pro: pro(false), repository_pro: [], notices: [], access_request: null, ...extra });
-const status = () => screen.getByRole('group', { name: 'Account status' });
+const status = () => screen.getByRole('region', { name: 'Account status' });
 const idle = { 'GET /v1/dash/devices': ok({ devices: DEVICES }) };
 
 describe('Pro through a repository', () => {
@@ -29,7 +29,7 @@ describe('Pro through a repository', () => {
   it('keeps Request access for an account with no Pro and no repository with a plan', async () => {
     mockApi({ ...signedIn, ...idle, 'GET /v1/dash/me': me() });
     renderAt('/devices');
-    await screen.findByRole('group', { name: 'Account status' });
+    await screen.findByRole('region', { name: 'Account status' });
     expect(within(status()).getByText('No Pro')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Request access' }).length).toBeGreaterThan(0);
   });

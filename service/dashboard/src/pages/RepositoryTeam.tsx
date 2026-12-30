@@ -1,7 +1,6 @@
 import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, ApiError, type NotePage, type OwnNote, type Repository, type TeamPerson, type TeamSync } from '../api';
 import { describeError, formatAgo, formatDate, formatTime, useAction, useLoad } from '../hooks';
-import { emoji } from '../emoji';
 import { icons } from '../icons';
 import { KindIcon, NoteTime, noteTitle, SharingBadge, Via } from '../notes';
 import { Avatar } from '../people';
@@ -145,7 +144,7 @@ function TurnOn({ id, name, team, onDone }: Part) {
   const off = team.disabled;
   const why = team.admin_lock && !admin ? 'An admin turned team sync off. Only an admin can turn it on again.' : team.archived ? REFUSED.team_archived : null;
   return (
-    <Section title="Team sync is off" icon={emoji.team} description="With team sync, the people who work on this repository read each other’s Mental notes, and their agents know who works on what.">
+    <Section title="Team sync is off" icon={icons.users} description="With team sync, the people who work on this repository read each other’s Mental notes, and their agents know who works on what.">
       {off && (
         <p>
           {off.by ?? 'Someone'} turned it off on {formatDate(off.at)}.
@@ -167,7 +166,7 @@ function TurnOn({ id, name, team, onDone }: Part) {
 
 function Join({ id, name, team, onDone }: Part) {
   return (
-    <Section title="Join team sync" icon={emoji.team} description={`${team.enabled?.by ?? 'Someone'} turned on team sync for ${name}. You decide for yourself whether you join.`}>
+    <Section title="Join team sync" icon={icons.users} description={`${team.enabled?.by ?? 'Someone'} turned on team sync for ${name}. You decide for yourself whether you join.`}>
       <div className="columns">
         <div>
           <h3>What the team gets</h3>
@@ -203,7 +202,7 @@ function Standing({ team, synced, fresh }: { team: TeamSync; synced: boolean; fr
   if (!asks) return null;
   const because = reason && WAITING[reason] ? `, because ${WAITING[reason]}` : '';
   return (
-    <Section title="You are in this team sync" icon={emoji.sync} description={me && `You joined on ${formatDate(me.joined_at)}. The team gets what you write here since then.`}>
+    <Section title="You are in this team sync" icon={icons.refresh} description={me && `You joined on ${formatDate(me.joined_at)}. The team gets what you write here since then.`}>
       {(fresh || !synced) && (
         <>
           <p>
@@ -232,7 +231,7 @@ function Standing({ team, synced, fresh }: { team: TeamSync; synced: boolean; fr
 function OlderNotes({ id, project, onDone }: { id: string; project: string; onDone: (message: string) => void }) {
   const [open, setOpen] = useState(false);
   return (
-    <Section title="Share older notes" icon={emoji.notes} description="Notes from before you joined are not shared. If some of them help the team, pick them here.">
+    <Section title="Share older notes" icon={icons.notes} description="Notes from before you joined are not shared. If some of them help the team, pick them here.">
       {open ? (
         <OlderList id={id} project={project} onDone={onDone} />
       ) : (
@@ -412,7 +411,7 @@ function People({ id, name, team, onDone }: Part) {
   const me = team.status === 'joined' ? team.people.find((p) => p.me) : undefined;
   if (team.people.length === 0) return null;
   return (
-    <Section title="People" icon={emoji.team} description={`${me ? `You joined on ${formatDate(me.joined_at)}. The team gets what you write here since then. ` : ''}Everyone who can push to ${name} can join.`}>
+    <Section title="People" icon={icons.users} description={`${me ? `You joined on ${formatDate(me.joined_at)}. The team gets what you write here since then. ` : ''}Everyone who can push to ${name} can join.`}>
       <ul className="rows" aria-label="People">
         {team.people.map((p) => (
           <li key={p.id}>

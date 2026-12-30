@@ -3,8 +3,8 @@ import { usePageHeading } from './hooks';
 import { icons } from './icons';
 
 /**
- * Page title row: the focusable `h1` (it also sets the document title), an optional description,
- * optional badges under the title, a picture before it, a breadcrumb or an eyebrow line above it and actions on the right.
+ * The bar at the top of a page: the focusable `h1` (it also sets the document title) with a breadcrumb and a picture
+ * before it, badges after it and actions at the end. A description stands under the bar.
  */
 export function PageHeader({
   title,
@@ -12,7 +12,6 @@ export function PageHeader({
   actions,
   meta,
   crumb,
-  eyebrow,
   picture,
 }: {
   title: string;
@@ -20,24 +19,36 @@ export function PageHeader({
   actions?: ReactNode;
   meta?: ReactNode;
   crumb?: ReactNode;
-  eyebrow?: string;
   /** Stands before the title. */
   picture?: ReactNode;
 }) {
   const heading = usePageHeading(title);
   return (
-    <div className="page-header">
-      {picture}
-      <div className="page-title">
-        {crumb && <p className="crumb">{crumb}</p>}
-        {eyebrow && <p className="eyebrow">{eyebrow}</p>}
+    <>
+      <div className="bar">
+        {crumb && <span className="crumb">{crumb}</span>}
+        {picture}
         <h1 ref={heading} tabIndex={-1}>
           {title}
         </h1>
-        {description && <p className="lede">{description}</p>}
         {meta && <div className="meta">{meta}</div>}
+        {actions && <div className="bar-actions">{actions}</div>}
       </div>
-      {actions && <div className="page-actions">{actions}</div>}
+      {description && <p className="lede">{description}</p>}
+    </>
+  );
+}
+
+/** The title of a page that is one card, for example a sign-in. It is the `h1` and sets the document title. */
+export function CardHeader({ title, description, crumb }: { title: string; description?: ReactNode; crumb?: ReactNode }) {
+  const heading = usePageHeading(title);
+  return (
+    <div className="card-header">
+      {crumb && <p className="crumb">{crumb}</p>}
+      <h1 ref={heading} tabIndex={-1}>
+        {title}
+      </h1>
+      {description && <p>{description}</p>}
     </div>
   );
 }
@@ -97,7 +108,7 @@ export function Section({
 export function EmptyState({ title, icon, children, action }: { title: string; icon?: ReactNode; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className="empty">
-      {icon && <span className="empty-icon">{icon}</span>}
+      {icon && <span className="empty-icon" aria-hidden="true">{icon}</span>}
       <h2>{title}</h2>
       {children && <p>{children}</p>}
       {action}
@@ -232,8 +243,8 @@ function DialogBody({ title, onClose, children }: { title: string; onClose: () =
     >
       <div className="dialog-head">
         <h2 id={titleId}>{title}</h2>
-        <button type="button" className="dialog-close" aria-label="Close" onClick={() => close.current()}>
-          <span aria-hidden="true">×</span>
+        <button type="button" className="icon-btn" aria-label="Close" onClick={() => close.current()}>
+          {icons.close}
         </button>
       </div>
       <div className="dialog-body">{children}</div>
@@ -241,8 +252,8 @@ function DialogBody({ title, onClose, children }: { title: string; onClose: () =
   );
 }
 
-/** A "Copy" button; `label` says what it copies, for screen readers. It copies `text` to the clipboard and announces "Copied" (or the failure) to screen readers. */
-export function CopyButton({ text, label }: { text: string; label: string }) {
+/** A "Copy" button; `label` says what it copies, for screen readers. It copies `text` to the clipboard and announces "Copied" (or the failure) to screen readers. `children` is the visible name instead of "Copy". */
+export function CopyButton({ text, label, className = 'btn', icon = icons.copy, children }: { text: string; label: string; className?: string; icon?: ReactNode; children?: ReactNode }) {
   const [message, setMessage] = useState('');
   async function copy() {
     try {
@@ -252,11 +263,16 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
       setMessage('Copy failed. Select the text and copy it yourself.');
     }
   }
+  useEffect(() => {
+    if (message !== 'Copied') return;
+    const timer = setTimeout(() => setMessage(''), 4000);
+    return () => clearTimeout(timer);
+  }, [message]);
   return (
     <>
-      <button type="button" className="btn" aria-label={label} onClick={() => void copy()}>
-        {icons.copy}
-        Copy
+      <button type="button" className={className} aria-label={label} title={children ? undefined : label} onClick={() => void copy()}>
+        {message === 'Copied' ? icons.check : icon}
+        <span>{children ?? 'Copy'}</span>
       </button>
       <span role="status" className={message === 'Copied' ? 'copied' : 'error'}>
         {message}

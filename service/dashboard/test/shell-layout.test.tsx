@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { feed, feedNote, ME, NOW, mockApi, ok, PROJECTS, renderAt, REPOSITORIES, signedIn } from './helpers';
@@ -48,16 +48,66 @@ describe('navigation', () => {
     expect(screen.getByRole('main')).toHaveAttribute('id', 'main');
   });
 
-  it('searches every note from a page without a list, also with the / key', async () => {
+  it('searches every note from any page with the / key', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/notes?q=card+limit': feed([feedNote('b')]) });
     renderAt('/devices');
-    const box = await screen.findByRole('searchbox', { name: 'Search all notes' });
+    await screen.findByRole('heading', { level: 1, name: 'Devices' });
     await userEvent.keyboard('/');
-    expect(box).toHaveFocus();
+    expect(screen.getByRole('combobox', { name: 'Search all notes' })).toHaveFocus();
     await userEvent.keyboard('card limit{Enter}');
     expect(await screen.findByRole('heading', { level: 1, name: 'Notes' })).toBeInTheDocument();
     expect(await screen.findByRole('searchbox', { name: 'Search notes' })).toHaveValue('card limit');
-    expect(screen.queryByRole('searchbox', { name: 'Search all notes' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
+
+describe('the place on a page', () => {
+  it('is the top on a new page, and where the person was after Back', async () => {
+    mockApi(signedIn);
+    renderAt('/');
+    const nav = within(await screen.findByRole('navigation', { name: 'Main' }));
+    const stage = document.querySelector<HTMLElement>('.stage')!;
+    stage.scrollTop = 400;
+    fireEvent.scroll(stage);
+    await userEvent.click(nav.getByRole('link', { name: 'Devices' }));
+    await screen.findByRole('heading', { level: 1, name: 'Devices' });
+    expect(stage.scrollTop).toBe(0);
+    window.history.back();
+    await screen.findByRole('heading', { level: 1, name: 'Home' });
+    await waitFor(() => expect(stage.scrollTop).toBe(400));
+  });
+});
+
+describe('the palette', () => {
+  it('goes to a page, a repository or a note with the keyboard alone', async () => {
+    const note = feedNote('b', { title: 'Refund to the card' });
+    mockApi({ ...signedIn, 'GET /v1/dash/notes?q=refund': feed([note]), [`GET /v1/dash/projects/${PROJECTS[0]!.id}/note?key=b`]: ok({ note, text: 'x', via: null, paths: [], resume: null }) });
+    renderAt('/');
+    await screen.findByRole('heading', { level: 1, name: 'Home' });
+    const find = async (text: string) => {
+      await userEvent.keyboard('{Control>}k{/Control}');
+      await userEvent.keyboard(text);
+    };
+    const chosen = () => screen.getByRole('option', { selected: true });
+
+    await find('devi');
+    expect(chosen()).toHaveTextContent('Devices');
+    await userEvent.keyboard('{Enter}');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Devices' })).toBeInTheDocument();
+
+    await find('acme/app');
+    expect(chosen()).toHaveTextContent('acme/app');
+
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    await find('refund');
+    await screen.findByRole('option', { name: /Refund to the card/ });
+    await userEvent.keyboard('{ArrowUp}');
+    expect(chosen()).toHaveTextContent('Refund to the card');
+    await userEvent.keyboard('{Enter}');
+    await screen.findByRole('heading', { level: 1, name: 'Notes' });
+    expect(new URLSearchParams(window.location.search).get('note')).toBe(`own:${PROJECTS[0]!.id}:b`);
   });
 });
 
@@ -85,8 +135,8 @@ describe('status area', () => {
     const notices = [{ id: 'n1', kind: 'device.cloned', at: NOW - 60_000, detail: {} }];
     mockApi({ ...signedIn, 'GET /v1/dash/me': meWith({ pro: proNone, notices }) });
     renderAt('/devices');
-    const area = await screen.findByRole('group', { name: 'Account status' });
-    expect(screen.getAllByRole('group', { name: 'Account status' })).toHaveLength(1);
+    const area = await screen.findByRole('region', { name: 'Account status' });
+    expect(screen.getAllByRole('region', { name: 'Account status' })).toHaveLength(1);
     expect(within(area).getByRole('complementary', { name: 'Pro status' })).toHaveAttribute('data-pro', 'none');
     expect(within(area).getByRole('region', { name: 'Security notices' })).toHaveTextContent('A security notice needs your attention.');
     expect(screen.getAllByRole('complementary')).toHaveLength(1);

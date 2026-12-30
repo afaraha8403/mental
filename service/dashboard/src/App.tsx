@@ -12,7 +12,7 @@ import { isBackFromGitHub } from './repositories';
 import { Link, Redirect, Router, useRouter } from './router';
 import { SessionProvider, useSession } from './session';
 import { Shell } from './Shell';
-import { LoadError, PageHeader } from './ui';
+import { LoadError, CardHeader } from './ui';
 
 /** The pages that a person comes back to after they sign in. */
 const RETURN_TO = /^\/(?:device|notes|repositories(?:\/.*)?)$/;
@@ -20,7 +20,7 @@ const RETURN_TO = /^\/(?:device|notes|repositories(?:\/.*)?)$/;
 function Message({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="card narrow">
-      <PageHeader title={title} />
+      <CardHeader title={title} />
       {children}
     </section>
   );

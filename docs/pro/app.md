@@ -2,13 +2,15 @@
 
 Use `https://app.getmental.dev` to read and search your notes and those of your team, approve computers, manage team sync, and export or delete your data. You cannot edit or delete one note there. Write with Mental on your computer.
 
-![The Home page with what the team works on, what happened, what needs an answer, the last 7 days and the repositories](../../website/public/docs/app-home-light.webp)
+![The Home page with the state of everything in one line, what needs an answer, what happened and who is at work](../../website/public/docs/app-home-light.webp)
 
 ## Find your way
 
-The top of each page has four places: **Home**, **Notes**, **Repositories** and **Devices**. On a phone they are at the bottom of the screen. The row below shows the repositories that you sync, up to 12, one click away.
+The sidebar has four pages: **Home**, **Notes**, **Repositories** and **Devices**. Below them are the repositories that you sync, up to 14, the one with the newest note first. An orange number says how many items need an answer there. On a phone, the four pages are at the bottom of the screen.
 
-Your profile picture opens a menu with **Settings**, **Docs** and **Sign out**. Next to it is the button for a light or dark theme. **Search all notes** is on every page without its own search. Press `/` to go to the search field.
+Your profile picture at the foot of the sidebar opens a menu with **Settings**, **Docs** and **Sign out**. Next to it is the button for a light or dark theme. On a phone, both are at the top.
+
+To go anywhere from the keyboard, press `Ctrl K`, or `⌘ K` on a Mac. Then type the name of a page or a repository, or words from a note. Press `Enter` to open the first match. `/` does the same on each page without its own search.
 
 The signs are the ones of the CLI:
 
@@ -46,11 +48,12 @@ Your first visit opens **Home** with a **Get started** checklist. It has three s
 
 The checklist goes away when a computer is connected and a repository syncs. Then **Home** shows:
 
-- **Your team works on:** what each teammate worked on in the last 3 days, with the branch and the agent.
-- **What happened:** the newest notes of all your repositories, by day.
+- **The state in one line:** what is new since your last visit, how many items need an answer, and how many teammates are at work.
 - **Needs an answer:** open decisions and attention items, also those of your team.
-- **Notes in the last 7 days:** how many there are for each day.
-- **Repositories:** the ones that synced last, with the number of notes of each kind.
+- **What happened:** the newest notes of all your repositories, by day. **New** marks what a teammate wrote since your last visit in this browser.
+- **At work now:** what each teammate worked on in the last 3 days, with the branch and the agent.
+- **Activity:** how many notes there are for each day of the last 12 weeks. A phone does not show it.
+- **Repositories:** the ones with the newest notes. They show only when the sidebar does not.
 
 ## Approve a computer
 
@@ -69,14 +72,33 @@ Check the device name, platform, network, and country. Click **Deny** if someone
 To find a note:
 
 - **Search** looks in the title, the tags and the text. Every word must be in the note. The app marks the words that it found.
-- **Kind** shows only journal entries, decisions, attention items or notes. You can choose more than one.
-- **People, repository, status and tag** narrow the list more. On a phone they are behind **Filters**.
+- **Journal**, **Decisions**, **Attention** and **Notes** show only that kind. You can choose more than one.
+- **Filter** has the person, the repository, the status and the tag. **Clear filters** removes all of them.
+
+Press `j` for the next note and `k` for the previous one.
 
 The address of the page holds your search, your filters and the open note. You can keep it as a bookmark. The list loads 50 notes at a time. Click **Show more** for the next ones.
 
+### Use a note somewhere else
+
+- **Copy link** copies the address of the note. A teammate can open it only when the note is in a team sync that they joined.
+- **Copy for agent** copies the note as text, with its repository, author, next step and files. Paste it into your coding agent to go on from there.
+
+### Answer an open item
+
+You cannot answer in the web app, because your notes live on your computer. An open decision or attention item has the button **Copy to answer with an agent**. Paste the text into your coding agent. It helps you decide, and the text names the `mental` command that records the answer. The web app shows the answer after the next `mental sync`.
+
+Only the author can close an item. For an item of a teammate, the text asks your agent to record your answer as a decision of your own.
+
+### See decisions and attention items as a board
+
+Click **Board** to see decisions and attention items in one column for each status. Choose a card to read it over the board. Press `Esc` to close it.
+
+![The board with a column for each status of decisions and attention items](../../website/public/docs/app-board-light.webp)
+
 ## Repositories and their badges
 
-The list has the repositories with the Mental app, and your own projects. The ones that you sync come first, the last synced at the top. Each shows its number of notes by kind, what is new this week, what is open, and the newest note.
+The list has the repositories with the Mental app, and your own projects. The ones that you sync come first, the one with the newest note at the top. Each shows its people, the newest note, what is open, the number of notes by kind, and what is new this week.
 
 ![The Repositories page with synced repositories first and others below](../../website/public/docs/app-repositories-light.webp)
 
@@ -112,13 +134,21 @@ A person whom an admin removed from team sync sees no team sync badge on that ro
 
 ## Inside a repository
 
-Click a repository such as `acme/shop` to open its four tabs: **Notes**, **Team**, **Plan**, and **Settings**.
+Click a repository such as `acme/shop` to open its five tabs: **Overview**, **Notes**, **Team**, **Plan** and **Settings**.
 
 The button next to the name opens the code on GitHub, or on the service where it is.
 
+### Overview
+
+**Pick up here** shows the next step from the newest journal entry. Click **Copy for agent** to continue the work in your coding agent.
+
+![The Overview tab of acme/shop with the next step, what needs an answer, the number of notes and who is at work](../../website/public/docs/app-repository-light.webp)
+
+Below it are the items that need an answer and the newest notes. The side shows the number of notes of each kind, the last 12 weeks, who is at work, and the last decisions.
+
 ### Notes
 
-The **Notes** tab has the same search and filters as the page **Notes**, for this repository only. In a team sync it has your notes and those of your teammates in one list. Choose a person to see only theirs.
+The **Notes** tab has the same search, filters and board as the page **Notes**, for this repository only. In a team sync it has your notes and those of your teammates in one list. Choose a person under **Filter** to see only theirs.
 
 Your own note can show **Shared**, **Shared earlier**, **Private** or no badge. [Team sync](team.md#how-one-note-reaches-the-team) explains them.
 

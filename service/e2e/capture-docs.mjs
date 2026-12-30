@@ -79,17 +79,21 @@ const settle = async (page) => {
   await page.mouse.move(0, 0);
 };
 
-/** One picture in both themes: the page down to its last line, or only `element`. */
+/** One picture in both themes: a window as high as the page needs, or only `element`. A page with a list of notes fills any window. */
 async function shot(page, name, element) {
   for (const theme of ["light", "dark"]) {
     await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
     await settle(page);
-    if (!element) await page.evaluate(() => window.scrollTo(0, 0));
-    const height = await page.evaluate(() => {
-      const last = [...document.querySelectorAll("main *")].map((node) => node.getBoundingClientRect().bottom);
-      return Math.min(1500, Math.ceil(Math.max(...last)) + 40);
-    });
-    const png = element ? await element.screenshot() : await page.screenshot({ fullPage: true, clip: { x: 0, y: 0, width: WIDTH, height } });
+    if (!element) {
+      await page.setViewportSize({ width: WIDTH, height: 760 });
+      const height = await page.evaluate(() => {
+        const stage = document.querySelector(".stage") ?? document.documentElement;
+        stage.scrollTo(0, 0);
+        return document.querySelector(".browser") ? 0 : Math.max(0, ...[...document.querySelectorAll("main *")].map((node) => node.getBoundingClientRect().bottom));
+      });
+      await page.setViewportSize({ width: WIDTH, height: Math.min(1400, Math.max(760, Math.ceil(height) + 48)) });
+    }
+    const png = await (element ?? page).screenshot();
     await sharp(png).resize({ width: element ? undefined : WIDTH * 1.5 }).webp({ quality: 88 }).toFile(`${OUT}app-${name}-${theme}.webp`);
   }
   await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
@@ -136,8 +140,8 @@ try {
     await waitFor(async () => (await unread.count()) < left, { what: "the notice is read" });
   }
   await ada.page.goto(`${server.base}/repositories`);
-  await ada.page.getByRole("main").getByRole("link", { name: new RegExp(REPO) }).click();
-  await ada.page.getByText("4 notes", { exact: true }).waitFor();
+  await ada.page.getByRole("main").getByRole("link", { name: new RegExp(REPO.replace("/", "/\\s?")) }).click();
+  await ada.page.getByRole("region", { name: "Pick up here" }).waitFor();
   const repository = ada.page.url();
   await ada.page.goto(`${repository}/plan`);
   await shot(ada.page, "plan");
@@ -179,6 +183,9 @@ try {
   await shot(ada.page, "team-leave", ada.page.getByRole("dialog"));
   await ada.page.keyboard.press("Escape");
   await ada.page.goto(repository);
+  await ada.page.getByRole("heading", { name: "At work now" }).waitFor();
+  await shot(ada.page, "repository");
+  await ada.page.goto(`${repository}/notes`);
   await ada.page.getByRole("link", { name: /The refund webhook belongs/ }).click();
   await ada.page.getByText("It owns the order state.").last().waitFor();
   await shot(ada.page, "team-notes");
@@ -186,11 +193,14 @@ try {
   await ada.page.getByRole("link", { name: /Use idempotency keys/ }).click();
   await ada.page.getByRole("heading", { name: "What we looked at" }).waitFor();
   await shot(ada.page, "notes");
+  await ada.page.goto(`${server.base}/notes?view=board`);
+  await ada.page.getByText("Ask Ben who owns the refund webhook").waitFor();
+  await shot(ada.page, "board");
   await ada.page.goto(`${server.base}/repositories`);
   await ada.page.getByRole("heading", { name: "Synced", exact: true }).waitFor();
   await shot(ada.page, "repositories");
   await ada.page.goto(server.base);
-  await ada.page.getByRole("heading", { name: "Your team works on" }).waitFor();
+  await ada.page.getByRole("heading", { name: "At work now" }).waitFor();
   await shot(ada.page, "home");
   await ada.page.goto(`${server.base}/devices`);
   await ada.page.getByRole("heading", { name: "ada-laptop" }).waitFor();

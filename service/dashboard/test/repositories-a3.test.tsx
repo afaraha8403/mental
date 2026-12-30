@@ -18,7 +18,7 @@ describe('Repositories page', () => {
     mockApi({ ...signedIn, 'GET /v1/dash/repositories': repositoryList([REPO, REPOSITORIES[0]!]) });
     renderAt('/repositories');
     const links = await rows();
-    expect(links.map((l) => l.textContent)).toEqual([expect.stringMatching(/balacode\/mental.*1 Notes, .*1 new this week.*synced 1 min.* ago.*You: Title a$/), 'AGitHub: acme/appNo notes yet']);
+    expect(links.map((l) => l.textContent)).toEqual([expect.stringMatching(/balacode\/mental.*Title aYou, .*1 Notes, .*1 new this week$/), 'AGitHub: acme/app']);
     expect(links.map((l) => l.getAttribute('href'))).toEqual([`/repositories/${PROJECT}`, `/repositories/${REPO.id}`]);
     expect(screen.getByRole('link', { name: 'Add repositories' })).toHaveAttribute('href', '/v1/dash/repositories/install');
   });
@@ -39,8 +39,8 @@ describe('Repositories page', () => {
       'NGitHub: c/noneYour notesApp not installed',
       'LGitHub: d/lostYour notesNo access on GitHub',
       'FfolderYour notes',
-      'FGitHub: a/frozenNo notes yetTeam sync stoppedArchived',
-      'SGitHub: b/suspendedNo notes yetApp suspended',
+      'FGitHub: a/frozenTeam sync stoppedArchived',
+      'SGitHub: b/suspendedApp suspended',
     ]);
   });
 
@@ -48,7 +48,7 @@ describe('Repositories page', () => {
     mockApi({ ...signedIn, 'GET /v1/dash/repositories': repositoryList(Array.from({ length: 12 }, (_, i) => ({ ...REPO, id: `repo_${i}`, name: `acme/r${i}` }))) });
     renderAt('/repositories');
     await userEvent.type(await screen.findByRole('searchbox', { name: 'Find a repository' }), 'R11');
-    expect((await rows()).map((l) => l.textContent)).toEqual(['RGitHub: acme/r11No notes yet']);
+    expect((await rows()).map((l) => l.textContent)).toEqual(['RGitHub: acme/r11']);
     await userEvent.type(screen.getByRole('searchbox', { name: 'Find a repository' }), 'x');
     expect(main().getByText('No repository matches.')).toHaveAttribute('role', 'status');
   });
@@ -83,7 +83,7 @@ describe('Repositories page', () => {
     renderAt('/repositories');
     await rows();
     await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
-    await waitFor(async () => expect((await rows()).map((l) => l.textContent)).toEqual(['NGitHub: acme/newNo notes yet']));
+    await waitFor(async () => expect((await rows()).map((l) => l.textContent)).toEqual(['NGitHub: acme/new']));
     await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('We could not refresh the list');
     expect(await rows()).toHaveLength(1);

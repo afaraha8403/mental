@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, ApiError, type Me } from '../api';
 import { describeError, useAction } from '../hooks';
-import { emoji } from '../emoji';
 import { icons } from '../icons';
 import { Avatar } from '../people';
 import { useRouter } from '../router';
@@ -128,7 +127,7 @@ function SignOutEverywhere() {
   }
 
   return (
-    <Section title="Sessions" icon={emoji.device} description="Sign out of every browser where you are signed in, including this one. Paired devices stay connected.">
+    <Section title="Sessions" icon={icons.laptop} description="Sign out of every browser where you are signed in, including this one. Paired devices stay connected.">
       {error && (
         <p role="alert" className="error">
           {error}
@@ -219,7 +218,7 @@ function DeleteAccount() {
 function PlanSection({ me }: { me: Me }) {
   const lent = me.pro.state !== 'active' && me.repository_pro.length > 0;
   return (
-    <Section title="Plan" icon={emoji.plan}>
+    <Section title="Plan" icon={icons.plan}>
       <p>{proMessage(me.pro)}</p>
       {lent && <p>{repositoryProMessage(me.repository_pro)}</p>}
       {me.pro.state !== 'active' && !lent && <RequestAccess request={me.access_request} />}
@@ -281,9 +280,9 @@ export function SettingsPage({ me, section }: { me: Me; section: SettingsSection
     {
       id: 'profile',
       label: 'Profile',
-      icon: emoji.person,
+      icon: icons.user,
       content: (
-        <div className="stack">
+        <div className="body readable">
           <Identity me={me} />
           <DisplayName current={me.account.display_name} login={me.github?.login ?? null} />
         </div>
@@ -292,22 +291,22 @@ export function SettingsPage({ me, section }: { me: Me; section: SettingsSection
     {
       id: 'security',
       label: 'Sign-in & security',
-      icon: emoji.security,
+      icon: icons.shield,
       content: (
-        <div className="stack">
+        <div className="body readable">
           <GitHubIdentity me={me} />
           <SignOutEverywhere />
           <NoticeList notices={me.notices} />
         </div>
       ),
     },
-    { id: 'plan', label: 'Plan', icon: emoji.plan, content: <PlanSection me={me} /> },
+    { id: 'plan', label: 'Plan', icon: icons.plan, content: <div className="body readable"><PlanSection me={me} /></div> },
     {
       id: 'data',
       label: 'Data',
-      icon: emoji.data,
+      icon: icons.data,
       content: (
-        <div className="stack">
+        <div className="body readable">
           <Section
             title="Your data"
             description="Download everything Mental Pro holds for you: your projects and every record in them, as one JSON file. Large accounts take a moment to start downloading."
@@ -324,8 +323,8 @@ export function SettingsPage({ me, section }: { me: Me; section: SettingsSection
   ];
 
   return (
-    <div className="page readable">
-      <PageHeader title="Settings" description="Your name, sign-in, plan and data." />
+    <div className="page">
+      <PageHeader title="Settings" />
       <Tabs
         label="Settings sections"
         tabs={tabs}

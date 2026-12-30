@@ -198,7 +198,7 @@ describe('Request access', () => {
 
 describe('security notice tone', () => {
   const approval = (extra: object = {}) => ({ id: 'ntc_1', kind: 'device.approved_in_browser', at: NOW, detail: { device_name: 'ada-laptop', platform: 'linux' }, ...extra });
-  const status = () => screen.findByRole('group', { name: 'Account status' });
+  const status = () => screen.findByRole('region', { name: 'Account status' });
 
   it('shows a calm line, not the alarm, for a device this browser approved', async () => {
     mockApi({ ...signedIn, 'GET /v1/dash/me': () => me({ notices: [approval({ by_this_session: true })] }) });

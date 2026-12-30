@@ -1,19 +1,21 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { api, ApiError, query, type FeedNote, type FeedPage, type MissingTeam, type NoteFilter, type NoteText, type Place } from '../api';
-import { describeError, useAction, useLoad, useMedia, useSlash, type Load } from '../hooks';
-import { emoji } from '../emoji';
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import type { FeedNote, FeedPage, MissingTeam, NoteFilter, Place } from '../api';
+import { useFeed } from '../feed';
+import { useMedia, useSlash } from '../hooks';
 import { icons } from '../icons';
-import { Markdown } from '../markdown';
-import { byDay, Byline, kindOf, KindIcon, KINDS, NoteTime, noteRef, noteTitle, parseRef, SharingBadge, shortName, StatusBadge, Via } from '../notes';
-import { Avatar, personName, RepoPicture } from '../people';
+import { byDay, Byline, KindIcon, KINDS, NoteTime, noteRef, noteTitle, SharingBadge, StatusBadge } from '../notes';
+import { Avatar, personName } from '../people';
+import { shortName } from '../places';
 import { Link, useQuery } from '../router';
-import { useSession } from '../session';
 import { EmptyState, LoadError, Notice, Skeleton } from '../ui';
+import { NoteBoard, WITH_STATUS } from './NoteBoard';
+import { Reader } from './Reader';
 
 /** From this width on the list and the note stand side by side. styles.css has the same number. */
-const SPLIT = '(min-width: 68rem)';
+const SPLIT = '(min-width: 64rem)';
 const TYPING_MS = 250;
 const FILTERS = ['q', 'kind', 'status', 'tag', 'by', 'in'] as const;
+type FilterName = (typeof FILTERS)[number];
 
 const MISSING: Record<string, string> = {
   unavailable: 'GitHub did not answer. Try again in a minute.',
@@ -33,77 +35,97 @@ export function MissingTeams({ missing }: { missing: MissingTeam[] }) {
   ));
 }
 
-/** The notes that `filter` asks for, page by page. The old list stays on the page while a new one loads. */
-function useFeed(filter: NoteFilter) {
-  const { expire } = useSession();
-  const [state, setState] = useState<Load<FeedPage>>({ status: 'loading' });
-  const [busy, setBusy] = useState(true);
-  const [tick, setTick] = useState(0);
-  const more = useAction();
-  const key = query({ ...filter });
-  const current = useRef(filter);
-  current.current = filter;
-
-  useEffect(() => {
-    let live = true;
-    setBusy(true);
-    api
-      .feed(current.current)
-      .then(
-        (data) => live && setState({ status: 'ready', data }),
-        (e: unknown) => {
-          if (!live) return;
-          if (e instanceof ApiError && e.status === 401) expire();
-          else setState({ status: 'error', message: describeError(e, 'We could not load your notes.') });
-        },
-      )
-      .finally(() => live && setBusy(false));
-    return () => {
-      live = false;
-    };
-  }, [key, tick, expire]);
-
-  const next = state.status === 'ready' ? state.data.next : null;
-  const showMore = () =>
-    more.run(async () => {
-      const page = await api.feed(current.current, next!);
-      // Another filter was chosen meanwhile: this page belongs to the list before.
-      if (query({ ...current.current }) !== key) return;
-      setState((s) => (s.status === 'ready' ? { status: 'ready', data: { ...page, notes: [...s.data.notes, ...page.notes] } } : s));
-    }, 'We could not load more notes. Try again.');
-  return { state, busy, reload: () => setTick((n) => n + 1), more: { next, showMore, busy: more.busy, error: more.error } };
-}
-
 const count = (n: number) => n.toLocaleString();
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+type Patch = Partial<Record<FilterName | 'note' | 'view', string | null>>;
+type Places = Pick<Place, 'id' | 'name'>[];
 
 function Select({ label, value, any, options, onChange }: { label: string; value: string; any: string; options: { value: string; label: string }[]; onChange: (value: string) => void }) {
   const id = useId();
   if (options.length === 0 && !value) return null;
   return (
-    <span className={value ? 'select on' : 'select'}>
-      <label htmlFor={id} className="sr-only">
-        {label}
-      </label>
-      <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">{any}</option>
-        {value && !options.some((o) => o.value === value) && <option value={value}>{value}</option>}
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-      {icons.chevronDown}
-    </span>
+    <div className="filter-field">
+      <label htmlFor={id}>{label}</label>
+      <span className="select">
+        <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
+          <option value="">{any}</option>
+          {value && !options.some((o) => o.value === value) && <option value={value}>{value}</option>}
+          {options.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+        {icons.chevronDown}
+      </span>
+    </div>
   );
 }
 
-/** Search, kinds, people, status, tag and repository. Each choice goes into the address. */
-function Filters({ filter, summary, places, set }: { filter: NoteFilter; summary?: FeedPage['summary']; places?: Pick<Place, 'id' | 'name'>[]; set: (patch: Record<string, string | null>) => void }) {
-  const [text, setText] = useState(filter.q ?? '');
+/** The button for the filters that are used less, and their panel. */
+function MoreFilters({ filter, summary, places, set }: { filter: NoteFilter; summary?: FeedPage['summary']; places?: Places; set: (patch: Patch) => void }) {
   const [open, setOpen] = useState(false);
-  const box = useRef<HTMLInputElement>(null);
   const panel = useId();
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: Event) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', away);
+    document.addEventListener('focusin', away);
+    return () => {
+      document.removeEventListener('pointerdown', away);
+      document.removeEventListener('focusin', away);
+    };
+  }, [open]);
+
+  function onKeyDown(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || !open) return;
+    e.preventDefault();
+    setOpen(false);
+    button.current?.focus();
+  }
+
+  const people = summary?.people ?? [];
+  const statuses = Object.entries(summary?.statuses ?? {}).sort(([a], [b]) => Number(b === 'open') - Number(a === 'open') || a.localeCompare(b));
+  return (
+    <div className="more-filters" ref={box} onKeyDown={onKeyDown}>
+      <button ref={button} type="button" className="btn secondary compact" aria-expanded={open} aria-controls={panel} onClick={() => setOpen(!open)}>
+        {icons.filter}
+        <span>Filter</span>
+      </button>
+      <div className="popover filter-panel" id={panel} hidden={!open}>
+        {people.length > 1 && (
+          <div className="filter-field" role="group" aria-label="Written by">
+            <span className="field-label">Written by</span>
+            <div className="people-filter">
+              {people.map((p) => (
+                <button key={p.id} type="button" className="person" aria-pressed={filter.by === p.id} onClick={() => set({ by: filter.by === p.id ? null : p.id })}>
+                  <Avatar src={p.avatar} name={p.name} size={24} />
+                  <span>{personName(p)}</span>
+                  <span className="count" aria-hidden="true">
+                    {count(p.count)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {places && <Select label="Repository" any="All repositories" value={filter.in ?? ''} options={places.map((p) => ({ value: p.id, label: p.name }))} onChange={(v) => set({ in: v || null })} />}
+        <Select label="Status" any="Any status" value={filter.status ?? ''} options={statuses.map(([s, n]) => ({ value: s, label: `${sentence(s)} (${n})` }))} onChange={(v) => set({ status: v || null })} />
+        <Select label="Tag" any="Any tag" value={filter.tag ?? ''} options={(summary?.tags ?? []).map((t) => ({ value: t.tag, label: `${t.tag} (${t.count})` }))} onChange={(v) => set({ tag: v || null })} />
+      </div>
+    </div>
+  );
+}
+
+/** Search, kinds, more filters and the view, in one row. Each choice goes into the address. */
+function Toolbar({ filter, summary, places, view, set }: { filter: NoteFilter; summary?: FeedPage['summary']; places?: Places; view: 'list' | 'board'; set: (patch: Patch) => void }) {
+  const [text, setText] = useState(filter.q ?? '');
+  const box = useRef<HTMLInputElement>(null);
   const kinds = filter.kind ? filter.kind.split(',') : [];
   const latest = useRef(set);
   latest.current = set;
@@ -122,54 +144,51 @@ function Filters({ filter, summary, places, set }: { filter: NoteFilter; summary
     set({ kind: next.join(',') || null });
   }
 
-  const people = summary?.people ?? [];
-  const statuses = Object.entries(summary?.statuses ?? {}).sort(([a], [b]) => Number(b === 'open') - Number(a === 'open') || a.localeCompare(b));
-  const inPanel = [filter.by, filter.status, filter.tag, places && filter.in].filter(Boolean).length;
+  const person = summary?.people.find((p) => p.id === filter.by);
+  const place = places?.find((p) => p.id === filter.in);
+  const active: { name: FilterName; label: string }[] = [
+    ...(filter.by ? [{ name: 'by' as const, label: `By ${person ? personName(person).replace('You', 'you') : 'one person'}` }] : []),
+    ...(places && filter.in ? [{ name: 'in' as const, label: place ? shortName(place.name) : 'One repository' }] : []),
+    ...(filter.status ? [{ name: 'status' as const, label: sentence(filter.status) }] : []),
+    ...(filter.tag ? [{ name: 'tag' as const, label: `#${filter.tag}` }] : []),
+  ];
   return (
-    <div className="filters" role="search" aria-label="Notes">
-      <div className="filters-row">
+    <div className="toolbar" role="search" aria-label="Notes">
+      <div className="toolbar-row">
         <div className="search">
           {icons.search}
           <input ref={box} type="search" aria-label="Search notes" placeholder="Search notes" value={text} onChange={(e) => setText(e.target.value)} autoComplete="off" spellCheck={false} />
           <kbd aria-hidden="true">/</kbd>
         </div>
-        <div className="chips" role="group" aria-label="Kind">
-          {KINDS.map((k) => (
-            <button key={k.id} type="button" className="chip" aria-pressed={kinds.includes(k.id)} onClick={() => toggleKind(k.id)}>
+        <div className="kinds" role="group" aria-label="Kind">
+          {KINDS.filter((k) => view === 'list' || WITH_STATUS.includes(k.id)).map((k) => (
+            <button key={k.id} type="button" className="toggle" title={k.many} aria-pressed={kinds.includes(k.id)} onClick={() => toggleKind(k.id)}>
               {k.icon}
-              {k.many}
-              {summary && !filter.q && <span className="chip-count">{count(summary.kinds[k.id] ?? 0)}</span>}
+              <span className="toggle-label">{k.many}</span>
+              {summary && !filter.q && <span className="toggle-count">{count(summary.kinds[k.id] ?? 0)}</span>}
             </button>
           ))}
         </div>
-        <button type="button" className="btn secondary filters-toggle" aria-expanded={open} aria-controls={panel} onClick={() => setOpen(!open)}>
-          {icons.filter}
-          Filters{inPanel > 0 && ` (${inPanel})`}
-        </button>
+        <MoreFilters filter={filter} summary={summary} places={places} set={set} />
+        <div className="segment" role="group" aria-label="View">
+          {(['list', 'board'] as const).map((v) => (
+            <button key={v} type="button" aria-pressed={view === v} onClick={() => set(v === 'list' ? { view: null } : { view: v, kind: kinds.filter((k) => WITH_STATUS.includes(k)).join(',') || null })}>
+              {icons[v]}
+              <span>{sentence(v)}</span>
+            </button>
+          ))}
+        </div>
       </div>
-      <div className="filters-panel" id={panel} data-open={open}>
-        {people.length > 1 && (
-          <div className="people-filter" role="group" aria-label="Written by">
-            {people.map((p) => (
-              <button key={p.id} type="button" className="person-chip" aria-pressed={filter.by === p.id} onClick={() => set({ by: filter.by === p.id ? null : p.id })}>
-                <Avatar src={p.avatar} name={p.name} size={22} />
-                {personName(p)}
-              </button>
-            ))}
-          </div>
-        )}
-        {places && (
-          <Select
-            label="Repository"
-            any="All repositories"
-            value={filter.in ?? ''}
-            options={places.map((p) => ({ value: p.id, label: p.name }))}
-            onChange={(v) => set({ in: v || null })}
-          />
-        )}
-        <Select label="Status" any="Any status" value={filter.status ?? ''} options={statuses.map(([s, n]) => ({ value: s, label: `${s.charAt(0).toUpperCase()}${s.slice(1)} (${n})` }))} onChange={(v) => set({ status: v || null })} />
-        <Select label="Tag" any="Any tag" value={filter.tag ?? ''} options={(summary?.tags ?? []).map((t) => ({ value: t.tag, label: `${t.tag} (${t.count})` }))} onChange={(v) => set({ tag: v || null })} />
-      </div>
+      {active.length > 0 && (
+        <div className="active-filters">
+          {active.map((f) => (
+            <button key={f.name} type="button" className="active-filter" aria-label={`Remove filter: ${f.label}`} onClick={() => set({ [f.name]: null })}>
+              {f.label}
+              {icons.close}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -190,14 +209,17 @@ function Row({ note: n, place, selected, to, words }: { note: FeedNote; place: b
           <span className="note-title">
             <Marked text={noteTitle(n)} words={words} />
           </span>
-          {n.excerpt && <span className="note-excerpt">
+          {n.excerpt && (
+            <span className="note-excerpt">
               <Marked text={n.excerpt} words={words} />
-            </span>}
+            </span>
+          )}
           <span className="note-foot">
-            <Byline note={n} place={place} style="clock" />
-            <span className="row-badges">
+            <Byline note={n} place={place} style="none" />
+            <NoteTime note={n} style="clock" />
+            <span className="note-badges">
               <StatusBadge note={n} />
-              <SharingBadge sharing={n.sharing} />
+              <SharingBadge sharing={n.sharing} small />
             </span>
           </span>
         </span>
@@ -206,233 +228,220 @@ function Row({ note: n, place, selected, to, words }: { note: FeedNote; place: b
   );
 }
 
-const loadNote = (ref: string): Promise<NoteText> => {
-  const at = parseRef(ref);
-  if (!at) throw new ApiError(404, 'not_found', 'Not a note');
-  return 'team' in at ? api.teamNote(at.team, at.author, at.key) : api.note(at.project, at.key);
-};
-
-/** One note with its text. `known` is its line in the list, which is there before the text. */
-function Reader({ noteRef: ref, known, onBack, onTag }: { noteRef: string; known?: FeedNote; onBack?: () => void; onTag: (tag: string) => void }) {
-  const [load, reload] = useLoad(async () => {
-    try {
-      return await loadNote(ref);
-    } catch (e) {
-      if (e instanceof ApiError && (e.status === 404 || e.code.startsWith('team_'))) return null;
-      throw e;
-    }
-  }, 'We could not load this note.');
-  const heading = useRef<HTMLHeadingElement>(null);
-  const opened = onBack !== undefined;
+/** `j` and `k` go to the next and the previous note, as in many readers. */
+function useStepKeys(step: (by: 1 | -1) => void) {
+  const latest = useRef(step);
+  latest.current = step;
   useEffect(() => {
-    if (opened) heading.current?.focus();
-  }, [opened, load.status]);
-  const full = load.status === 'ready' ? load.data : null;
-  const n = full ? { ...known, ...full.note } : known;
-  const author = full?.note.author ?? known?.author;
-
-  return (
-    <article className="reader" aria-label="Note" aria-busy={load.status === 'loading'}>
-      {onBack && (
-        <button type="button" className="btn quiet reader-back" onClick={onBack}>
-          {icons.back}
-          All notes
-        </button>
-      )}
-      {n && (load.status !== 'ready' || full) && (
-        <header className="reader-head">
-          <div className="reader-kind">
-            <KindIcon kind={n.kind} />
-            <span>{kindOf(n.kind).label}</span>
-            {n.kind === 'attention' && n.topic && <span className="muted">{n.topic}</span>}
-            <StatusBadge note={n} />
-            <SharingBadge sharing={n.sharing} />
-          </div>
-          <h2 ref={heading} tabIndex={-1}>
-            {noteTitle(n)}
-          </h2>
-          <div className="reader-by">
-            {author && (
-              <span className="reader-author">
-                <Avatar src={author.avatar} name={author.name} size={24} />
-                <strong>{personName(author)}</strong>
-              </span>
-            )}
-            <NoteTime note={n} style="full" />
-            {known && (
-              <Link to={`/repositories/${known.repository.id}`} className="reader-place">
-                <RepoPicture repository={known.repository} size={20} />
-                {shortName(known.repository.name)}
-              </Link>
-            )}
-            {full?.via && <Via via={full.via} />}
-          </div>
-        </header>
-      )}
-      {load.status === 'loading' && <Skeleton label="Loading note…" rows={3} />}
-      {load.status === 'error' && <LoadError message={load.message} onRetry={reload} />}
-      {load.status === 'ready' && !full && (
-        <EmptyState title="This note is not here any more" icon={emoji.notes}>
-          It was deleted, or its author no longer shares it with you.
-        </EmptyState>
-      )}
-      {full && (
-        <>
-          {full.text ? <Markdown text={full.text} /> : <p className="muted">This note has a title and no text.</p>}
-          {full.resume && (
-            <div className="next-step">
-              {icons.next}
-              <div>
-                <h3>Next step</h3>
-                <p>{full.resume}</p>
-              </div>
-            </div>
-          )}
-          {(full.paths.length > 0 || full.note.tags.length > 0) && (
-            <footer className="reader-foot">
-              {full.paths.length > 0 && (
-                <div>
-                  <h3>Files</h3>
-                  <ul className="files">
-                    {full.paths.map((p) => (
-                      <li key={p}>
-                        {icons.file}
-                        <span className="mono">{p}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {full.note.tags.length > 0 && (
-                <div>
-                  <h3>Tags</h3>
-                  <div className="tags">
-                    {full.note.tags.map((t) => (
-                      <button key={t} type="button" className="tag" onClick={() => onTag(t)} aria-label={`Show notes with the tag ${t}`}>
-                        {emoji.tag}
-                        {t}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </footer>
-          )}
-        </>
-      )}
-    </article>
-  );
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      const at = e.target instanceof HTMLElement ? e.target : null;
+      if ((e.key !== 'j' && e.key !== 'k') || e.ctrlKey || e.metaKey || e.altKey || at?.closest('input, textarea, select, dialog, [contenteditable]')) return;
+      latest.current(e.key === 'j' ? 1 : -1);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
 }
 
 /**
- * Search, filters, the list and the note that is open. With `place` only the notes of that repository, else those of
- * every repository, which `places` offers as a filter. The address holds every choice, so Back and a link work.
+ * Search, filters, the notes as a list or a board, and the note that is open. With `place` only the notes of that
+ * repository, else those of every repository, which `places` offers as a filter. The address holds every choice, so
+ * Back and a link work.
  */
-export function NoteBrowser({ place, places, empty }: { place?: string; places?: Pick<Place, 'id' | 'name'>[]; empty: ReactNode }) {
+export function NoteBrowser({ place, places, empty }: { place?: string; places?: Places; empty: ReactNode }) {
   const [params, set, href] = useQuery();
   const wide = useMedia(SPLIT);
+  const view = params.get('view') === 'board' ? 'board' : 'list';
   const filter: NoteFilter = Object.fromEntries(FILTERS.map((name) => [name, params.get(name) ?? undefined]));
   if (place) filter.in = place;
   const { state, busy, reload, more } = useFeed(filter);
   const data = state.status === 'ready' ? state.data : null;
   const notes = data?.notes ?? [];
   const days = byDay(notes);
+  const order = days.flatMap((d) => d.notes.map(noteRef));
   const words = (filter.q ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-  const first = days[0]?.notes[0];
   const chosen = params.get('note');
-  const open = chosen ?? (wide && first ? noteRef(first) : null);
+  // The first note opens by itself, and stays open when newer ones arrive above it.
+  const first = useRef<{ list: string; ref: string } | null>(null);
+  const of = JSON.stringify(filter);
+  if (!busy && order[0] && (first.current?.list !== of || !order.includes(first.current.ref))) first.current = { list: of, ref: order[0] };
+  const auto = first.current && order.includes(first.current.ref) ? first.current.ref : (order[0] ?? null);
+  const open = chosen ?? (wide && view === 'list' ? auto : null);
+  const at = open ? order.indexOf(open) : -1;
+  const box = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const was = useRef<string | null>(null);
   const [grown, setGrown] = useState<number | null>(null);
+  const [bare, setBare] = useState<ReadonlySet<string>>(new Set());
   const filtered = FILTERS.some((name) => params.get(name) && !(name === 'in' && place));
-  const reading = !wide && chosen !== null;
+  const reading = chosen !== null && (!wide || view === 'board');
 
-  // A phone shows the list or the note. Back from the note, the focus returns to its line.
+  // The note can cover the list. Back from it, the focus returns to its line.
   useEffect(() => {
     if (chosen) was.current = chosen;
-    else if (was.current && !wide) {
-      list.current?.querySelector<HTMLElement>(`[data-ref="${CSS.escape(was.current)}"]`)?.focus();
+    else if (was.current && (!wide || view === 'board')) {
+      box.current?.querySelector<HTMLElement>(`[data-ref="${CSS.escape(was.current)}"]`)?.focus();
       was.current = null;
     }
-  }, [chosen, wide]);
+  }, [chosen, wide, view]);
+  const over = view === 'board' && chosen !== null;
+  const close = useRef(() => {});
+  close.current = () => set({ note: null });
+  useEffect(() => {
+    if (!over) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog[open]')) close.current();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [over]);
   // The button of the last page goes away, so the focus moves to the first note that came.
   useEffect(() => {
     if (grown !== null) list.current?.querySelectorAll<HTMLElement>('.note-row')[grown]?.focus();
   }, [grown]);
 
-  const change = (patch: Record<string, string | null>) => set({ ...patch, note: null }, { replace: true });
+  const change = (patch: Patch) => set({ note: null, ...patch }, { replace: true });
+  const isBare = useCallback((status: string, now: boolean) => {
+    setBare((old) => {
+      if (old.has(status) === now) return old;
+      const next = new Set(old);
+      now ? next.add(status) : next.delete(status);
+      return next;
+    });
+  }, []);
+
+  const goTo = (ref: string) => {
+    set({ note: ref }, { replace: true });
+    list.current?.querySelector(`[data-ref="${CSS.escape(ref)}"]`)?.scrollIntoView?.({ block: 'nearest' });
+  };
+  const [ahead, setAhead] = useState<string | null>(null);
+  const step = (by: 1 | -1) => {
+    if (view === 'board' || at < 0) return;
+    const to = order[at + by];
+    if (to) goTo(to);
+    else if (by === 1 && more.next !== null && !more.busy) {
+      setAhead(order[at]!);
+      void more.showMore().then((ok) => !ok && setAhead(null));
+    }
+  };
+  // The step past the last loaded note, once the next page is there.
+  useEffect(() => {
+    const to = ahead === null ? undefined : order[order.indexOf(ahead) + 1];
+    if (!to) return;
+    setAhead(null);
+    if (open === ahead) goTo(to);
+  }, [ahead, order.length]);
+  useStepKeys(step);
 
   function onKeyDown(e: KeyboardEvent) {
-    const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+    const by = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
     const rows = [...(list.current?.querySelectorAll<HTMLElement>('.note-row') ?? [])];
-    const at = rows.indexOf(document.activeElement as HTMLElement);
-    if (!step || at < 0) return;
+    const from = rows.indexOf(document.activeElement as HTMLElement);
+    if (!by || from < 0) return;
     e.preventDefault();
-    rows[at + step]?.focus();
+    rows[from + by]?.focus();
   }
 
   if (data && data.summary.total === 0 && !filtered && !chosen)
     return (
-      <div className="stack">
+      <div className="body">
         <MissingTeams missing={data.missing} />
         {empty}
       </div>
     );
-  return (
-    <div className="browser" data-reading={reading}>
-      <div className="browser-top">
-        {data && <MissingTeams missing={data.missing} />}
-        <Filters filter={filter} summary={data?.summary} places={places} set={change} />
-      </div>
-      <div className="browser-list">
-        <div className="browser-count">
-          <span role="status">
-            {state.status === 'loading' || busy ? 'Loading notes…' : data && (filtered ? `${count(notes.length)}${data.next ? '+' : ''} of ${count(data.summary.total)} notes` : `${count(data.summary.total)} ${data.summary.total === 1 ? 'note' : 'notes'}`)}
+
+  const tools = (
+    <>
+      {reading && (
+        <button type="button" className="btn quiet small" onClick={() => set({ note: null })}>
+          {icons.back}
+          {view === 'board' ? 'Board' : 'All notes'}
+        </button>
+      )}
+      {view === 'list' && at >= 0 && (
+        <span className="stepper">
+          <button type="button" className="icon-btn small" aria-label="Previous note" aria-keyshortcuts="k" title="Previous note (k)" disabled={at === 0} onClick={() => step(-1)}>
+            {icons.chevronUp}
+          </button>
+          <button type="button" className="icon-btn small" aria-label="Next note" aria-keyshortcuts="j" title="Next note (j)" disabled={at === order.length - 1 && (more.next === null || more.busy)} onClick={() => step(1)}>
+            {icons.chevronDown}
+          </button>
+          <span className="stepper-at">
+            {at + 1} / {data && !filtered ? count(data.summary.total) : `${order.length}${data?.next ? '+' : ''}`}
           </span>
-          {filtered && (
-            <button type="button" className="btn quiet small" onClick={() => change(Object.fromEntries(FILTERS.map((name) => [name, null])))}>
-              {icons.close}
-              Clear filters
-            </button>
-          )}
+        </span>
+      )}
+    </>
+  );
+  const note = open && <Reader key={open} noteRef={open} known={notes.find((n) => noteRef(n) === open)} focus={reading} tools={tools} onTag={(tag) => change({ tag })} />;
+
+  return (
+    <div className="browser" data-view={view} data-reading={reading} ref={box}>
+      <Toolbar filter={filter} summary={data?.summary} places={places} view={view} set={change} />
+      {data && data.missing.length > 0 && (
+        <div className="browser-notices">
+          <MissingTeams missing={data.missing} />
         </div>
-        {state.status === 'loading' && <Skeleton label="Loading notes…" />}
-        {state.status === 'error' && <LoadError message={state.message} onRetry={reload} />}
-        {data && notes.length === 0 && (
-          <EmptyState title="No note matches" icon={emoji.search}>
-            Every word must be in the title, the tags or the text. Try fewer words or fewer filters.
-          </EmptyState>
-        )}
-        <div className="days" ref={list} onKeyDown={onKeyDown} aria-busy={busy}>
-          {days.map((d) => (
-            <section key={d.day} aria-label={d.day}>
-              <h2 className="day">{d.day}</h2>
-              <ul className="notes">
-                {d.notes.map((n) => (
-                  <Row key={noteRef(n)} note={n} place={!place} selected={open === noteRef(n)} to={href({ note: noteRef(n) })} words={words} />
-                ))}
-              </ul>
-            </section>
-          ))}
-          {more.error && (
-            <p role="alert" className="error">
-              {more.error}
-            </p>
-          )}
-          {more.next !== null && (
-            <button type="button" className="btn secondary show-more" disabled={more.busy} onClick={() => void more.showMore().then((ok) => ok && setGrown(notes.length))}>
-              {icons.chevronDown}
-              {more.busy ? 'Loading…' : 'Show more'}
-            </button>
-          )}
-        </div>
-      </div>
-      {(wide || reading) && (
-        <div className="browser-note">
-          {open ? (
-            <Reader key={open} noteRef={open} known={notes.find((n) => noteRef(n) === open)} onBack={reading ? () => set({ note: null }) : undefined} onTag={(tag) => change({ tag })} />
+      )}
+      {view === 'board' ? (
+        <div className="panes board-panes">
+          {data ? (
+            <NoteBoard statuses={Object.keys(data.summary.statuses)} filter={filter} filtered={filtered} place={!place} open={chosen} href={(ref) => href({ note: ref })} empty={bare} onEmpty={isBare} />
+          ) : state.status === 'error' ? (
+            <LoadError message={state.message} onRetry={reload} />
           ) : (
-            state.status === 'ready' && <EmptyState title="No note is open" icon={emoji.notes}>Choose one in the list to read it here.</EmptyState>
+            <Skeleton label="Loading notes…" />
+          )}
+          {note && <div className="note-pane over">{note}</div>}
+        </div>
+      ) : (
+        <div className="panes">
+          <div className="list-pane">
+            <div className="list-head">
+              <p className="list-count" role="status">
+                {state.status === 'loading' || busy ? 'Loading notes…' : data && (filtered ? `${count(notes.length)}${data.next ? '+' : ''} of ${count(data.summary.total)} notes` : `${count(data.summary.total)} ${data.summary.total === 1 ? 'note' : 'notes'}`)}
+              </p>
+              {filtered && (
+                <button type="button" className="btn quiet small" onClick={() => change(Object.fromEntries(FILTERS.map((name) => [name, null])))}>
+                  Clear filters
+                </button>
+              )}
+            </div>
+            {state.status === 'loading' && <Skeleton label="Loading notes…" />}
+            {state.status === 'error' && <LoadError message={state.message} onRetry={reload} />}
+            {data && notes.length === 0 && (
+              <EmptyState title="No note matches" icon={icons.search}>
+                Every word must be in the title, the tags or the text. Try fewer words or fewer filters.
+              </EmptyState>
+            )}
+            <div ref={list} onKeyDown={onKeyDown} aria-busy={busy}>
+              {days.map((d) => (
+                <section key={d.day} aria-label={d.day}>
+                  <h2 className="day">{d.day}</h2>
+                  <ul className="notes">
+                    {d.notes.map((n) => (
+                      <Row key={noteRef(n)} note={n} place={!place} selected={open === noteRef(n)} to={href({ note: noteRef(n) })} words={words} />
+                    ))}
+                  </ul>
+                </section>
+              ))}
+              {more.error && (
+                <p role="alert" className="error">
+                  {more.error}
+                </p>
+              )}
+              {more.next !== null && (
+                <button type="button" className="btn secondary show-more" disabled={more.busy} onClick={() => void more.showMore().then((ok) => ok && setGrown(notes.length))}>
+                  {icons.chevronDown}
+                  {more.busy ? 'Loading…' : 'Show more'}
+                </button>
+              )}
+            </div>
+          </div>
+          {(wide || reading) && (
+            <div className="note-pane">
+              {note || (state.status === 'ready' && notes.length > 0 && <EmptyState title="No note is open" icon={icons.notes}>Choose one in the list to read it here.</EmptyState>)}
+            </div>
           )}
         </div>
       )}
