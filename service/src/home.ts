@@ -50,6 +50,8 @@ interface Missing {
 
 interface Source {
   place: Place;
+  /** The repository on the platform, or null for an own project without one. */
+  repository: string | null;
   /** The person's own project, when they sync this repository. */
   project: string | null;
   /** The repository, when the person is in its team sync. */
@@ -85,6 +87,7 @@ async function sources(env: Env, platform: CodePlatform, accountId: string): Pro
   ]);
   return [...projects.results, ...teams.results].map((r) => ({
     place: { id: r.id, name: r.name, avatar: r.owner_id ? platform.avatarUrl(r.owner_id) : null, icon: icon({ project: r.project, repository: r.repository_id }), origin: r.origin },
+    repository: r.repository_id,
     project: r.project,
     team: r.joined ? r.repository_id : null,
   }));
@@ -196,7 +199,7 @@ export async function dashHome(ctx: Ctx, platform: CodePlatform): Promise<Respon
 
 /**
  * GET /v1/dash/notes?in=&by=&q=&kind=&status=&tag=&before=: the notes of everything that the person syncs and of every
- * team they are in, the last written first. `in`: only this repository, `by`: only of this author. `next` is the
+ * team they are in, the last written first. `in`: only this repository, by its id or by that of the own project, `by`: only of this author. `next` is the
  * `before` of the following page, or null at the end. `summary` counts what there is to filter by.
  */
 export async function dashFeed(ctx: Ctx, platform: CodePlatform): Promise<Response> {
@@ -208,7 +211,7 @@ export async function dashFeed(ctx: Ctx, platform: CodePlatform): Promise<Respon
   await shieldReads(ctx.env, accountId);
   const filter: NoteFilter = { ...filterOf(ctx), author: get("by") };
   const place = get("in");
-  const from = (await sources(ctx.env, platform, accountId)).filter((s) => !place || s.place.id === place);
+  const from = (await sources(ctx.env, platform, accountId)).filter((s) => !place || s.place.id === place || s.repository === place);
   // Notes of two lists can have the same time. Then the list that comes first goes first, so a page ends in one place.
   const before = (i: number) => (cursor === undefined ? null : `${at}.${i === +rank ? seq : i < +rank ? 0 : Number.MAX_SAFE_INTEGER}`);
   const missing: Missing[] = [];

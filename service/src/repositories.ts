@@ -6,6 +6,7 @@ import { iconsFor } from "./icons";
 import { note } from "./log";
 import { type CodePlatform, type Permission, PlatformError, type PlatformList } from "./platform";
 import { ANSWERED, frozenAfter, linkProjects } from "./repo-access";
+import { ownProject } from "./team-sync";
 
 /** How long a repository list, and each right in it, may be used. */
 const LIST_TTL_MS = 10 * 60 * 1000;
@@ -202,6 +203,38 @@ export function dashRepositories(ctx: Ctx, platform: CodePlatform): Promise<Resp
 /** POST /v1/dash/repositories/refresh: the same answer, read again from the platform now. */
 export function refreshRepositories(ctx: Ctx, platform: CodePlatform): Promise<Response> {
   return listAnswer(ctx, platform, REFRESH_GAP_MS);
+}
+
+/** True when the person can see this repository: a current right, a membership, or their own project of it. */
+export async function canOpen(env: Env, accountId: string, repositoryId: string): Promise<boolean> {
+  const row = await env.DB.prepare(
+    `SELECT r.id FROM repositories r WHERE r.id = ?1 AND (
+       EXISTS (SELECT 1 FROM repo_access a WHERE a.repository_id = r.id AND a.account_id = ?2 AND a.permission != 'none' AND a.checked_at > COALESCE(r.invalidated_at, 0))
+       OR EXISTS (SELECT 1 FROM memberships m WHERE m.repository_id = r.id AND m.account_id = ?2)
+       OR EXISTS (SELECT 1 FROM projects p WHERE p.repository_id = r.id AND p.owner_type = 'account' AND p.owner_id = ?2 AND p.deleted_at IS NULL)
+     )`,
+  )
+    .bind(repositoryId, accountId)
+    .first<{ id: string }>();
+  return row !== null;
+}
+
+/**
+ * GET /v1/dash/repositories/:id: what a page address names, for the signed-in person. `id` may be a repository,
+ * their own project, or a teammate's project of a repository that they can see. `repository` is null for an own
+ * project without one. `project` is their own project of it, or null.
+ * A missing place and one that the person cannot see both answer 404.
+ */
+export async function dashRepository(ctx: Ctx): Promise<Response> {
+  const { accountId } = await requireSession(ctx);
+  const id = ctx.params.id ?? "";
+  const named = await ctx.env.DB.prepare("SELECT owner_id, repository_id FROM projects WHERE id = ? AND owner_type = 'account' AND deleted_at IS NULL")
+    .bind(id)
+    .first<{ owner_id: string; repository_id: string | null }>();
+  if (named?.owner_id === accountId) return ok({ repository: named.repository_id, project: id });
+  const repository = named ? named.repository_id : id;
+  if (!repository || !(await canOpen(ctx.env, accountId, repository))) throw new ApiError(404, "not_found");
+  return ok({ repository, project: await ownProject(ctx.env, accountId, repository) });
 }
 
 /**

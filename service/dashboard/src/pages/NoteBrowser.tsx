@@ -248,7 +248,7 @@ function useStepKeys(step: (by: 1 | -1) => void) {
  * repository, else those of every repository, which `places` offers as a filter. The address holds every choice, so
  * Back and a link work.
  */
-export function NoteBrowser({ place, places, empty }: { place?: string; places?: Places; empty: ReactNode }) {
+export function NoteBrowser({ place, places, empty, notice }: { place?: string; places?: Places; empty: ReactNode; notice?: ReactNode }) {
   const [params, set, href] = useQuery();
   const wide = useMedia(SPLIT);
   const view = params.get('view') === 'board' ? 'board' : 'list';
@@ -345,6 +345,7 @@ export function NoteBrowser({ place, places, empty }: { place?: string; places?:
   if (data && data.summary.total === 0 && !filtered && !chosen)
     return (
       <div className="body">
+        {notice}
         <MissingTeams missing={data.missing} />
         {empty}
       </div>
@@ -378,9 +379,10 @@ export function NoteBrowser({ place, places, empty }: { place?: string; places?:
   return (
     <div className="browser" data-view={view} data-reading={reading} ref={box}>
       <Toolbar filter={filter} summary={data?.summary} places={places} view={view} set={change} />
-      {data && data.missing.length > 0 && (
+      {(notice || (data && data.missing.length > 0)) && (
         <div className="browser-notices">
-          <MissingTeams missing={data.missing} />
+          {notice}
+          {data && <MissingTeams missing={data.missing} />}
         </div>
       )}
       {view === 'board' ? (

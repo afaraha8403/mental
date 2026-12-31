@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { icons } from '../icons';
 import { useRepositories } from '../repositories';
-import { isSynced, placeId } from '../places';
+import { isSynced, shareId } from '../places';
 import { Link } from '../router';
 import { EmptyState, PageHeader } from '../ui';
 import { NoteBrowser } from './NoteBrowser';
@@ -10,7 +10,7 @@ import { NoteBrowser } from './NoteBrowser';
 export function NotesPage() {
   const { load } = useRepositories();
   const places = useMemo(
-    () => (load.status === 'ready' ? load.data.repositories.filter(isSynced).map((r) => ({ id: placeId(r), name: r.name })) : []),
+    () => (load.status === 'ready' ? load.data.repositories.filter(isSynced).map((r) => ({ id: shareId(r), name: r.name })) : []),
     [load],
   );
   return (

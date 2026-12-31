@@ -486,6 +486,44 @@ describe("GET /v1/dash/repositories", () => {
   });
 });
 
+describe("GET /v1/dash/repositories/:id", () => {
+  it("gives the shared repository of an own project, and of a teammate's project when the person can see that repository", async () => {
+    const ada = await person({ level: "admin" });
+    const adaDevice = await pairDevice(ada.session);
+    const { project: adaProject } = (await call("/v1/projects", { json: { name: "app", kind: "repo", origin: `github.com/${ada.name}` }, bearer: adaDevice.token })).body;
+    const adaList = await list(ada.session);
+    const repository = adaList.repositories[0]!.id;
+    expect(repository).toMatch(/^repo_/);
+
+    const benSession = await signIn();
+    const { login: benLogin } = (await call("/v1/dash/me", { cookie: benSession.cookie })).body.github;
+    gh.setPermission(ada.name, benLogin, "write");
+    await list(benSession);
+
+    const stranger = await signIn();
+    await list(stranger);
+
+    expect((await call(`/v1/dash/repositories/${adaProject.id}`, { cookie: ada.session.cookie })).body).toMatchObject({ repository, project: adaProject.id });
+    expect((await call(`/v1/dash/repositories/${repository}`, { cookie: benSession.cookie })).body).toMatchObject({ repository, project: null });
+    expect((await call(`/v1/dash/repositories/${adaProject.id}`, { cookie: benSession.cookie })).body).toMatchObject({ repository, project: null });
+    expect((await call(`/v1/dash/repositories/${adaProject.id}`, { cookie: stranger.cookie })).status).toBe(404);
+    expect((await call("/v1/dash/repositories/prj_missing", { cookie: ada.session.cookie })).status).toBe(404);
+    expect((await call(`/v1/dash/repositories/${repository}`, { cookie: stranger.cookie })).status).toBe(404);
+  });
+
+  it("still finds the own notes behind a repository address after the person lost the repository", async () => {
+    const ada = await person({ level: "admin" });
+    const device = await pairDevice(ada.session);
+    const { project } = (await call("/v1/projects", { json: { name: "app", kind: "repo", origin: `github.com/${ada.name}` }, bearer: device.token })).body;
+    const repository = (await list(ada.session)).repositories[0]!.id!;
+    gh.setPermission(ada.name, ada.login, "none");
+    await refresh(ada.session);
+    expect((await list(ada.session)).repositories).toMatchObject([{ id: null, project: { id: project.id } }]);
+
+    expect((await call(`/v1/dash/repositories/${repository}`, { cookie: ada.session.cookie })).body).toMatchObject({ repository, project: project.id });
+  });
+});
+
 describe("GET /v1/dash/repositories/install", () => {
   const target = async (s: Session, project?: string, e = env) =>
     new URL((await call(`/v1/dash/repositories/install${project ? `?project=${project}` : ""}`, { cookie: s.cookie, env: e })).headers.get("Location")!);

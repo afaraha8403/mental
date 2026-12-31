@@ -61,7 +61,7 @@ describe("GET /auth/github/start", () => {
   });
 
   it("stores only an allowed return path", async () => {
-    for (const bad of ["//evil.com", "https://evil.com", "/\\evil", "/settings/../x", "/projects", "/repositories/repo_a/../x", "/repositories/repo_a/plan?x=1", "/repositories//evil.com"]) {
+    for (const bad of ["//evil.com", "https://evil.com", "/\\evil", "/settings/../x", "/projects", "/repositories/repo_a/../x", "/repositories//evil.com", "/repositories/repo_a/people", "/repositories/repo_a?x=//evil.com", "/repositories/repo_a?x=a b", "/repositories/repo_a?x=\r\nSet-Cookie:a=1", `/notes?q=${"a".repeat(3000)}`, "/notes/../x"]) {
       const login = `rt-${unique()}`;
       gh.addUser({ login, email: `${login}@example.com` });
       const { cb } = await viaGitHub(login, { returnTo: bad });
@@ -69,8 +69,9 @@ describe("GET /auth/github/start", () => {
     }
   });
 
-  it("returns to the page of a repository", async () => {
-    for (const good of ["/repositories/repo_abc", "/repositories/prj_abc/settings"]) {
+  it("returns to the page that a link named, with its tab and its query", async () => {
+    const note = "?note=team%3Arepo_abc%3Aacc_abc%3Anotes%2Fa+b.md";
+    for (const good of ["/repositories/repo_abc", "/repositories/prj_abc/settings", "/repositories/repo_abc/notes?view=board", `/repositories/repo_abc/notes${note}`, "/notes?kind=decision%2Chop&q=a:b"]) {
       const login = `rt-${unique()}`;
       gh.addUser({ login, email: `${login}@example.com` });
       expect((await viaGitHub(login, { returnTo: good })).cb.headers.get("Location")).toBe(good);

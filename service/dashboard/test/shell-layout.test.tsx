@@ -37,6 +37,7 @@ describe('navigation', () => {
   it('marks where the person is in both rows, and keeps the skip link and main landmark', async () => {
     mockApi(signedIn);
     renderAt(`/repositories/${PROJECTS[0]!.id}/settings`);
+    await waitFor(() => expect(window.location.pathname).toBe(`/repositories/${REPOSITORIES[0]!.id}/settings`));
     const nav = await screen.findByRole('navigation', { name: 'Main' });
     expect(within(nav).getByRole('link', { name: 'Repositories' })).toHaveAttribute('aria-current', 'true');
     expect(within(nav).getByRole('link', { name: 'Devices' })).not.toHaveAttribute('aria-current');

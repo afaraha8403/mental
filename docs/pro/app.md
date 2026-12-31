@@ -81,7 +81,7 @@ The address of the page holds your search, your filters and the open note. You c
 
 ### Use a note somewhere else
 
-- **Copy link** copies the address of the note. A teammate can open it only when the note is in a team sync that they joined.
+- **Copy link** copies the address of the note. It gives nobody new access: a teammate reads the note only when you share it with the team and they joined the team sync. Before they join, the page asks them to.
 - **Copy for agent** copies the note as text, with its repository, author, next step and files. Paste it into your coding agent to go on from there.
 
 ### Answer an open item
@@ -134,7 +134,7 @@ A person whom an admin removed from team sync sees no team sync badge on that ro
 
 ## Inside a repository
 
-Click a repository such as `acme/shop` to open its five tabs: **Overview**, **Notes**, **Team**, **Plan** and **Settings**.
+Click a repository such as `acme/shop` to open its five tabs: **Overview**, **Notes**, **Team**, **Plan** and **Settings**. The address uses the repository, so you can send it to a teammate. It opens the same tab and view, after sign-in if needed, with what they can see: their own notes, and the team's notes after they join the team sync.
 
 The button next to the name opens the code on GitHub, or on the service where it is.
 

@@ -3,6 +3,7 @@ import { ApiError, ok } from "./http";
 import { type NoteRow, noteText } from "./note-text";
 import type { CodePlatform } from "./platform";
 import { ownedProject } from "./projects";
+import { canOpen } from "./repositories";
 import { refused, type TeamAction, teamAccess } from "./repo-access";
 import { liveSpace, shareNotes, spaceStub } from "./spaces";
 import type { ListedNote, NoteFilter } from "./sync-space";
@@ -122,6 +123,35 @@ export async function dashNote(ctx: Ctx): Promise<Response> {
   if (!found) throw noNote();
   const [note] = await (await sharingOf(ctx.env, accountId, project.id)).rows([found.note]);
   return ok({ note, ...noteText(note.kind, found.body) });
+}
+
+/**
+ * GET /v1/dash/projects/:id/note/team?key=: where a teammate reads a note that a link names in its author's own
+ * list. Only a note that the team space holds has such a place, so a link gives nobody a note that was not shared.
+ *
+ * @throws 404 `not_found` also for a person who cannot see the repository, and `team_<reason>` for one who can
+ * but may not read its team notes now.
+ */
+export async function dashSharedNote(ctx: Ctx, platform: CodePlatform): Promise<Response> {
+  const { accountId } = await requireSession(ctx);
+  await shieldReads(ctx.env, accountId);
+  const key = keyOf(ctx);
+  const project = await ctx.env.DB.prepare("SELECT owner_id, repository_id FROM projects WHERE id = ? AND owner_type = 'account' AND deleted_at IS NULL")
+    .bind(ctx.params.id)
+    .first<{ owner_id: string; repository_id: string | null }>();
+  // Their own notes open from their own list, so one that is not there has no other place for them.
+  if (!project?.repository_id || project.owner_id === accountId || !(await canOpen(ctx.env, accountId, project.repository_id))) throw noNote();
+  const a = await teamAccess(ctx.env, platform, accountId, project.repository_id, "read");
+  // The repository goes with the answer, so the page can lead to its Team tab.
+  if (a.allowed === false && a.reason === "not_joined") {
+    throw new ApiError(403, "team_not_joined", "Join the team sync of this repository to read this note", { repository: project.repository_id });
+  }
+  if (!a.allowed) throw refused(a.reason, a.url);
+  // The team copy of a journal entry can have another key, which only the space of its author knows.
+  const own = await liveSpace(spaceStub(ctx.env, ctx.params.id!).noteWithText(project.owner_id, key));
+  const teamKey = own?.note.team_key ?? key;
+  if (!(await teamSpace(ctx.env, project.repository_id, a.spaceGeneration).noteWithText(project.owner_id, teamKey))) throw noNote();
+  return ok({ repository: project.repository_id, author: project.owner_id, key: teamKey });
 }
 
 async function access(ctx: Ctx, platform: CodePlatform, action: TeamAction) {

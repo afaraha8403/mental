@@ -1527,6 +1527,91 @@ describe("Mental Pro team sync end to end", { concurrency: false }, () => {
     for (const key of [old, fresh]) assert.equal(readFileSync(join(second.bundle, key), "utf8"), readFileSync(join(store, key), "utf8"), key);
     await noa.ctx.close();
   });
+
+  test("43. a pasted address opens for a teammate with what they can see, and gives nobody a note that was not shared", async () => {
+    const owner = `link-${rid}`;
+    const name = `${owner}/app`;
+    server.github.fake.addRepo({ owner, name: "app" });
+    server.github.fake.install(owner);
+    const kim = await person(name, "tskim", "admin");
+    const lee = await person(name, "tslee", "write");
+    server.grantRepo(name);
+    await pair(kim.h, kim.page, "kim-laptop");
+    await write(kim, "decide", "Before the team");
+    await sync(kim.h);
+
+    await kim.page.goto(`${base()}/repositories`);
+    await kim.page.getByRole("main").getByRole("link", { name: named(name) }).first().click();
+    await kim.page.getByRole("tab", { name: "Team" }).click();
+    const repository = kim.page.url().replace(/\/team$/, "");
+    assert.match(repository, /\/repositories\/repo_\w+$/, "the address names the repository, which is the same for everyone");
+    await click(kim, "Turn on team sync");
+    await tab(kim).getByText(/Nobody has joined yet/).waitFor();
+    await click(kim, "Join team sync");
+    await tab(kim).getByText(/You joined/).first().waitFor();
+    await sync(kim.h);
+    await write(kim, "decide", "For the team");
+    await journal(kim.h, "Journal for the team");
+    await sync(kim.h);
+
+    // What Kim can send: the address of the board, of an open note, and the one that Copy link gives.
+    const board = `${repository}/notes?view=board`;
+    const reader = (page) => page.getByRole("article", { name: "Note" });
+    const addressOf = async (title) => {
+      await kim.page.getByRole("link", { name: new RegExp(title) }).click();
+      await reader(kim.page).getByRole("heading", { name: title }).waitFor();
+      return kim.page.url();
+    };
+    await kim.page.goto(`${repository}/notes`);
+    const unshared = await addressOf("Before the team");
+    const journalEntry = await addressOf("Journal for the team");
+    const shared = await addressOf("For the team");
+    await kim.ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base() });
+    await reader(kim.page).getByRole("button", { name: "Copy link" }).click();
+    const copied = await kim.page.evaluate(() => navigator.clipboard.readText());
+    assert.match(copied, /\/repositories\/repo_\w+\/notes\?note=own%3Aprj_/);
+
+    /** Opens `url` in a browser that is not signed in, and signs in as `login`. */
+    const paste = async (url, login) => {
+      const ctx = await browser.newContext();
+      const page = await ctx.newPage();
+      await page.goto(url);
+      await continueWithGitHub(page, login);
+      await page.getByRole("navigation", { name: "Main" }).waitFor();
+      return { ctx, page };
+    };
+    const mate = await paste(board, lee.login);
+    assert.equal(mate.page.url(), board, "sign-in returns to the same tab and view");
+    await mate.page.getByText(/Until you join/).waitFor();
+
+    await mate.page.goto(shared);
+    await mate.page.getByRole("heading", { name: "Join the team sync first" }).waitFor();
+    await axeCheck(mate.page, "a note link before joining");
+    await reader(mate.page).getByRole("link", { name: "Join on the Team tab" }).click();
+    await click(mate, "Join team sync");
+    await tab(mate).getByText(/You joined/).first().waitFor();
+
+    for (const [url, title] of [[shared, "For the team"], [copied, "For the team"], [journalEntry, "Journal for the team"]]) {
+      await mate.page.goto(url);
+      await reader(mate.page).getByRole("heading", { name: title }).waitFor();
+      assert.match(new URL(mate.page.url()).searchParams.get("note"), /^team:repo_/, `${title}: the team copy`);
+    }
+    await mate.page.goto(unshared);
+    await mate.page.getByRole("heading", { name: "You cannot open this note" }).waitFor();
+    assert.doesNotMatch(await mate.page.getByRole("main").innerText(), /Before the team/);
+    await axeCheck(mate.page, "a link to a note that was not shared");
+
+    // A link that was sent before this has the id of the sender's own project.
+    const project = /own%3A(prj_\w+)/.exec(copied)[1];
+    await mate.page.goto(`${base()}/repositories/${project}/notes?view=board`);
+    await mate.page.waitForURL(board);
+
+    const email = uniq("tsnone");
+    const stranger = await paste(shared, gitHubUser(email).login);
+    await stranger.page.getByRole("heading", { name: "Repository not in your list" }).waitFor();
+    assert.doesNotMatch(await stranger.page.getByRole("main").innerText(), /For the team/);
+    for (const p of [kim, lee, mate, stranger]) await p.ctx.close();
+  });
 });
 
 describe("Mental Pro mail end to end", { concurrency: false }, () => {

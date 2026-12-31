@@ -135,6 +135,43 @@ const stored = (id: string, space = 1) =>
 const live = async (id: string) => (await stored(id)).filter((r) => !r.deleted).map((r) => r.key);
 const outbox = (p: Person) => runInDurableObject(p.own, (_: SyncSpace, s) => s.storage.sql.exec("SELECT key, withdraw, refused FROM outbox ORDER BY seq").toArray());
 
+describe("a link to a note in its author's own list", () => {
+  const doc = (title: string) => `---\ntitle: ${title}\ntimestamp: 2026-03-02T10:00:00.000Z\n---\n`;
+  const where = (reader: Person, author: Person, key: string) => call(`/v1/dash/projects/${author.project}/note/team?key=${encodeURIComponent(key)}`, { cookie: reader.session.cookie });
+
+  it("leads a teammate to the team copy, and to nothing that the author did not share", async () => {
+    const { id, ada, ben } = await pair();
+    await ada.note("notes/a.md", doc("A"), { join: 1 });
+    await ada.note("notes/p.md", doc("P"), { join: 1, visibility: "private" });
+
+    const shared = (await where(ben, ada, "notes/a.md")).body;
+    expect(shared).toMatchObject({ repository: id, key: "notes/a.md" });
+    const read = await call(`/v1/dash/repositories/${id}/team/note?author=${shared.author}&key=notes%2Fa.md`, { cookie: ben.session.cookie });
+    expect(read.body.note).toMatchObject({ title: "A" });
+    for (const key of ["notes/p.md", "notes/none.md"]) expect((await where(ben, ada, key)).status).toBe(404);
+
+    // The team gets a journal entry without its thread link, so under another key.
+    const hop = await ada.hop(`2026-12-26\n10:00 Work\nRef: ${THREAD}\nDone.`, { join: 1 });
+    const entry = (await where(ben, ada, hop.key)).body;
+    expect(entry.key).not.toBe(hop.key);
+    const text = await call(`/v1/dash/repositories/${id}/team/note?author=${entry.author}&key=${entry.key}`, { cookie: ben.session.cookie });
+    expect(text.status).toBe(200);
+  });
+
+  it("asks a person who did not join to join, and tells a stranger nothing", async () => {
+    const { ada, ben } = await pair({ join: false });
+    await ada.act("on");
+    await ada.act("join");
+    await ada.note("notes/a.md", doc("A"), { join: 1 });
+    expect((await where(ben, ada, "notes/a.md")).body.error).toMatchObject({ code: "team_not_joined", repository: ben.team });
+    expect((await where(ben, ben, "notes/none.md")).status).toBe(404);
+
+    const stranger = await signIn();
+    const refused = await call(`/v1/dash/projects/${ada.project}/note/team?key=notes%2Fa.md`, { cookie: stranger.cookie });
+    expect(refused.status).toBe(404);
+  });
+});
+
 describe("what is shared", () => {
   it("comes with the names of the people who wrote it", async () => {
     const { id, ada, ben } = await pair();

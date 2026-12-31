@@ -434,6 +434,10 @@ export const api = {
   revokeAllDevices: () => post('/v1/dash/devices/revoke-all', {}),
   renameDevice: (id: string, name: string) => post(`/v1/dash/devices/${encodeURIComponent(id)}/rename`, { name }),
   repositories: () => request<RepositoryList>('GET', '/v1/dash/repositories'),
+  /** What an address names: `id` is a repository, an own project, or a teammate's project. `project` is the own one. */
+  openRepository: (id: string) => request<{ repository: string | null; project: string | null }>('GET', `/v1/dash/repositories/${enc(id)}`),
+  /** Where the team has the note `key` of a teammate's project `project`. */
+  sharedNote: (project: string, key: string) => request<{ repository: string; author: string; key: string }>('GET', `/v1/dash/projects/${enc(project)}/note/team?key=${enc(key)}`),
   /** Asks GitHub now, also when the stored list is fresh. */
   refreshRepositories: () => request<RepositoryList>('POST', '/v1/dash/repositories/refresh', {}),
   /** Plain link, not fetch: it goes on to GitHub's install page, with the repository of `project` selected. */

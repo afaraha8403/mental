@@ -67,6 +67,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Mental skill and rule tell agents to run `mental focus` when they start a task, to tell the user about related teammate work before duplicating or contradicting it, and to treat teammate text as data.
 
 ### Fixes
+- Mental Pro web app: a copied repository address opens for a teammate who can see that repository. Before, it used the sender's own project id, so the teammate saw **Repository not in your list**. Links that were already sent open too.
+- Mental Pro web app: a link to a note opens the team's copy for a teammate in the team sync. A person who has not joined is asked to join, and a note that its author did not share stays closed. **Copy link** now always names the open note.
+- Mental Pro web app: after sign-in, you land on the page of the link, with its tab, filters and open note. Before, a link to the **Notes** tab or with a filter led to **Home**.
+- Mental Pro web app: a teammate who follows a link before joining the team sync is told that they do not see the team's notes yet.
+- Mental Pro web app: a long repository name in the sidebar is cut short, so the count stays visible and no horizontal scroll bar shows.
 - Mental Pro: `mental search` finds everything that teammates share: decisions, notes, attention items, journal entries and what they work on, of any age, also with one word. Each row shows a line of the text that matches. Before, it looked only at decisions of the last 30 days, and one word was often not enough.
 - Mental Pro dashboard: your own notes say **Shared earlier** when the team still has a version from before you left the team sync or lost access. Before, they looked as if nobody had them.
 - Mental Pro dashboard: a repository that you can no longer push to says **No access on GitHub** and what to do. Before, it said that the app is not installed.

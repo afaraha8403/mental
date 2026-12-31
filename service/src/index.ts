@@ -13,9 +13,9 @@ import { isDevMode, readOutbox } from "./mail";
 import { github } from "./platform-github";
 import { dashFeed, dashHome } from "./home";
 import { dashIcon, putIcon } from "./icons";
-import { dashNote, dashNotes, dashShare, teamNote } from "./notes";
+import { dashNote, dashNotes, dashShare, dashSharedNote, teamNote } from "./notes";
 import * as projects from "./projects";
-import { dashRepositories, installApp, refreshRepositories } from "./repositories";
+import { dashRepositories, dashRepository, installApp, refreshRepositories } from "./repositories";
 import { rotate } from "./rotation";
 import { finishSignIn, startSignIn } from "./sign-in";
 import * as spaces from "./spaces";
@@ -52,6 +52,7 @@ const ROUTES: Route[] = [
   { method: "GET", pattern: "/v1/dash/repositories", handler: (ctx) => dashRepositories(ctx, github(ctx.env)) },
   { method: "POST", pattern: "/v1/dash/repositories/refresh", handler: (ctx) => refreshRepositories(ctx, github(ctx.env)) },
   { method: "GET", pattern: "/v1/dash/repositories/install", handler: (ctx) => installApp(ctx, github(ctx.env)) },
+  { method: "GET", pattern: "/v1/dash/repositories/:id", handler: dashRepository },
   { method: "GET", pattern: "/v1/dash/repositories/:id/team", handler: (ctx) => teamSync.teamState(ctx, github(ctx.env)) },
   { method: "GET", pattern: "/v1/dash/repositories/:id/team/note", handler: (ctx) => teamNote(ctx, github(ctx.env)) },
   { method: "POST", pattern: "/v1/dash/repositories/:id/team/share", handler: (ctx) => dashShare(ctx, github(ctx.env)) },
@@ -64,6 +65,7 @@ const ROUTES: Route[] = [
   { method: "POST", pattern: "/v1/dash/repositories/:id/team/people/:acc/let-back", handler: (ctx) => teamSync.letBack(ctx, github(ctx.env)) },
   { method: "GET", pattern: "/v1/dash/projects/:id/notes", handler: dashNotes },
   { method: "GET", pattern: "/v1/dash/projects/:id/note", handler: dashNote },
+  { method: "GET", pattern: "/v1/dash/projects/:id/note/team", handler: (ctx) => dashSharedNote(ctx, github(ctx.env)) },
   { method: "GET", pattern: "/v1/dash/projects/:id/icon", handler: dashIcon },
   { method: "POST", pattern: "/v1/dash/projects/:id/delete", handler: projects.dashDeleteProject },
   { method: "GET", pattern: "/v1/dash/export", handler: dashExport },
