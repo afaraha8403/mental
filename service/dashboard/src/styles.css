@@ -545,6 +545,8 @@ main {
   .nav ul,
   .places-nav ul {
     display: grid;
+    /* An auto column grows to the whole of a long name, and pushes the count out of the sidebar. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 1px;
   }
   .nav a,

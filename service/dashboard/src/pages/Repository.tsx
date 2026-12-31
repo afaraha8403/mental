@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from 'react';
-import { api, ApiError, type Me, type Repository } from '../api';
+import { api, ApiError, type Me, type Repository, type RepositoryList } from '../api';
 import { formatDate, useAction, useLoad } from '../hooks';
 import { hostOf, icons } from '../icons';
 import { RepoPicture } from '../people';
-import { isSynced, placeId } from '../places';
+import { isSynced, placeId, shareId } from '../places';
 import { useRepositories } from '../repositories';
 import { Link, Redirect, useRouter } from '../router';
 import { CopyBlock, EmptyState, LoadError, Notice, PageHeader, Section, Skeleton } from '../ui';
@@ -42,11 +42,21 @@ function FirstSync() {
   );
 }
 
+/** Who follows a link from a teammate must not take the own notes, or none, for the ones of the teammate. */
+function JoinTeam({ repository: r }: { repository: Repository }) {
+  return (
+    <Notice>
+      Team sync is on for this repository. Until you join, you do not see what your teammates share. <Link to={`/repositories/${r.id}/team`}>Join on the Team tab</Link>
+    </Notice>
+  );
+}
+
 /** The own notes, with those of the team for someone in the team sync. */
 function NotesTab({ repository: r }: { repository: Repository }) {
   return (
     <NoteBrowser
       place={placeId(r)}
+      notice={r.team === 'on' && <JoinTeam repository={r} />}
       empty={
         <EmptyState title="No notes here yet" icon={icons.notes}>
           {r.team === 'joined' ? 'What you or a teammate writes in this repository shows up here after the next sync.' : 'Notes that you write with Mental in this repository show up here after the next sync.'}
@@ -178,13 +188,80 @@ function SettingsTab({ repository: r, onChecked }: { repository: Repository; onC
   );
 }
 
+/** The line of the list that an address names. A repository wins over a second project that was once in its team. */
+const listed = (repositories: Repository[], id: string) =>
+  repositories.find((r) => r.project?.id === id) ?? repositories.find((r) => r.id === id) ?? repositories.find((r) => r.take_back === id);
+
+/** The address of one tab of a repository. */
+function tabAddress(id: string, tab: TabId, search: string) {
+  const path = REPOSITORY_TABS.find((t) => t.id === tab)!.path;
+  return `/repositories/${encodeURIComponent(id)}${path ? `/${path}` : ''}${search}`;
+}
+
+/** An address that no line of the list has: it can still name one, by the project of a teammate or by a repository that left. */
+function UnknownRepository({ id, tab, list, path, crumb }: { id: string; tab: TabId; list: RepositoryList; path: string; crumb: ReactNode }) {
+  const { search } = useRouter();
+  const { refresh } = useRepositories();
+  const check = useAction();
+  const [open, reload] = useLoad(async () => {
+    try {
+      return await api.openRepository(id);
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 404 || e.status === 403)) return null;
+      throw e;
+    }
+  }, 'We could not open this repository.');
+  if (open.status === 'loading')
+    return (
+      <div className="page">
+        <PageHeader title="Repository" crumb={crumb} />
+        <div className="body">
+          <Skeleton label="Loading repository…" />
+        </div>
+      </div>
+    );
+  if (open.status === 'error')
+    return (
+      <div className="page">
+        <PageHeader title="Repository" crumb={crumb} />
+        <div className="body">
+          <LoadError message={open.message} onRetry={reload} />
+        </div>
+      </div>
+    );
+  const { repository, project } = open.data ?? { repository: null, project: null };
+  const found = (repository ? listed(list.repositories, repository) : undefined) ?? (project ? listed(list.repositories, project) : undefined);
+  if (found) return <Redirect to={tabAddress(shareId(found), tab, search)} />;
+  return (
+    <div className="page">
+      <PageHeader title="Repository not in your list" crumb={crumb} />
+      <div className="body">
+        <ListProblems list={list} returnTo={path} />
+        <p>You have no access to it on GitHub, the Mental app is not installed on it, or the address is wrong. Notes that you synced stay in your list.</p>
+        <p>Did someone send you this link? Ask them to check that you can reach the repository on GitHub. Then check again.</p>
+        <div className="actions">
+          <button type="button" className="btn secondary" disabled={check.busy} onClick={() => void check.run(refresh, 'We could not ask GitHub. Try again.')}>
+            {icons.refresh}
+            {check.busy ? 'Checking…' : 'Check again'}
+          </button>
+        </div>
+        {check.error && (
+          <p role="alert" className="error">
+            {check.error}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** One repository: the notes, the team sync, the plan, and settings. `id` is that of the own project or of the repository. */
 export function RepositoryPage({ id, tab, me }: { id: string; tab: TabId; me: Me }) {
   const { path, search, navigate } = useRouter();
   const { load, reload, refresh } = useRepositories();
   const crumb = <Link to="/repositories">Repositories</Link>;
   const base = `/repositories/${encodeURIComponent(id)}`;
-  const repository = load.status === 'ready' ? load.data.repositories.find((r) => r.project?.id === id || r.id === id || r.take_back === id) : undefined;
+  const repository = load.status === 'ready' ? listed(load.data.repositories, id) : undefined;
 
   // The notes had this address before the overview did, and people keep links to a note or a search.
   if (tab === 'overview' && /[?&](?:q|kind|status|tag|by|note)=/.test(search)) return <Redirect to={`${base}/notes${search}`} />;
@@ -195,16 +272,8 @@ export function RepositoryPage({ id, tab, me }: { id: string; tab: TabId; me: Me
         <div className="body">{load.status === 'loading' ? <Skeleton label="Loading repository…" /> : <LoadError message={load.message} onRetry={reload} />}</div>
       </div>
     );
-  if (!repository)
-    return (
-      <div className="page">
-        <PageHeader title="Repository not in your list" crumb={crumb} />
-        <div className="body">
-          <ListProblems list={load.data} returnTo={path} />
-          <p>Your access on GitHub ended, the Mental app was removed from it, or the address is wrong. Notes that you synced stay in your list.</p>
-        </div>
-      </div>
-    );
+  if (!repository) return <UnknownRepository id={id} tab={tab} list={load.data} path={path} crumb={crumb} />;
+  if (shareId(repository) !== id) return <Redirect to={tabAddress(shareId(repository), tab, search)} />;
 
   const host = hostOf(repository.origin);
   const problems = <ListProblems list={load.data} returnTo={path} owner={repository.name.split('/')[0]} />;
@@ -221,9 +290,16 @@ export function RepositoryPage({ id, tab, me }: { id: string; tab: TabId; me: Me
       {content}
     </div>
   );
+  const none = (
+    <>
+      {repository.team === 'on' && <JoinTeam repository={repository} />}
+      <FirstSync />
+    </>
+  );
   const panel = {
-    overview: body(has ? <RepositoryOverview key={placeId(repository)} repository={repository} base={base} /> : <FirstSync />, !has),
-    notes: has ? <NotesTab repository={repository} /> : body(<FirstSync />),
+    overview: body(has ? <RepositoryOverview key={placeId(repository)} repository={repository} base={base} /> : none, !has),
+    // A link to a note opens it also for a person who has none here: a teammate's, or the reason why not.
+    notes: has || new URLSearchParams(search).has('note') ? <NotesTab repository={repository} /> : body(none),
     team: body(<TeamTab key={repository.id} repository={repository} install={<AppState repository={repository} onChecked={refresh} />} onChange={reload} />),
     plan: body(<PlanTab repository={repository} me={me} />),
     settings: body(<SettingsTab repository={repository} onChecked={refresh} />),

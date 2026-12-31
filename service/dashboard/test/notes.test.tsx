@@ -136,7 +136,7 @@ describe('Notes page on a wide screen', () => {
     renderAt('/notes');
     expect(await screen.findByText('Words of Ben')).toBeInTheDocument();
     await userEvent.click(screen.getByText('Gone'));
-    expect(await screen.findByRole('heading', { name: 'This note is not here any more' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'You cannot open this note' })).toBeInTheDocument();
   });
 });
 
@@ -264,7 +264,7 @@ describe('the overview of a repository', () => {
   it('sends an old link to a filtered list or a note on to the Notes tab', async () => {
     mockApi({ ...signedIn, [`GET /v1/dash/notes?kind=hop&in=${PROJECT}`]: feed([hop]) });
     renderAt(`/repositories/${PROJECT}?kind=hop`);
-    await waitFor(() => expect(window.location.pathname + window.location.search).toBe(`/repositories/${PROJECT}/notes?kind=hop`));
+    await waitFor(() => expect(window.location.pathname + window.location.search).toBe(`/repositories/${REPO.id}/notes?kind=hop`));
     expect(await screen.findByText('Moved the handler')).toBeInTheDocument();
   });
 });
@@ -326,6 +326,50 @@ describe('an open note', () => {
     const reader = within(await screen.findByRole('article', { name: 'Note' }));
     expect(await reader.findByRole('link', { name: /mental/ })).toHaveAttribute('href', `/repositories/${PROJECT}`);
     expect(reader.getByText('You')).toBeInTheDocument();
+  });
+});
+
+describe('a link to a note of a teammate', () => {
+  beforeEach(() => stubMedia(true));
+  const theirs = 'prj_cccccccccccccccccccc';
+  const at = `/notes?note=${encodeURIComponent(`own:${theirs}:q`)}`;
+  const link = (shared: { status: number; body: object }) => ({
+    ...signedIn,
+    'GET /v1/dash/notes': feed([feedNote('a')]),
+    [`GET /v1/dash/projects/${theirs}/note?key=q`]: fail(403, 'forbidden'),
+    [`GET /v1/dash/projects/${theirs}/note/team?key=q`]: shared,
+  });
+  const reader = async () => within(await screen.findByRole('article', { name: 'Note' }));
+
+  it('opens the copy that the team has', async () => {
+    mockApi({
+      ...link(ok({ repository: REPO.id, author: BEN.id, key: 'q' })),
+      [`GET /v1/dash/repositories/${REPO.id}/team/note?author=${BEN.id}&key=q`]: full(feedNote('q', { author: BEN })),
+    });
+    renderAt(at);
+    expect(await screen.findByText('text')).toBeInTheDocument();
+    expect(new URLSearchParams(window.location.search).get('note')).toBe(`team:${REPO.id}:${BEN.id}:q`);
+    expect((await reader()).getByText('ben')).toBeInTheDocument();
+  });
+
+  it('asks to join the team sync first', async () => {
+    mockApi(link({ status: 403, body: { ok: false, error: { code: 'team_not_joined', message: 'join', repository: REPO.id } } }));
+    renderAt(at);
+    expect(await (await reader()).findByRole('link', { name: 'Join on the Team tab' })).toHaveAttribute('href', `/repositories/${REPO.id}/team`);
+  });
+
+  it('says that a note which was not shared is private or gone', async () => {
+    mockApi(link(fail(404, 'not_found')));
+    renderAt(at);
+    expect(await (await reader()).findByRole('heading', { name: 'You cannot open this note' })).toBeInTheDocument();
+  });
+
+  it('is copied with the note and its repository, also when the address does not name them', async () => {
+    const written = stubClipboard();
+    mockApi({ ...signedIn, 'GET /v1/dash/notes': feed([feedNote('a')]), ...own('a', feedNote('a')) });
+    renderAt('/notes');
+    await userEvent.click(await (await reader()).findByRole('button', { name: 'Copy link' }));
+    expect(written).toHaveBeenCalledWith(`${window.location.origin}/repositories/${REPO.id}/notes?note=${encodeURIComponent(`own:${PROJECT}:a`)}`);
   });
 });
 

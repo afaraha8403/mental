@@ -19,7 +19,7 @@ describe('Repositories page', () => {
     renderAt('/repositories');
     const links = await rows();
     expect(links.map((l) => l.textContent)).toEqual([expect.stringMatching(/balacode\/mental.*Title aYou, .*1 Notes, .*1 new this week$/), 'AGitHub: acme/app']);
-    expect(links.map((l) => l.getAttribute('href'))).toEqual([`/repositories/${PROJECT}`, `/repositories/${REPO.id}`]);
+    expect(links.map((l) => l.getAttribute('href'))).toEqual([`/repositories/${REPOSITORIES[0]!.id}`, `/repositories/${REPO.id}`]);
     expect(screen.getByRole('link', { name: 'Add repositories' })).toHaveAttribute('href', '/v1/dash/repositories/install');
   });
 
@@ -199,7 +199,7 @@ describe('Repository page', () => {
   });
 
   it('explains a repository that is not in the list, and does not know other addresses', async () => {
-    mockApi(signedIn);
+    mockApi({ ...signedIn, 'GET /v1/dash/repositories/repo_gone': fail(404, 'not_found') });
     const { unmount } = renderAt('/repositories/repo_gone');
     expect(await screen.findByRole('heading', { name: 'Repository not in your list' })).toBeInTheDocument();
     unmount();
@@ -207,8 +207,73 @@ describe('Repository page', () => {
     expect(await screen.findByRole('heading', { name: 'Page not found' })).toBeInTheDocument();
   });
 
+  it('opens a copied project address as the shared repository, also when the project belongs to a teammate', async () => {
+    mockApi({
+      ...signedIn,
+      [`GET /v1/dash/notes?in=${PROJECT}`]: ok({ notes: [], next: null, missing: [], summary: { total: 0, kinds: {}, statuses: {}, tags: [], people: [] } }),
+    });
+    const { unmount } = renderAt(`/repositories/${PROJECT}/notes?view=board`);
+    expect(await screen.findByRole('heading', { name: REPOSITORIES[0]!.name })).toBeInTheDocument();
+    await waitFor(() => expect(window.location.pathname + window.location.search).toBe(`/repositories/${REPOSITORIES[0]!.id}/notes?view=board`));
+    unmount();
+
+    mockApi({
+      ...signedIn,
+      'GET /v1/dash/repositories/prj_of_a_teammate': ok({ repository: REPOSITORIES[0]!.id, project: PROJECT }),
+      [`GET /v1/dash/notes?in=${PROJECT}`]: ok({ notes: [], next: null, missing: [], summary: { total: 0, kinds: {}, statuses: {}, tags: [], people: [] } }),
+    });
+    renderAt('/repositories/prj_of_a_teammate/notes?view=board');
+    expect(await screen.findByRole('heading', { name: REPOSITORIES[0]!.name })).toBeInTheDocument();
+    await waitFor(() => expect(window.location.pathname + window.location.search).toBe(`/repositories/${REPOSITORIES[0]!.id}/notes?view=board`));
+  });
+
+  it('opens the own notes for a repository address when the repository left the list', async () => {
+    const lost = { ...REPOSITORIES[0]!, id: null, permission: null, app: 'not_installed' };
+    mockApi({
+      ...signedIn,
+      'GET /v1/dash/repositories': repositoryList([lost]),
+      'GET /v1/dash/repositories/repo_kept_in_a_bookmark': ok({ repository: 'repo_kept_in_a_bookmark', project: PROJECT }),
+    });
+    renderAt('/repositories/repo_kept_in_a_bookmark/notes');
+    await waitFor(() => expect(window.location.pathname).toBe(`/repositories/${PROJECT}/notes`));
+    expect(await screen.findByRole('heading', { name: lost.name })).toBeInTheDocument();
+  });
+
+  it('asks GitHub again for a person who was just given access', async () => {
+    mockApi({
+      ...signedIn,
+      'GET /v1/dash/repositories': repositoryList([]),
+      [`GET /v1/dash/repositories/${REPO.id}`]: fail(404, 'not_found'),
+      'POST /v1/dash/repositories/refresh': repositoryList([REPO]),
+    });
+    renderAt(`/repositories/${REPO.id}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Check again' }));
+    expect(await screen.findByRole('heading', { name: REPO.name })).toBeInTheDocument();
+  });
+
+  it('says that only the own notes show to a person who did not join the team sync', async () => {
+    mockApi({
+      ...withRepo({ team: 'on' }),
+      [`GET /v1/dash/notes?in=${REPO.id}`]: ok({ notes: [], next: null, missing: [], summary: { total: 0, kinds: {}, statuses: {}, tags: [], people: [] } }),
+    });
+    renderAt(`/repositories/${REPO.id}/notes?view=board`);
+    expect(await screen.findByText(/until you join/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Join on the Team tab' })).toHaveAttribute('href', `/repositories/${REPO.id}/team`);
+  });
+
+  it('opens a linked note also for a person who has no notes of the repository yet', async () => {
+    mockApi({
+      ...withRepo({ team: 'on' }),
+      [`GET /v1/dash/notes?in=${REPO.id}`]: ok({ notes: [], next: null, missing: [], summary: { total: 0, kinds: {}, statuses: {}, tags: [], people: [] } }),
+      'GET /v1/dash/projects/prj_theirs/note?key=q': fail(403, 'forbidden'),
+      'GET /v1/dash/projects/prj_theirs/note/team?key=q': { status: 403, body: { ok: false, error: { code: 'team_not_joined', message: 'join', repository: REPO.id } } },
+    });
+    renderAt(`/repositories/${REPO.id}/notes?note=${encodeURIComponent('own:prj_theirs:q')}`);
+    expect(await screen.findByRole('heading', { name: 'Join the team sync first' })).toBeInTheDocument();
+  });
+
   it('asks for the GitHub sign-in also when the repository is no longer known', async () => {
-    mockApi({ ...signedIn, 'GET /v1/dash/repositories': repositoryList([], { status: 'sign_in_again' }) });
+    mockApi({ ...signedIn, 'GET /v1/dash/repositories': repositoryList([], { status: 'sign_in_again' }), [`GET /v1/dash/repositories/${REPO.id}`]: fail(404, 'not_found') });
     renderAt(`/repositories/${REPO.id}`);
     expect(await screen.findByRole('link', { name: 'Sign in with GitHub again' })).toBeInTheDocument();
   });

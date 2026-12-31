@@ -160,7 +160,9 @@ Pulls still work during those 14 days. Run `mental sync` when a plan returns to 
 | `You cannot use team sync here now` | Confirm you have write or admin access on GitHub and that the Mental app is installed on the repository |
 | `This team sync is full. At most 50 people can join it.` | Ask a repository admin to remove an inactive member before someone else joins |
 | `An admin turned team sync off. Only an admin can turn it on again.` | Ask a GitHub admin of the repository to turn team sync on again |
-| `Repository not in your list` | Your GitHub access ended, the Mental app was removed, or the URL is wrong. Check **Repositories** |
+| `Repository not in your list` | Your GitHub access ended, the Mental app was removed, or the URL is wrong. A copied link from a teammate opens when you can see that repository. Check **Repositories** |
+| `Join the team sync first` | Someone sent you a link to a note. Join on the **Team** tab. The note opens if its author shares it with the team |
+| `You cannot open this note` | The note was deleted, or its author keeps it private or does not share it. Ask the author to share it |
 | `At most 5 exports per hour. Try again later.` | Wait an hour before exporting again under **Settings → Data** |
 
 ## Network, locks, disk, and CLI version

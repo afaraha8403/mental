@@ -78,7 +78,7 @@ function Places() {
           const open = about.get(id)?.open ?? 0;
           return (
             <li key={id}>
-              <Link to={repositoryPath(r)} title={r.name} aria-current={isCurrent(path, repositoryPath(r)) ? 'page' : undefined}>
+              <Link to={repositoryPath(r)} title={r.name} aria-current={isCurrent(path, repositoryPath(r)) || isCurrent(path, `/repositories/${placeId(r)}`) ? 'page' : undefined}>
                 <RepoPicture repository={r} size={22} />
                 <span className="places-name">{shortName(r.name)}</span>
                 <AvatarStack people={(news?.working ?? []).filter((w) => w.repository.id === id).map((w) => w.person)} size={18} />

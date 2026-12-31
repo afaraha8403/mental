@@ -10,7 +10,11 @@ import { type CodePlatform, PlatformError, type PlatformUser, type Tokens } from
 export const STATE_COOKIE = "__Host-mtl_ghs";
 const STATE_TTL_MS = 10 * 60 * 1000;
 const VERIFIER_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
-const REPOSITORY_PATH = /^\/repositories\/(?:repo|prj)_[A-Za-z0-9]{1,64}(?:\/(?:team|plan|settings))?$/;
+/**
+ * A page that a link can name: all notes, the repositories, or one of them with its tab, each with the query that
+ * the dashboard writes. The query allows no "/" or "\\": the dashboard encodes them, and a plain one is not needed.
+ */
+const LINKED_PAGE = /^\/(?:notes|repositories(?:\/(?:repo|prj)_[A-Za-z0-9]{1,64}(?:\/(?:notes|team|plan|settings))?)?)(?:\?[A-Za-z0-9_.~%*+=&:,-]{0,2000})?$/;
 
 /** Error codes the callback sends to `/auth/github/done?error=`. The dashboard maps each to its own text. */
 export type SignInError =
@@ -25,7 +29,7 @@ export type SignInError =
  */
 export function safeReturnTo(value: string | null): string {
   if (value === "/" || value === "/device") return value;
-  return value !== null && REPOSITORY_PATH.test(value) ? value : "/";
+  return value !== null && LINKED_PAGE.test(value) ? value : "/";
 }
 
 // SameSite=Lax, not Strict: the callback is a cross-site top-level navigation from the platform,

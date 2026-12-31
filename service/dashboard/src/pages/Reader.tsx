@@ -5,9 +5,9 @@ import { icons } from '../icons';
 import { Markdown } from '../markdown';
 import { kindOf, KindIcon, noteDay, NoteTime, noteTitle, parseRef, SharingBadge, StatusBadge, Via } from '../notes';
 import { Avatar, personName, RepoPicture } from '../people';
-import { placeId, shortName } from '../places';
+import { placeId, shareId, shortName } from '../places';
 import { useRepositories } from '../repositories';
-import { Link } from '../router';
+import { Link, useQuery } from '../router';
 import { useSession } from '../session';
 import { CopyButton, EmptyState, LoadError, Skeleton } from '../ui';
 
@@ -18,13 +18,36 @@ export const loadNote = (ref: string): Promise<NoteText> => {
   return 'team' in at ? api.teamNote(at.team, at.author, at.key) : api.note(at.project, at.key);
 };
 
-/** Like {@link loadNote}, but null for a note that is gone or that its author no longer shares. */
+const isGone = (e: unknown): e is ApiError => e instanceof ApiError && (e.status === 404 || e.status === 403 || e.code.startsWith('team_'));
+
+/** Like {@link loadNote}, but null for a note that is gone or that the person cannot read. */
 export async function findNote(ref: string): Promise<NoteText | null> {
   try {
     return await loadNote(ref);
   } catch (e) {
-    if (e instanceof ApiError && (e.status === 404 || e.code.startsWith('team_'))) return null;
+    if (isGone(e)) return null;
     throw e;
+  }
+}
+
+/** What an address of a note opens: the note, or `moved` to its copy in the team space, or `join`, the repository whose team sync the person must join first. */
+async function openNote(ref: string): Promise<{ full: NoteText | null; moved?: string; join?: string }> {
+  const at = parseRef(ref);
+  try {
+    return { full: await loadNote(ref) };
+  } catch (e) {
+    if (!isGone(e)) throw e;
+    if (!at) return { full: null };
+    if ('team' in at) return { full: null, join: e.code === 'team_not_joined' ? at.team : undefined };
+  }
+  // A link from a teammate names the note in their own list. The team may have a copy.
+  try {
+    const to = await api.sharedNote(at.project, at.key);
+    return { full: null, moved: `team:${to.repository}:${to.author}:${to.key}` };
+  } catch (e) {
+    if (!isGone(e)) throw e;
+    const { repository } = e.extra;
+    return { full: null, join: e.code === 'team_not_joined' && typeof repository === 'string' ? repository : undefined };
   }
 }
 
@@ -65,15 +88,18 @@ export function forAgent({ note: n, text, resume, paths }: NoteText, { repositor
     .join('\n\n');
 }
 
-/** The repository and the author of a note. Its address names them, also when the note is not in the list. */
-function useOrigin(ref: string, known?: FeedNote, written?: Person | null): { repository?: Place; author?: Person | null } {
+/**
+ * The repository and the author of a note. Its address names them, also when the note is not in the list.
+ * `home` is the id of the repository in a link that another person can open.
+ */
+function useOrigin(ref: string, known?: FeedNote, written?: Person | null): { repository?: Place; author?: Person | null; home?: string } {
   const { load } = useRepositories();
   const { state } = useSession();
   const at = parseRef(ref);
   const id = at && ('team' in at ? at.team : at.project);
   const listed = load.status === 'ready' ? load.data.repositories.find((r) => r.id === id || r.project?.id === id) : undefined;
   const me = at && !('team' in at) && state.status === 'in' ? { id: state.me.account.id, name: state.me.github?.login ?? null, avatar: state.me.github?.avatar ?? null, me: true } : null;
-  return { repository: known?.repository ?? (listed && { ...listed, id: placeId(listed) }), author: written ?? known?.author ?? me };
+  return { repository: known?.repository ?? (listed && { ...listed, id: placeId(listed) }), author: written ?? known?.author ?? me, home: listed ? shareId(listed) : (id ?? undefined) };
 }
 
 /** What a person can do with an open note, because nobody can answer in the web app. */
@@ -94,23 +120,32 @@ function Answer({ full, origin }: { full: NoteText; origin: Origin }) {
 
 /** One note with its text. `known` is its line in the list, which is there before the text. `tools` stand at the start of its bar. */
 export function Reader({ noteRef: ref, known, focus, tools, onTag }: { noteRef: string; known?: FeedNote; focus: boolean; tools?: ReactNode; onTag: (tag: string) => void }) {
-  const [load, reload] = useLoad(() => findNote(ref), 'We could not load this note.');
+  const [load, reload] = useLoad(() => openNote(ref), 'We could not load this note.');
+  const [, setQuery] = useQuery();
+  const opened = load.status === 'ready' ? load.data : null;
+  const moved = opened?.moved;
+  useEffect(() => {
+    if (moved) setQuery({ note: moved }, { replace: true });
+  }, [moved, setQuery]);
+  const loading = load.status === 'loading' || moved !== undefined;
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (focus) heading.current?.focus();
   }, [focus, load.status]);
-  const full = load.status === 'ready' ? load.data : null;
+  const full = opened?.full ?? null;
   const n = full ? { ...known, ...full.note } : known;
   const origin = useOrigin(ref, known, full?.note.author);
-  const { author, repository } = origin;
+  const { author, repository, home } = origin;
+  // Not the address of the page: that can have no note in it, and it has the filters of this person.
+  const link = `${window.location.origin}/repositories/${home}/notes?${new URLSearchParams({ note: ref })}`;
 
   return (
-    <article className="reader" aria-label="Note" aria-busy={load.status === 'loading'}>
+    <article className="reader" aria-label="Note" aria-busy={loading}>
       <div className="reader-bar">
         {tools}
         {full && (
           <span className="reader-actions">
-            <CopyButton text={window.location.href} label="Copy link" className="btn quiet small" icon={icons.link}>
+            <CopyButton text={link} label="Copy link" className="btn quiet small" icon={icons.link}>
               Copy link
             </CopyButton>
             <CopyButton text={forAgent(full, origin)} label="Copy for agent" className="btn secondary small" icon={icons.agent}>
@@ -150,13 +185,20 @@ export function Reader({ noteRef: ref, known, focus, tools, onTag }: { noteRef: 
             </div>
           </header>
         )}
-        {load.status === 'loading' && <Skeleton label="Loading note…" rows={3} />}
+        {loading && <Skeleton label="Loading note…" rows={3} />}
         {load.status === 'error' && <LoadError message={load.message} onRetry={reload} />}
-        {load.status === 'ready' && !full && (
-          <EmptyState title="This note is not here any more" icon={icons.notes}>
-            It was deleted, or its author no longer shares it with you.
-          </EmptyState>
-        )}
+        {!loading &&
+          opened &&
+          !full &&
+          (opened.join ? (
+            <EmptyState title="Join the team sync first" icon={icons.users} action={<Link to={`/repositories/${opened.join}/team`} className="btn">Join on the Team tab</Link>}>
+              If its author shares this note with the team of this repository, you can read it after you join.
+            </EmptyState>
+          ) : (
+            <EmptyState title="You cannot open this note" icon={icons.lock}>
+              It was deleted, it is private to its author, or its author does not share it with you.
+            </EmptyState>
+          ))}
         {full && (
           <>
             {full.text ? <Markdown text={full.text} /> : <p className="muted">This note has a title and no text.</p>}
