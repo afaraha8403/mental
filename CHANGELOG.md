@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Features
+- `mental search` now blends strict AND matches with stemmed, filler-stripped, and generic-synonym partial matches on multi-word plain-language queries using field-weighted BM25 + concept coverage (`data.blended` when blended alongside strict hits). Passing mentions in body prose no longer block answering decisions or notes, while keyword queries retain exact #1 precision and unanswerable queries stay gated. When an optional decision model (Jev) is configured, blended plain-language queries automatically rerank the top candidates.
 - Mental Pro web app: a new design. A sidebar holds the pages and your repositories, with the number of items that need an answer. **Home** starts with one line about what is new, what needs an answer and who is at work. Then it shows the open items, what happened by person, and the activity of the last 12 weeks.
 - Mental Pro web app: each repository has an **Overview** that starts with **Pick up here**, the next step from the newest journal entry.
 - Mental Pro web app: read and search your notes. A search looks in the title, the tags and the text of every repository, and of what your teams share. Filter by kind, person, repository, status and tag. The note opens next to the list, and `j` and `k` go to the next and the previous one. The address holds the search, the filters and the note, so Back and bookmarks work.

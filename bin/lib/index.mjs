@@ -55,22 +55,109 @@ export function tokenizeQuery(needle) {
   return [...dates, ...words];
 }
 
+/** Scripts that put no spaces between words, so a word can start anywhere in a run of letters. */
+const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
+/** Lower case without accents, as the full-text index compares. @param {string} s */
+const fold = (s) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").normalize("NFC");
+
 const QUESTION_WORDS = new Set(
-  "a about all am an and any anyone are as at be been but by can could did do does for from get gets had has have how i if in into is it its me my need not of on or our should so than that the their them then there these they this to use used using want was we were what when where which who whose why will with would you your".split(
+  "a about actually after again against all also always am an and another any anyone are around as at away be because been before being between both but by can could currently did do does doing done during each either even ever every explain few for from get gets getting go goes going got had happen happening happens has have having here how i if in instead into is it its just know long make makes made many may me might more most much must my need needs never no not now of off often on only or other our out over own please really right same should since so some still such supposed tell than that the their them then there these they thing things this those through to too under until up use used using very want was way we went were what when where whether which while who whose why will with within without work works working would you your".split(
     " ",
   ),
 );
 
 /**
- * The words of a query worth matching one by one: no question words, and no plural or verb ending,
- * because `payments` must also find `payment`.
+ * Lightweight zero-dependency English prefix stemmer. Maps inflections and common derivations
+ * (`retries`/`retry`, `verifying`/`verification`, `migrations`/`migrate`, `purging`/`purge`)
+ * onto a shared prefix that works identically with SQLite FTS5 `tok*` and JS `startsWith`.
+ * @param {string} raw
+ * @returns {string}
+ */
+export function stemWord(raw) {
+  let w = fold(String(raw || "").trim());
+  if (w.length < 4 || NO_SPACES.test(w)) return w;
+  for (let pass = 0; pass < 2; pass++) {
+    const next = w
+      .replace(/^(\p{L}{4,}?)(?:ations|ation|tions|tion|ments|ment|ities|ity|ness|ings|ing|ers|ors|ies|ied|able|ible|ive|ed|es|ly|er|or|al|s|e)$/u, "$1")
+      .replace(/^(\p{L}{4,}?)y$/u, "$1");
+    if (next === w || next.length < 4) break;
+    w = next;
+  }
+  return w;
+}
+
+/**
+ * Domain-agnostic software engineering synonym groups (no runtime deps).
+ * Weighted below primary query terms so synonyms aid recall without causing false positives.
+ */
+const SYNONYM_GROUPS = [
+  ["auth", "authentication", "login", "signin", "oauth", "sso"],
+  ["jwt", "bearer", "session", "cookie"],
+  ["db", "database", "postgres", "postgresql", "mysql", "sqlite"],
+  ["retry", "backoff", "dlq", "deadletter"],
+  ["ratelimit", "throttle", "quota", "bucket", "429"],
+  ["cap", "ceiling", "limit", "maximum", "max"],
+  ["cache", "ttl", "redis", "memcached", "evict"],
+  ["delete", "purge", "erase", "remove", "archive", "retention"],
+  ["deploy", "release", "rollout", "downtime"],
+  ["config", "setting", "env", "flag", "option"],
+  ["webhook", "callback", "hmac", "signature"],
+  ["duplicate", "double", "idempotent", "idempotency", "dedupe"],
+  ["down", "outage", "timeout", "breaker", "fallback", "failover", "unavailable"],
+  ["emulator", "simulator", "mock", "sandbox", "stub"],
+  ["deadline", "cutoff", "schedule", "cron"],
+  ["tolerance", "skew", "window", "replay"],
+  ["sanitize", "escape", "injection", "xss"],
+  ["queue", "worker", "background", "async", "job"],
+  ["replica", "analytics", "reporting", "rollup"],
+  ["email", "mail", "mailer", "smtp"],
+  ["provider", "vendor", "saas", "external", "upstream", "sdk"],
+  ["pagination", "cursor", "offset", "scroll"],
+  ["backup", "dump", "snapshot", "restore", "wal"],
+  ["credential", "password", "secret", "ssh", "sftp", "key"],
+  ["rotate", "rotation", "renew", "renewal", "expire", "expiry"],
+  ["polling", "poll", "push", "stream", "subscribe", "websocket"],
+  ["lock", "advisory", "mutex", "serialize", "concurrent"],
+  ["compress", "compression", "gzip", "size"],
+];
+
+/** @type {Map<string, string[]>} */
+const SYNONYM_MAP = (() => {
+  const m = new Map();
+  for (const group of SYNONYM_GROUPS) {
+    const stems = [...new Set(group.map((w) => stemWord(w)).filter((w) => w.length >= 2))];
+    for (const s of stems) {
+      const prev = m.get(s) ?? [];
+      for (const peer of stems) {
+        if (peer !== s && !prev.includes(peer)) prev.push(peer);
+      }
+      m.set(s, prev);
+    }
+  }
+  return m;
+})();
+
+/**
+ * Synonyms for one already-stemmed token (empty when none apply).
+ * @param {string} stem
+ * @returns {string[]}
+ */
+export function synonymsFor(stem) {
+  return SYNONYM_MAP.get(stem) ?? [];
+}
+
+/**
+ * The words of a query worth matching one by one: no question/filler words, and stemmed
+ * so inflections (`payments`/`payment`, `retries`/`retry`, `verifying`/`verification`) match.
  * @param {string} q
  * @returns {string[]}
  */
 export function looseTokens(q) {
   const out = tokenizeQuery(q.trim().toLowerCase())
     .filter((t) => !QUESTION_WORDS.has(t))
-    .map((t) => t.replace(/^(\p{L}{4,}?)(?:ies|ing|ed|es|s|e)$/u, "$1"));
+    .map(stemWord)
+    .filter(Boolean);
   return [...new Set(out)];
 }
 
@@ -78,12 +165,6 @@ export function looseTokens(q) {
 function ftsToken(token) {
   return /^[\p{L}\p{N}]+$/u.test(token) ? `${token}*` : `"${token.replace(/"/g, "")}"*`;
 }
-
-/** Scripts that put no spaces between words, so a word can start anywhere in a run of letters. */
-const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
-
-/** Lower case without accents, as the full-text index compares. @param {string} s */
-const fold = (s) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").normalize("NFC");
 
 /**
  * Whether a word of a text is the searched one.
@@ -845,49 +926,181 @@ export function searchBundle({
   return finish("scan", searchScan(expandJournalSections(listConcepts(root)), needle, { ...filters, any, tokens }));
 }
 
-/** How much more a word in the title counts than the same word in the text. */
-const TITLE_WEIGHT = 4;
+/** Field weights and BM25 parameters for blended search ranking. */
+const TITLE_WEIGHT = 5.0;
+const TAG_WEIGHT = 3.5;
+const SYNONYM_WEIGHT = 0.35;
 const BM25_K = 1.2;
 const BM25_B = 0.75;
 
-/**
- * BM25 score of each text for the words: a rare word counts more, and a word in a short text counts
- * more than the same word in a long one. Computed here because the file scan has no text rank.
- * @param {string[]} tokens word starts, in lower case
- * @param {Array<{ title: string, text: string }>} docs
- * @returns {number[]}
- */
-function scoreTexts(tokens, docs) {
-  const wordsOf = (s) => fold(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const words = tokens.map(fold);
-  const rows = docs.map((d) => {
-    const title = wordsOf(d.title);
-    const text = wordsOf(d.text);
-    const count = (list, t) => list.reduce((n, w) => (isWord(w, t) ? n + 1 : n), 0);
-    return { length: text.length, hits: words.map((t) => TITLE_WEIGHT * count(title, t) + count(text, t)) };
-  });
-  const average = rows.reduce((n, r) => n + r.length, 0) / (rows.length || 1) || 1;
-  const rarity = tokens.map((_, i) => Math.log(1 + rows.length / (rows.filter((r) => r.hits[i] > 0).length || 1)));
-  return rows.map((r) =>
-    r.hits.reduce((sum, tf, i) => sum + (rarity[i] * tf * (BM25_K + 1)) / (tf + BM25_K * (1 - BM25_B + (BM25_B * r.length) / average)), 0),
-  );
+/** Soft record-type prior: durable records (Decisions, Notes) slightly outrank transient logs when relevance ties. */
+function typePrior(type) {
+  const t = String(type || "").toLowerCase();
+  if (t === "decision") return 1.2;
+  if (t === "note") return 1.15;
+  if (t === "attention") return 0.95;
+  if (t === "journal") return 0.85;
+  return 1.0;
 }
 
 /**
- * Records that hold at least one of the words, best first. Each hit carries its `score`. The type does not count here, because a decision with one of
- * five words is a worse answer than a note with all of them.
- * @param {Omit<Parameters<typeof searchBundle>[0], "q" | "any" | "keepRank"> & { queries: string[] }} opts
+ * Unified BM25 + concept coverage + header-alignment scorer for blended strict+partial search.
+ * Handles morphological stems, weighted synonyms, distractor body-only mentions, and unanswerable gating.
+ * @param {string[]} tokens primary stemmed content tokens
+ * @param {Array<{ path: string, type: string, title: string, tags?: string[], text: string }>} docs
+ * @param {Set<string>} strictPaths paths that satisfied strict AND on raw query tokens
+ * @returns {Array<{ score: number, primaryHits: number, distinctConcepts: number, headerHits: number }>}
  */
-export function searchLoose({ queries, limit = 50, offset = 0, ...base }) {
+function scoreBlendedDocs(tokens, docs, strictPaths) {
+  const wordsOf = (s) => fold(String(s || "")).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const countMatch = (list, t) => list.reduce((n, w) => (isWord(w, t) ? n + 1 : n), 0);
+
+  const concepts = tokens.map((t) => ({
+    primary: fold(t),
+    synonyms: synonymsFor(fold(t)),
+  }));
+
+  const rows = docs.map((d) => {
+    const titleWords = wordsOf(`${d.title} ${d.path}`);
+    const tagWords = wordsOf((d.tags || []).join(" "));
+    const bodyWords = wordsOf(d.text);
+
+    let primaryHits = 0;
+    let distinctConcepts = 0;
+    let headerHits = 0;
+    let coverageSum = 0;
+
+    const tf = concepts.map((c) => {
+      const pTitle = countMatch(titleWords, c.primary);
+      const pTag = countMatch(tagWords, c.primary);
+      const pBody = countMatch(bodyWords, c.primary);
+      const hasPrimary = pTitle + pTag + pBody > 0;
+
+      let sTitle = 0;
+      let sTag = 0;
+      let sBody = 0;
+      if (c.synonyms.length) {
+        for (const syn of c.synonyms) {
+          sTitle += countMatch(titleWords, syn);
+          sTag += countMatch(tagWords, syn);
+          sBody += countMatch(bodyWords, syn);
+        }
+      }
+      const hasSyn = sTitle + sTag + sBody > 0;
+
+      if (hasPrimary) {
+        primaryHits += 1;
+        distinctConcepts += 1;
+        coverageSum += 1.0;
+        if (pTitle + pTag > 0) headerHits += 1;
+      } else if (hasSyn) {
+        distinctConcepts += 1;
+        coverageSum += 0.65;
+        if (sTitle + sTag > 0) headerHits += 1;
+      }
+
+      const primaryTf = TITLE_WEIGHT * pTitle + TAG_WEIGHT * pTag + pBody;
+      const synTf = SYNONYM_WEIGHT * (TITLE_WEIGHT * sTitle + TAG_WEIGHT * sTag + sBody);
+      return primaryTf + (hasPrimary ? synTf * 0.25 : synTf);
+    });
+
+    return {
+      path: d.path,
+      type: d.type,
+      length: Math.max(1, bodyWords.length),
+      tf,
+      primaryHits,
+      distinctConcepts,
+      headerHits,
+      coverage: concepts.length ? coverageSum / concepts.length : 0,
+    };
+  });
+
+  const nDocs = rows.length || 1;
+  const average = rows.reduce((n, r) => n + r.length, 0) / nDocs || 1;
+  const df = concepts.map((_, i) => rows.filter((r) => r.tf[i] > 0).length);
+  const idf = df.map((d) => Math.log(1 + (nDocs + 1) / (d + 0.5)));
+
+  return rows.map((r) => {
+    let bm25 = 0;
+    for (let i = 0; i < r.tf.length; i++) {
+      const f = r.tf[i];
+      if (f <= 0) continue;
+      bm25 += (idf[i] * f * (BM25_K + 1)) / (f + BM25_K * (1 - BM25_B + (BM25_B * r.length) / average));
+    }
+    let score = bm25 * (0.25 + 0.75 * Math.pow(r.coverage, 1.5));
+    if (r.headerHits > 0) {
+      score *= 1 + 0.35 * Math.min(r.headerHits, 3);
+    }
+    if (strictPaths.has(r.path)) {
+      // Exact AND hits that align with title/tags get a strong boost; body-only passing mentions
+      // (distractors quoting a question) do not bury real answering records.
+      score *= r.headerHits > 0 ? 1.35 : 0.85;
+    }
+    score *= typePrior(r.type);
+    return { score, primaryHits: r.primaryHits, distinctConcepts: r.distinctConcepts, headerHits: r.headerHits };
+  });
+}
+
+/**
+ * Blended strict + partial search over stemmed content tokens and weighted generic software
+ * synonyms. Used both for loose fallback (when strict AND found 0 hits) and for blending
+ * multi-word plain-language queries where 1–5 body-only distractors would otherwise hide answers.
+ * @param {Omit<Parameters<typeof searchBundle>[0], "q" | "any" | "keepRank"> & {
+ *   queries: string[],
+ *   strictHits?: Array<Record<string, unknown>>,
+ * }} opts
+ */
+export function searchBlended({ queries, strictHits = [], limit = 50, offset = 0, ...base }) {
   const tokens = [...new Set(queries.flatMap(looseTokens))];
   const empty = { backend: "scan", hits: [], total: 0, offset, tokens, op: "or" };
   if (tokens.length === 0) return empty;
-  const found = searchBundle({ ...base, q: tokens.join(" "), any: true, limit: Infinity, offset: 0, keepRank: true, keepText: true });
-  const scores = scoreTexts(tokens, found.hits.map((h) => ({ title: `${h.title} ${h.path}`, text: String(h.text ?? "") })));
-  const hits = found.hits
-    .map(({ text, rank, ...h }, i) => ({ ...h, score: scores[i] }))
-    .sort((a, b) => b.score - a.score || a.path.localeCompare(b.path));
-  return { ...found, hits: hits.slice(offset, offset + limit), total: hits.length, offset, tokens };
+
+  const strictPaths = new Set(strictHits.map((h) => String(h.path)));
+  const expanded = [...new Set([...tokens, ...tokens.flatMap(synonymsFor)])];
+  const found = searchBundle({ ...base, q: expanded.join(" "), any: true, limit: Infinity, offset: 0, keepRank: true, keepText: true });
+
+  /** @type {Map<string, any>} */
+  const byPath = new Map();
+  for (const h of found.hits) byPath.set(h.path, h);
+  for (const h of strictHits) {
+    if (!byPath.has(String(h.path))) byPath.set(String(h.path), h);
+  }
+  const pool = [...byPath.values()];
+  if (pool.length === 0) return { ...found, hits: [], total: 0, offset, tokens };
+
+  const scored = scoreBlendedDocs(
+    tokens,
+    pool.map((h) => ({ path: h.path, type: h.type, title: h.title, tags: h.tags || [], text: String(h.text ?? h.snippet ?? "") })),
+    strictPaths,
+  );
+
+  const requirePrimary = strictPaths.size === 0;
+  const ranked = pool
+    .map((h, i) => {
+      const { text, rank, ...clean } = h;
+      return { ...clean, ...scored[i] };
+    })
+    .filter((h) => {
+      if (h.score <= 0) return false;
+      if (!requirePrimary) return h.primaryHits > 0 || h.distinctConcepts >= 2 || strictPaths.has(h.path);
+      // Unanswerable gating: never return a spurious hit from a single synonym alone.
+      if (h.primaryHits === 0 && h.distinctConcepts < 2) return false;
+      if (tokens.length >= 3 && h.primaryHits === 0 && h.headerHits === 0) return false;
+      return true;
+    })
+    .sort((a, b) => b.score - a.score || typeRank(a.type) - typeRank(b.type) || a.path.localeCompare(b.path));
+
+  const hits = ranked.slice(offset, offset + limit).map(({ primaryHits, distinctConcepts, headerHits, ...h }) => h);
+  return { ...found, hits, total: ranked.length, offset, tokens };
+}
+
+/**
+ * Records that hold at least one of the words, best first. Each hit carries its `score`.
+ * @param {Omit<Parameters<typeof searchBundle>[0], "q" | "any" | "keepRank"> & { queries: string[] }} opts
+ */
+export function searchLoose({ queries, limit = 50, offset = 0, ...base }) {
+  return searchBlended({ queries, strictHits: [], limit, offset, ...base });
 }
 
 /**

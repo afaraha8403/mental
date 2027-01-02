@@ -58,9 +58,11 @@ How matching works:
 - Journal hits point to one section, such as `journal/2026-12-26.md#15:42` (or `-2` when two sections share a minute).
 - Mental skips generated status files (`status/`), `index.md`, and sync conflict copies (`conflicts/`).
 
-### When no record has every word
+### Plain-language questions and partial matches
 
-You can ask in a sentence. When no record holds every word, Mental searches again for records that hold some of them. It skips words like `how` and `the`, ignores endings, and puts the best match first. The output says so:
+You can ask in a sentence. On queries with three or more words, Mental blends exact all-word matches with stemmed, filler-stripped, and software-synonym partial matches using field-weighted BM25 and concept coverage. That prevents one or two passing mentions in a log from hiding the decision or note that actually answers the question (`data.blended: true` in JSON when blended with exact matches).
+
+When no record holds every word, Mental returns the best partial matches and says so:
 
 ```text
 no record has every word; 3 with some of them, best first:
@@ -76,7 +78,7 @@ If you still get no hits:
 4. Add `--all-projects` to check every project on this computer.
 5. Run `mental list` to browse records without a search word.
 
-With a [decision model](decide.md), a search with no exact match can send your query and record excerpts to the provider. `mental option decide personal off` keeps personal records out of it. Use `--rank` to sort matches by relevance.
+With a [decision model](decide.md), blended plain-language searches and zero-hit searches can rerank or recover candidates with the provider. `mental option decide personal off` keeps personal records out of it. Use `--rank` to force reranking on short queries.
 
 ## Filter and browse across projects
 

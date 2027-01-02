@@ -3,7 +3,7 @@
  */
 import { resolveBundle } from "../lib/resolve.mjs";
 import { resolveScope } from "../lib/scope.mjs";
-import { looseTokens, mergeSearchResults, searchBundle, searchLoose, tokenizeQuery } from "../lib/index.mjs";
+import { looseTokens, mergeSearchResults, searchBlended, searchBundle, searchLoose, tokenizeQuery } from "../lib/index.mjs";
 import { printResult, EXIT_USAGE } from "../lib/output.mjs";
 import { getJev, jevHint, formatJevHint } from "../lib/jev.mjs";
 import { recoverSearch } from "../lib/jev-assist.mjs";
@@ -134,7 +134,7 @@ export function cmdSearch(args, io = {}) {
     sinceMs: win.sinceMs,
     untilMs: win.untilMs,
   });
-  const searchOne = (t, unbounded) => {
+  const searchOne = (t, unbounded, keepText = false) => {
     const base = baseOf(t);
     const lim = unbounded ? Infinity : limit;
     const off = unbounded ? 0 : offset;
@@ -144,32 +144,36 @@ export function cmdSearch(args, io = {}) {
         : mergeSearchResults(queries.map((q) => emptyFound(q, false)));
     }
     return queries.length === 1
-      ? searchBundle({ ...base, q: queries[0], any, limit: lim, offset: off })
+      ? searchBundle({ ...base, q: queries[0], any, limit: lim, offset: off, keepText })
       : mergeSearchResults(
           queries.map((q) => searchBundle({ ...base, q, any: false, limit: Infinity, offset: 0, keepRank: true })),
           lim,
           off,
         );
   };
+  const isMultiWord = queries.length === 1 && !any && tokenizeQuery(queries[0].toLowerCase()).length >= 3;
   let found;
   /** @type {Array<Record<string, unknown>>} */
   let hits;
+  /** @type {Array<Record<string, unknown>>} */
+  let strictAll = [];
   if (scope.targets.length === 1) {
     const t = scope.targets[0];
-    found = searchOne(t, false);
-    hits = found.hits.map((h) => ({ ...h, project: t.id ?? null }));
+    found = searchOne(t, isMultiWord, isMultiWord);
+    strictAll = found.hits.map((h) => ({ ...h, project: t.id ?? null }));
+    hits = isMultiWord ? strictAll.slice(offset, offset + limit).map(({ text, ...h }) => h) : strictAll;
   } else {
-    const batches = scope.targets.map((t) => ({ t, r: searchOne(t, true) }));
-    const all = batches.flatMap(({ t, r }) => r.hits.map((h) => ({ ...h, project: t.id ?? null })));
+    const batches = scope.targets.map((t) => ({ t, r: searchOne(t, true, isMultiWord) }));
+    strictAll = batches.flatMap(({ t, r }) => r.hits.map((h) => ({ ...h, project: t.id ?? null })));
     const first = batches[0]?.r ?? emptyFound(queries[0], any);
     found = {
       backend: batches.some(({ r }) => r.backend === "scan") ? "scan" : (first.backend ?? "scan"),
       tokens: first.tokens,
       op: first.op,
-      total: all.length,
+      total: strictAll.length,
       offset,
     };
-    hits = all.slice(offset, offset + limit);
+    hits = strictAll.slice(offset, offset + limit).map(({ text, ...h }) => h);
   }
   const q = queries.length === 1 ? queries[0] : queries;
   found = { ...found, hits };
@@ -224,6 +228,39 @@ export function cmdSearch(args, io = {}) {
     const page = all.slice(offset, offset + looseLimit).map(({ score, ...h }) => h);
     return finish({ ...found, backend: batches[0].r.backend, tokens: batches[0].r.tokens, op: "or", hits: page, total: all.length }, { ...extra, partial: true });
   };
+
+  // Blend strict AND hits with stemmed/synonym partial candidates on multi-word plain-language queries
+  // so 1–5 body-only distractors cannot bury the answering record.
+  if (isMultiWord && found.total > 0) {
+    const targets = scope.targets.filter((t) => t.root);
+    if (targets.length && queries.flatMap(looseTokens).length > 0) {
+      const batches = targets.map((t) => ({
+        t,
+        r: searchBlended({
+          ...baseOf(t),
+          queries,
+          strictHits: strictAll.filter((h) => (h.project ?? null) === (t.id ?? null)),
+          limit: Infinity,
+          offset: 0,
+        }),
+      }));
+      const all = batches.flatMap(({ t, r }) => r.hits.map((h) => ({ ...h, project: t.id ?? null }))).sort((a, b) => b.score - a.score);
+      if (all.length > 0) {
+        const page = all.slice(offset, offset + limit).map(({ score, ...h }) => h);
+        const blendedFound = { ...found, hits: page, total: all.length };
+        const extra = all.length > found.total ? { blended: true } : {};
+        if (root && blendedFound.hits.length > 1) {
+          const rj = getJev(home, env, { cwd: args.cwd, root });
+          if (rj?.mayRead(root) && (args.flags?.rank === true || extra.blended)) {
+            return rerankHits({ jev: rj, root, queries, hits: blendedFound.hits })
+              .catch(() => null)
+              .then((r) => (r && r.ok ? finish({ ...blendedFound, hits: r.hits }, { ...extra, ranked: true, via: "jev", ...(r.intent ? { intent: r.intent } : {}) }) : finish(blendedFound, extra)));
+          }
+        }
+        return finish(blendedFound, extra);
+      }
+    }
+  }
 
   if (found.total === 0 && !root) return finishLoose();
   if (found.hits.length > 0 || !root) {
