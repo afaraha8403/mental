@@ -412,6 +412,18 @@ export function isAncestor(gitRoot, ancestor, descendant, env = process.env) {
 }
 
 /**
+ * Short HEAD SHA for cache validation, or null when not in a git repo with commits.
+ * @param {string | null | undefined} gitRoot
+ * @param {{ env?: NodeJS.ProcessEnv }} [opts]
+ * @returns {string | null}
+ */
+export function gitHead(gitRoot, { env = process.env } = {}) {
+  if (!gitRoot) return null;
+  const r = runGit(gitRoot, ["rev-parse", "--short=7", "HEAD"], { env });
+  return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null;
+}
+
+/**
  * Lightweight git snapshot for `mental status`. Missing git → null fields.
  * Branch and dirty state come from one `status -sb` call.
  *

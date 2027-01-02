@@ -726,14 +726,35 @@ export function listDecidedGuardrails(root) {
 }
 
 /**
- * Verify remainder first, then other residue. Newest-first order preserved in each group.
- * @param {Array<{ kind?: string }>} items
+ * Prioritize items that matter now for heartbeat: fresh (<30d) open items first (`verify`,
+ * then `direction`/`concern`, then `thread`), then older open items (`verify` first), then
+ * `later` items last. Preserves newest-first order within each tier.
+ * @param {Array<{ kind?: string, status?: string, timestamp?: string }>} items
  * @param {number} [cap]
+ * @param {Date} [now]
  */
-export function capHeartbeatAttention(items, cap = ATTENTION_HEARTBEAT_CAP) {
-  const verify = items.filter((a) => a.kind === "verify");
-  const rest = items.filter((a) => a.kind !== "verify");
-  return [...verify, ...rest].slice(0, cap);
+export function capHeartbeatAttention(items, cap = ATTENTION_HEARTBEAT_CAP, now = new Date()) {
+  const cutoffMs = now.getTime() - 30 * 86_400_000;
+  const isAged = (a) => {
+    if (!a.timestamp) return false;
+    const ms = Date.parse(a.timestamp);
+    return !Number.isNaN(ms) && ms < cutoffMs;
+  };
+  const tier = (a) => {
+    if (a.status === "later") return a.kind === "verify" ? 5 : 6;
+    const aged = isAged(a);
+    if (!aged) {
+      if (a.kind === "verify") return 0;
+      if (a.kind === "direction" || a.kind === "concern") return 1;
+      return 2;
+    }
+    return a.kind === "verify" ? 3 : 4;
+  };
+  return items
+    .map((item, idx) => ({ item, idx, t: tier(item) }))
+    .sort((a, b) => a.t - b.t || a.idx - b.idx)
+    .slice(0, cap)
+    .map((x) => x.item);
 }
 
 /**

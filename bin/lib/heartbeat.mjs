@@ -23,6 +23,7 @@ import { isFeatureOn } from "./config.mjs";
 import { failureItems } from "./failures.mjs";
 import { heartbeatTrack } from "./time.mjs";
 import { scanExpired, scanStale, STALE_DAYS_DEFAULT } from "./stale.mjs";
+import { readTriageCache } from "./triage.mjs";
 import { PERSONAL_LOCAL_ID, syncProblem } from "./pro-run.mjs";
 import { formatTeamLine, hookLine, teamSummary } from "./team-related.mjs";
 
@@ -102,6 +103,7 @@ export const HEARTBEAT_JSON_FIELDS = [
   "hopsToday",
   "delta",
   "stale",
+  "triage",
   "expired",
   "failures",
   "track",
@@ -259,6 +261,24 @@ function collectHeartbeatBody(args, where, git, root, { pingTrack, team, full })
   };
   const expired = root ? scanExpired(root) : [];
   if (expired.length) data.expired = { count: expired.length, items: expired.slice(0, staleCap) };
+
+  // Compact triage summary: aged30 computed in-memory (0.1ms); likelyDone read from idle/triage cache (0 git spawns).
+  if (root) {
+    const cutoff30 = Date.now() - 30 * 86_400_000;
+    const aged30 = attentionAll.reduce((n, a) => {
+      const ms = a.timestamp ? Date.parse(a.timestamp) : NaN;
+      return !Number.isNaN(ms) && ms < cutoff30 ? n + 1 : n;
+    }, 0);
+    const shortHead = Array.isArray(git.recent) && git.recent[0] ? String(git.recent[0]).split(/\s+/)[0] : null;
+    const cachedTriage = readTriageCache({ root, home, env, gitHead: shortHead });
+    const likelyDone = cachedTriage?.likelyDone || 0;
+    if (aged30 > 0 || likelyDone > 0) {
+      data.triage = {
+        aged30,
+        ...(likelyDone > 0 ? { likelyDone } : {}),
+      };
+    }
+  }
 
   const failures = root ? failureItems({ where: { ...where, root }, home, env }) : [];
   if (failures.length) data.failures = { count: failures.length, items: failures.slice(0, FAILURE_CAP).map((f) => ({ message: f.body, why: f.why })) };

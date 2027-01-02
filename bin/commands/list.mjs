@@ -9,8 +9,9 @@ import { withBundleMeta } from "../lib/meta-cache.mjs";
 import { EXIT_USAGE, printResult } from "../lib/output.mjs";
 import { filterByWindow, pageMeta, parseDateWindow, parsePaging, timeFields } from "../lib/paging.mjs";
 import { trustFields, trustLabel } from "../lib/trust.mjs";
+import { triageAttention } from "../lib/triage.mjs";
 
-function summarize(c, project) {
+function summarize(c, project, closureProposal = null) {
   return {
     path: c.path,
     type: c.type,
@@ -22,6 +23,7 @@ function summarize(c, project) {
     project,
     ...timeFields(c),
     ...trustFields(c),
+    ...(closureProposal ? { closureProposal } : {}),
   };
 }
 
@@ -61,11 +63,24 @@ export function cmdList(args, io = {}) {
   const tag = typeof args.flags?.tag === "string" ? args.flags.tag : undefined;
   const kind = typeof args.flags?.kind === "string" ? args.flags.kind : undefined;
   const rows = [];
-  withBundleMeta({ home, env: args.env ?? process.env }, () => {
+  const env = args.env ?? process.env;
+  withBundleMeta({ home, env }, () => {
+    const canTriage =
+      scope.targets.length === 1 &&
+      Boolean(resolved.data?.gitRoot) &&
+      (!type || type === "Attention") &&
+      status !== "resolved";
+    /** @type {Map<string, { reason: string, confidence: string, detail: string }> | null} */
+    let triageByPath = null;
     for (const t of scope.targets) {
       if (!t.root) continue;
-      for (const c of filterByWindow(filterConcepts(listConceptHeads(t.root), { type, status, tag, kind }), win)) {
-        rows.push(summarize(c, t.id ?? null));
+      const matched = filterByWindow(filterConcepts(listConceptHeads(t.root), { type, status, tag, kind }), win);
+      if (canTriage && matched.some((c) => c.type === "Attention" && c.status !== "resolved")) {
+        triageByPath = triageAttention({ root: t.root, gitRoot: resolved.data.gitRoot, env }).byPath;
+      }
+      for (const c of matched) {
+        const prop = triageByPath?.get(c.path) ?? null;
+        rows.push(summarize(c, t.id ?? null, prop));
       }
     }
   });
