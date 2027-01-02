@@ -42,7 +42,7 @@ export async function cmdBrief(args, io = {}) {
   if (jev && !jev.mayRead(root)) jev = null;
 
   const built = withBundleMeta({ home, env }, () => {
-    const hb = collectHeartbeat(args, { pingTrack: false, where: resolved.data });
+    const hb = collectHeartbeat(args, { pingTrack: false, where: resolved.data, full: true });
     return hb.ok ? buildBrief({ root, hb: hb.data, jev, hops, find, since }) : hb;
   });
   if ("error" in built) {

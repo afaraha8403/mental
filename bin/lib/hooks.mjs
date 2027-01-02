@@ -839,7 +839,9 @@ export function sessionStartContext(statusText, max = HOOK_CONTEXT_MAX, host = n
   if (!d || typeof d !== "object") return unavailable;
   const line = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
   const needs = (Array.isArray(d.attention) ? d.attention : []).filter((x) => x && x.status !== "later" && x.status !== "resolved");
+  const needsTotal = typeof d.needYouCount === "number" ? Math.max(needs.length, d.needYouCount) : needs.length;
   const decisions = Array.isArray(d.openDecisions) ? d.openDecisions : [];
+  const decisionsTotal = typeof d.openDecisionCount === "number" ? Math.max(decisions.length, d.openDecisionCount) : decisions.length;
   const git = d.git && typeof d.git === "object" ? d.git : null;
   const via = host ? `--via ${host}` : "--via <your host>";
   const next = `Next: run \`${CMD} heartbeat --json\` for the full picture; record with \`${CMD} park|attention|decide … ${via}\`.`;
@@ -847,17 +849,17 @@ export function sessionStartContext(statusText, max = HOOK_CONTEXT_MAX, host = n
   /** Build the brief with lists cut to `room` items each and text clipped to `clip` characters. */
   const build = (room, clip) => {
     const cut = (s) => (s.length > clip ? `${s.slice(0, clip - 1)}…` : s);
-    const list = (label, items, fmt) => {
-      if (!items.length) return [];
+    const list = (label, items, fmt, total = items.length) => {
+      if (!total) return [];
       const shown = items.slice(0, room).map((x) => `- ${cut(fmt(x))}`);
-      const more = items.length - shown.length;
-      return [`${label} (${items.length}):`, ...shown, ...(more > 0 ? [`- … ${more} more — run \`${CMD} heartbeat --json\``] : [])];
+      const more = Math.max(0, total - shown.length);
+      return [`${label} (${total}):`, ...shown, ...(more > 0 ? [`- … ${more} more — run \`${CMD} heartbeat --json\``] : [])];
     };
     const out = [head];
     out.push(d.resume ? `Pick up here: ${cut(line(d.resume))}` : "Pick up here: no resume point yet; park when you pause.");
     if (d.latestOutcome) out.push(`Last hop: ${cut(line(d.latestOutcome))}`);
-    out.push(...list("Needs you", needs, (x) => `${NEED_WORD[x.kind] || x.kind || "item"}: ${line(x.title)}`));
-    out.push(...(decisions.length ? list("Open decisions", decisions, (x) => line(x.title)) : ["Open decisions: none"]));
+    out.push(...list("Needs you", needs, (x) => `${NEED_WORD[x.kind] || x.kind || "item"}: ${line(x.title)}`, needsTotal));
+    out.push(...(decisionsTotal ? list("Open decisions", decisions, (x) => line(x.title), decisionsTotal) : ["Open decisions: none"]));
     if (git?.branch) {
       const recent = Array.isArray(git.recent) && git.recent[0] ? ` · last commit ${cut(line(git.recent[0]))}` : "";
       out.push(`Branch: ${git.branch}${git.dirty ? " (uncommitted changes)" : ""}${recent}`);

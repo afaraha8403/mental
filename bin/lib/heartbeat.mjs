@@ -227,10 +227,8 @@ function collectHeartbeatBody(args, where, git, root, { pingTrack, team, full })
   const decCap = full ? DECISION_HEARTBEAT_CAP : COMPACT_DECISION_CAP;
   const staleCap = full ? STALE_FULL_CAP : STALE_HEARTBEAT_CAP;
   const attention = full ? attentionFull : attentionFull.map(compactAttentionRow);
-  const needsEyesRaw = attentionFull.filter((a) => a.kind === "verify");
-  const laterRaw = attentionFull.filter((a) => a.status === "later");
-  const needsEyes = full ? needsEyesRaw : needsEyesRaw.slice(0, COMPACT_REF_CAP).map(compactRefRow);
-  const later = full ? laterRaw : laterRaw.slice(0, COMPACT_REF_CAP).map(compactRefRow);
+  const needsEyes = full ? needsEyesAll.slice(0, ATTENTION_HEARTBEAT_CAP) : needsEyesAll.slice(0, COMPACT_REF_CAP).map(compactRefRow);
+  const later = full ? laterAll.slice(0, ATTENTION_HEARTBEAT_CAP) : laterAll.slice(0, COMPACT_REF_CAP).map(compactRefRow);
 
   /** @type {Record<string, unknown>} */
   const data = {
@@ -259,7 +257,7 @@ function collectHeartbeatBody(args, where, git, root, { pingTrack, team, full })
     stale: collectStale(root, new Date(), STALE_DAYS_DEFAULT, staleCap, !full),
   };
   const expired = root ? scanExpired(root) : [];
-  if (expired.length) data.expired = { count: expired.length, items: expired.slice(0, STALE_HEARTBEAT_CAP) };
+  if (expired.length) data.expired = { count: expired.length, items: expired.slice(0, staleCap) };
 
   const failures = root ? failureItems({ where: { ...where, root }, home, env }) : [];
   if (failures.length) data.failures = { count: failures.length, items: failures.slice(0, FAILURE_CAP).map((f) => ({ message: f.body, why: f.why })) };

@@ -665,22 +665,43 @@ export function mergeManaged(file, content, { force = false } = {}) {
 }
 
 /**
- * Strip the managed BEGIN/END block from AGENTS.md / CLAUDE.md, leaving all user text untouched.
- * Unlinks the file when the remainder is empty.
+ * Strip managed BEGIN/END block(s) from AGENTS.md / CLAUDE.md, leaving all user text and
+ * line endings untouched. Unlinks the file when the remainder is empty.
  * @param {string} file
  */
 export function removeManaged(file) {
   if (!existsSync(file)) return false;
-  const cur = readFileSync(file, "utf8");
-  if (!cur.includes(BEGIN) || !cur.includes(END)) return false;
-  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(`\\n?${esc(BEGIN)}[\\s\\S]*?${esc(END)}\\n?`);
-  const next = cur.replace(re, "\n").replace(/^\n+/, "").replace(/\n{3,}/g, "\n\n");
-  if (!next.trim()) {
+  let cur = readFileSync(file, "utf8");
+  let changed = false;
+  while (true) {
+    const start = cur.indexOf(BEGIN);
+    if (start < 0) break;
+    const end = cur.indexOf(END, start + BEGIN.length);
+    if (end < 0) break;
+    changed = true;
+    const before = cur.slice(0, start);
+    let after = cur.slice(end + END.length);
+    if (after.startsWith("\r\n")) after = after.slice(2);
+    else if (after.startsWith("\n")) after = after.slice(1);
+
+    if (!before) {
+      if (after.startsWith("\r\n")) after = after.slice(2);
+      else if (after.startsWith("\n")) after = after.slice(1);
+      cur = after;
+    } else if (!after) {
+      cur = before.replace(/(?:\r?\n){2}$/, (m) => (m.includes("\r\n") ? "\r\n" : "\n"));
+    } else {
+      if (after.startsWith("\r\n")) after = after.slice(2);
+      else if (after.startsWith("\n")) after = after.slice(1);
+      cur = before + after;
+    }
+  }
+  if (!changed) return false;
+  if (!cur.trim()) {
     rmSync(file, { force: true });
     return true;
   }
-  writeFileSync(file, next);
+  writeFileSync(file, cur);
   return true;
 }
 
@@ -691,7 +712,9 @@ export function hasManagedBlock(file) {
   if (!existsSync(file)) return false;
   try {
     const cur = readFileSync(file, "utf8");
-    return cur.includes(BEGIN) && cur.includes(END);
+    const start = cur.indexOf(BEGIN);
+    if (start < 0) return false;
+    return cur.indexOf(END, start + BEGIN.length) > start;
   } catch {
     return false;
   }

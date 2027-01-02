@@ -149,3 +149,52 @@ test("D3: Claude Code rule loads once (<= 2.5 KB) in rules/mental.md and safely 
   const doc = JSON.parse(mental(home, repo.root, ["doctor", "--json"]).stdout);
   assert.equal(doc.data.checks.some((c) => c.id === "rule-claude-dup" && !c.ok), false);
 });
+
+test("D4: removeManaged preserves CRLF, user blank lines, reversed markers, and strips duplicate blocks", async () => {
+  const { removeManaged, hasManagedBlock } = await import("../bin/lib/install-skills.mjs");
+  const home = tempHome("mental-d4-crlf-");
+
+  // CRLF top-of-file removal
+  const topFile = join(home, "top.md");
+  writeFileSync(topFile, `${BEGIN}\r\nMental block\r\n${END}\r\n\r\nUser line\r\n`);
+  assert.equal(removeManaged(topFile), true);
+  assert.equal(readFileSync(topFile, "utf8"), "User line\r\n");
+
+  // CRLF middle removal + unrelated user blank lines preserved untouched
+  const midFile = join(home, "mid.md");
+  writeFileSync(midFile, `Top\r\n\r\n\r\n\r\nKeep spacing\r\n\r\n${BEGIN}\r\nBlock 1\r\n${END}\r\n\r\nBottom\r\n\r\n${BEGIN}\r\nBlock 2\r\n${END}\r\n`);
+  assert.equal(removeManaged(midFile), true);
+  assert.equal(readFileSync(midFile, "utf8"), "Top\r\n\r\n\r\n\r\nKeep spacing\r\n\r\nBottom\r\n");
+
+  // Reversed markers (END before BEGIN) leave file untouched
+  const revFile = join(home, "rev.md");
+  const revText = `${END}\n\n\nUser content\n${BEGIN}\n`;
+  writeFileSync(revFile, revText);
+  assert.equal(hasManagedBlock(revFile), false);
+  assert.equal(removeManaged(revFile), false);
+  assert.equal(readFileSync(revFile, "utf8"), revText);
+});
+
+test("D5: compact heartbeat preserves later/needsEyes non-emptiness, brief changed files, claude-mod dirtyCount, and hooks >20 counts", async () => {
+  const { viewModelOf } = await import("../claude-mod/lib/model.mjs");
+  const { sessionStartContext } = await import("../bin/lib/hooks.mjs");
+  const home = tempHome("mental-d5-consumers-");
+  const repo = initRepo(home);
+  seedBigStore(home, repo);
+
+  const hb = parseOk(mental(home, repo.root, ["heartbeat", "--json"]), "heartbeat");
+  assert.ok(hb.data.laterCount > 0 && hb.data.later.length > 0, "compact heartbeat keeps later preview when laterCount > 0");
+  assert.ok(hb.data.needsEyesCount > 0 && hb.data.needsEyes.length > 0, "compact heartbeat keeps needsEyes preview");
+
+  const vm = viewModelOf(hb, Date.now());
+  assert.equal(vm.dirty, true);
+  assert.equal(vm.changed, 40, "claude-mod reads dirtyCount from compact heartbeat");
+
+  const br = parseOk(mental(home, repo.root, ["brief", "--json"]), "brief");
+  assert.ok(Array.isArray(br.data.changed) && br.data.changed.length > 0, "brief retains changed files from full heartbeat");
+
+  const st = mental(home, repo.root, ["status", "--json"]);
+  assert.equal(st.status, 0);
+  const ctx = sessionStartContext(st.stdout, 4000, "claude-code");
+  assert.match(ctx, /Needs you \(\d{3}\):/, "sessionStartContext shows full needYouCount above STATUS_CAP (20)");
+});

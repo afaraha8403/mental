@@ -149,7 +149,6 @@ function runTool(name, args, ctx) {
         ref: args.ref,
         about: args.about,
         "no-redact": args.no_redact === true,
-        full: args.full === true,
       },
     });
   }
@@ -258,7 +257,6 @@ function runTool(name, args, ctx) {
         ref: args.ref,
         about: args.about,
         "no-redact": args.no_redact === true,
-        full: args.full === true,
       },
     });
   }

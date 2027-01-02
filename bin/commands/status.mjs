@@ -130,6 +130,7 @@ function readStatus({ where, home, env }) {
 /** @param {object} where @param {object | undefined} indexed @param {ReturnType<typeof readStatus>} status @param {boolean} [full] */
 function statusPayload(where, indexed, { name, teamLine, ...status }, full = false) {
   const attentionCount = status.attention.length;
+  const needYouCount = status.attention.filter((a) => a.status !== "later" && a.status !== "resolved").length;
   const openDecisionCount = status.openDecisions.length;
   const noteCount = status.notes.length;
   if (full) {
@@ -138,6 +139,7 @@ function statusPayload(where, indexed, { name, teamLine, ...status }, full = fal
       ...(indexed ? { indexed } : {}),
       ...status,
       attentionCount,
+      needYouCount,
       openDecisionCount,
       noteCount,
       truncated: false,
@@ -164,6 +166,7 @@ function statusPayload(where, indexed, { name, teamLine, ...status }, full = fal
     openDecisions,
     notes,
     attentionCount,
+    needYouCount,
     openDecisionCount,
     noteCount,
     truncated,
