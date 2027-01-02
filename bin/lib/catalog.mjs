@@ -72,6 +72,7 @@ const WRITE_PROJECT = v("project", { summary: "File into another project's bundl
 const VIA = v("via", { summary: "Short client token (cursor, claude-code, copilot, codex, opencode, antigravity, mcp, cli). Not a session id." });
 const REF = v("ref", { repeat: true, summary: "Link to the full session (https URL or repo-relative path). Repeatable. Never fetched." });
 const ABOUT = v("about", { repeat: true, summary: "Repo path this record explains, for `mental why`. Repeatable. Replaces the guess from changed files." });
+const DEPENDS_ON = v("depends-on", { repeat: true, mcpName: "depends_on", summary: "Evidence this record depends on (`file:<rel>`, `commit:<sha>`, `pr:<num|owner/repo#num>`, `issue:<num|owner/repo#num>`, or GitHub URL). Repeatable." });
 const UNTIL = v("until", { summary: "Last day this holds (YYYY-MM-DD), for a freeze or a workaround. After it Mental says so. `none` takes the date away" });
 const NO_REDACT = b("no-redact", { mcpName: "no_redact", summary: "Store text as given. Logged on the result. Default redacts obvious credentials locally." });
 const PRIVATE = b("private", { summary: "Write visibility: private, so this record never goes to teammates through Mental Pro" });
@@ -156,6 +157,7 @@ export const CATALOG = {
       WRITE_PROJECT,
       VIA,
       REF,
+      DEPENDS_ON,
       UNTIL,
       ABOUT,
       NO_REDACT,
@@ -189,6 +191,7 @@ export const CATALOG = {
       AGAINST,
       VIA,
       REF,
+      DEPENDS_ON,
       ABOUT,
       NO_REDACT,
       PRIVATE,
@@ -489,6 +492,7 @@ export const CATALOG = {
       VIA,
       WRITE_PROJECT,
       REF,
+      DEPENDS_ON,
       UNTIL,
       ABOUT,
       NO_REDACT,
@@ -796,7 +800,8 @@ export const CATALOG = {
       b("apply", { summary: "With a decision model: write the tags and links doctor proposed for historical files (previewed by default)" }),
       v("limit", { summary: "Files to check for links per run (default 10, max 200). Progress carries over between runs" }),
       v("days", { summary: "Stale-residue threshold in days (warn only)" }),
-      b("offline", { summary: "Skip the optional decision-model content checks (no network, deterministic)" }),
+      b("check-remote", { summary: "Opt-in: query api.github.com for PR/issue status on records with --depends-on (sends only owner/repo and number; skipped with --offline)" }),
+      b("offline", { summary: "Skip optional network checks (decision model and --check-remote; deterministic)" }),
       CLAUDE_DIR,
     ],
     effects: "idempotent",

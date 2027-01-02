@@ -76,6 +76,7 @@ export function cmdNote(args, io = {}) {
       gitRoot: resolved.data.gitRoot,
       anchor: extra.anchor,
       refs: extra.refs,
+      dependsOn: extra.dependsOn,
       refHint: extra.refHint,
     });
     const home = args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;

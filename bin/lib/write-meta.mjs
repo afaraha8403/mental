@@ -6,6 +6,7 @@ import { join, relative, isAbsolute, resolve } from "node:path";
 import { gitAnchor } from "./git.mjs";
 import { repoRelativePath } from "./okf.mjs";
 import { currentT3ThreadUrl } from "./t3.mjs";
+import { parseDependsOnList } from "./evidence.mjs";
 
 const TRANSCRIPT_DIRS = ["transcripts", ".transcripts"];
 
@@ -165,11 +166,23 @@ export function writeExtras(args, where, { t3Ref = false } = {}) {
   if (!about.ok) {
     return { ok: false, error: { code: "usage", message: about.message, hint: "Pass a repo-relative file or folder, for example --about src/pay.js. Repeat the flag for more." } };
   }
+  const deps = parseDependsOnList(flagList(args.flags, "depends-on"), gitRoot);
+  if (!deps.ok) {
+    return {
+      ok: false,
+      error: {
+        code: "usage",
+        message: deps.message,
+        hint: "Pass file:<rel>, commit:<sha>, pr:<num|owner/repo#num>, issue:<num|owner/repo#num>, or a GitHub PR/issue URL. Repeat for more.",
+      },
+    };
+  }
   return {
     ok: true,
     noRedact: args.flags?.["no-redact"] === true,
     visibility: args.flags?.private === true ? "private" : undefined,
     refs,
+    dependsOn: deps.dependsOn,
     anchor: about.anchor,
     refHint,
   };

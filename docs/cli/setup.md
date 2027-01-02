@@ -289,7 +289,8 @@ mental doctor [--apply] [--limit N]
 | `--apply` | With a decision model: write the tags and links doctor proposed for historical files (previewed by default) |
 | `--limit <value>` | Files to check for links per run (default 10, max 200). Progress carries over between runs |
 | `--days <value>` | Stale-residue threshold in days (warn only) |
-| `--offline` | Skip the optional decision-model content checks (no network, deterministic) |
+| `--check-remote` | Opt-in: query api.github.com for PR/issue status on records with `--depends-on` (sends only owner/repo and number; skipped with `--offline`) |
+| `--offline` | Skip optional network checks (decision model and `--check-remote`; deterministic) |
 | `--claude-dir <value>` | Additional Claude Code profile directory (repeatable; remembered in ~/.mental/claude-profiles.json) |
 <!-- /cli -->
 

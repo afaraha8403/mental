@@ -9,6 +9,7 @@ import { getJev, jevHint, formatJevHint } from "../lib/jev.mjs";
 import { recoverSearch } from "../lib/jev-assist.mjs";
 import { rerankHits } from "../lib/rerank.mjs";
 import { isStale, supersededByMap } from "../lib/supersede.mjs";
+import { checkRecordEvidenceLocal, detectUnlinkedSupersessions } from "../lib/evidence.mjs";
 import { primeBundleMeta, tryReadConcept, withBundleMeta } from "../lib/meta-cache.mjs";
 import { trustFields, trustLabel } from "../lib/trust.mjs";
 import { pageMeta, parseDateWindow, parsePaging } from "../lib/paging.mjs";
@@ -19,44 +20,109 @@ import { pageMeta, parseDateWindow, parsePaging } from "../lib/paging.mjs";
  * filter keeps its own order. Fields are additive.
  */
 function demoteStaleHits(targets, hits, statusFilter) {
-  if (!hits.some((h) => isStale(h.status))) return hits;
-  const roots = new Map(targets.filter((t) => t.root).map((t) => [t.id ?? null, t.root]));
-  /** @type {Map<string, any[]>} */
-  const byRoot = new Map();
-  for (const h of hits) {
-    if (!isStale(h.status)) continue;
-    const r = roots.get(h.project ?? null);
-    if (!r) continue;
-    const list = byRoot.get(r);
-    if (list) list.push(h);
-    else byRoot.set(r, [h]);
-  }
-  /** @type {Map<string, string>} */
-  const supByKey = new Map();
-  for (const [r, group] of byRoot) {
-    const map = supersededByMap(r, group);
-    for (const h of group) {
-      if (map.has(h.path)) supByKey.set(`${h.project ?? ""}:${h.path}`, map.get(h.path));
+  let annotated = hits;
+  if (hits.some((h) => isStale(h.status))) {
+    const roots = new Map(targets.filter((t) => t.root).map((t) => [t.id ?? null, t.root]));
+    /** @type {Map<string, any[]>} */
+    const byRoot = new Map();
+    for (const h of hits) {
+      if (!isStale(h.status)) continue;
+      const r = roots.get(h.project ?? null);
+      if (!r) continue;
+      const list = byRoot.get(r);
+      if (list) list.push(h);
+      else byRoot.set(r, [h]);
     }
+    /** @type {Map<string, string>} */
+    const supByKey = new Map();
+    for (const [r, group] of byRoot) {
+      const map = supersededByMap(r, group);
+      for (const h of group) {
+        if (map.has(h.path)) supByKey.set(`${h.project ?? ""}:${h.path}`, map.get(h.path));
+      }
+    }
+    annotated = hits.map((h) => {
+      const by = supByKey.get(`${h.project ?? ""}:${h.path}`);
+      return by ? { ...h, supersededBy: by } : h;
+    });
   }
-  const annotated = hits.map((h) => {
-    const by = supByKey.get(`${h.project ?? ""}:${h.path}`);
-    return by ? { ...h, supersededBy: by } : h;
-  });
   if (isStale(statusFilter)) return annotated;
-  return [...annotated.filter((h) => !isStale(h.status)), ...annotated.filter((h) => isStale(h.status))];
+  const current = [];
+  const maybeSup = [];
+  const retired = [];
+  for (const h of annotated) {
+    if (isStale(h.status)) retired.push(h);
+    else if (h.possibleSupersession) maybeSup.push(h);
+    else current.push(h);
+  }
+  return [...current, ...maybeSup, ...retired];
 }
 
-/** Adds the date and the confirmation of each hit that has one. Reads only the records on this page. */
-function withTrust(targets, hits, where) {
-  return withBundleMeta(where, () => {
+/**
+ * Adds age, confirmation/trust state, unlinked-supersession flags, and local evidence warnings
+ * for the records on this page. Never runs network checks.
+ */
+function withTrustAndEvidence(targets, hits, { home, env, gitRoot = null }) {
+  return withBundleMeta({ home, env }, () => {
     const roots = new Map(targets.filter((t) => t.root).map((t) => [t.id ?? null, t.root]));
-    const own = (h) => (/^(notes|decisions)\//.test(h.path) ? roots.get(h.project ?? null) : undefined);
-    for (const root of new Set(roots.values())) primeBundleMeta(root, hits.filter((h) => own(h) === root).map((h) => h.path));
+    const rootFor = (h) => roots.get(h.project ?? null);
+    for (const r of new Set(roots.values())) {
+      const rels = hits
+        .filter((h) => rootFor(h) === r && !h.path.includes("#"))
+        .map((h) => h.path);
+      if (rels.length) primeBundleMeta(r, rels);
+    }
+    /** @type {Map<string, ReturnType<typeof detectUnlinkedSupersessions>>} */
+    const unlinkedByRoot = new Map();
+    const getUnlinked = (r) => {
+      if (!unlinkedByRoot.has(r)) unlinkedByRoot.set(r, detectUnlinkedSupersessions(r));
+      return unlinkedByRoot.get(r);
+    };
+    const evidenceCache = {
+      fileText: new Map(),
+      gitChanged: new Map(),
+      gitOrigin: new Map(),
+      gitCommits: new Map(),
+      gitReverts: new Map(),
+      gitPrMerges: new Map(),
+    };
     return hits.map((h) => {
-      const root = own(h);
-      const c = root ? tryReadConcept(root, h.path) : null;
-      return c ? { ...h, ...trustFields({ staleAfter: c.data.stale_after, trust: c.trust }) } : h;
+      const r = rootFor(h);
+      const basePath = String(h.path || "").split("#")[0];
+      const isMarkable = /^(notes|decisions)\//.test(basePath);
+      const c = r ? tryReadConcept(r, basePath) : null;
+      const tf = trustFields({
+        staleAfter: isMarkable ? c?.data.stale_after : undefined,
+        trust: isMarkable ? c?.trust : null,
+        timestamp: c?.data.timestamp ?? h.timestamp,
+        mtime: h.mtime,
+        verified: isMarkable ? c?.data.verified : undefined,
+        type: c?.data.type ?? h.type,
+        path: basePath,
+      });
+      /** @type {Record<string, unknown>} */
+      const next = { ...h, ...tf };
+      if (r && isMarkable && !isStale(h.status)) {
+        const sup = getUnlinked(r).byOld.get(basePath);
+        if (sup) next.possibleSupersession = sup;
+      }
+      if (c && gitRoot && targets.length === 1 && !isStale(h.status) && h.status !== "resolved") {
+        const dependsOn = Array.isArray(c.data.depends_on) ? c.data.depends_on.map(String) : [];
+        const refs = Array.isArray(c.data.refs) ? c.data.refs.map(String) : [];
+        const warnings = checkRecordEvidenceLocal(
+          {
+            dependsOn,
+            refs,
+            head: c.data.head ? String(c.data.head) : "",
+            verified: c.data.verified,
+            claimValues: c.claimValues ?? null,
+            bodyFiles: c.bodyFiles ?? [],
+          },
+          { gitRoot, env, cache: evidenceCache },
+        );
+        if (warnings.length) next.evidenceWarnings = warnings;
+      }
+      return next;
     });
   });
 }
@@ -202,8 +268,12 @@ export function cmdSearch(args, io = {}) {
   const single = scope.targets.length === 1 ? scope.targets[0] : null;
   const root = single?.root ?? null;
   const finish = (/** @type {typeof found} */ f0, extra = {}) => {
-    const f1 = { ...f0, hits: demoteStaleHits(scope.targets, f0.hits, status) };
-    const f = { ...f1, hits: withTrust(scope.targets, f1.hits, { home, env }) };
+    const enrichedHits = withTrustAndEvidence(scope.targets, f0.hits, {
+      home,
+      env,
+      gitRoot: resolved.data?.gitRoot ?? null,
+    });
+    const f = { ...f0, hits: demoteStaleHits(scope.targets, enrichedHits, status) };
     const meta = pageMeta({ total: f.total, offset: extra.recovered ? 0 : offset, limit: extra.partial ? looseLimit : limit, returned: f.hits.length });
     const data = {
       ...resolved.data,

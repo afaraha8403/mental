@@ -20,10 +20,10 @@ import { cacheMentalDir } from "./watermark.mjs";
 import { canonicalPath } from "./git.mjs";
 import { isParkSection, journalHandoff, journalHops, listMarkdownRecursive, noteBlurb, parseFrontmatter } from "./okf.mjs";
 import { redactForModel } from "./redact.mjs";
-import { trustOf } from "./trust.mjs";
+import { extractClaimValues, extractSupersedeClauses, trustOf } from "./trust.mjs";
 
 /** Bump when a record's shape or the way it is computed changes. It is part of the file name, so an older CLI keeps its own file. */
-export const META_VERSION = 2;
+export const META_VERSION = 3;
 
 /** Newest journal days whose hop rows are cached. `mental brief` shows at most 10 hops. */
 const HOP_DAYS = 10;
@@ -34,7 +34,24 @@ const COLD_WAIT_MS = 3000;
 const CACHE_WRITE_WAIT_MS = 150;
 const EXCERPT_CHARS = 280;
 
-const FIELDS = ["type", "title", "description", "status", "kind", "from", "against", "tags", "timestamp", "stale_after"];
+const FIELDS = [
+  "type",
+  "title",
+  "description",
+  "status",
+  "kind",
+  "from",
+  "against",
+  "tags",
+  "timestamp",
+  "stale_after",
+  "verified",
+  "depends_on",
+  "refs",
+  "head",
+  "paths",
+  "superseded_by",
+];
 const JOURNAL_DAY = /^journal\/\d{4}-\d{2}-\d{2}\.md$/;
 
 /**
@@ -47,6 +64,10 @@ const JOURNAL_DAY = /^journal\/\d{4}-\d{2}-\d{2}\.md$/;
  *   data: Record<string, string | string[]>,
  *   blurb?: string,
  *   trust?: import("./trust.mjs").Trust,
+ *   supersedeClauses?: string[],
+ *   supersedeCited?: string[],
+ *   claimValues?: Array<{ symbol: string, value: string }>,
+ *   bodyFiles?: string[],
  *   handoff?: ReturnType<typeof journalHandoff>,
  *   parks?: string[],
  *   hops?: HopRow[],
@@ -257,6 +278,8 @@ function storeFile(file, files) {
   }
 }
 
+const BODY_FILE_RE = /\b([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,8})\b/g;
+
 /**
  * @param {string} rel
  * @param {string} text
@@ -269,7 +292,21 @@ function projectConcept(rel, text) {
   for (const key of FIELDS) if (all[key] !== undefined) data[key] = all[key];
   if (!rel.startsWith("journal/")) {
     const trust = trustOf(all, body);
-    return { data, blurb: noteBlurb(all, body), ...(trust ? { trust } : {}) };
+    const isMarkable = rel.startsWith("decisions/") || rel.startsWith("notes/");
+    const title = String(all.title || "");
+    const sup = isMarkable ? extractSupersedeClauses(title, body) : null;
+    const claimValues = extractClaimValues(title, body);
+    const bodyFiles = claimValues
+      ? [...new Set([...body.matchAll(BODY_FILE_RE)].map((m) => m[1]).filter((p) => !/^(?:decisions|notes|attention|journal)\//.test(p)))].slice(0, 6)
+      : null;
+    return {
+      data,
+      blurb: noteBlurb(all, body),
+      ...(trust ? { trust } : {}),
+      ...(sup ? { supersedeClauses: sup.clauses, ...(sup.cited.length ? { supersedeCited: sup.cited } : {}) } : {}),
+      ...(claimValues ? { claimValues } : {}),
+      ...(bodyFiles?.length ? { bodyFiles } : {}),
+    };
   }
   const parks = body
     .split(/^## /m)

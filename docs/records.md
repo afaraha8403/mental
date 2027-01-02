@@ -170,6 +170,12 @@ mental decide --title "Freeze the public API" --body "Partners test this month."
 
 After that day, `heartbeat`, `brief`, `search`, `list`, `show` and `doctor` say that the record is past its date. Mental does not hide or change it. If it still holds, run `mental confirm <file> --until <new day>`, or `--until none` to take the date away. If it is over, run `mental obsolete <file>`.
 
+**Age, last-checked state, and evidence.** `mental search`, `show`, `list` and `heartbeat` guardrails serve `ageDays` and `lastChecked` (`YYYY-MM-DD` when confirmed, or `never`), so an agent can verify old unconfirmed records before relying on them.
+
+- **Unlinked supersession warnings:** when a new decision or note states in prose that it replaces or supersedes an older record, `mental decide` and `mental note` return `proposeSupersede` suggestions without mutating the older file. `search`, `show` and `doctor` flag unlinked superseded records with `possibleSupersession` and rank current records first.
+- **Evidence dependencies (`--depends-on`):** pass repeatable `--depends-on` on `mental decide`, `mental note` or `mental attention` to name a `file:<rel>`, `commit:<sha>`, `pr:<num|owner/repo#num>`, `issue:<num|owner/repo#num>`, or GitHub PR/issue URL. `show`, `search` and `doctor` run local, zero-network checks for missing files, live constant or setting drift, git file edits since anchor commit, reverted commits, and local PR merges.
+- **Opt-in remote PR/issue check:** pass `mental doctor --check-remote` (skipped with `--offline`) to query `api.github.com` for closed or merged PR/issue dependencies. Only `owner/repo` and the PR/issue number leave the machine; record text never leaves. Mental reports evidence drift and never auto-closes records.
+
 Both marks use fields of the [Open Knowledge Format](files.md), `verified` and `stale_after`, so other tools that read this format understand them too.
 
 ## Move or delete a record

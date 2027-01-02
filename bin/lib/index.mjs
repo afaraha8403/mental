@@ -323,7 +323,7 @@ export function listConceptHeads(root) {
     const record = tryReadConcept(root, f.rel);
     if (!record) return [];
     const { data, trust } = record;
-    return [{ ...conceptHead(f, data), staleAfter: data.stale_after, trust }];
+    return [{ ...conceptHead(f, data), staleAfter: data.stale_after, verified: data.verified, trust }];
   });
 }
 
