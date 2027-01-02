@@ -159,7 +159,7 @@ Codex loads a nonempty `~/.codex/AGENTS.override.md` instead of `AGENTS.md`. Cop
 
 ### OpenCode does not load Mental's rule
 
-When `OPENCODE_DISABLE_CLAUDE_CODE` or `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT` is enabled, OpenCode does not fall back to `~/.claude/CLAUDE.md`. Create OpenCode's own file and install Mental into it:
+Mental keeps its Claude Code rule in `~/.claude/rules/mental.md` rather than duplicating it into `~/.claude/CLAUDE.md`, so create OpenCode's own file and install Mental into it:
 
 ```bash
 mkdir -p ~/.config/opencode
@@ -661,7 +661,7 @@ Doctor queries the Claude Code and Copilot CLIs but cannot prove that a host loa
 | `claude-panel` | Warn | Claude Code version below 2.1.287 | `claude update` |
 | `copilot-plugin` | Warn | Copilot plugin lags behind CLI | Update plugin in Copilot CLI |
 | `skills` | Error | No Mental skill copy in any user folder | `mental install` |
-| `rule-claude-md` | Error | Missing block in `~/.claude/CLAUDE.md` | `mental doctor --fix` |
+| `rule-claude-dup` | Warn | Duplicate Mental block still in `~/.claude/CLAUDE.md` | `mental doctor --fix` |
 | `rule-claude-rules` | Error | Missing or invalid `~/.claude/rules/mental.md` | `mental doctor --fix` |
 | `rule-claude-profile` | Error | Extra Claude profile lacks skill, rule or managed block | `mental doctor --fix` |
 | `rule-codex` | Error | Missing block in `~/.codex/AGENTS.md` | `mental doctor --fix` |

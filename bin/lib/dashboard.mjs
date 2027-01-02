@@ -662,7 +662,7 @@ function projectsPayload(base) {
 function heartbeatFor(base, session) {
   return collectHeartbeat(
     { cwd: base.cwd, home: base.home, env: base.env, dir: session.root },
-    { pingTrack: false, where: session.where, team: false },
+    { pingTrack: false, where: session.where, team: false, full: true },
   );
 }
 

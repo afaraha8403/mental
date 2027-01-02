@@ -212,9 +212,12 @@ export function viewModelOf(hb, now) {
     name: nameOfPath(d.gitRoot),
     branch: d.git?.branch || "",
     dirty: !!d.git?.dirty,
-    changed: String(d.git?.porcelain || "")
-      .split("\n")
-      .filter((l) => l.trim()).length,
+    changed:
+      typeof d.git?.dirtyCount === "number"
+        ? d.git.dirtyCount
+        : String(d.git?.porcelain || "")
+            .split("\n")
+            .filter((l) => l.trim()).length,
     recent: Array.isArray(d.git?.recent) ? d.git.recent.slice(0, 4) : [],
     resume: oneLine(handoff?.resume || ""),
     outcome: oneLine(handoff?.outcome || ""),

@@ -46,7 +46,7 @@ test("mental install --json copies skill + rule and creates ~/.mental skeleton",
   assert.equal(existsSync(join(home, ".claude", "rules", "mental.md")), true);
   assert.equal(existsSync(join(home, ".agents", "rules", "mental.md")), true);
   assert.equal(existsSync(join(home, ".mental", "index.md")), true);
-  assert.match(readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8"), /BEGIN mental/);
+  assert.equal(existsSync(join(home, ".claude", "CLAUDE.md")), false, "Claude Code loads Mental once from rules/mental.md");
   assert.match(readFileSync(join(home, ".codex", "AGENTS.md"), "utf8"), /BEGIN mental/);
   assert.match(readFileSync(join(home, ".agents", "AGENTS.md"), "utf8"), /BEGIN mental/);
   const claudeRule = readFileSync(join(home, ".claude", "rules", "mental.md"), "utf8");
@@ -164,7 +164,8 @@ ${BALAKIT_MENTAL_RULE}
   assert.doesNotMatch(readFileSync(join(home, ".cursor", "rules", "mental.mdc"), "utf8"), /npx balakit doctor/);
   assert.match(readFileSync(join(home, ".cursor", "rules", "mental.mdc"), "utf8"), /Mental skill/);
   assert.doesNotMatch(readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8"), /BEGIN balakit/);
-  assert.match(readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8"), /BEGIN mental/);
+  assert.doesNotMatch(readFileSync(join(home, ".claude", "CLAUDE.md"), "utf8"), /BEGIN mental/);
+  assert.match(readFileSync(join(home, ".claude", "rules", "mental.md"), "utf8"), /Continuity is Mental CLI/);
 
   const post = mental(home, root, ["doctor", "--json"]);
   const postBody = JSON.parse(post.stdout);
@@ -427,7 +428,6 @@ test("install writes each host's --via token; shared copies get a placeholder", 
   assert.equal(r.status, 0, r.stderr || r.stdout);
   const read = (...p) => readFileSync(join(home, ...p), "utf8");
   const expect = [
-    [[".claude", "CLAUDE.md"], "claude-code"],
     [[".claude", "rules", "mental.md"], "claude-code"],
     [[".claude", "skills", "mental", "SKILL.md"], "claude-code"],
     [[".codex", "AGENTS.md"], "codex"],
@@ -491,7 +491,7 @@ test("install skips the home Cursor rule when the Cursor plugin ships it", () =>
   assert.match(row.message, /plugin/);
 });
 
-test("install leaves OpenCode AGENTS.md absent; doctor names the CLAUDE.md fallback", () => {
+test("install leaves OpenCode AGENTS.md absent; doctor names shared fallback", () => {
   const home = tempHome();
   const { root } = initRepo(home);
   assert.equal(mental(home, root, ["install", "--json"]).status, 0);
@@ -499,7 +499,7 @@ test("install leaves OpenCode AGENTS.md absent; doctor names the CLAUDE.md fallb
   const doc = JSON.parse(mental(home, root, ["doctor", "--json"]).stdout);
   const row = doc.data.checks.find((c) => c.id === "rule-opencode");
   assert.equal(row.ok, true);
-  assert.match(row.message, /CLAUDE\.md/);
+  assert.match(row.message, /AGENTS\.md/);
 
   const off = JSON.parse(mental(home, root, ["doctor", "--json"], { OPENCODE_DISABLE_CLAUDE_CODE: "1" }).stdout);
   const fallback = off.data.checks.find((c) => c.id === "rule-opencode-fallback");
@@ -519,7 +519,7 @@ test("install, hooks, doctor and uninstall cover a CLAUDE_CONFIG_DIR profile", (
     const skill = readFileSync(join(dir, "skills", "mental", "SKILL.md"), "utf8");
     assert.match(skill, /--via claude-code/);
     assert.match(readFileSync(join(dir, "rules", "mental.md"), "utf8"), /Continuity is Mental CLI/);
-    assert.match(readFileSync(join(dir, "CLAUDE.md"), "utf8"), /BEGIN mental/);
+    assert.equal(existsSync(join(dir, "CLAUDE.md")), false);
     const settings = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
     assert.match(JSON.stringify(settings.hooks.SessionStart), /hooks session-start claude-code/);
   }
@@ -672,12 +672,13 @@ test("multi-profile Claude Code: persistence, fan-out (skills, rules, hooks, MCP
   const secondaryDirs = [nestedProfile, directProfile, siblingProfile, customUnderHome, customOutsideHome];
   const allDirs = [defaultDir, ...secondaryDirs];
 
-  // Verify skills, rules, CLAUDE.md, track skill, hooks (SessionStart + SubagentStart), and MCP fan-out.
+  // Verify skills, rules (loaded once in rules/mental.md), track skill, hooks (SessionStart + SubagentStart), and MCP fan-out.
   for (const dir of allDirs) {
     assert.match(readFileSync(join(dir, "skills", "mental", "SKILL.md"), "utf8"), /--via claude-code/, dir);
     assert.match(readFileSync(join(dir, "skills", "mental-track", "SKILL.md"), "utf8"), /--via claude-code/, dir);
     assert.match(readFileSync(join(dir, "rules", "mental.md"), "utf8"), /Continuity is Mental CLI/, dir);
-    assert.match(readFileSync(join(dir, "CLAUDE.md"), "utf8"), /BEGIN mental/, dir);
+    const mdPath = join(dir, "CLAUDE.md");
+    if (existsSync(mdPath)) assert.doesNotMatch(readFileSync(mdPath, "utf8"), /BEGIN mental/, dir);
     const settings = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
     assert.match(JSON.stringify(settings.hooks.SessionStart), /hooks session-start claude-code/, dir);
     assert.match(JSON.stringify(settings.hooks.SubagentStart), /hooks activity claude-code subagent_start/, dir);

@@ -183,6 +183,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mental doctor` says in the Pro network row that team sync also shares presence (branch, touched paths, focus).
 
 ### Changes
+- `mental status --json`, `mental heartbeat --json`, and `mental park --json` now return compact payloads by default (capped rows, totals, and slim git summaries without raw porcelain dumps), reducing default context cost by 5x–30x; pass `--full` for complete uncompacted output.
+- `mental install` now loads the Mental rule once in Claude Code (`~/.claude/rules/mental.md`, compressed under 2.5 KB) instead of duplicating it in `~/.claude/CLAUDE.md`, and safely strips legacy Mental managed blocks from existing `CLAUDE.md` files without touching surrounding user text.
 - Mental Pro mail now uses the Mental logo, a heading, a details table, and a button. This covers device approval, a copied device, and a Pro access request.
 - The Mental skill and rule tell agents to search before they answer a question about the project, and before they say that something is not recorded. In a small test with fresh agents, right answers went from 13 of 16 to 24 of 24.
 - The Mental skill covers the new commands: plans for the agent to judge, `confirm`, `--until`, `correct`, `distill` and repeated failures.

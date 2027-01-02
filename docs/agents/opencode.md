@@ -6,7 +6,7 @@ Mental installs skills for OpenCode, Antigravity, Windsurf, Cline and other agen
 
 Automatic setup installs the Mental skill into `~/.config/opencode/skills/mental/`, `~/.gemini/config/skills/mental/`, and `~/.agents/skills/mental/`.
 
-OpenCode falls back to Mental's block in `~/.claude/CLAUDE.md` when `~/.config/opencode/AGENTS.md` does not exist. To give OpenCode its own rule block with `--via opencode`, create `~/.config/opencode/AGENTS.md` and run:
+Mental loads its Claude Code rule once in `~/.claude/rules/mental.md` (not `~/.claude/CLAUDE.md`). To give OpenCode its own always-on rule block with `--via opencode`, create `~/.config/opencode/AGENTS.md` and run:
 
 ```bash
 mental install
@@ -23,7 +23,7 @@ Run `mental doctor --json` to inspect `data.hosts` for detected `opencode`, `ant
 
 ## What you see
 
-Without `~/.config/opencode/AGENTS.md`, OpenCode reads `~/.claude/CLAUDE.md` and writes records with `--via claude-code`. `mental doctor` notes this fallback on `rule-opencode`.
+Without `~/.config/opencode/AGENTS.md`, `mental doctor` notes on `rule-opencode` that OpenCode needs its own `AGENTS.md` file to load Mental's always-on rule.
 
 With `OPENCODE_DISABLE_CLAUDE_CODE=1` or `OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1` and no `~/.config/opencode/AGENTS.md`, `mental doctor` warns that the fallback is off.
 

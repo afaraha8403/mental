@@ -28,8 +28,19 @@ import { formatTeamLine, hookLine, teamSummary } from "./team-related.mjs";
 
 export { ATTENTION_HEARTBEAT_CAP, DECISION_HEARTBEAT_CAP };
 
-/** Max stale rows listed per kind on the heartbeat; `count` carries the true total. */
-export const STALE_HEARTBEAT_CAP = 5;
+/** Max stale rows listed per kind on the default compact heartbeat; `--full` lists up to 5. */
+export const STALE_HEARTBEAT_CAP = 2;
+const STALE_FULL_CAP = 5;
+const COMPACT_ATTENTION_CAP = 5;
+const COMPACT_DECISION_CAP = 3;
+const COMPACT_GUARDRAIL_CAP = 3;
+const COMPACT_REF_CAP = 1;
+const COMPACT_TITLE_MAX = 80;
+
+function trimTitle(s) {
+  const t = String(s || "");
+  return t.length > COMPACT_TITLE_MAX ? `${t.slice(0, COMPACT_TITLE_MAX - 1)}…` : t;
+}
 
 /** Repeated failures listed on the heartbeat. `mental distill` has the rest. */
 const FAILURE_CAP = 2;
@@ -39,8 +50,10 @@ const FAILURE_CAP = 2;
  * @param {string | null} root
  * @param {Date} [now]
  * @param {number} [days]
+ * @param {number} [cap]
+ * @param {boolean} [compact]
  */
-export function collectStale(root, now = new Date(), days = STALE_DAYS_DEFAULT) {
+export function collectStale(root, now = new Date(), days = STALE_DAYS_DEFAULT, cap = STALE_HEARTBEAT_CAP, compact = false) {
   const empty = { days, count: 0, decisions: [], attention: [] };
   if (!root) return empty;
   const scan = scanStale(root, { days, now });
@@ -50,7 +63,7 @@ export function collectStale(root, now = new Date(), days = STALE_DAYS_DEFAULT) 
       .sort((a, b) => a.ageMs - b.ageMs)
       .map((i) => ({
         path: i.path,
-        title: i.title,
+        title: compact ? trimTitle(i.title) : i.title,
         status: i.status,
         ageDays: Math.floor((now.getTime() - i.ageMs) / 86400000),
       }));
@@ -59,8 +72,8 @@ export function collectStale(root, now = new Date(), days = STALE_DAYS_DEFAULT) 
   return {
     days,
     count: decisions.length + attention.length,
-    decisions: decisions.slice(0, STALE_HEARTBEAT_CAP),
-    attention: attention.slice(0, STALE_HEARTBEAT_CAP),
+    decisions: decisions.slice(0, cap),
+    attention: attention.slice(0, cap),
   };
 }
 
@@ -134,11 +147,11 @@ export function formatWhen(when, now = new Date()) {
 
 /**
  * @param {object} args
- * @param {{ pingTrack?: boolean, where?: object | null, team?: boolean }} [opts]
+ * @param {{ pingTrack?: boolean, where?: object | null, team?: boolean, full?: boolean }} [opts]
  *        Dashboard HTTP passes pingTrack: false so polling does not refresh last_seen, and
  *        team: false so a panel poll never uses up the teammate rows an agent should see once.
  */
-export function collectHeartbeat(args, { pingTrack = true, where: whereOverride = null, team = true } = {}) {
+export function collectHeartbeat(args, { pingTrack = true, where: whereOverride = null, team = true, full = Boolean(args?.flags?.full) } = {}) {
   let where = whereOverride;
   if (!where) {
     const resolved = resolveBundle({
@@ -157,17 +170,51 @@ export function collectHeartbeat(args, { pingTrack = true, where: whereOverride 
   const home = args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
   return withBundleMeta({ home, env: args.env ?? process.env }, () => {
     if (root) primeGlance(root);
-    return collectHeartbeatBody(args, where, git, root, { pingTrack, team });
+    return collectHeartbeatBody(args, where, git, root, { pingTrack, team, full });
   });
 }
 
-function collectHeartbeatBody(args, where, git, root, { pingTrack, team }) {
+function compactGit(git) {
+  const dirtyCount = git.porcelain ? git.porcelain.trim().split(/\r?\n/).filter(Boolean).length : 0;
+  return {
+    branch: git.branch,
+    dirty: git.dirty,
+    ...(dirtyCount > 0 ? { dirtyCount } : {}),
+    recent: (git.recent || []).slice(0, 3),
+  };
+}
+
+function compactAttentionRow(a) {
+  return {
+    path: a.path,
+    title: trimTitle(a.title),
+    status: a.status,
+    ...(a.kind ? { kind: a.kind } : {}),
+    ...(a.from ? { from: a.from } : {}),
+  };
+}
+
+function compactRefRow(a) {
+  return { path: a.path, title: trimTitle(a.title), status: a.status };
+}
+
+function compactDecisionRow(d) {
+  return { path: d.path, title: trimTitle(d.title), status: d.status };
+}
+
+function compactGuardrailRow(g) {
+  const { file, timestamp, status, title, ...rest } = g;
+  return { ...rest, title: trimTitle(title) };
+}
+
+function collectHeartbeatBody(args, where, git, root, { pingTrack, team, full }) {
   const handoff = root
     ? latestJournalHandoff(root)
     : { resume: null, outcome: null, file: null, when: null, against: null, via: null };
   const openDecisions = root ? listOpenDecisions(root) : [];
   const attentionAll = root ? listOpenAttention(root) : [];
-  const attention = capHeartbeatAttention(attentionAll);
+  const attCap = full ? ATTENTION_HEARTBEAT_CAP : COMPACT_ATTENTION_CAP;
+  const attentionFull = capHeartbeatAttention(attentionAll, attCap);
   const needsEyesAll = attentionAll.filter((a) => a.kind === "verify");
   const laterAll = attentionAll.filter((a) => a.status === "later");
   const split = splitAttention(attentionAll);
@@ -178,34 +225,40 @@ function collectHeartbeatBody(args, where, git, root, { pingTrack, team }) {
   const delta = heartbeatDelta(root, wm?.at ?? null);
   const hopsToday = root ? countParkHopsSinceMs(root, localDayStartMs()) : 0;
 
+  const decCap = full ? DECISION_HEARTBEAT_CAP : COMPACT_DECISION_CAP;
+  const staleCap = full ? STALE_FULL_CAP : STALE_HEARTBEAT_CAP;
+  const attention = full ? attentionFull : attentionFull.map(compactAttentionRow);
+  const needsEyes = full ? needsEyesAll.slice(0, ATTENTION_HEARTBEAT_CAP) : needsEyesAll.slice(0, COMPACT_REF_CAP).map(compactRefRow);
+  const later = full ? laterAll.slice(0, ATTENTION_HEARTBEAT_CAP) : laterAll.slice(0, COMPACT_REF_CAP).map(compactRefRow);
+
   /** @type {Record<string, unknown>} */
   const data = {
     id: where.id ?? null,
     mode: where.mode,
-    git,
+    git: full ? git : compactGit(git),
     gitRoot: where.gitRoot,
     handoff,
     against: handoff.against ?? null,
     attention,
-    openDecisions: openDecisions.slice(0, DECISION_HEARTBEAT_CAP),
+    openDecisions: (full ? openDecisions : openDecisions.map(compactDecisionRow)).slice(0, decCap),
     attentionCount: attentionAll.length,
     needYouCount: split.needYou,
     freshEyesCount: split.freshEyes,
     agingCount: split.aging,
     directionCount: split.directions,
     openDecisionCount: openDecisions.length,
-    needsEyes: attention.filter((a) => a.kind === "verify"),
+    needsEyes,
     needsEyesCount: needsEyesAll.length,
-    later: attention.filter((a) => a.status === "later"),
+    later,
     laterCount: laterAll.length,
-    guardrails: guardrailsAll.slice(0, DECISION_HEARTBEAT_CAP),
+    guardrails: (full ? guardrailsAll : guardrailsAll.map(compactGuardrailRow)).slice(0, full ? DECISION_HEARTBEAT_CAP : COMPACT_GUARDRAIL_CAP),
     guardrailCount: guardrailsAll.length,
     hopsToday,
     delta,
-    stale: collectStale(root),
+    stale: collectStale(root, new Date(), STALE_DAYS_DEFAULT, staleCap, !full),
   };
   const expired = root ? scanExpired(root) : [];
-  if (expired.length) data.expired = { count: expired.length, items: expired.slice(0, STALE_HEARTBEAT_CAP) };
+  if (expired.length) data.expired = { count: expired.length, items: expired.slice(0, staleCap) };
 
   const failures = root ? failureItems({ where: { ...where, root }, home, env }) : [];
   if (failures.length) data.failures = { count: failures.length, items: failures.slice(0, FAILURE_CAP).map((f) => ({ message: f.body, why: f.why })) };

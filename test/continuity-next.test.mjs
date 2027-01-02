@@ -101,7 +101,8 @@ test("park --attention --kind writes residue", () => {
   assert.ok(data.attention, "park JSON includes attention write");
   assert.match(data.attention.path, /^attention\//);
   assert.equal(data.heartbeat.attentionCount, 1);
-  assert.equal(data.heartbeat.attention[0].title, "Tom said ship the pointer");
+  const hbFull = parseOk(mental(home, root, ["heartbeat", "--full", "--json"]), "heartbeat after park");
+  assert.equal(hbFull.attention[0].title, "Tom said ship the pointer");
 });
 
 test("park --attention same title upserts; does not crash or duplicate", () => {
@@ -384,9 +385,11 @@ test("9 open attention → JSON length ≤ 7, attentionCount === 9", () => {
   }
   const hb = parseOk(mental(home, root, ["heartbeat", "--json"]), "heartbeat cap attention");
   assert.equal(hb.attentionCount, 9);
-  assert.ok(hb.attention.length <= 7);
-  assert.equal(hb.attention.length, 7);
-  const titles = hb.attention.map((a) => a.title);
+  assert.equal(hb.attention.length, 5);
+  const hbFull = parseOk(mental(home, root, ["heartbeat", "--full", "--json"]), "heartbeat full cap attention");
+  assert.equal(hbFull.attentionCount, 9);
+  assert.equal(hbFull.attention.length, 7);
+  const titles = hbFull.attention.map((a) => a.title);
   assert.ok(titles.includes("Air 9"), JSON.stringify(titles));
   assert.ok(titles.includes("Air 3"), JSON.stringify(titles));
   assert.equal(titles.includes("Air 1"), false);
@@ -414,9 +417,11 @@ test("9 open decisions → JSON length ≤ 7, openDecisionCount === 9", () => {
   }
   const hb = parseOk(mental(home, root, ["heartbeat", "--json"]), "heartbeat cap decisions");
   assert.equal(hb.openDecisionCount, 9);
-  assert.ok(hb.openDecisions.length <= 7);
-  assert.equal(hb.openDecisions.length, 7);
-  const titles = hb.openDecisions.map((d) => d.title);
+  assert.equal(hb.openDecisions.length, 3);
+  const hbFull = parseOk(mental(home, root, ["heartbeat", "--full", "--json"]), "heartbeat full cap decisions");
+  assert.equal(hbFull.openDecisionCount, 9);
+  assert.equal(hbFull.openDecisions.length, 7);
+  const titles = hbFull.openDecisions.map((d) => d.title);
   assert.ok(titles.includes("Fork 9"), JSON.stringify(titles));
   assert.ok(titles.includes("Fork 3"), JSON.stringify(titles));
   assert.equal(titles.includes("Fork 1"), false);

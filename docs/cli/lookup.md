@@ -66,6 +66,10 @@ Print the project snapshot, including notes, and refresh `status/current.md` whe
 ```text
 mental status
 ```
+
+| Flag | What it does |
+| --- | --- |
+| `--full` | Return all open attention, decisions, and notes without compact caps |
 <!-- /cli -->
 
 ```bash
