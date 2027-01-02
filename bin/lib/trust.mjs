@@ -290,3 +290,102 @@ export function extractClaimValues(title, body) {
   if (!found.size) return null;
   return [...found.values()].slice(0, 12).map(({ symbol, value }) => ({ symbol, value }));
 }
+
+const TRIAGE_CLEANUP_VERB_RE = /\b(?:remove|delete|drop|retire|clean\s*up|cleanup|deprecate|eliminate|rip\s+out|decommission|purge)\b/i;
+const TRIAGE_CREATE_VERB_RE = /\b(?:add|create|write|implement|introduce|scaffold|build)\b/i;
+const TRIAGE_FOLLOWUP_RE =
+  /\b(?:follow[\s-]?up|after\s+(?:pr|pull\s+request|#\d+|merge|merged|landing|shipping)|next\s+(?:sprint|phase|milestone|release|quarter|iteration)|for\s+later|deferred\s+from\s+(?:pr|#\d+))\b/i;
+const TRIAGE_MERGED_PR_FOLLOWUP_RE =
+  /\b(?:pr|pull\s+request)\s*#?\d+\s+(?:merged|closed|landed)\b[^.\n]{0,120}\b(?:follow|next|later|add|build|track|monitor|remaining|still|need|todo|dashboard|panel|metric|alert|test|doc)/i;
+const TRIAGE_REPO_FILE_RE = /\b([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,8})\b/g;
+const TRIAGE_URL_RE = /\b(?:https?:\/\/|mailto:)[^\s)>'"`]+/gi;
+const DOMAIN_FIRST_SEG_RE = /^[A-Za-z0-9-]+\.[A-Za-z]{2,}$/;
+
+/**
+ * Whether an attention item describes a follow-up to a merged PR or a later-sprint task.
+ * @param {{ title?: string, body?: string, tags?: string[] }} item
+ * @returns {boolean}
+ */
+export function isFollowupItem({ title = "", body = "", tags = [] }) {
+  const t = String(title || "");
+  const b = String(body || "");
+  const combined = `${t}\n${b}`;
+  if ((tags || []).some((tag) => /^follow-?up$/i.test(String(tag)))) return true;
+  if (TRIAGE_FOLLOWUP_RE.test(t)) return true;
+  if (TRIAGE_MERGED_PR_FOLLOWUP_RE.test(combined)) return true;
+  if (TRIAGE_FOLLOWUP_RE.test(b) && /\b(?:pr|pull request|#\d+)\b/i.test(combined)) return true;
+  return false;
+}
+
+/**
+ * Extract requested setting/constant target changes from an attention item's title and body
+ * (e.g. "Bump DEFAULT_PAGE_SIZE from 25 to 50" or "Set MAX_RETRIES = 6").
+ * @param {string} title
+ * @param {string} body
+ * @returns {Array<{ symbol: string, toValue: string, fromValue?: string }>}
+ */
+export function extractTargetChanges(title, body) {
+  const text = `${String(title || "")}\n${String(body || "")}`;
+  /** @type {Map<string, { symbol: string, toValue: string, fromValue?: string }>} */
+  const out = new Map();
+  const cleanVal = (v) => String(v || "").replace(/[.,;]+$/, "");
+
+  for (const m of text.matchAll(/\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b\s+(?:from\s+(['"`]?)([A-Za-z0-9._-]+)\2\s+)?(?:to|->)\s+(['"`]?)([A-Za-z0-9._-]+)\4/g)) {
+    const symbol = m[1];
+    const fromValue = m[3] ? cleanVal(m[3]) : undefined;
+    const toValue = cleanVal(m[5]);
+    if (toValue) out.set(symbol, { symbol, toValue, ...(fromValue ? { fromValue } : {}) });
+  }
+  for (const m of text.matchAll(/\b(?:bump|set|update|change|raise|lower|switch|increase|decrease)\b[^.\n]{0,40}\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b\s*(?:=|to|at)\s*(['"`]?)([A-Za-z0-9._-]+)\2/gi)) {
+    const symbol = m[1];
+    const toValue = cleanVal(m[3]);
+    if (toValue && !out.has(symbol)) out.set(symbol, { symbol, toValue });
+  }
+  for (const m of text.matchAll(/\b(?:bump|set|update|change|raise|lower)\b[^.\n]{0,30}`?([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`?\s+(?:from\s+(['"`]?)([A-Za-z0-9._-]+)\2\s+)?(?:to|=|->)\s*(['"`]?)([A-Za-z0-9._-]+)\4/gi)) {
+    const symbol = m[1];
+    const fromValue = m[3] ? cleanVal(m[3]) : undefined;
+    const toValue = cleanVal(m[5]);
+    if (toValue && !out.has(symbol)) out.set(symbol, { symbol, toValue, ...(fromValue ? { fromValue } : {}) });
+  }
+  return [...out.values()];
+}
+
+/**
+ * Compact cached triage signals extracted once per attention file in `meta-cache.mjs`.
+ * @param {Record<string, string | string[]>} data
+ * @param {string} body
+ */
+export function extractAttentionTriageMeta(data, body) {
+  const title = String(data.title || "");
+  const tags = Array.isArray(data.tags) ? data.tags.map(String) : data.tags ? [String(data.tags)] : [];
+  const dependsOn = Array.isArray(data.depends_on)
+    ? data.depends_on.map(String)
+    : data.depends_on
+      ? [String(data.depends_on)]
+      : [];
+  const text = `${title}\n${body}`;
+  const followup = isFollowupItem({ title, body, tags });
+  const asksCleanup = TRIAGE_CLEANUP_VERB_RE.test(text);
+  const asksCreate = TRIAGE_CREATE_VERB_RE.test(text);
+  const targetChanges = extractTargetChanges(title, body);
+  /** @type {Set<string>} */
+  const files = new Set();
+  for (const dep of dependsOn) if (dep.startsWith("file:")) files.add(dep.slice(5));
+  const stripped = text.replace(TRIAGE_URL_RE, " ");
+  for (const m of stripped.matchAll(TRIAGE_REPO_FILE_RE)) {
+    const rel = m[1];
+    if (/^(?:decisions|notes|attention|journal)\//.test(rel)) continue;
+    const firstSeg = rel.split("/")[0] || "";
+    if (DOMAIN_FIRST_SEG_RE.test(firstSeg)) continue;
+    files.add(rel);
+  }
+  const explicitFiles = [...files].slice(0, 8);
+  if (!followup && !asksCleanup && !asksCreate && !targetChanges.length && !explicitFiles.length) return null;
+  return {
+    ...(followup ? { followup: /** @type {const} */ (true) } : {}),
+    ...(asksCleanup ? { asksCleanup: /** @type {const} */ (true) } : {}),
+    ...(asksCreate ? { asksCreate: /** @type {const} */ (true) } : {}),
+    ...(targetChanges.length ? { targetChanges } : {}),
+    ...(explicitFiles.length ? { explicitFiles } : {}),
+  };
+}

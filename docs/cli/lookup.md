@@ -298,6 +298,32 @@ mental failures
 
 See [Remember failures that come back](../agents/hooks.md#remember-failures-that-come-back).
 
+## triage
+
+Review open and parked attention items, propose closures for finished work using local repository and bundle evidence, keep merged-PR follow-ups open, and emit a plan for `mental apply`. Read-only; never closes records automatically.
+
+<!-- cli:triage -->
+```text
+mental triage [--days N] [--limit N] [--plan] [--offline]
+```
+
+| Flag | What it does |
+| --- | --- |
+| `--days <value>` | Age threshold in days for stale backlog grouping (default 30) |
+| `--limit <value>` | Max aged borderline items for optional decision-model judgment (1 to 50, default 15) |
+| `--plan` | Print candidates for the agent to judge, even when a key is set. Without a key this is the default |
+| `--offline` | Skip optional decision-model triage (local evidence only, no network) |
+<!-- /cli -->
+
+```bash
+mental triage --json > plan.json
+mental apply plan.json
+```
+
+- `triage` checks deleted cleanup targets, reached setting/constant targets, created deliverables, confirming commits, newer settled decisions, and confirming journal hops.
+- Follow-ups to merged PRs and unrelated file edits are kept open rather than proposed for closure.
+- Set `"approved": true` on items to resolve or park as `later`, or `"rejected": true` to stop offering them, then run [`mental apply`](write.md#apply).
+
 ## schema
 
 Print the machine-readable catalog of every `mental` command, or the parameter schema for one command.

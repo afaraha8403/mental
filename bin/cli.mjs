@@ -49,6 +49,7 @@ export const COMMANDS = {
   correct: async () => (await import("./commands/correct.mjs")).cmdCorrect,
   failures: async () => (await import("./commands/failures.mjs")).cmdFailures,
   distill: async () => (await import("./commands/distill.mjs")).cmdDistill,
+  triage: async () => (await import("./commands/triage.mjs")).cmdTriage,
   apply: async () => (await import("./commands/apply.mjs")).cmdApply,
   confirm: async () => (await import("./commands/confirm.mjs")).cmdConfirm,
   brief: async () => (await import("./commands/brief.mjs")).cmdBrief,

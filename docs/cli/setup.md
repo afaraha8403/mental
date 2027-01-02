@@ -290,6 +290,7 @@ mental doctor [--apply] [--limit N]
 | `--limit <value>` | Files to check for links per run (default 10, max 200). Progress carries over between runs |
 | `--days <value>` | Stale-residue threshold in days (warn only) |
 | `--check-remote` | Opt-in: query api.github.com for PR/issue status on records with `--depends-on` (sends only owner/repo and number; skipped with `--offline`) |
+| `--idle` | Fast lock-safe, network-free maintenance pass for scheduled or idle timers (incremental reindex + triage cache refresh) |
 | `--offline` | Skip optional network checks (decision model and `--check-remote`; deterministic) |
 | `--claude-dir <value>` | Additional Claude Code profile directory (repeatable; remembered in ~/.mental/claude-profiles.json) |
 <!-- /cli -->
@@ -327,8 +328,12 @@ Rebuild the derived local SQLite search index from the project's Markdown files.
 
 <!-- cli:reindex -->
 ```text
-mental reindex
+mental reindex [--idle]
 ```
+
+| Flag | What it does |
+| --- | --- |
+| `--idle` | Lock-safe, non-blocking, network-free incremental index, metadata cache, and triage cache refresh |
 <!-- /cli -->
 
 ```bash

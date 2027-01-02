@@ -25,7 +25,12 @@ export const bundleKey = (where) => where.id || sha(where.root).slice(0, 12);
  */
 export function itemId(item) {
   // A link between two files is one question, whichever of them it is asked from.
-  const about = item.op === "link" ? [item.path, item.to].sort() : item.op === "tag" ? [item.path] : [...(item.from ?? []), item.body];
+  const about =
+    item.op === "link"
+      ? [item.path, item.to].sort()
+      : item.op === "tag" || item.op === "resolve" || item.op === "defer"
+        ? [item.path]
+        : [...(item.from ?? []), item.body];
   return sha([item.op, ...about].join("\n")).slice(0, 12);
 }
 

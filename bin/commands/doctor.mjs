@@ -29,6 +29,7 @@ import { DECISION_HEARTBEAT_CAP, listOpenDecisions, ensureSkeleton, latestJourna
 import { parseDays, scanExpired, scanStale } from "../lib/stale.mjs";
 import { detectUnlinkedSupersessions, scanBundleEvidence } from "../lib/evidence.mjs";
 import { withBundleMeta } from "../lib/meta-cache.mjs";
+import { runIdleMaintenance } from "./reindex.mjs";
 import { getJev } from "../lib/jev.mjs";
 import { deepChecks } from "../lib/doctor-deep.mjs";
 import { repairHistory, summarizeRepair, DEFAULT_REPAIR_FILES, MAX_REPAIR_FILES } from "../lib/doctor-repair.mjs";
@@ -172,7 +173,35 @@ export async function cmdDoctor(args, io = {}) {
   const profileOpts = { extraDirs };
   const doFix = Boolean(args.flags?.fix);
   const doApply = args.flags?.apply === true;
+  const doIdle = args.flags?.idle === true;
   const fixIgnore = Boolean(args.flags?.["fix-ignore"]) || doFix;
+  if (doIdle) {
+    const resolvedIdle = resolveBundle({ cwd, home, env, dir: args.dir ?? null, write: false });
+    if (!resolvedIdle.ok || !resolvedIdle.data.id) {
+      printResult(stdout, args, true, { idle: true, skipped: true, reason: "unbound" }, undefined, () => "idle check skipped (no bound project)");
+      return 0;
+    }
+    const maint = runIdleMaintenance({
+      root: resolvedIdle.data.root,
+      id: resolvedIdle.data.id,
+      gitRoot: resolvedIdle.data.gitRoot,
+      home,
+      env,
+    });
+    const ok = Boolean(maint.skipped || maint.indexed?.ok);
+    printResult(
+      stdout,
+      args,
+      ok,
+      { idle: true, where: resolvedIdle.data, ...maint },
+      ok ? undefined : { code: "index", message: maint.indexed?.error || "idle maintenance failed" },
+      (d) =>
+        d.skipped
+          ? "idle doctor skipped (lock busy)"
+          : `idle doctor ok: ${d.indexed.concepts} concept(s), ${d.triage.likelyDone} likely done, ${d.triage.aged30} aged >=30d, ${d.triage.unlinkedSupersessions} unlinked supersession(s)`,
+    );
+    return ok ? 0 : 1;
+  }
   /** @type {object | null} */
   let repair = null;
   /** @type {Array<{ oldPath: string, oldTitle: string, by: string, byTitle: string, confidence: string, reason: string, score: number }>} */

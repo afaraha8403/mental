@@ -10,7 +10,7 @@ import { withFileLock } from "./atomic.mjs";
 import { listConcepts } from "./index.mjs";
 import { RELATIONS, applyLinks, redact } from "./jev-assist.mjs";
 import { bundleKey, isJudged, itemId, rememberJudged, sha } from "./judged.mjs";
-import { findDecision, readBundleFile, tagsFromFlag, writeAttention, writeDecision, writeNote } from "./okf.mjs";
+import { findDecision, readBundleFile, tagsFromFlag, updateAttention, writeAttention, writeDecision, writeNote } from "./okf.mjs";
 import { CMD } from "./pkg.mjs";
 import { applyTag } from "./retag.mjs";
 
@@ -23,14 +23,15 @@ const KINDS = ["direction", "concern", "thread", "verify"];
 /**
  * @typedef {{ op: "link", path: string, to: string, relation: string }} LinkItem
  * @typedef {{ op: "tag", path: string, tag: string }} TagItem
+ * @typedef {{ op: "resolve" | "defer", path: string }} TriageItem
  * @typedef {{ op: "record", type: "" | "attention" | "decision" | "note", kind?: string, title: string, body: string, tag: string, from?: string[], context?: string }} RecordItem
- * @typedef {(LinkItem | TagItem | RecordItem) & { id: string, approved?: boolean, rejected?: boolean, why?: string }} PlanItem
+ * @typedef {(LinkItem | TagItem | TriageItem | RecordItem) & { id: string, approved?: boolean, rejected?: boolean, why?: string }} PlanItem
  * @typedef {{
  *   version: number, for: string, bundle: string, how: string, choices?: Record<string, string[]>,
  *   files: Record<string, { type: string, title: string, status: string, description?: string, excerpt?: string, sha: string }>,
  *   items: PlanItem[],
  * }} Plan
- * @typedef {(Omit<LinkItem, "id"> | Omit<TagItem, "id"> | Omit<RecordItem, "id">) & { why?: string }} Proposal
+ * @typedef {(Omit<LinkItem, "id"> | Omit<TagItem, "id"> | Omit<TriageItem, "id"> | Omit<RecordItem, "id">) & { why?: string }} Proposal
  */
 
 /**
@@ -166,6 +167,14 @@ function applyItem({ item, root, where, via }) {
     const file = own("path");
     if (!file || !text("tag")) return { skip: "a tag item needs `path` and `tag`" };
     return applyTag(file.abs, text("tag")) ? { path: file.path } : { skip: "the file already has tags, or the tag is not a slug of 2 to 32 characters" };
+  }
+  if (item.op === "resolve" || item.op === "defer") {
+    const file = own("path");
+    if (!file || !file.path.startsWith("attention/")) return { skip: `${item.op} applies only to attention/ files` };
+    const nextStatus = item.op === "resolve" ? "resolved" : "later";
+    if (String(file.data.status || "") === nextStatus) return { skip: `already ${nextStatus}` };
+    updateAttention(root, file.path, { status: nextStatus, via, gitRoot: where.gitRoot ?? null });
+    return { path: file.path };
   }
   if (item.op === "record") return applyRecord({ item, text, root, where, via });
   return { skip: `unknown op: ${String(item.op)}` };
