@@ -151,6 +151,7 @@ export function cmdPark(args, io = {}) {
       hop: true,
       noRedact: extra.noRedact,
       gitRoot: resolved.data.gitRoot,
+      env: args.env ?? process.env,
       anchor: extra.anchor,
       refs: extra.refs,
       refHint: extra.refHint,

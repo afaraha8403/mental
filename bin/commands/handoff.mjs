@@ -136,6 +136,7 @@ export function cmdHandoff(args, io = {}) {
       via: viaParsed.via,
       noRedact: extra.noRedact,
       gitRoot: resolved.data.gitRoot,
+      env,
       anchor: extra.anchor,
       refs: extra.refs,
       refHint: extra.refHint,

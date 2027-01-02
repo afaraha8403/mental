@@ -67,6 +67,7 @@ mental heartbeat --json --fields handoff,attention
 - `Hops` counts `park` entries since local midnight, not `handoff` or `journal` entries.
 - `--fields` does not accept `resume` as a field name. The resume text lives inside `handoff`. Run `mental heartbeat --fields --json` to list legal field names.
 - By default, `heartbeat --json` returns a compact packet (up to 5 attention items, 3 unsettled and 3 settled decisions, 2 stale items per kind, and a slim git summary without raw porcelain). Pass `--full` for up to 7 attention items, 7 decisions, 5 stale items per kind, full descriptions, and raw git porcelain.
+- When multiple branches, linked worktrees, or same-day host sessions (`--via`) write journal hops, `heartbeat` lists recent resume points per session in `data.sessions` (up to 3 in compact mode, 8 with `--full`) and a `Sessions` block in plain text, marking the current branch/worktree first so parallel sessions do not hide each other.
 - `--json` and the dashboard show changes since the last [`pulse`](lookup.md#pulse), `park`, or `handoff` in this project. Plain text omits these counts.
 
 See [A working day](../daily.md) and [JSON and exit codes](../json.md).

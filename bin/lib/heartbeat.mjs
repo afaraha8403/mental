@@ -3,7 +3,7 @@
  * Not a standing session. UUID / root / index live on `where` and `doctor`.
  */
 import { resolveBundle } from "./resolve.mjs";
-import { gitSnapshot } from "./git.mjs";
+import { gitSnapshot, worktreeNameOf } from "./git.mjs";
 import {
   ATTENTION_HEARTBEAT_CAP,
   DECISION_HEARTBEAT_CAP,
@@ -14,6 +14,7 @@ import {
   splitAttention,
   listOpenDecisions,
   localDate,
+  recentSessionResumes,
 } from "./okf.mjs";
 import { primeGlance, withBundleMeta } from "./meta-cache.mjs";
 import { brandMark } from "./output.mjs";
@@ -85,6 +86,7 @@ export const HEARTBEAT_JSON_FIELDS = [
   "git",
   "gitRoot",
   "handoff",
+  "sessions",
   "against",
   "attention",
   "openDecisions",
@@ -209,6 +211,26 @@ function compactGuardrailRow(g) {
   return { ...rest, title: trimTitle(title) };
 }
 
+const COMPACT_SESSION_KEY_MAX = 36;
+const COMPACT_SESSION_RESUME_MAX = 64;
+
+function trimText(s, max) {
+  const t = String(s || "");
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+}
+
+function compactSessionRow(s) {
+  return {
+    key: trimText(s.key, COMPACT_SESSION_KEY_MAX),
+    ...(s.branch ? { branch: trimText(s.branch, COMPACT_SESSION_KEY_MAX) } : {}),
+    ...(s.worktree ? { worktree: trimText(s.worktree, COMPACT_SESSION_KEY_MAX) } : {}),
+    ...(s.via ? { via: s.via } : {}),
+    resume: trimText(s.resume, COMPACT_SESSION_RESUME_MAX),
+    when: s.when?.time ? `${s.when.date} ${s.when.time}` : s.when?.date || null,
+    ...(s.current ? { current: true } : {}),
+  };
+}
+
 function collectHeartbeatBody(args, where, git, root, { pingTrack, team, full }) {
   const handoff = root
     ? latestJournalHandoff(root)
@@ -261,6 +283,26 @@ function collectHeartbeatBody(args, where, git, root, { pingTrack, team, full })
   };
   const expired = root ? scanExpired(root) : [];
   if (expired.length) data.expired = { count: expired.length, items: expired.slice(0, staleCap) };
+
+  // Parallel sessions: show per-branch/worktree/session resume points when >1 distinct session is active
+  // (or when the latest overall handoff belongs to a different branch/worktree than this checkout).
+  if (root) {
+    const currentWorktree = worktreeNameOf(where.gitRoot);
+    const rawSessions = recentSessionResumes(root, {
+      currentBranch: git.branch,
+      currentWorktree,
+      cap: full ? 8 : 3,
+    });
+    const differsFromCurrent =
+      rawSessions.length === 1 &&
+      Boolean(
+        (git.branch && rawSessions[0].branch && rawSessions[0].branch !== git.branch) ||
+        (currentWorktree && rawSessions[0].worktree !== currentWorktree),
+      );
+    if (rawSessions.length >= 2 || differsFromCurrent) {
+      data.sessions = full ? rawSessions : rawSessions.map(compactSessionRow);
+    }
+  }
 
   // Compact triage summary: aged30 computed in-memory (0.1ms); likelyDone read from idle/triage cache (0 git spawns).
   if (root) {
@@ -405,12 +447,25 @@ export function formatHeartbeat(data, now = new Date(), env = process.env, args 
       ]
     : [];
 
+  const sessionsBlock =
+    Array.isArray(data.sessions) && data.sessions.length > 0
+      ? [
+          "Sessions",
+          ...data.sessions.map((s) => {
+            const label = s.branch && s.worktree ? `${s.branch}@${s.worktree}` : s.branch || s.worktree || s.key;
+            const mark = s.current ? "*" : " ";
+            const whenStr = typeof s.when === "string" ? s.when : formatWhen(s.when, now) || "";
+            return ` ${mark}[${label}] ${s.resume}${whenStr ? ` (${whenStr})` : ""}`;
+          }),
+        ]
+      : [];
+
   const lines = [`${brandMark(env, args)} ${resume}`];
   if (against) lines.push(`Against ${against}`);
   // Structured facts only: a teammate's own words never reach the human heartbeat.
   const teamText = data.team ? hookLine(data.team) : null;
   const syncWarn = data.sync ? `Sync    ${data.sync.message} (${data.sync.code})` : null;
   const selfWarn = !syncWarn && data.team?.self?.lastPushOk === false ? `Team    your teammates do not see what you do now: ${data.team.self.lastError ?? "the last try failed"}` : null;
-  lines.push("", `Now     ${nowLine}`, `Git     ${gitLine}${recent}`, `Hops    ${parks}`, ...(teamText ? [formatTeamLine(teamText)] : []), ...(selfWarn ? [selfWarn] : []), ...(syncWarn ? [syncWarn] : []), ...eyesBlock, "In the air", air, ...laterBlock, "Unsettled", open, ...settled, ...staleBlock, ...expiredBlock, ...failureBlock);
+  lines.push("", `Now     ${nowLine}`, `Git     ${gitLine}${recent}`, `Hops    ${parks}`, ...(teamText ? [formatTeamLine(teamText)] : []), ...(selfWarn ? [selfWarn] : []), ...(syncWarn ? [syncWarn] : []), ...sessionsBlock, ...eyesBlock, "In the air", air, ...laterBlock, "Unsettled", open, ...settled, ...staleBlock, ...expiredBlock, ...failureBlock);
   return lines.join("\n");
 }
