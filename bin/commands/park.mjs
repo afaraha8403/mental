@@ -188,16 +188,26 @@ export function cmdPark(args, io = {}) {
   const env = args.env ?? process.env;
   refreshIndex(resolved.data, home, env);
 
-  const collected = collectHeartbeat(args);
+  const full = args.flags?.full === true;
+  const collected = collectHeartbeat(args, { full });
   const heartbeat = collected.ok ? collected.data : null;
   if (resolved.data.id) writeWatermark(home, resolved.data.id, env);
+
+  const compactHeartbeat = heartbeat
+    ? {
+        handoff: heartbeat.handoff,
+        attentionCount: heartbeat.attentionCount,
+        openDecisionCount: heartbeat.openDecisionCount,
+        hopsToday: heartbeat.hopsToday,
+      }
+    : null;
 
   const data = {
     path: written.path,
     ...(attention ? { attention } : {}),
     ...(time ? { time } : {}),
     ...(review ? { review } : {}),
-    heartbeat,
+    heartbeat: full ? heartbeat : compactHeartbeat,
     ...(timer_stop_failed ? { timer_stop_failed: true } : {}),
   };
   printResult(stdout, args, true, data, undefined, () => {

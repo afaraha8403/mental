@@ -15,6 +15,7 @@ mental heartbeat
 | --- | --- |
 | `--fields [value]` | JSON field mask (comma-separated). Omit the value to list legal names. |
 | `--passive` | Do not refresh the Mental Track last_seen ping (for panels that poll) |
+| `--full` | Return full uncompacted JSON (raw git porcelain, full item descriptions, and larger caps) |
 <!-- /cli -->
 
 ```bash
@@ -65,7 +66,7 @@ mental heartbeat --json --fields handoff,attention
 - `heartbeat` never creates a project identity or edits Markdown records. It may still update small local cache files: `time.sqlite` (`last_seen`, when Track is on unless you pass `--passive`), `jev-hint.json`, and `npm-latest.json` (which runs a bounded `npm view` when stale unless `MENTAL_SKIP_UPDATE_CHECK=1` is set).
 - `Hops` counts `park` entries since local midnight, not `handoff` or `journal` entries.
 - `--fields` does not accept `resume` as a field name. The resume text lives inside `handoff`. Run `mental heartbeat --fields --json` to list legal field names.
-- The display shares 7 slots across Needs eyes, In the air, and Later. It shows up to 7 unsettled and 7 settled decisions. For items older than 14 days, it lists up to 5 stale decisions and 5 stale attention items.
+- By default, `heartbeat --json` returns a compact packet (up to 5 attention items, 3 unsettled and 3 settled decisions, 2 stale items per kind, and a slim git summary without raw porcelain). Pass `--full` for up to 7 attention items, 7 decisions, 5 stale items per kind, full descriptions, and raw git porcelain.
 - `--json` and the dashboard show changes since the last [`pulse`](lookup.md#pulse), `park`, or `handoff` in this project. Plain text omits these counts.
 
 See [A working day](../daily.md) and [JSON and exit codes](../json.md).
@@ -98,6 +99,7 @@ mental park --resume <text>
 | `--ref <value>` | Link to the full session (https URL or repo-relative path). Repeatable. Never fetched. |
 | `--about <value>` | Repo path this record explains, for `mental why`. Repeatable. Replaces the guess from changed files. |
 | `--no-redact` | Store text as given. Logged on the result. Default redacts obvious credentials locally. |
+| `--full` | Return the full heartbeat object in JSON instead of a compact confirmation |
 <!-- /cli -->
 
 ```bash

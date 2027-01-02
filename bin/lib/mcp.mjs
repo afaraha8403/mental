@@ -81,10 +81,11 @@ function runTool(name, args, ctx) {
     const flags = {};
     if (args.fields) flags.fields = args.fields;
     if (args.passive) flags.passive = true;
+    if (args.full) flags.full = true;
     return capture(cmdHeartbeat, { ...base, flags });
   }
   if (name === "where") return capture(cmdWhere, base);
-  if (name === "status") return capture(cmdStatus, base);
+  if (name === "status") return capture(cmdStatus, { ...base, flags: args.full ? { full: true } : {} });
   if (name === "search") {
     const q = args.q;
     const rest = Array.isArray(q) ? [] : [String(q || "")];
@@ -148,6 +149,7 @@ function runTool(name, args, ctx) {
         ref: args.ref,
         about: args.about,
         "no-redact": args.no_redact === true,
+        full: args.full === true,
       },
     });
   }
@@ -230,6 +232,7 @@ function runTool(name, args, ctx) {
         ref: args.ref,
         about: args.about,
         "no-redact": args.no_redact === true,
+        full: args.full === true,
       },
     });
   }
@@ -255,6 +258,7 @@ function runTool(name, args, ctx) {
         ref: args.ref,
         about: args.about,
         "no-redact": args.no_redact === true,
+        full: args.full === true,
       },
     });
   }

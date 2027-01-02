@@ -12,6 +12,7 @@ import { refreshIndex } from "../lib/index.mjs";
 import { gitSnapshot } from "../lib/git.mjs";
 import {
   bundleName,
+  capHeartbeatAttention,
   ensureSkeleton,
   latestJournalHandoff,
   listNotes,
@@ -24,6 +25,26 @@ import { printResult } from "../lib/output.mjs";
 import { hookLine, teamSummary } from "../lib/team-related.mjs";
 
 const STATUS_FILE = "status/current.md";
+const STATUS_CAP = 20;
+
+function compactAttention(a) {
+  return {
+    path: a.path,
+    title: a.title,
+    status: a.status,
+    ...(a.kind ? { kind: a.kind } : {}),
+    ...(a.from ? { from: a.from } : {}),
+  };
+}
+
+function compactDecision(d) {
+  return { path: d.path, title: d.title, status: d.status };
+}
+
+function compactNote(n) {
+  const desc = n.description && n.description !== n.title ? n.description.slice(0, 120) : "";
+  return { path: n.path, title: n.title, status: n.status, ...(desc ? { description: desc } : {}) };
+}
 
 function formatGit(git, gitRoot) {
   if (!gitRoot) return "Not a git repository.";
@@ -106,9 +127,50 @@ function readStatus({ where, home, env }) {
   };
 }
 
-/** @param {object} where @param {object | undefined} indexed @param {ReturnType<typeof readStatus>} status */
-function statusPayload(where, indexed, { name, teamLine, ...status }) {
-  return { ...where, ...(indexed ? { indexed } : {}), ...status, statusFile: STATUS_FILE, ...(teamLine ? { teamLine } : {}) };
+/** @param {object} where @param {object | undefined} indexed @param {ReturnType<typeof readStatus>} status @param {boolean} [full] */
+function statusPayload(where, indexed, { name, teamLine, ...status }, full = false) {
+  const attentionCount = status.attention.length;
+  const openDecisionCount = status.openDecisions.length;
+  const noteCount = status.notes.length;
+  if (full) {
+    return {
+      ...where,
+      ...(indexed ? { indexed } : {}),
+      ...status,
+      attentionCount,
+      openDecisionCount,
+      noteCount,
+      truncated: false,
+      statusFile: STATUS_FILE,
+      ...(teamLine ? { teamLine } : {}),
+    };
+  }
+  const attOrdered = capHeartbeatAttention(status.attention, STATUS_CAP);
+  const attention = attOrdered.map(compactAttention);
+  const openDecisions = status.openDecisions.slice(0, STATUS_CAP).map(compactDecision);
+  const notes = status.notes.slice(0, STATUS_CAP).map(compactNote);
+  const truncated =
+    attentionCount > attention.length ||
+    openDecisionCount > openDecisions.length ||
+    noteCount > notes.length;
+  return {
+    ...where,
+    ...(indexed ? { indexed } : {}),
+    git: { branch: status.git.branch, dirty: status.git.dirty, recent: status.git.recent.slice(0, 3) },
+    resume: status.resume,
+    latestOutcome: status.latestOutcome,
+    against: status.against,
+    attention,
+    openDecisions,
+    notes,
+    attentionCount,
+    openDecisionCount,
+    noteCount,
+    truncated,
+    ...(truncated ? { hint: "Compact view; pass --full for all items or use `mental list`." } : {}),
+    statusFile: STATUS_FILE,
+    ...(teamLine ? { teamLine } : {}),
+  };
 }
 
 /**
@@ -180,6 +242,6 @@ export function cmdStatus(args, io = {}) {
       }),
     now,
   );
-  printResult(stdout, args, true, statusPayload(where, refreshIndex(where, home, env), status), undefined, formatHuman);
+  printResult(stdout, args, true, statusPayload(where, refreshIndex(where, home, env), status, args.flags?.full === true), undefined, formatHuman);
   return 0;
 }

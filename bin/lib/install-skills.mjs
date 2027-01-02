@@ -336,10 +336,12 @@ export function userInstallTargets(home, env, opts) {
     profileRules,
     agentsRule,
     claudeMd,
+    profileDocs,
+    legacyClaudeDocs: [claudeMd, ...profileDocs],
     codexAgents,
     agentsMd,
     opencodeAgents,
-    managedDocs: [claudeMd, ...profileDocs, codexAgents, agentsMd],
+    managedDocs: [codexAgents, agentsMd],
     /**
      * `--via` token per destination; null = shared by several hosts.
      * OpenCode falls back to CLAUDE.md when it has no AGENTS.md of its own, so
@@ -663,6 +665,26 @@ export function mergeManaged(file, content, { force = false } = {}) {
 }
 
 /**
+ * Strip the managed BEGIN/END block from AGENTS.md / CLAUDE.md, leaving all user text untouched.
+ * Unlinks the file when the remainder is empty.
+ * @param {string} file
+ */
+export function removeManaged(file) {
+  if (!existsSync(file)) return false;
+  const cur = readFileSync(file, "utf8");
+  if (!cur.includes(BEGIN) || !cur.includes(END)) return false;
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`\\n?${esc(BEGIN)}[\\s\\S]*?${esc(END)}\\n?`);
+  const next = cur.replace(re, "\n").replace(/^\n+/, "").replace(/\n{3,}/g, "\n\n");
+  if (!next.trim()) {
+    rmSync(file, { force: true });
+    return true;
+  }
+  writeFileSync(file, next);
+  return true;
+}
+
+/**
  * @param {string} file
  */
 export function hasManagedBlock(file) {
@@ -724,14 +746,6 @@ export function hostRuleChecks({ home, gitRoot = null, env, extraDirs }) {
   const checks = [];
 
   checks.push({
-    id: "rule-claude-md",
-    ok: hasManagedBlock(t.claudeMd),
-    level: "error",
-    message: hasManagedBlock(t.claudeMd)
-      ? "Claude Code CLAUDE.md has managed Mental block"
-      : `missing managed Mental block in ~/.claude/CLAUDE.md — ${installHint}`,
-  });
-  checks.push({
     id: "rule-claude-rules",
     ok: isPlainMentalRule(t.claudeRule),
     level: "error",
@@ -739,11 +753,18 @@ export function hostRuleChecks({ home, gitRoot = null, env, extraDirs }) {
       ? "Claude Code ~/.claude/rules/mental.md present"
       : `missing ~/.claude/rules/mental.md — ${installHint}`,
   });
+  if (hasManagedBlock(t.claudeMd)) {
+    checks.push({
+      id: "rule-claude-dup",
+      ok: false,
+      level: "warn",
+      message: `Claude Code loads Mental twice (~/.claude/CLAUDE.md and ~/.claude/rules/mental.md) — ${installHint} to remove the duplicate block from CLAUDE.md`,
+    });
+  }
   for (const dir of t.claudeProfiles) {
     const ok =
       existsSync(join(dir, "skills", "mental", "SKILL.md")) &&
-      isPlainMentalRule(join(dir, "rules", "mental.md")) &&
-      hasManagedBlock(join(dir, "CLAUDE.md"));
+      isPlainMentalRule(join(dir, "rules", "mental.md"));
     checks.push({
       id: "rule-claude-profile",
       ok,
@@ -752,6 +773,14 @@ export function hostRuleChecks({ home, gitRoot = null, env, extraDirs }) {
         ? `Claude Code profile ${dir} has the Mental skill and rule`
         : `Claude Code profile ${dir} is missing the Mental skill or rule — ${installHint}`,
     });
+    if (hasManagedBlock(join(dir, "CLAUDE.md"))) {
+      checks.push({
+        id: "rule-claude-dup",
+        ok: false,
+        level: "warn",
+        message: `Claude Code profile ${dir} loads Mental twice (CLAUDE.md and rules/mental.md) — ${installHint} to remove the duplicate block`,
+      });
+    }
   }
   checks.push({
     id: "rule-codex",
@@ -785,20 +814,21 @@ export function hostRuleChecks({ home, gitRoot = null, env, extraDirs }) {
   } else {
     const fallbackOff =
       truthyEnv(resolvedEnv.OPENCODE_DISABLE_CLAUDE_CODE) || truthyEnv(resolvedEnv.OPENCODE_DISABLE_CLAUDE_CODE_PROMPT);
-    const claudeBlock = hasManagedBlock(t.claudeMd);
+    const sharedAgents = hasManagedBlock(t.agentsMd);
+    const claudeRule = isPlainMentalRule(t.claudeRule);
     const createHint =
-      "create ~/.config/opencode/AGENTS.md (it replaces the CLAUDE.md fallback for OpenCode), then run `" +
+      "create ~/.config/opencode/AGENTS.md, then run `" +
       `${CMD} install\``;
     checks.push({
       // A separate id when only the user can fix it, so doctor does not offer --fix.
       id: fallbackOff ? "rule-opencode-fallback" : "rule-opencode",
-      ok: claudeBlock && !fallbackOff,
+      ok: (sharedAgents || claudeRule) && !fallbackOff,
       level: "warn",
       message: fallbackOff
-        ? `OpenCode's CLAUDE.md fallback is disabled (OPENCODE_DISABLE_CLAUDE_CODE*) and it has no AGENTS.md — ${createHint}`
-        : claudeBlock
-          ? "OpenCode has no AGENTS.md; it reads the Mental block in ~/.claude/CLAUDE.md (writes say --via claude-code)"
-          : `OpenCode has no AGENTS.md and CLAUDE.md has no Mental block — ${installHint}`,
+        ? `OpenCode's Claude fallback is disabled (OPENCODE_DISABLE_CLAUDE_CODE*) and it has no AGENTS.md — ${createHint}`
+        : sharedAgents || claudeRule
+          ? "OpenCode has no ~/.config/opencode/AGENTS.md; create one to pin --via opencode (or it reads ~/.agents/AGENTS.md / ~/.claude/rules/mental.md)"
+          : `OpenCode has no AGENTS.md and shared rules are missing — ${installHint}`,
     });
   }
 
@@ -883,6 +913,13 @@ export function installSkills({
       }
       for (const dest of [targets.claudeRule, ...targets.profileRules, targets.agentsRule]) {
         recordAttempt(written, skipped, failed, dest, () => writePlainRule(dest, ruleBodyFor(via[dest]), { force }));
+      }
+      // Migrate existing installs so Claude Code loads Mental once (from rules/mental.md) instead of
+      // twice (CLAUDE.md + rules/mental.md). Only Mental's managed block is removed; user text stays.
+      for (const doc of targets.legacyClaudeDocs) {
+        if (hasManagedBlock(doc)) {
+          recordAttempt(removed, skipped, failed, doc, () => (removeManaged(doc) ? "written" : "skipped"));
+        }
       }
       // OpenCode's AGENTS.md is only merged when it exists: creating it would stop
       // OpenCode from reading ~/.claude/CLAUDE.md, which may carry the user's own rules.

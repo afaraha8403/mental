@@ -8,6 +8,7 @@ import { CMD, NAME } from "./pkg.mjs";
 const FIXABLE = new Set([
   "skills",
   "rule-claude-md",
+  "rule-claude-dup",
   "rule-claude-rules",
   "rule-claude-profile",
   "rule-codex",
@@ -18,6 +19,7 @@ const FIXABLE = new Set([
   "track-skill-drift",
   "track-skill-version",
   "skills-version",
+  "index",
 ]);
 
 /**
