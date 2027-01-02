@@ -306,3 +306,126 @@ test("C4: SQLite FTS5 and file scan backends stay consistent on blended queries 
   assert.equal(sql.hits[0]?.path, "decisions/2026-02-10-postgres-advisory-lock-manifest.md");
   assert.equal(scan.hits[0]?.path, sql.hits[0]?.path);
 });
+
+test("C5: stemWord preserves technical stems and unifies documented inflection pairs", async () => {
+  const { stemWord, synonymsFor } = await import("../bin/lib/index.mjs");
+  // No over-stemming collisions
+  assert.equal(stemWord("restore"), "restor");
+  assert.equal(stemWord("archive"), "archiv");
+  assert.equal(stemWord("redis"), "redis");
+  assert.equal(stemWord("replay"), "replay");
+  assert.equal(stemWord("retry"), "retry");
+  assert.equal(stemWord("2026-09-24"), "2026-09-24");
+
+  // Inflection & derivation parity
+  assert.equal(stemWord("verify"), "verif");
+  assert.equal(stemWord("verifying"), "verif");
+  assert.equal(stemWord("verification"), "verif");
+  assert.equal(stemWord("process"), "process");
+  assert.equal(stemWord("processing"), "process");
+  assert.equal(stemWord("processes"), "process");
+  assert.equal(stemWord("delete"), "delet");
+  assert.equal(stemWord("deletion"), "delet");
+  assert.equal(stemWord("inject"), "inject");
+  assert.equal(stemWord("injection"), "inject");
+  assert.ok(synonymsFor(stemWord("deletion")).includes(stemWord("purge")));
+  assert.ok(synonymsFor(stemWord("inject")).includes(stemWord("sanitize")));
+});
+
+test("C6: blended search preserves ISO date tokens, updates metadata, and demotes stale records before pagination", () => {
+  const home = tempHome("mental-theme-c6-");
+  const { root } = initRepo(home);
+  const oldDec = JSON.parse(
+    mental(home, root, [
+      "decide",
+      "--title",
+      "Cron job sends invoice reminders on 2026-09-24",
+      "--status",
+      "decided",
+      "--tag",
+      "billing",
+      "--body",
+      "Legacy invoice reminders scheduled on 2026-09-24 via cron.",
+      "--json",
+    ]).stdout,
+  ).data;
+  const newDec = JSON.parse(
+    mental(home, root, [
+      "decide",
+      "--title",
+      "Queue worker sends invoice reminders after 2026-09-24",
+      "--status",
+      "decided",
+      "--tag",
+      "billing",
+      "--body",
+      "Queue worker handles invoice reminders starting 2026-09-24.",
+      "--json",
+    ]).stdout,
+  ).data;
+  mental(home, root, ["supersede", oldDec.path, "--by", newDec.path, "--json"]);
+
+  // ISO date-only plain-language query must return hits instead of empty []
+  const dateRes = JSON.parse(mental(home, root, ["search", "what happened on 2026-09-24", "--json"]).stdout);
+  assert.equal(dateRes.ok, true);
+  assert.ok(dateRes.data.hits.length >= 1, `expected date query hits: ${JSON.stringify(dateRes.data)}`);
+  assert.equal(dateRes.data.hits[0].path, newDec.path);
+
+  // Page 1 (--limit 1) must return current decision, NOT the superseded one
+  const paged = JSON.parse(mental(home, root, ["search", "invoice reminders on 2026-09-24", "--limit", "1", "--json"]).stdout);
+  assert.equal(paged.ok, true);
+  assert.equal(paged.data.hits.length, 1);
+  assert.equal(paged.data.hits[0].path, newDec.path);
+  assert.equal(paged.data.blended, true);
+  assert.equal(paged.data.op, "or");
+});
+
+test("C7: --all-projects scores multi-project blended results on one global BM25 IDF distribution", () => {
+  const home = tempHome("mental-theme-c7-");
+  const big = initRepo(home, { name: "big-project" });
+  const small = initRepo(home, { name: "small-project" });
+
+  // Seed small project with exact answering decision
+  const exact = JSON.parse(
+    mental(home, small.root, [
+      "decide",
+      "--title",
+      "Use SFTP key rotation for customs broker uploads",
+      "--status",
+      "decided",
+      "--tag",
+      "customs,sftp",
+      "--body",
+      "Rotate SFTP keys every 90 days for customs broker uploads.",
+      "--json",
+    ]).stdout,
+  ).data;
+
+  // Seed big project with 80 unrelated records + 1 weak partial mention
+  const seedBig = JSON.parse(mental(home, big.root, ["journal", "--title", "Seed", "--resume", "Start", "--json"]).stdout).data;
+  for (let i = 0; i < 80; i++) {
+    const abs = join(seedBig.root, `decisions/2026-04-${String((i % 27) + 1).padStart(2, "0")}-pad-${i}.md`);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(
+      abs,
+      stringifyFrontmatter(
+        { type: "Decision", title: `Unrelated billing rule ${i}`, status: "decided", tags: ["billing"], timestamp: "2026-04-10T10:00:00Z" },
+        `# Unrelated billing rule ${i}\n\nStandard billing rule ${i} with no upload logic.\n`,
+      ),
+    );
+  }
+  const weakAbs = join(seedBig.root, "notes/weak-upload-mention.md");
+  mkdirSync(dirname(weakAbs), { recursive: true });
+  writeFileSync(
+    weakAbs,
+    stringifyFrontmatter(
+      { type: "Note", title: "Random file uploads note", status: "active", tags: ["misc"], timestamp: "2026-04-11T10:00:00Z" },
+      "# Random file uploads note\n\nMentions uploads in passing.\n",
+    ),
+  );
+  mental(home, big.root, ["reindex", "--json"]);
+
+  const all = JSON.parse(mental(home, big.root, ["search", "customs broker SFTP key rotation uploads", "--all-projects", "--json"]).stdout);
+  assert.equal(all.ok, true);
+  assert.equal(all.data.hits[0]?.path, exact.path, `exact match in small project must rank #1 over weak partial hit in large project: ${JSON.stringify(all.data.hits.slice(0, 3))}`);
+});

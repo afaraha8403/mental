@@ -68,22 +68,27 @@ const QUESTION_WORDS = new Set(
 );
 
 /**
- * Lightweight zero-dependency English prefix stemmer. Maps inflections and common derivations
- * (`retries`/`retry`, `verifying`/`verification`, `migrations`/`migrate`, `purging`/`purge`)
- * onto a shared prefix that works identically with SQLite FTS5 `tok*` and JS `startsWith`.
+ * Lightweight zero-dependency English prefix stemmer (single pass). Maps common inflections and
+ * derivations (`verify`/`verifying`/`verification`, `delete`/`deleting`/`deletion`,
+ * `process`/`processing`/`processes`, `restore`/`restoring`, `archive`/`archiving`,
+ * `migrate`/`migrating`/`migration`) onto a shared prefix that works with SQLite FTS5 `tok*`
+ * and JS `startsWith`, without over-stemming technical terms (`redis`, `replay`, `restore`, `archive`).
  * @param {string} raw
  * @returns {string}
  */
 export function stemWord(raw) {
-  let w = fold(String(raw || "").trim());
-  if (w.length < 4 || NO_SPACES.test(w)) return w;
-  for (let pass = 0; pass < 2; pass++) {
-    const next = w
-      .replace(/^(\p{L}{4,}?)(?:ations|ation|tions|tion|ments|ment|ities|ity|ness|ings|ing|ers|ors|ies|ied|able|ible|ive|ed|es|ly|er|or|al|s|e)$/u, "$1")
-      .replace(/^(\p{L}{4,}?)y$/u, "$1");
-    if (next === w || next.length < 4) break;
-    w = next;
-  }
+  const w = fold(String(raw || "").trim());
+  if (w.length < 4 || NO_SPACES.test(w) || /^\d{4}-\d{2}-\d{2}$/.test(w)) return w;
+  let m = w.match(/^(\p{L}{3,}?)(?:ifications?|ifying|ified|ifies|ify)$/u);
+  if (m) return `${m[1]}if`;
+  m = w.match(/^(\p{L}{4,}?)(?:ations|ation|ions|ion|ments|ment|ities|ity|ness)$/u);
+  if (m) return m[1];
+  m = w.match(/^(\p{L}{4,}?)(?:ings|ing|ied|ies|able|ible|ed|ly)$/u);
+  if (m) return m[1];
+  m = w.match(/^(\p{L}{4,}?)es$/u);
+  if (m && !w.endsWith("gres")) return m[1];
+  if (w.length >= 5 && /[^siu]s$/u.test(w)) return w.slice(0, -1);
+  if (w.length >= 5 && /[^aeioy]e$/u.test(w)) return w.slice(0, -1);
   return w;
 }
 
@@ -92,10 +97,10 @@ export function stemWord(raw) {
  * Weighted below primary query terms so synonyms aid recall without causing false positives.
  */
 const SYNONYM_GROUPS = [
-  ["auth", "authentication", "login", "signin", "oauth", "sso"],
+  ["auth", "authenticate", "authentication", "login", "signin", "oauth", "sso"],
   ["jwt", "bearer", "session", "cookie"],
   ["db", "database", "postgres", "postgresql", "mysql", "sqlite"],
-  ["retry", "backoff", "dlq", "deadletter"],
+  ["retry", "retries", "backoff", "dlq", "deadletter"],
   ["ratelimit", "throttle", "quota", "bucket", "429"],
   ["cap", "ceiling", "limit", "maximum", "max"],
   ["cache", "ttl", "redis", "memcached", "evict"],
@@ -108,7 +113,7 @@ const SYNONYM_GROUPS = [
   ["emulator", "simulator", "mock", "sandbox", "stub"],
   ["deadline", "cutoff", "schedule", "cron"],
   ["tolerance", "skew", "window", "replay"],
-  ["sanitize", "escape", "injection", "xss"],
+  ["sanitize", "escape", "inject", "injection", "xss"],
   ["queue", "worker", "background", "async", "job"],
   ["replica", "analytics", "reporting", "rollup"],
   ["email", "mail", "mailer", "smtp"],
@@ -944,26 +949,122 @@ function typePrior(type) {
 }
 
 /**
+ * Split folded text into searchable words while keeping standalone ISO dates (`YYYY-MM-DD`) intact
+ * so date tokens score identically to regular words.
+ * @param {string} s
+ * @returns {{ words: string[], length: number }}
+ */
+function tokenizeField(s) {
+  const folded = fold(String(s || ""));
+  /** @type {string[]} */
+  const dates = [];
+  const rest = folded.replace(ISO_DATE_RE, (m, offset, whole) => {
+    const before = whole[offset - 1];
+    const after = whole[offset + m.length];
+    if ((before && /[\p{L}\p{N}-]/u.test(before)) || (after && /[\p{L}\p{N}-]/u.test(after))) return m;
+    dates.push(m);
+    return " ";
+  });
+  const parts = rest.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const words = dates.length ? [...dates, ...parts] : parts;
+  let length = dates.length;
+  for (const w of parts) {
+    // Count unspaced CJK/Thai runs by character length so BM25 length normalization stays fair.
+    length += NO_SPACES.test(w) ? Math.max(1, Math.ceil(w.length / 2)) : 1;
+  }
+  return { words, length: Math.max(1, length) };
+}
+
+/**
+ * Count occurrences of every unique query needle across a word list in one linear pass using
+ * a 2-character prefix bucket map (plus substring scan only for unspaced-script needles).
+ * @param {string[]} words
+ * @param {Map<string, Array<{ needle: string, idx: number }>>} prefixBuckets
+ * @param {Array<{ needle: string, idx: number }>} shortOrCjk
+ * @param {number} needleCount
+ * @returns {Int32Array}
+ */
+function countNeedlesInField(words, prefixBuckets, shortOrCjk, needleCount) {
+  const counts = new Int32Array(needleCount);
+  for (let wi = 0; wi < words.length; wi++) {
+    const w = words[wi];
+    if (w.length >= 2) {
+      const bucket = prefixBuckets.get(w.slice(0, 2));
+      if (bucket) {
+        for (let bi = 0; bi < bucket.length; bi++) {
+          const entry = bucket[bi];
+          if (w.startsWith(entry.needle)) counts[entry.idx] += 1;
+        }
+      }
+    }
+    if (shortOrCjk.length) {
+      for (let si = 0; si < shortOrCjk.length; si++) {
+        const entry = shortOrCjk[si];
+        if (NO_SPACES.test(entry.needle)) {
+          let at = w.indexOf(entry.needle);
+          while (at >= 0) {
+            counts[entry.idx] += 1;
+            at = w.indexOf(entry.needle, at + entry.needle.length);
+          }
+        } else if (w.startsWith(entry.needle)) {
+          counts[entry.idx] += 1;
+        }
+      }
+    }
+  }
+  return counts;
+}
+
+/**
  * Unified BM25 + concept coverage + header-alignment scorer for blended strict+partial search.
- * Handles morphological stems, weighted synonyms, distractor body-only mentions, and unanswerable gating.
+ * Handles morphological stems, ISO dates, weighted synonyms, distractor body-only mentions,
+ * and unanswerable gating in a single pass per document.
  * @param {string[]} tokens primary stemmed content tokens
- * @param {Array<{ path: string, type: string, title: string, tags?: string[], text: string }>} docs
- * @param {Set<string>} strictPaths paths that satisfied strict AND on raw query tokens
+ * @param {Array<{ key?: string, path: string, type: string, title: string, tags?: string[], text: string }>} docs
+ * @param {Set<string>} strictKeys document keys (`project:path` or `path`) that satisfied strict AND
  * @returns {Array<{ score: number, primaryHits: number, distinctConcepts: number, headerHits: number }>}
  */
-function scoreBlendedDocs(tokens, docs, strictPaths) {
-  const wordsOf = (s) => fold(String(s || "")).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const countMatch = (list, t) => list.reduce((n, w) => (isWord(w, t) ? n + 1 : n), 0);
+export function scoreBlendedDocs(tokens, docs, strictKeys) {
+  /** @type {Map<string, number>} */
+  const needleIndex = new Map();
+  const registerNeedle = (n) => {
+    const f = fold(n);
+    if (!needleIndex.has(f)) needleIndex.set(f, needleIndex.size);
+    return /** @type {number} */ (needleIndex.get(f));
+  };
 
-  const concepts = tokens.map((t) => ({
-    primary: fold(t),
-    synonyms: synonymsFor(fold(t)),
-  }));
+  const concepts = tokens.map((t) => {
+    const p = fold(t);
+    return {
+      primaryIdx: registerNeedle(p),
+      synIdxs: synonymsFor(p).map(registerNeedle),
+    };
+  });
+
+  /** @type {Map<string, Array<{ needle: string, idx: number }>>} */
+  const prefixBuckets = new Map();
+  /** @type {Array<{ needle: string, idx: number }>} */
+  const shortOrCjk = [];
+  for (const [needle, idx] of needleIndex) {
+    if (needle.length < 2 || NO_SPACES.test(needle)) {
+      shortOrCjk.push({ needle, idx });
+    } else {
+      const k = needle.slice(0, 2);
+      const list = prefixBuckets.get(k);
+      if (list) list.push({ needle, idx });
+      else prefixBuckets.set(k, [{ needle, idx }]);
+    }
+  }
+  const needleCount = needleIndex.size;
 
   const rows = docs.map((d) => {
-    const titleWords = wordsOf(`${d.title} ${d.path}`);
-    const tagWords = wordsOf((d.tags || []).join(" "));
-    const bodyWords = wordsOf(d.text);
+    const titleTok = tokenizeField(`${d.title} ${d.path}`);
+    const tagTok = tokenizeField((d.tags || []).join(" "));
+    const bodyTok = tokenizeField(d.text);
+
+    const cTitle = countNeedlesInField(titleTok.words, prefixBuckets, shortOrCjk, needleCount);
+    const cTag = countNeedlesInField(tagTok.words, prefixBuckets, shortOrCjk, needleCount);
+    const cBody = countNeedlesInField(bodyTok.words, prefixBuckets, shortOrCjk, needleCount);
 
     let primaryHits = 0;
     let distinctConcepts = 0;
@@ -971,20 +1072,19 @@ function scoreBlendedDocs(tokens, docs, strictPaths) {
     let coverageSum = 0;
 
     const tf = concepts.map((c) => {
-      const pTitle = countMatch(titleWords, c.primary);
-      const pTag = countMatch(tagWords, c.primary);
-      const pBody = countMatch(bodyWords, c.primary);
+      const pTitle = cTitle[c.primaryIdx];
+      const pTag = cTag[c.primaryIdx];
+      const pBody = cBody[c.primaryIdx];
       const hasPrimary = pTitle + pTag + pBody > 0;
 
       let sTitle = 0;
       let sTag = 0;
       let sBody = 0;
-      if (c.synonyms.length) {
-        for (const syn of c.synonyms) {
-          sTitle += countMatch(titleWords, syn);
-          sTag += countMatch(tagWords, syn);
-          sBody += countMatch(bodyWords, syn);
-        }
+      for (let i = 0; i < c.synIdxs.length; i++) {
+        const si = c.synIdxs[i];
+        sTitle += cTitle[si];
+        sTag += cTag[si];
+        sBody += cBody[si];
       }
       const hasSyn = sTitle + sTag + sBody > 0;
 
@@ -1005,9 +1105,9 @@ function scoreBlendedDocs(tokens, docs, strictPaths) {
     });
 
     return {
-      path: d.path,
+      key: d.key ?? d.path,
       type: d.type,
-      length: Math.max(1, bodyWords.length),
+      length: bodyTok.length,
       tf,
       primaryHits,
       distinctConcepts,
@@ -1032,7 +1132,7 @@ function scoreBlendedDocs(tokens, docs, strictPaths) {
     if (r.headerHits > 0) {
       score *= 1 + 0.35 * Math.min(r.headerHits, 3);
     }
-    if (strictPaths.has(r.path)) {
+    if (strictKeys.has(r.key)) {
       // Exact AND hits that align with title/tags get a strong boost; body-only passing mentions
       // (distractors quoting a question) do not bury real answering records.
       score *= r.headerHits > 0 ? 1.35 : 0.85;
@@ -1040,6 +1140,67 @@ function scoreBlendedDocs(tokens, docs, strictPaths) {
     score *= typePrior(r.type);
     return { score, primaryHits: r.primaryHits, distinctConcepts: r.distinctConcepts, headerHits: r.headerHits };
   });
+}
+
+/**
+ * Collect candidate pool for blended search from one bundle without scoring yet, so multi-project
+ * searches can score the combined pool with one comparable global BM25 IDF distribution.
+ * @param {Omit<Parameters<typeof searchBundle>[0], "q" | "any" | "keepRank"> & {
+ *   queries: string[],
+ *   strictHits?: Array<Record<string, unknown>>,
+ * }} opts
+ */
+export function collectBlendedCandidates({ queries, strictHits = [], ...base }) {
+  const tokens = [...new Set(queries.flatMap(looseTokens))];
+  if (tokens.length === 0) return { backend: "scan", pool: [], tokens };
+  const expanded = [...new Set([...tokens, ...tokens.flatMap(synonymsFor)])];
+  const found = searchBundle({ ...base, q: expanded.join(" "), any: true, limit: Infinity, offset: 0, keepRank: true, keepText: true });
+  /** @type {Map<string, any>} */
+  const byPath = new Map();
+  for (const h of found.hits) byPath.set(h.path, h);
+  for (const h of strictHits) {
+    if (!byPath.has(String(h.path))) byPath.set(String(h.path), h);
+  }
+  return { backend: found.backend, pool: [...byPath.values()], tokens };
+}
+
+/**
+ * Rank and gate a collected candidate pool (single-project or multi-project) using global BM25.
+ * @param {{ tokens: string[], pool: Array<Record<string, any>>, strictKeys: Set<string>, limit?: number, offset?: number }} opts
+ */
+export function rankBlendedPool({ tokens, pool, strictKeys, limit = 50, offset = 0 }) {
+  if (tokens.length === 0 || pool.length === 0) return { hits: [], total: 0 };
+  const keyOf = (h) => (h.project != null ? `${h.project}:${h.path}` : String(h.path));
+  const scored = scoreBlendedDocs(
+    tokens,
+    pool.map((h) => ({
+      key: keyOf(h),
+      path: String(h.path),
+      type: String(h.type || ""),
+      title: String(h.title || ""),
+      tags: Array.isArray(h.tags) ? h.tags : [],
+      text: String(h.text ?? h.snippet ?? ""),
+    })),
+    strictKeys,
+  );
+  const requirePrimary = strictKeys.size === 0;
+  const ranked = pool
+    .map((h, i) => {
+      const { text, rank, ...clean } = h;
+      return { ...clean, ...scored[i] };
+    })
+    .filter((h) => {
+      if (h.score <= 0) return false;
+      if (!requirePrimary) return h.primaryHits > 0 || h.distinctConcepts >= 2 || strictKeys.has(keyOf(h));
+      // Unanswerable gating: never return a spurious hit from a single synonym alone.
+      if (h.primaryHits === 0 && h.distinctConcepts < 2) return false;
+      if (tokens.length >= 3 && h.primaryHits === 0 && h.headerHits === 0) return false;
+      return true;
+    })
+    .sort((a, b) => b.score - a.score || typeRank(a.type) - typeRank(b.type) || String(a.path).localeCompare(String(b.path)));
+
+  const hits = ranked.slice(offset, offset + limit).map(({ primaryHits, distinctConcepts, headerHits, ...h }) => h);
+  return { hits, total: ranked.length };
 }
 
 /**
@@ -1052,47 +1213,13 @@ function scoreBlendedDocs(tokens, docs, strictPaths) {
  * }} opts
  */
 export function searchBlended({ queries, strictHits = [], limit = 50, offset = 0, ...base }) {
-  const tokens = [...new Set(queries.flatMap(looseTokens))];
-  const empty = { backend: "scan", hits: [], total: 0, offset, tokens, op: "or" };
-  if (tokens.length === 0) return empty;
-
-  const strictPaths = new Set(strictHits.map((h) => String(h.path)));
-  const expanded = [...new Set([...tokens, ...tokens.flatMap(synonymsFor)])];
-  const found = searchBundle({ ...base, q: expanded.join(" "), any: true, limit: Infinity, offset: 0, keepRank: true, keepText: true });
-
-  /** @type {Map<string, any>} */
-  const byPath = new Map();
-  for (const h of found.hits) byPath.set(h.path, h);
-  for (const h of strictHits) {
-    if (!byPath.has(String(h.path))) byPath.set(String(h.path), h);
+  const { backend, pool, tokens } = collectBlendedCandidates({ queries, strictHits, ...base });
+  if (tokens.length === 0 || pool.length === 0) {
+    return { backend, hits: [], total: 0, offset, tokens, op: "or" };
   }
-  const pool = [...byPath.values()];
-  if (pool.length === 0) return { ...found, hits: [], total: 0, offset, tokens };
-
-  const scored = scoreBlendedDocs(
-    tokens,
-    pool.map((h) => ({ path: h.path, type: h.type, title: h.title, tags: h.tags || [], text: String(h.text ?? h.snippet ?? "") })),
-    strictPaths,
-  );
-
-  const requirePrimary = strictPaths.size === 0;
-  const ranked = pool
-    .map((h, i) => {
-      const { text, rank, ...clean } = h;
-      return { ...clean, ...scored[i] };
-    })
-    .filter((h) => {
-      if (h.score <= 0) return false;
-      if (!requirePrimary) return h.primaryHits > 0 || h.distinctConcepts >= 2 || strictPaths.has(h.path);
-      // Unanswerable gating: never return a spurious hit from a single synonym alone.
-      if (h.primaryHits === 0 && h.distinctConcepts < 2) return false;
-      if (tokens.length >= 3 && h.primaryHits === 0 && h.headerHits === 0) return false;
-      return true;
-    })
-    .sort((a, b) => b.score - a.score || typeRank(a.type) - typeRank(b.type) || a.path.localeCompare(b.path));
-
-  const hits = ranked.slice(offset, offset + limit).map(({ primaryHits, distinctConcepts, headerHits, ...h }) => h);
-  return { ...found, hits, total: ranked.length, offset, tokens };
+  const strictKeys = new Set(strictHits.map((h) => (h.project != null ? `${h.project}:${h.path}` : String(h.path))));
+  const { hits, total } = rankBlendedPool({ tokens, pool, strictKeys, limit, offset });
+  return { backend, hits, total, offset, tokens, op: "or" };
 }
 
 /**
@@ -1189,6 +1316,25 @@ function searchSqlite(DatabaseSync, file, needle, { type, status, tag, kind, any
         rows = [];
       }
       rows = (rows || []).filter((r) => matchesTokens(`${r.title}\n${r.body_text || ""}\n${r.path}`, terms, any));
+      // SQLite lower()/LIKE is ASCII-only; when FTS was bypassed (e.g. mixed CJK + accented query)
+      // and LIKE missed accented docs, scan the filtered concept rows in JS for exact fold parity.
+      if (rows.length === 0 && terms.some((t) => NO_SPACES.test(t) || /[^\x00-\x7F]/.test(t))) {
+        try {
+          const allFiltered = db
+            .prepare(
+              `SELECT c.path AS path, c.type AS type, c.title AS title, c.description AS description,
+                      c.status AS status, c.kind AS kind, c.tags_json AS tags_json, c.body_text AS body_text,
+                      c.mtime AS mtime, c.timestamp AS timestamp
+               FROM concepts c
+               WHERE 1=1${extra}
+               ORDER BY ${TYPE_ORDER_SQL}, c.path`,
+            )
+            .all(...filterParams);
+          rows = (allFiltered || []).filter((r) => matchesTokens(`${r.title}\n${r.body_text || ""}\n${r.path}`, terms, any));
+        } catch {
+          rows = [];
+        }
+      }
       for (const r of rows) r.rank = matchesTokens(String(r.title || ""), terms, true) ? 0 : 1;
     }
     return (rows || []).map((r) => rowToHit(r, needle));

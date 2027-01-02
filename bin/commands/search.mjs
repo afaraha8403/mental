@@ -3,7 +3,7 @@
  */
 import { resolveBundle } from "../lib/resolve.mjs";
 import { resolveScope } from "../lib/scope.mjs";
-import { looseTokens, mergeSearchResults, searchBlended, searchBundle, searchLoose, tokenizeQuery } from "../lib/index.mjs";
+import { collectBlendedCandidates, looseTokens, mergeSearchResults, rankBlendedPool, searchBundle, tokenizeQuery } from "../lib/index.mjs";
 import { printResult, EXIT_USAGE } from "../lib/output.mjs";
 import { getJev, jevHint, formatJevHint } from "../lib/jev.mjs";
 import { recoverSearch } from "../lib/jev-assist.mjs";
@@ -15,14 +15,36 @@ import { pageMeta, parseDateWindow, parsePaging } from "../lib/paging.mjs";
 
 /**
  * Stale notes/decisions stay findable but rank after current ones and say what replaced them.
- * An explicit `--status superseded|obsolete` filter keeps its own order. Fields are additive.
+ * Works across single-project and `--all-projects` results. An explicit `--status superseded|obsolete`
+ * filter keeps its own order. Fields are additive.
  */
-function demoteStale(root, f, statusFilter) {
-  if (!f.hits.some((h) => isStale(h.status))) return f;
-  const by = supersededByMap(root, f.hits);
-  const hits = f.hits.map((h) => (by.has(h.path) ? { ...h, supersededBy: by.get(h.path) } : h));
-  if (isStale(statusFilter)) return { ...f, hits };
-  return { ...f, hits: [...hits.filter((h) => !isStale(h.status)), ...hits.filter((h) => isStale(h.status))] };
+function demoteStaleHits(targets, hits, statusFilter) {
+  if (!hits.some((h) => isStale(h.status))) return hits;
+  const roots = new Map(targets.filter((t) => t.root).map((t) => [t.id ?? null, t.root]));
+  /** @type {Map<string, any[]>} */
+  const byRoot = new Map();
+  for (const h of hits) {
+    if (!isStale(h.status)) continue;
+    const r = roots.get(h.project ?? null);
+    if (!r) continue;
+    const list = byRoot.get(r);
+    if (list) list.push(h);
+    else byRoot.set(r, [h]);
+  }
+  /** @type {Map<string, string>} */
+  const supByKey = new Map();
+  for (const [r, group] of byRoot) {
+    const map = supersededByMap(r, group);
+    for (const h of group) {
+      if (map.has(h.path)) supByKey.set(`${h.project ?? ""}:${h.path}`, map.get(h.path));
+    }
+  }
+  const annotated = hits.map((h) => {
+    const by = supByKey.get(`${h.project ?? ""}:${h.path}`);
+    return by ? { ...h, supersededBy: by } : h;
+  });
+  if (isStale(statusFilter)) return annotated;
+  return [...annotated.filter((h) => !isStale(h.status)), ...annotated.filter((h) => isStale(h.status))];
 }
 
 /** Adds the date and the confirmation of each hit that has one. Reads only the records on this page. */
@@ -180,7 +202,7 @@ export function cmdSearch(args, io = {}) {
   const single = scope.targets.length === 1 ? scope.targets[0] : null;
   const root = single?.root ?? null;
   const finish = (/** @type {typeof found} */ f0, extra = {}) => {
-    const f1 = root ? demoteStale(root, f0, status) : f0;
+    const f1 = { ...f0, hits: demoteStaleHits(scope.targets, f0.hits, status) };
     const f = { ...f1, hits: withTrust(scope.targets, f1.hits, { home, env }) };
     const meta = pageMeta({ total: f.total, offset: extra.recovered ? 0 : offset, limit: extra.partial ? looseLimit : limit, returned: f.hits.length });
     const data = {
@@ -217,48 +239,58 @@ export function cmdSearch(args, io = {}) {
   };
 
   const looseLimit = args.flags?.limit == null && !paging.all ? LOOSE_LIMIT : limit;
+
+  /**
+   * Collect and globally rank blended candidates across all targets with one comparable BM25 IDF,
+   * then demote stale records BEFORE slicing the requested page.
+   */
+  const runGlobalBlended = (strictRows, pageLimit) => {
+    const targets = scope.targets.filter((t) => t.root);
+    const tokens = [...new Set(queries.flatMap(looseTokens))];
+    if (!targets.length || tokens.length === 0) return null;
+    const batches = targets.map((t) => ({
+      t,
+      c: collectBlendedCandidates({
+        ...baseOf(t),
+        queries,
+        strictHits: strictRows.filter((h) => (h.project ?? null) === (t.id ?? null)),
+      }),
+    }));
+    const pool = batches.flatMap(({ t, c }) => c.pool.map((h) => ({ ...h, project: t.id ?? null })));
+    if (pool.length === 0) return null;
+    const strictKeys = new Set(strictRows.map((h) => (h.project != null ? `${h.project}:${h.path}` : String(h.path))));
+    const ranked = rankBlendedPool({ tokens, pool, strictKeys, limit: Infinity, offset: 0 });
+    if (ranked.total === 0) return null;
+    const demoted = demoteStaleHits(scope.targets, ranked.hits, status);
+    const page = demoted.slice(offset, offset + pageLimit).map(({ score, ...h }) => h);
+    const backend = batches.some(({ c }) => c.backend === "scan") ? "scan" : (batches[0].c.backend ?? "scan");
+    return { backend, tokens, op: "or", hits: page, total: demoted.length, offset };
+  };
+
   // Agents ask in sentences. When no record holds every word, records with some of them are a better
   // answer than nothing, as long as the result says so.
   const finishLoose = (extra = {}) => {
-    const targets = scope.targets.filter((t) => t.root);
-    if (any || found.total > 0 || !targets.length || queries.flatMap(looseTokens).length === 0) return finish(found, extra);
-    const batches = targets.map((t) => ({ t, r: searchLoose({ ...baseOf(t), queries, limit: Infinity }) }));
-    const all = batches.flatMap(({ t, r }) => r.hits.map((h) => ({ ...h, project: t.id ?? null }))).sort((a, b) => b.score - a.score);
-    if (all.length === 0) return finish(found, extra);
-    const page = all.slice(offset, offset + looseLimit).map(({ score, ...h }) => h);
-    return finish({ ...found, backend: batches[0].r.backend, tokens: batches[0].r.tokens, op: "or", hits: page, total: all.length }, { ...extra, partial: true });
+    if (any || found.total > 0) return finish(found, extra);
+    const loose = runGlobalBlended([], looseLimit);
+    if (!loose) return finish(found, extra);
+    return finish(loose, { ...extra, partial: true });
   };
 
   // Blend strict AND hits with stemmed/synonym partial candidates on multi-word plain-language queries
   // so 1–5 body-only distractors cannot bury the answering record.
   if (isMultiWord && found.total > 0) {
-    const targets = scope.targets.filter((t) => t.root);
-    if (targets.length && queries.flatMap(looseTokens).length > 0) {
-      const batches = targets.map((t) => ({
-        t,
-        r: searchBlended({
-          ...baseOf(t),
-          queries,
-          strictHits: strictAll.filter((h) => (h.project ?? null) === (t.id ?? null)),
-          limit: Infinity,
-          offset: 0,
-        }),
-      }));
-      const all = batches.flatMap(({ t, r }) => r.hits.map((h) => ({ ...h, project: t.id ?? null }))).sort((a, b) => b.score - a.score);
-      if (all.length > 0) {
-        const page = all.slice(offset, offset + limit).map(({ score, ...h }) => h);
-        const blendedFound = { ...found, hits: page, total: all.length };
-        const extra = all.length > found.total ? { blended: true } : {};
-        if (root && blendedFound.hits.length > 1) {
-          const rj = getJev(home, env, { cwd: args.cwd, root });
-          if (rj?.mayRead(root) && (args.flags?.rank === true || extra.blended)) {
-            return rerankHits({ jev: rj, root, queries, hits: blendedFound.hits })
-              .catch(() => null)
-              .then((r) => (r && r.ok ? finish({ ...blendedFound, hits: r.hits }, { ...extra, ranked: true, via: "jev", ...(r.intent ? { intent: r.intent } : {}) }) : finish(blendedFound, extra)));
-          }
+    const blended = runGlobalBlended(strictAll, limit);
+    if (blended) {
+      const extra = { blended: true };
+      if (args.flags?.rank === true && root && blended.hits.length > 1) {
+        const rj = getJev(home, env, { cwd: args.cwd, root });
+        if (rj?.mayRead(root)) {
+          return rerankHits({ jev: rj, root, queries, hits: blended.hits })
+            .catch(() => null)
+            .then((r) => (r && r.ok ? finish({ ...blended, hits: r.hits }, { ...extra, ranked: true, via: "jev", ...(r.intent ? { intent: r.intent } : {}) }) : finish(blended, extra)));
         }
-        return finish(blendedFound, extra);
       }
+      return finish(blended, extra);
     }
   }
 
