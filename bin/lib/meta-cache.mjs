@@ -23,7 +23,7 @@ import { redactForModel } from "./redact.mjs";
 import { extractAttentionTriageMeta, extractClaimValues, extractSupersedeClauses, trustOf } from "./trust.mjs";
 
 /** Bump when a record's shape or the way it is computed changes. It is part of the file name, so an older CLI keeps its own file. */
-export const META_VERSION = 4;
+export const META_VERSION = 5;
 
 /** Newest journal days whose hop rows are cached. `mental brief` shows at most 10 hops. */
 const HOP_DAYS = 10;
@@ -57,7 +57,8 @@ const JOURNAL_DAY = /^journal\/\d{4}-\d{2}-\d{2}\.md$/;
 /**
  * @typedef {{
  *   title: string, time: string | null, resume: string, via: string | null, kind: "park" | "handoff",
- *   against: string | null, fragment: string, excerpt: string, refs: string[],
+ *   against: string | null, branch: string | null, worktree: string | null,
+ *   fragment: string, excerpt: string, refs: string[],
  * }} HopRow
  *
  * @typedef {{
@@ -333,7 +334,7 @@ export function hopRows(body) {
     if (!resume) continue;
     const prose = h.body
       .split(/\r?\n/)
-      .filter((l) => !/^(Resume|Via|Against|Plan|Head|Paths|Ref):/.test(l))
+      .filter((l) => !/^(Resume|Via|Against|Plan|Head|Paths|Ref|Branch|Worktree):/.test(l))
       .join(" ");
     rows.push({
       title: h.title,
@@ -342,6 +343,8 @@ export function hopRows(body) {
       via: h.body.match(/^Via:\s*(.+)$/m)?.[1]?.trim() ?? null,
       kind: /^Hop:\s*park\b/im.test(h.body) ? "park" : "handoff",
       against: h.body.match(/^(?:Against|Plan):\s*(.+)$/m)?.[1]?.trim() ?? null,
+      branch: h.body.match(/^Branch:\s*(.+)$/m)?.[1]?.trim() ?? null,
+      worktree: h.body.match(/^Worktree:\s*(.+)$/m)?.[1]?.trim() ?? null,
       fragment: h.fragment,
       excerpt: redactForModel(prose).slice(0, EXCERPT_CHARS),
       refs: [...h.body.matchAll(/^Ref:\s*(.+)$/gm)].map((m) => m[1].trim()).filter(Boolean),

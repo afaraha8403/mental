@@ -4,7 +4,7 @@
  * Origin is a *hint* for Mental bindings, never the id. Canonical form is
  * `host/owner/repo` (no scheme, no `.git`, no userinfo).
  */
-import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 
@@ -409,6 +409,44 @@ export function isAncestor(gitRoot, ancestor, descendant, env = process.env) {
   if (!gitRoot || !ancestor || !descendant) return false;
   const r = runGit(gitRoot, ["merge-base", "--is-ancestor", ancestor, descendant], { env });
   return r.status === 0;
+}
+
+/**
+ * Name of the linked git worktree (e.g. `wt-billing`) when `.git` is a worktree pointer file,
+ * or null for the main checkout or non-git folders. Zero git spawns; never returns an absolute path.
+ * @param {string | null | undefined} gitRoot
+ * @returns {string | null}
+ */
+export function worktreeNameOf(gitRoot) {
+  if (!gitRoot) return null;
+  const dotGit = join(gitRoot, ".git");
+  try {
+    if (!statSync(dotGit).isFile()) return null;
+    const raw = readFileSync(dotGit, "utf8");
+    const m = raw.match(/^gitdir:\s*(.+)$/m);
+    if (!m) return null;
+    const dir = m[1].trim().replace(/\\/g, "/").replace(/\/+$/, "");
+    const wt = dir.match(/\/worktrees\/([^/]+)$/);
+    const name = wt ? wt[1] : basename(gitRoot);
+    return name ? name.replace(/[^\w.-]/g, "-").slice(0, 64) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Current branch name and linked worktree name (never absolute paths) for parallel session tracking.
+ * @param {string | null | undefined} gitRoot
+ * @param {{ env?: NodeJS.ProcessEnv }} [opts]
+ * @returns {{ branch: string | null, worktree: string | null }}
+ */
+export function gitSessionContext(gitRoot, { env = process.env } = {}) {
+  if (!gitRoot) return { branch: null, worktree: null };
+  const worktree = worktreeNameOf(gitRoot);
+  const r = runGit(gitRoot, ["rev-parse", "--abbrev-ref", "HEAD"], { env });
+  const raw = r.status === 0 ? r.stdout.trim() : "";
+  const branch = raw && raw !== "HEAD" ? raw : null;
+  return { branch, worktree };
 }
 
 /**

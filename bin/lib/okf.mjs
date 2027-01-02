@@ -7,8 +7,9 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, cpSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve as resolvePath, sep } from "node:path";
 import { writeAtomic, withFileLock } from "./atomic.mjs";
+import { gitSessionContext } from "./git.mjs";
 import { loadEnvSecretValues, redactText } from "./redact.mjs";
-import { readConcept, primeBundleMeta, tryReadConcept } from "./meta-cache.mjs";
+import { hopRows, readConcept, primeBundleMeta, tryReadConcept } from "./meta-cache.mjs";
 import { isTimeSidecarName } from "./time.mjs";
 import { editedFields, trustFields } from "./trust.mjs";
 
@@ -564,6 +565,8 @@ export function journalHandoff(data, body) {
   const resumeM = lastResume || body.match(/^Resume:\s*(.+)$/m);
   const againstM = last.match(/^Against:\s*(.+)$/m) || last.match(/^Plan:\s*(.+)$/m);
   const viaM = last.match(/^Via:\s*(.+)$/m);
+  const branchM = last.match(/^Branch:\s*(.+)$/m);
+  const worktreeM = last.match(/^Worktree:\s*(.+)$/m);
   const headingM = last.match(/^([^\n]+)/);
   const heading = headingM ? headingM[1] : "";
   return {
@@ -572,10 +575,113 @@ export function journalHandoff(data, body) {
     time: heading.match(/^(\d{1,2}:\d{2})/)?.[1] ?? null,
     against: againstM ? againstM[1].trim() : null,
     via: viaM ? viaM[1].trim() : null,
+    branch: branchM ? branchM[1].trim() : null,
+    worktree: worktreeM ? worktreeM[1].trim() : null,
     heading: heading.trim() || null,
     resumeInLast: Boolean(lastResume),
     explicitTeam: String(data?.visibility ?? "").trim().toLowerCase() === "team",
   };
+}
+
+/**
+ * Latest resume points per branch, worktree, or parallel host session across recent journal days.
+ * Keeps parallel sessions from hiding each other's resume line in `mental heartbeat`.
+ * @param {string | null} root
+ * @param {{ currentBranch?: string | null, currentWorktree?: string | null, cap?: number, maxDays?: number }} [opts]
+ * @returns {Array<{ key: string, branch: string | null, worktree: string | null, via: string | null, resume: string, title: string, when: { date: string, time: string | null }, file: string, current?: true }>}
+ */
+export function recentSessionResumes(root, { currentBranch = null, currentWorktree = null, cap = 3, maxDays = 10 } = {}) {
+  if (!root) return [];
+  const dir = join(root, "journal");
+  if (!existsSync(dir)) return [];
+  const files = readdirSync(dir)
+    .filter((f) => /^\d{4}-\d{2}-\d{2}\.md$/.test(f))
+    .sort()
+    .reverse()
+    .slice(0, maxDays);
+  if (!files.length) return [];
+
+  /** @type {Array<{ date: string, file: string, branch: string | null, worktree: string | null, via: string | null, resume: string, title: string, time: string | null }>} */
+  const allHops = [];
+  for (const file of files) {
+    const rel = `journal/${file}`;
+    const date = file.slice(0, 10);
+    const cached = tryReadConcept(root, rel);
+    let rows = cached?.hops;
+    if (!rows) {
+      try {
+        rows = hopRows(parseFrontmatter(readFileSync(join(dir, file), "utf8")).body);
+      } catch {
+        continue;
+      }
+    }
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const h = rows[i];
+      if (!h.resume) continue;
+      allHops.push({
+        date,
+        file: rel,
+        branch: h.branch ?? null,
+        worktree: h.worktree ?? null,
+        via: h.via ?? null,
+        resume: h.resume,
+        title: h.title,
+        time: h.time ?? null,
+      });
+    }
+  }
+  if (!allHops.length) return [];
+
+  // Detect same-day parallel sessions running different hosts (`--via`) on the same branch/worktree.
+  /** @type {Map<string, Set<string>>} */
+  const dayBaseVias = new Map();
+  const baseKeyOf = (h) => {
+    if (h.branch && h.worktree) return `${h.branch}@${h.worktree}`;
+    if (h.branch) return h.branch;
+    if (h.worktree) return h.worktree;
+    return "";
+  };
+  for (const h of allHops) {
+    if (!h.via) continue;
+    const dk = `${h.date}\0${baseKeyOf(h)}`;
+    const set = dayBaseVias.get(dk);
+    if (set) set.add(h.via);
+    else dayBaseVias.set(dk, new Set([h.via]));
+  }
+
+  /** @type {Map<string, { key: string, branch: string | null, worktree: string | null, via: string | null, resume: string, title: string, when: { date: string, time: string | null }, file: string, current?: true }>} */
+  const seen = new Map();
+  for (const h of allHops) {
+    const base = baseKeyOf(h);
+    const sameDayMultiVia = h.via && (dayBaseVias.get(`${h.date}\0${base}`)?.size ?? 0) >= 2;
+    const key = base
+      ? sameDayMultiVia
+        ? `${base} (${h.via})`
+        : base
+      : h.via
+        ? `via:${h.via}`
+        : "default";
+    if (seen.has(key)) continue;
+    const matchesBranch = Boolean(currentBranch && h.branch && h.branch === currentBranch);
+    const matchesWorktree = currentWorktree ? h.worktree === currentWorktree : !h.worktree;
+    const isCurrent = Boolean(matchesBranch && matchesWorktree);
+    seen.set(key, {
+      key,
+      branch: h.branch,
+      worktree: h.worktree,
+      via: h.via,
+      resume: h.resume,
+      title: h.title,
+      when: { date: h.date, time: h.time },
+      file: h.file,
+      ...(isCurrent ? { current: /** @type {const} */ (true) } : {}),
+    });
+  }
+
+  const list = [...seen.values()];
+  // Keep caller's own branch/worktree session(s) first, preserving newest-first order otherwise.
+  const ordered = [...list.filter((s) => s.current), ...list.filter((s) => !s.current)];
+  return ordered.slice(0, cap);
 }
 
 /**
@@ -1163,10 +1269,12 @@ export function updateAttention(root, rel, opts) {
  * @param {string} root
  * @param {{ title: string, body?: string, resume?: string, against?: string, via?: string, hop?: boolean, now?: Date }} opts
  */
-function journalSection({ time, title, body, resume, against, via, hop, anchor, refs }) {
+function journalSection({ time, title, body, resume, against, via, hop, anchor, refs, branch, worktree }) {
   const lines = [`## ${time} — ${title}`];
   if (hop) lines.push("Hop: park");
   if (via) lines.push(`Via: ${via}`);
+  if (branch) lines.push(`Branch: ${branch}`);
+  if (worktree) lines.push(`Worktree: ${worktree}`);
   if (anchor?.head) lines.push(`Head: ${anchor.head}`);
   if (anchor?.paths?.length) lines.push(`Paths: ${anchor.paths.join(", ")}`);
   for (const ref of refs || []) lines.push(`Ref: ${ref}`);
@@ -1193,6 +1301,10 @@ export function appendJournal(root, opts) {
   const resume = scrub.fields.resume || "Continue. — open loops: none";
   const against = scrub.fields.against;
   const via = scrub.fields.via;
+  const sessionCtx =
+    opts.branch !== undefined || opts.worktree !== undefined
+      ? { branch: opts.branch ?? null, worktree: opts.worktree ?? null }
+      : gitSessionContext(opts.gitRoot, { env: opts.env });
   const { hop = false, now = new Date() } = opts;
   ensureSkeleton(root);
   const day = localDate(now);
@@ -1201,7 +1313,19 @@ export function appendJournal(root, opts) {
   return withFileLock(lock, () => {
     const ts = now.toISOString();
     const time = localTime(now);
-    const section = journalSection({ time, title, body, resume, against, via, hop, anchor: opts.anchor, refs: opts.refs });
+    const section = journalSection({
+      time,
+      title,
+      body,
+      resume,
+      against,
+      via,
+      hop,
+      anchor: opts.anchor,
+      refs: opts.refs,
+      branch: sessionCtx.branch,
+      worktree: sessionCtx.worktree,
+    });
     if (!existsSync(file)) {
       writeAtomic(
         file,
