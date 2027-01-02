@@ -20,10 +20,10 @@ import { cacheMentalDir } from "./watermark.mjs";
 import { canonicalPath } from "./git.mjs";
 import { isParkSection, journalHandoff, journalHops, listMarkdownRecursive, noteBlurb, parseFrontmatter } from "./okf.mjs";
 import { redactForModel } from "./redact.mjs";
-import { extractClaimValues, extractSupersedeClauses, trustOf } from "./trust.mjs";
+import { extractAttentionTriageMeta, extractClaimValues, extractSupersedeClauses, trustOf } from "./trust.mjs";
 
 /** Bump when a record's shape or the way it is computed changes. It is part of the file name, so an older CLI keeps its own file. */
-export const META_VERSION = 3;
+export const META_VERSION = 4;
 
 /** Newest journal days whose hop rows are cached. `mental brief` shows at most 10 hops. */
 const HOP_DAYS = 10;
@@ -68,6 +68,7 @@ const JOURNAL_DAY = /^journal\/\d{4}-\d{2}-\d{2}\.md$/;
  *   supersedeCited?: string[],
  *   claimValues?: Array<{ symbol: string, value: string }>,
  *   bodyFiles?: string[],
+ *   triageMeta?: ReturnType<typeof extractAttentionTriageMeta>,
  *   handoff?: ReturnType<typeof journalHandoff>,
  *   parks?: string[],
  *   hops?: HopRow[],
@@ -299,6 +300,7 @@ function projectConcept(rel, text) {
     const bodyFiles = claimValues
       ? [...new Set([...body.matchAll(BODY_FILE_RE)].map((m) => m[1]).filter((p) => !/^(?:decisions|notes|attention|journal)\//.test(p)))].slice(0, 6)
       : null;
+    const triageMeta = rel.startsWith("attention/") ? extractAttentionTriageMeta(all, body) : null;
     return {
       data,
       blurb: noteBlurb(all, body),
@@ -306,6 +308,7 @@ function projectConcept(rel, text) {
       ...(sup ? { supersedeClauses: sup.clauses, ...(sup.cited.length ? { supersedeCited: sup.cited } : {}) } : {}),
       ...(claimValues ? { claimValues } : {}),
       ...(bodyFiles?.length ? { bodyFiles } : {}),
+      ...(triageMeta ? { triageMeta } : {}),
     };
   }
   const parks = body

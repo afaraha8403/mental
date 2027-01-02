@@ -15,27 +15,22 @@ import { canonicalPath, runGit } from "./git.mjs";
 import { looseTokens } from "./index.mjs";
 import { redact } from "./jev-assist.mjs";
 import { primeBundleMeta, tryReadConcept } from "./meta-cache.mjs";
-import { journalHops, listMarkdownRecursive, parseFrontmatter } from "./okf.mjs";
+import { listMarkdownRecursive, parseFrontmatter } from "./okf.mjs";
 import { isStale } from "./supersede.mjs";
-import { ageDaysOf } from "./trust.mjs";
+import { ageDaysOf, extractTargetChanges, isFollowupItem } from "./trust.mjs";
 import { cacheMentalDir } from "./watermark.mjs";
+
+export { extractTargetChanges, isFollowupItem };
 
 const TRIAGE_CACHE_VERSION = 1;
 const TRIAGE_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const MAX_FILE_BYTES = 262_144;
 const COMMIT_LOOKBACK = 150;
-const JOURNAL_LOOKBACK_DAYS = 45;
+const JOURNAL_LOOKBACK_DAYS = 10;
 
 const DONE_TITLE_RE = /^\s*(?:DONE|CLOSED|COMPLETED?|RESOLVED)\s*[:—-]/i;
-const CLEANUP_VERB_RE = /\b(?:remove|delete|drop|retire|clean\s*up|cleanup|deprecate|eliminate|rip\s+out|decommission|purge)\b/i;
-const CREATE_VERB_RE = /\b(?:add|create|write|implement|introduce|scaffold|build)\b/i;
 const COMPLETION_COMMIT_RE =
   /\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?|remove[sd]?|delete[sd]?|bump(?:ed)?|update[sd]?|implement(?:ed|s)?|migrate[sd]?|add(?:ed|s)?|switch(?:ed)?|replace[sd]?|enable[sd]?|disable[sd]?|done|complet(?:e|ed)|drop(?:ped)?|retire[sd]?|expose[sd]?|wire[sd]?|ship(?:ped)?|land(?:ed)?|finish(?:ed)?)\b/i;
-const FOLLOWUP_RE =
-  /\b(?:follow[\s-]?up|after\s+(?:pr|pull\s+request|#\d+|merge|merged|landing|shipping)|next\s+(?:sprint|phase|milestone|release|quarter|iteration)|for\s+later|deferred\s+from\s+(?:pr|#\d+))\b/i;
-const MERGED_PR_FOLLOWUP_RE =
-  /\b(?:pr|pull\s+request)\s*#?\d+\s+(?:merged|closed|landed)\b[^.\n]{0,120}\b(?:follow|next|later|add|build|track|monitor|remaining|still|need|todo|dashboard|panel|metric|alert|test|doc)/i;
-const REPO_FILE_RE = /\b([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,8})\b/g;
 
 /** Generic action/noise stems excluded from topic overlap matching. */
 const TOPIC_NOISE = new Set([
@@ -49,59 +44,6 @@ const TOPIC_NOISE = new Set([
 /** @param {string} text */
 function topicTokens(text) {
   return looseTokens(text).filter((t) => t.length >= 2 && !/^\d+$/.test(t) && !TOPIC_NOISE.has(t));
-}
-
-/**
- * Whether an attention item describes a follow-up to a merged PR or a later-sprint task.
- * Follow-ups must not be proposed for closure merely because the referenced PR merged.
- * @param {{ title?: string, body?: string, tags?: string[] }} item
- * @returns {boolean}
- */
-export function isFollowupItem({ title = "", body = "", tags = [] }) {
-  const t = String(title || "");
-  const b = String(body || "");
-  const combined = `${t}\n${b}`;
-  if ((tags || []).some((tag) => /^follow-?up$/i.test(String(tag)))) return true;
-  if (FOLLOWUP_RE.test(t)) return true;
-  if (MERGED_PR_FOLLOWUP_RE.test(combined)) return true;
-  if (FOLLOWUP_RE.test(b) && /\b(?:pr|pull request|#\d+)\b/i.test(combined)) return true;
-  return false;
-}
-
-/**
- * Extract requested setting/constant target changes from an attention item's title and body
- * (e.g. "Bump DEFAULT_PAGE_SIZE from 25 to 50" or "Set MAX_RETRIES = 6").
- * @param {string} title
- * @param {string} body
- * @returns {Array<{ symbol: string, toValue: string, fromValue?: string }>}
- */
-export function extractTargetChanges(title, body) {
-  const text = `${String(title || "")}\n${String(body || "")}`;
-  /** @type {Map<string, { symbol: string, toValue: string, fromValue?: string }>} */
-  const out = new Map();
-  const cleanVal = (v) => String(v || "").replace(/[.,;]+$/, "");
-
-  // "SYMBOL from X to Y" or "SYMBOL: X -> Y"
-  for (const m of text.matchAll(/\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b\s+(?:from\s+(['"`]?)([A-Za-z0-9._-]+)\2\s+)?(?:to|->)\s+(['"`]?)([A-Za-z0-9._-]+)\4/g)) {
-    const symbol = m[1];
-    const fromValue = m[3] ? cleanVal(m[3]) : undefined;
-    const toValue = cleanVal(m[5]);
-    if (toValue) out.set(symbol, { symbol, toValue, ...(fromValue ? { fromValue } : {}) });
-  }
-  // "bump/set/update/change/raise/lower SYMBOL = Y" or "to Y"
-  for (const m of text.matchAll(/\b(?:bump|set|update|change|raise|lower|switch|increase|decrease)\b[^.\n]{0,40}\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b\s*(?:=|to|at)\s*(['"`]?)([A-Za-z0-9._-]+)\2/gi)) {
-    const symbol = m[1];
-    const toValue = cleanVal(m[3]);
-    if (toValue && !out.has(symbol)) out.set(symbol, { symbol, toValue });
-  }
-  // Backticked or snake_case setting: "bump `max_retries` from 2 to 5" / "set retry_limit to 4"
-  for (const m of text.matchAll(/\b(?:bump|set|update|change|raise|lower)\b[^.\n]{0,30}`?([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`?\s+(?:from\s+(['"`]?)([A-Za-z0-9._-]+)\2\s+)?(?:to|=|->)\s*(['"`]?)([A-Za-z0-9._-]+)\4/gi)) {
-    const symbol = m[1];
-    const fromValue = m[3] ? cleanVal(m[3]) : undefined;
-    const toValue = cleanVal(m[5]);
-    if (toValue && !out.has(symbol)) out.set(symbol, { symbol, toValue, ...(fromValue ? { fromValue } : {}) });
-  }
-  return [...out.values()];
 }
 
 /**
@@ -191,7 +133,7 @@ function loadSettledRecords(root) {
 }
 
 /**
- * Load recent journal hops for `completed-in-journal` checks.
+ * Load recent journal hops from `meta-cache` (zero extra disk reads on warm bundles) for `completed-in-journal` checks.
  * @param {string} root
  */
 function loadRecentJournalHops(root) {
@@ -199,25 +141,22 @@ function loadRecentJournalHops(root) {
   const files = listMarkdownRecursive(dir)
     .filter((f) => /^\d{4}-\d{2}-\d{2}\.md$/.test(f))
     .slice(0, JOURNAL_LOOKBACK_DAYS);
+  const rels = files.map((f) => `journal/${f}`);
+  primeBundleMeta(root, rels);
   /** @type {Array<{ path: string, title: string, tsMs: number, text: string, tokens: Set<string> }>} */
   const hops = [];
   for (const f of files) {
-    let raw;
-    try {
-      raw = readFileSync(join(dir, f), "utf8");
-    } catch {
-      continue;
-    }
+    const rel = `journal/${f}`;
+    const c = tryReadConcept(root, rel);
+    if (!c?.hops?.length) continue;
     const day = f.slice(0, 10);
-    const { body } = parseFrontmatter(raw);
-    for (const h of journalHops(body)) {
-      const tm = h.heading.match(/^(\d{1,2}):(\d{2})/);
-      const iso = tm ? `${day}T${tm[1].padStart(2, "0")}:${tm[2]}:00Z` : `${day}T23:59:00Z`;
+    for (const h of c.hops) {
+      const iso = h.time ? `${day}T${h.time.padStart(5, "0")}:00Z` : `${day}T23:59:00Z`;
       const tsMs = Date.parse(iso);
-      const text = `${h.title}\n${h.body}`;
+      const text = `${h.title}\n${h.excerpt || ""}\n${h.resume || ""}`;
       if (!COMPLETION_COMMIT_RE.test(text)) continue;
       hops.push({
-        path: `journal/${f}#${h.fragment}`,
+        path: `${rel}#${h.fragment}`,
         title: h.title,
         tsMs: Number.isNaN(tsMs) ? 0 : tsMs,
         text,
@@ -243,28 +182,7 @@ function parseRecordMs(rel, timestamp) {
 }
 
 /**
- * Extract repo-relative file paths named explicitly in `depends_on` or in the item's title/body.
- * Never trusts old noisy `paths` arrays unless the file also appears in `depends_on` or prose.
- * @param {string[]} dependsOn
- * @param {string} title
- * @param {string} body
- */
-function explicitFilesOf(dependsOn, title, body) {
-  /** @type {Set<string>} */
-  const files = new Set();
-  for (const dep of dependsOn) {
-    if (dep.startsWith("file:")) files.add(dep.slice(5));
-  }
-  for (const m of `${title}\n${body}`.matchAll(REPO_FILE_RE)) {
-    const rel = m[1];
-    if (/^(?:decisions|notes|attention|journal)\//.test(rel)) continue;
-    files.add(rel);
-  }
-  return [...files];
-}
-
-/**
- * Analyze all open and parked attention items in a bundle.
+ * Analyze all open and parked attention items in a bundle using `meta-cache` (zero raw file reads on warm bundles).
  * Read-only: never modifies any file.
  * @param {{ root: string, gitRoot?: string | null, env?: NodeJS.ProcessEnv, days?: number, now?: Date }} opts
  */
@@ -274,20 +192,13 @@ export function triageAttention({ root, gitRoot = null, env = process.env, days 
   const rels = files.map((f) => `attention/${f}`);
   primeBundleMeta(root, rels);
 
-  /** @type {Array<{ path: string, abs: string, title: string, status: string, kind: string, tags: string[], timestamp: string, tsMs: number, ageDays: number, head: string, dependsOn: string[], body: string }>} */
+  /** @type {Array<{ path: string, title: string, status: string, kind: string, tags: string[], timestamp: string, tsMs: number, ageDays: number, head: string, dependsOn: string[], triageMeta: { followup?: boolean, asksCleanup?: boolean, asksCreate?: boolean, targetChanges?: Array<{ symbol: string, toValue: string, fromValue?: string }>, explicitFiles?: string[] } | null }>} */
   const openItems = [];
   for (const rel of rels) {
     const c = tryReadConcept(root, rel);
     if (!c) continue;
     const status = String(c.data.status || "open");
     if (status === "resolved") continue;
-    const abs = join(root, rel);
-    let body = "";
-    try {
-      body = parseFrontmatter(readFileSync(abs, "utf8")).body;
-    } catch {
-      continue;
-    }
     const title = String(c.data.title || rel);
     const timestamp = c.data.timestamp ? String(c.data.timestamp) : "";
     const tsMs = parseRecordMs(rel, timestamp);
@@ -300,7 +211,6 @@ export function triageAttention({ root, gitRoot = null, env = process.env, days 
         : [];
     openItems.push({
       path: rel,
-      abs,
       title,
       status,
       kind: c.data.kind ? String(c.data.kind) : "",
@@ -310,7 +220,7 @@ export function triageAttention({ root, gitRoot = null, env = process.env, days 
       ageDays,
       head: c.data.head ? String(c.data.head) : "",
       dependsOn,
-      body,
+      triageMeta: c.triageMeta ?? null,
     });
   }
 
@@ -347,10 +257,11 @@ export function triageAttention({ root, gitRoot = null, env = process.env, days 
   const byPath = new Map();
 
   for (const item of openItems) {
-    const isFollowup = isFollowupItem(item);
+    const tm = item.triageMeta;
+    const isFollowup = Boolean(tm?.followup);
     const titleToks = topicTokens(item.title);
-    const explicitFiles = explicitFilesOf(item.dependsOn, item.title, item.body);
-    const targetChanges = extractTargetChanges(item.title, item.body);
+    const explicitFiles = tm?.explicitFiles ?? [];
+    const targetChanges = tm?.targetChanges ?? [];
 
     /** @type {{ reason: string, confidence: "high" | "medium", detail: string } | null} */
     let hit = null;
@@ -366,7 +277,7 @@ export function triageAttention({ root, gitRoot = null, env = process.env, days 
 
     // 2. Cleanup/deletion item or explicit file dependency whose target file no longer exists
     if (!hit && gitRoot && explicitFiles.length) {
-      const asksCleanup = CLEANUP_VERB_RE.test(`${item.title}\n${item.body}`);
+      const asksCleanup = Boolean(tm?.asksCleanup);
       for (const rel of explicitFiles) {
         const isExplicitDep = item.dependsOn.includes(`file:${rel}`);
         if (!existsSync(join(gitRoot, rel))) {
@@ -411,7 +322,7 @@ export function triageAttention({ root, gitRoot = null, env = process.env, days 
     }
 
     // 4. Deliverable file creation confirmed in a later commit
-    if (!hit && gitRoot && explicitFiles.length && CREATE_VERB_RE.test(`${item.title}\n${item.body}`)) {
+    if (!hit && gitRoot && explicitFiles.length && Boolean(tm?.asksCreate)) {
       const headIdx = item.head ? (commitIndexBySha.get(item.head) ?? -1) : -1;
       for (const rel of explicitFiles) {
         if (!existsSync(join(gitRoot, rel))) continue;
