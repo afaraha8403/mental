@@ -33,8 +33,9 @@ export const STALE_HEARTBEAT_CAP = 2;
 const STALE_FULL_CAP = 5;
 const COMPACT_ATTENTION_CAP = 5;
 const COMPACT_DECISION_CAP = 3;
-const COMPACT_REF_CAP = 2;
-const COMPACT_TITLE_MAX = 100;
+const COMPACT_GUARDRAIL_CAP = 3;
+const COMPACT_REF_CAP = 1;
+const COMPACT_TITLE_MAX = 80;
 
 function trimTitle(s) {
   const t = String(s || "");
@@ -250,7 +251,7 @@ function collectHeartbeatBody(args, where, git, root, { pingTrack, team, full })
     needsEyesCount: needsEyesAll.length,
     later,
     laterCount: laterAll.length,
-    guardrails: (full ? guardrailsAll : guardrailsAll.map(compactGuardrailRow)).slice(0, decCap),
+    guardrails: (full ? guardrailsAll : guardrailsAll.map(compactGuardrailRow)).slice(0, full ? DECISION_HEARTBEAT_CAP : COMPACT_GUARDRAIL_CAP),
     guardrailCount: guardrailsAll.length,
     hopsToday,
     delta,
