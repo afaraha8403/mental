@@ -11,7 +11,7 @@ import { userMentalDir } from "./bindings.mjs";
 
 export const CONFIG_VERSION = 1;
 
-export const FEATURES = ["hooks", "mcp", "track", "trailer", "track-billable"];
+export const FEATURES = ["hooks", "mcp", "track", "trailer", "track-billable", "failures"];
 
 /** Per-project features: each project can turn them on or off on its own. */
 export const PER_BUNDLE_FEATURES = ["track", "trailer", "track-billable"];
@@ -34,6 +34,7 @@ function blankConfig() {
       track: EMPTY_FEATURE(),
       trailer: EMPTY_FEATURE(),
       "track-billable": EMPTY_FEATURE(),
+      failures: EMPTY_FEATURE(),
     },
     seenOptionals: [],
     decide: blankDecide(),
@@ -263,7 +264,7 @@ export function markOptionalSeen(home, id) {
 
 /**
  * @param {string} home
- * @param {"hooks" | "mcp" | "track"} id
+ * @param {string} id one of FEATURES
  * @param {"on" | "off"} action
  * @param {{ all?: boolean, uuid?: string | null }} opts
  */
@@ -409,6 +410,15 @@ export function listOptionals(home, uuid) {
       command: "mental option track-billable active|wall",
       summary: "billable time at stop: wall (default) or your own active time when hooks measured it (never unattended agent runtime)",
       isNew: false,
+      needsConsent: true,
+    },
+    {
+      id: "failures",
+      enabled: featureOn(cfg.features.failures, null),
+      scope: "user",
+      command: "mental option failures on",
+      summary: "with hooks on, remembers which shell commands fail the same way in several Claude Code sessions, so they can become a note; one redacted error line each, on this computer only",
+      isNew: !cfg.seenOptionals.includes("failures"),
       needsConsent: true,
     },
     {

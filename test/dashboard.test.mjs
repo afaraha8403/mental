@@ -578,3 +578,19 @@ test("panel helper stops the dashboard its port file names, and only that one", 
     server.kill();
   }
 });
+
+test("the dashboard says when a record is past its date or was confirmed", async (t) => {
+  const home = tempHome();
+  const { root } = initRepo(home);
+  const made = JSON.parse(mental(home, root, ["note", "--title", "Freeze", "--body", "No changes.", "--tag", "api", "--json"]).stdout).data;
+  mental(home, root, ["confirm", made.path, "--by", "Sam"]);
+  const abs = join(made.root, made.path);
+  writeFileSync(abs, readFileSync(abs, "utf8").replace("status:", 'stale_after: "2020-02-01T00:00:00Z"\nstatus:'));
+  const dash = await listenDashboard({ cwd: root, home, env: gitEnv(home), port: 0, open: false });
+  t.after(() => dash.close());
+  const get = async (path) => (await (await fetch(`${dash.url}${path}`)).json()).data;
+  const says = ({ until, expired, trust }) => ({ until, expired, trust });
+  const expected = { until: "2020-01-31", expired: true, trust: "confirmed" };
+  assert.deepEqual(says(await get(`api/show?path=${made.path}`)), expected);
+  assert.deepEqual(says((await get("api/list?type=Note")).items[0]), expected);
+});

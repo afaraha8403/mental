@@ -46,6 +46,11 @@ export const COMMANDS = {
   retag: async () => (await import("./commands/retag.mjs")).cmdRetag,
   supersede: async () => (await import("./commands/supersede.mjs")).cmdSupersede,
   obsolete: async () => (await import("./commands/supersede.mjs")).cmdObsolete,
+  correct: async () => (await import("./commands/correct.mjs")).cmdCorrect,
+  failures: async () => (await import("./commands/failures.mjs")).cmdFailures,
+  distill: async () => (await import("./commands/distill.mjs")).cmdDistill,
+  apply: async () => (await import("./commands/apply.mjs")).cmdApply,
+  confirm: async () => (await import("./commands/confirm.mjs")).cmdConfirm,
   brief: async () => (await import("./commands/brief.mjs")).cmdBrief,
   extract: async () => (await import("./commands/extract.mjs")).cmdExtract,
   heartbeat: async () => (await import("./commands/heartbeat.mjs")).cmdHeartbeat,
@@ -84,7 +89,7 @@ export const COMMANDS = {
 
 /** Commands after which a linked, logged-in project syncs in the background. */
 const BACKGROUND_SYNC_AFTER = new Set([
-  "journal", "decide", "note", "attention", "park", "handoff", "supersede", "obsolete", "heartbeat", "brief", "status",
+  "journal", "decide", "note", "attention", "park", "handoff", "supersede", "obsolete", "confirm", "apply", "heartbeat", "brief", "status",
 ]);
 
 /** The ones among them that only look, so they may start a sync less often. */
@@ -232,7 +237,8 @@ if (isCliEntry(import.meta.url)) {
       printResult(process.stdout, { json: true, env: process.env }, false, undefined, thrownErrorPayload(err));
       return exitAfterOutput(exitCodeForThrown(err));
     }
-    console.error(err);
+    // A busy lock is no defect: the person only has to try again.
+    console.error(err?.code === "lock" ? `${err.message}\nAnother Mental command is writing. Try again.` : err);
     return exitAfterOutput(1);
   });
 }

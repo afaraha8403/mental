@@ -4,8 +4,9 @@
  * Vocabulary = tags already on a few files, plus a bootstrap of frequent title words so a repo
  * with no tags at all still gets topics. Jev picks one per file or "none"; low confidence is dropped.
  */
-import { readFileSync, writeFileSync } from "node:fs";
-import { listConcepts } from "./index.mjs";
+import { readFileSync } from "node:fs";
+import { writeAtomic } from "./atomic.mjs";
+import { listConcepts, tokenizeQuery } from "./index.mjs";
 import { THRESHOLDS, choice, pick } from "./jev.mjs";
 import { oneLine, redact, sigTokens } from "./jev-assist.mjs";
 
@@ -94,6 +95,25 @@ export async function proposeTags({ jev, root, path, limit = DEFAULT_LIMIT }) {
 }
 
 /**
+ * Untagged files for an agent to judge, each with the known topic that its title or text names, if any.
+ * @param {{ root: string, path?: string, limit?: number }} o
+ * @returns {{ items: Array<{ op: "tag", path: string, tag: string }>, choices: { tag: string[] } }}
+ */
+export function tagItems({ root, path, limit = DEFAULT_LIMIT }) {
+  const all = subjects(root);
+  const { existing, bootstrap } = buildVocab(all);
+  const names = [...existing, ...bootstrap];
+  const items = all
+    .filter((c) => c.tags.length === 0 && (!path || c.path === path))
+    .slice(0, limit)
+    .map((c) => {
+      const [title, text] = [new Set(tokenizeQuery(c.title.toLowerCase())), new Set(tokenizeQuery(c.body.toLowerCase()))];
+      return { op: /** @type {const} */ ("tag"), path: c.path, tag: names.find((t) => title.has(t)) ?? names.find((t) => text.has(t)) ?? "" };
+    });
+  return { items, choices: { tag: names } };
+}
+
+/**
  * Add one tag to a file that has none. Edits only the `tags` line (or inserts it), leaving the rest
  * of the frontmatter byte-for-byte as it was. Returns false when the file already has tags.
  * @param {string} abs
@@ -114,6 +134,6 @@ export function applyTag(abs, tag) {
     lines.push(`tags: [${tag}]`);
   }
   const head = `---${nl}${lines.join(nl)}${nl}---`;
-  writeFileSync(abs, head + text.slice(m[0].length));
+  writeAtomic(abs, head + text.slice(m[0].length));
   return true;
 }

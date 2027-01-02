@@ -1,6 +1,6 @@
 # Hooks for session start and Track
 
-Mental hooks are off by default. Turn them on to give each new chat in Claude Code and Cursor a short project summary. They also let [Track](../track.md) measure [active time](../glossary.md#active-time) in five hosts.
+Mental hooks are off by default. Turn them on to give each new chat in Claude Code and Cursor a short project summary. With [failure memory](#remember-failures-that-come-back) on, they note shell commands that keep failing. They also let [Track](../track.md) measure [active time](../glossary.md#active-time) in five hosts.
 
 ## Turn hooks on or off
 
@@ -25,9 +25,9 @@ Hooks apply to your user account across projects. Passing `--this` fails.
 > [!TIP]
 > Prefer `mental hooks on` over `mental option hooks on`. On invalid JSON in a host file, `mental hooks on` stops before saving. `mental option hooks on` saves `on` first, even if it cannot write the hooks.
 
-## Two kinds of hooks and where they live
+## Which hooks Mental writes and where they live
 
-Mental manages two separate hook types. `mental option track on` and `mental option track off` update activity hooks only when hooks are already on.
+Mental manages session-start hooks, Track activity hooks and one failure hook. `mental option track on` and `mental option track off` update activity hooks only when hooks are already on.
 
 ```mermaid
 flowchart TD
@@ -81,6 +81,27 @@ Activity hooks record the clock ID, timestamp, event kind and, when available, t
 | Lock and timeout | Waits up to 250 ms for the database. Mental requests a 5-second timeout except in OpenCode. |
 | Background mode | Claude Code runs prompt, tool, and subagent-start hooks asynchronously |
 | Cursor imports | Imported Claude Code hooks stay silent inside Cursor so events never count twice |
+
+## Remember failures that come back
+
+An agent often meets the same error in chat after chat, because nobody wrote down the fix. Mental can keep count for Claude Code. This is off by default. Turn on both the option and the hooks:
+
+```bash
+mental option failures on
+mental hooks on
+```
+
+Claude Code then tells Mental about each shell command that failed. Mental keeps the program name, such as `npm run`, and the one line that says what went wrong. When the same failure happens in a second session, `mental failures` lists it, the heartbeat mentions it, and `mental distill` offers it as a possible note.
+
+| Rule | Behavior |
+| --- | --- |
+| What is stored | Program name, one error line of up to 240 characters, a count and dates. Not the full command, not its output. |
+| Secrets | Known credential shapes and the values in your `.env*` files become `[REDACTED]`. A password in a normal sentence can still stay. |
+| Where | A cache file on this computer. It is never synced, shared or backed up. |
+| How long | Up to 200 kinds of failure per project, each for 60 days after it last happened. |
+| Effect on your chat | None. The hook prints nothing and always exits with code 0. |
+
+`mental failures clear` forgets the failures of a project. `mental option failures off` removes the hook.
 
 ## Fix hook problems
 

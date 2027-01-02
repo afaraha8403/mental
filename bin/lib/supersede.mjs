@@ -3,9 +3,10 @@
  * longer applies). Only frontmatter changes (`status`, `superseded_by`); the body, the timestamp and
  * the file itself stay, so history is never lost. Journals are append-only history and are never marked.
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { writeAtomic } from "./atomic.mjs";
 import { applyLinks } from "./jev-assist.mjs";
-import { readBundleFile } from "./okf.mjs";
+import { FRONTMATTER, readBundleFile } from "./okf.mjs";
 
 export const STALE_STATUSES = new Set(["superseded", "obsolete"]);
 const MARKABLE = /^(notes|decisions)\/[^/]+\.md$/;
@@ -22,8 +23,8 @@ export function isStale(status) {
 export function markablePath(raw) {
   const p = String(raw || "")
     .replace(/\\/g, "/")
-    .replace(/^\/+/, "")
-    .trim();
+    .trim()
+    .replace(/^(?:\.?\/)+/, "");
   const withExt = p.endsWith(".md") ? p : `${p}.md`;
   return MARKABLE.test(withExt) ? withExt : null;
 }
@@ -33,29 +34,35 @@ export function markablePath(raw) {
  * @param {string} abs
  * @param {Record<string, string | null | undefined>} edits
  */
-function editFrontmatter(abs, edits) {
+export function editFrontmatter(abs, edits) {
   const text = readFileSync(abs, "utf8");
-  const m = text.match(/^---(\r?\n)([\s\S]*?)\r?\n---(?=\r?\n|$)/);
+  const m = text.match(FRONTMATTER);
   if (!m) return false;
-  const nl = m[1];
+  const nl = m[1].endsWith("\r\n") ? "\r\n" : "\n";
   const lines = m[2].split(/\r?\n/);
   for (const [key, value] of Object.entries(edits)) {
     if (value === undefined) continue;
-    const at = lines.findIndex((l) => l.startsWith(`${key}:`));
-    if (value === null) {
-      if (at >= 0) lines.splice(at, 1);
-    } else if (at >= 0) {
-      lines[at] = `${key}: ${value}`;
-    } else {
-      lines.push(`${key}: ${value}`);
+    const isKey = (l) => l.startsWith(`${key}:`);
+    const first = lines.findIndex(isKey);
+    // Every one goes: a key written twice would keep its other value, and readers take the last.
+    for (let at = first; at >= 0; at = lines.findIndex(isKey)) {
+      // Items on lines of their own, as other tools write `verified`, belong to the key.
+      let end = at + 1;
+      while (end < lines.length && /^(\s+\S|-(\s|$))/.test(lines[end])) end += 1;
+      lines.splice(at, end - at);
     }
+    if (value !== null) lines.splice(first < 0 ? lines.length : first, 0, `${key}: ${value}`);
   }
-  writeFileSync(abs, `---${nl}${lines.join(nl)}${nl}---${text.slice(m[0].length)}`);
+  writeAtomic(abs, `${m[1]}${lines.join(nl)}${m[3]}${m[4]}`);
   return true;
 }
 
-/** @param {string} root @param {string} raw */
-function load(root, raw) {
+/**
+ * The note or decision a command was asked to mark.
+ * @param {string} root
+ * @param {string} raw Path as the user typed it.
+ */
+export function loadMarkable(root, raw) {
   const rel = markablePath(raw);
   if (!rel) {
     return { ok: false, error: { code: "usage", message: `${raw}: only notes/ and decisions/ files can be marked (journals stay as history)` } };
@@ -75,7 +82,7 @@ function load(root, raw) {
  *   | { ok: false, error: { code: string, message: string } }}
  */
 export function markStale(root, path, { status, by, restore = false } = {}) {
-  const old = load(root, path);
+  const old = loadMarkable(root, path);
   if (!old.ok) return old;
   const previous = String(old.data.status || (old.type === "Decision" ? "" : "active"));
 
@@ -88,7 +95,7 @@ export function markStale(root, path, { status, by, restore = false } = {}) {
 
   let target = null;
   if (by) {
-    target = load(root, by);
+    target = loadMarkable(root, by);
     if (!target.ok) return target;
     if (target.rel === old.rel) {
       return { ok: false, error: { code: "usage", message: "a file cannot supersede itself" } };
@@ -105,7 +112,7 @@ export function markStale(root, path, { status, by, restore = false } = {}) {
   if (same) return { ok: true, path: old.rel, status: next, previous, supersededBy: target?.rel, changed: false };
   editFrontmatter(old.abs, { status: next, superseded_by: target ? target.rel : undefined });
   if (target) {
-    applyLinks(target.abs, [{ path: old.rel, title: old.title, label: "supersedes" }]);
+    applyLinks(target.abs, target.rel, [{ path: old.rel, title: old.title, label: "supersedes" }]);
   }
   return { ok: true, path: old.rel, status: next, previous, supersededBy: target?.rel, changed: true };
 }

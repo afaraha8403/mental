@@ -20,9 +20,10 @@ import { cacheMentalDir } from "./watermark.mjs";
 import { canonicalPath } from "./git.mjs";
 import { isParkSection, journalHandoff, journalHops, listMarkdownRecursive, noteBlurb, parseFrontmatter } from "./okf.mjs";
 import { redactForModel } from "./redact.mjs";
+import { trustOf } from "./trust.mjs";
 
 /** Bump when a record's shape or the way it is computed changes. It is part of the file name, so an older CLI keeps its own file. */
-export const META_VERSION = 1;
+export const META_VERSION = 2;
 
 /** Newest journal days whose hop rows are cached. `mental brief` shows at most 10 hops. */
 const HOP_DAYS = 10;
@@ -33,7 +34,7 @@ const COLD_WAIT_MS = 3000;
 const CACHE_WRITE_WAIT_MS = 150;
 const EXCERPT_CHARS = 280;
 
-const FIELDS = ["type", "title", "description", "status", "kind", "from", "against", "tags", "timestamp"];
+const FIELDS = ["type", "title", "description", "status", "kind", "from", "against", "tags", "timestamp", "stale_after"];
 const JOURNAL_DAY = /^journal\/\d{4}-\d{2}-\d{2}\.md$/;
 
 /**
@@ -45,6 +46,7 @@ const JOURNAL_DAY = /^journal\/\d{4}-\d{2}-\d{2}\.md$/;
  * @typedef {{
  *   data: Record<string, string | string[]>,
  *   blurb?: string,
+ *   trust?: import("./trust.mjs").Trust,
  *   handoff?: ReturnType<typeof journalHandoff>,
  *   parks?: string[],
  *   hops?: HopRow[],
@@ -265,7 +267,10 @@ function projectConcept(rel, text) {
   /** @type {ConceptRecord["data"]} */
   const data = {};
   for (const key of FIELDS) if (all[key] !== undefined) data[key] = all[key];
-  if (!rel.startsWith("journal/")) return { data, blurb: noteBlurb(all, body) };
+  if (!rel.startsWith("journal/")) {
+    const trust = trustOf(all, body);
+    return { data, blurb: noteBlurb(all, body), ...(trust ? { trust } : {}) };
+  }
   const parks = body
     .split(/^## /m)
     .filter(Boolean)

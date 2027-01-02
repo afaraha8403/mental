@@ -22,6 +22,8 @@ optionals (consent required — do not enable unless the user named the feature 
          prepare-commit-msg adds a Mental-Decision trailer (id and path only)
   track-billable wall  bundle  mental option track-billable active|wall
          billable time at stop: wall (default) or your own active time when hooks measured it (never unattended agent runtime)
+  failures off  user    mental option failures on  [new]
+         with hooks on, remembers which shell commands fail the same way in several Claude Code sessions, so they can become a note; one redacted error line each, on this computer only
   decide   off  user    mental option decide key <KEY>  [new]
          decision model (TypeSafe Jev, OpenAI Decisions, Cloudflare Clef): fuzzy search, similar-to hints, retag, link suggestions, doctor checks
 ```
@@ -33,6 +35,7 @@ optionals (consent required — do not enable unless the user named the feature 
 | `track` | Project | `mental option track on` | Turns on `time.sqlite` hour tracking for this project |
 | `track-billable` | Project | `mental option track-billable active` | Sets stopped-clock billable time to `active` or `wall` (default `wall`) |
 | `trailer` | Project | `mental option trailer on` | Installs a `prepare-commit-msg` git hook that adds a `Mental-Decision` trailer |
+| `failures` | User | `mental option failures on` | With hooks on, [remembers shell commands that keep failing](agents/hooks.md#remember-failures-that-come-back) in Claude Code |
 | `decide` | User | `mental option decide on` | Enables the decision model after you save a provider key |
 
 Key rules when toggling options:
@@ -40,7 +43,7 @@ Key rules when toggling options:
 - To set `track`, `track-billable`, or `trailer` for one project, you need an existing binding. Run `mental status` or write one record in the repository first.
 - Add `--all` to a project-scoped option (such as `mental option track on --all`) to set the default for all projects and clear opposite per-project overrides.
 - `trailer --all` changes the default, but Mental installs or removes the git hook only in the current repository.
-- `hooks` and `mcp` apply to your user account on this computer. Passing `--this` fails with exit code `2`.
+- `hooks`, `mcp` and `failures` apply to your user account on this computer. Passing `--this` fails with exit code `2`.
 - `mental option track off` checks for running clocks only in the current project, even with `--all`. Stop or discard clocks in each affected project first.
 - `mental option hooks on` and `mental option mcp on` save `on` even when a host JSON file cannot be parsed. Run `mental hooks on` if you want a parse error to fail before changing saved state.
 
@@ -86,7 +89,8 @@ Mental saves options and provider keys in `~/.mental/config.json` (mode `0600` o
     "mcp": { "default": "off", "on": [], "off": [] },
     "track": { "default": "off", "on": ["84e41f85-69ba-40d9-909c-540a643d4aa4"], "off": [] },
     "trailer": { "default": "off", "on": [], "off": [] },
-    "track-billable": { "default": "off", "on": [], "off": [] }
+    "track-billable": { "default": "off", "on": [], "off": [] },
+    "failures": { "default": "off", "on": [], "off": [] }
   },
   "seenOptionals": ["track"],
   "decide": {

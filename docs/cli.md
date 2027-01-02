@@ -7,8 +7,8 @@ This page covers CLI behavior shared across every `mental` command: global flags
 | Page | Commands |
 | --- | --- |
 | [Daily commands](cli/daily.md) | `heartbeat`, `park`, `handoff`, `decide`, `attention`, `search`, `brief` |
-| [Lookup commands](cli/lookup.md) | `why`, `where`, `status`, `pulse`, `list`, `show`, `relink`, `extract`, `retag`, `schema` |
-| [Write commands](cli/write.md) | `journal`, `note`, `supersede`, `obsolete`, `move`, `trailer` |
+| [Lookup commands](cli/lookup.md) | `why`, `where`, `status`, `pulse`, `list`, `show`, `relink`, `extract`, `retag`, `failures`, `schema` |
+| [Write commands](cli/write.md) | `journal`, `note`, `supersede`, `obsolete`, `confirm`, `correct`, `distill`, `apply`, `move`, `trailer` |
 | [Identity and backup commands](cli/identity.md) | `local`, `remap`, `split`, `new`, `link`, `backup`, `restore`, `import` |
 | [Setup and maintenance commands](cli/setup.md) | `install`, `uninstall`, `option`, `track`, `hooks`, `serve`, `dashboard`, `doctor`, `reindex`, `completion` |
 | [Mental Pro commands](cli/pro.md) | `login`, `logout`, `sync`, `project`, `pro`, `profile`, `team`, `focus` |

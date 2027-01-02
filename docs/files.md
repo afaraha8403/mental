@@ -67,6 +67,8 @@ File sync skips dotfiles, non-Markdown files, and local `Sync conflict` items. P
 | `<repository>/.mental-id` | Pins a clone to one project UUID | Deleting restores origin or path matching; not in backup | Never syncs |
 | `<repository>/.mental/` | Opt-in local bundle with `.mental-local` marker | `git clean -fdx` deletes it. Backup and share include it. | Syncs only if linked |
 | Search, frontmatter, git, pulse, and update caches | Speed up queries and track changes since your last pulse | Rebuildable; deleting the pulse marker loses the comparison point. Not in backup. | Never syncs |
+| Cache folder `<id>.judged.json` | Proposals that your agent rejected or used | Deleting offers them once more. Not in backup. | Never syncs |
+| Cache folder `<id>.failures.json` | Error lines of commands that failed, when the option `failures` is on | Safe to delete. Not in backup. | Never syncs |
 | Cache folder `<id>.sqlite` | Tracks Mental Pro sync progress per project | Do not delete while syncing; not in backup | Local sync state |
 | Cache folder `pro/<prj_id>/peers/` | Read-only copies of teammates' records | Not in backup. Deleting can leave gaps until a full sync. | Pulled from team sync |
 
@@ -183,8 +185,12 @@ Resume: Add the idempotency key to POST /charges, then run the checkout tests
 | `status` | All records | Attention: `open`, `later`, `resolved`; Decision: `open`, `deferred`, `decided`, `superseded`, `obsolete`; Note: `active`, `superseded`, `obsolete`; Journal: `active` |
 | `kind`, `from`, `against` | Attention items | Attention kind (`direction`, `concern`, `thread`, `verify`), author or source, related path |
 | `via` | Decisions, attention items | Writing host |
-| `head`, `paths` | Decisions, attention items, notes | Git commit SHA and uncommitted repository paths at write time |
+| `head`, `paths` | Decisions, attention items, notes | Git commit SHA and the paths passed with `--about`, or else the changed and newly added paths at write time. An update adds paths; `--about` replaces them. |
 | `superseded_by` | Decisions, notes | Relative path of the replacing file written by `mental supersede` |
+| `stale_after` | Decisions, notes | First moment the record no longer holds, from `--until`. `--until 2027-03-31` stores the start of 1 April in your time zone. |
+| `verified` | Decisions, notes | Who checked the record and when, as `{ by: "human:Sam", at: "…" }`. Written by `mental confirm`. Without `--by` the name is `unnamed`. |
+| `verified_hash` | Decisions, notes | Hash of the title and text that the person checked, so that Mental sees a later edit |
+| `generated` | Decisions | Time of the last change that Mental made to a text after a person checked it |
 | `visibility` | All records | `private` keeps the file out of team sync, not backups or `handoff --share`. It covers a whole journal day. |
 | `redact` | Decisions, attention items, notes | `false` when written with `--no-redact` to keep credential-shaped text |
 
@@ -196,10 +202,16 @@ Resume: Add the idempotency key to POST /charges, then run the checkout tests
 | `Hop:` | `mental park` writes `Hop: park`. Journal and handoff entries omit it. |
 | `Via:` | Host or import label that wrote the entry |
 | `Head:` | Git commit SHA when written |
-| `Paths:` | Uncommitted repository paths at write time |
+| `Paths:` | Paths passed with `--about`, or else the changed and newly added paths at write time |
 | `Ref:` | Optional URL or reference passed with `--ref` |
 | `Against:` | Target file or area passed with `--against` |
 | `Resume:` | Next concrete step; the last `Resume:` line in the latest journal drives `mental heartbeat` |
+
+## Links between records
+
+Mental writes a link as a path from the file that holds it, such as `../decisions/2026-12-26-use-sqlite.md`. The link opens in any Markdown viewer. A path that starts with `/` counts from the project folder.
+
+Mental 0.17 and older wrote `decisions/2026-12-26-use-sqlite.md` without the `../`. Mental still reads those links. `mental doctor --fix` rewrites them, except in journals.
 
 ## Safe edits by hand
 

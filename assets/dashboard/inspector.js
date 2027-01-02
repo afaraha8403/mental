@@ -1,5 +1,5 @@
-import { $, copyText, h, icon, kindChip, pathDate, relTime, skeleton, statusChip, store, tagChip, tagsOf, KIND, fill } from "./ui.js";
-import { renderFrontmatter, renderMarkdown } from "./markdown.js";
+import { $, copyText, h, icon, kindChip, pathDate, relTime, skeleton, statusChip, store, tagChip, tagsOf, trustChips, KIND, fill } from "./ui.js";
+import { recordPath, renderFrontmatter, renderMarkdown } from "./markdown.js";
 
 const PIN_KEY = "mental-dashboard-pin";
 const TYPE_BY_DIR = { decisions: "Decision", attention: "Attention", notes: "Note", journal: "Journal" };
@@ -59,7 +59,7 @@ export function createInspector(ctx) {
     const link = e.target instanceof Element ? e.target.closest("a[data-path]") : null;
     if (!link) return;
     e.preventDefault();
-    navigate(link.dataset.path.split("#")[0]);
+    navigate(recordPath(current, link.dataset.path));
   });
 
   function setPinned(on) {
@@ -132,6 +132,8 @@ export function createInspector(ctx) {
 
     const extras = [];
     if (fm.against) extras.push(h("div.insp-against", null, h("span.eyebrow", null, "Against"), h("span", null, String(fm.against))));
+    const trust = trustChips(doc).filter(Boolean);
+    if (trust.length) extras.push(h("div.insp-tags", null, trust));
     if (tags.length) extras.push(h("div.insp-tags", null, tags.map((t) => tagChip(t, () => ctx.go("library", { tag: t })))));
     const fmHtml = renderFrontmatter(fm);
     if (fmHtml) extras.push(h("details.insp-fm-details", null, h("summary", null, "Frontmatter"), h("div", { html: fmHtml })));

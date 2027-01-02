@@ -3,8 +3,9 @@
  * so the frontmatter timestamp and body survive. Source is removed only after
  * the destination is written.
  */
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { dirname, join, resolve as resolvePath } from "node:path";
+import { writeAtomic } from "./atomic.mjs";
 import { ensureSkeleton, bundleName } from "./okf.mjs";
 import { extractLinks, listBacklinks } from "./index.mjs";
 
@@ -97,8 +98,7 @@ export function moveConcept({ srcRoot, srcId = null, destRoot, destName = null, 
     return { ok: false, error: { code: /** @type {any} */ (err).code || "exists", message: String(err.message) } };
   }
   const destAbs = join(destRoot, toRel);
-  mkdirSync(dirname(destAbs), { recursive: true });
-  writeFileSync(destAbs, text);
+  writeAtomic(destAbs, text);
   unlinkSync(srcAbs);
 
   return {

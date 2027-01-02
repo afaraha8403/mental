@@ -253,7 +253,7 @@ function guardrails(ctx, hb) {
     h(
       "div.pill-row",
       null,
-      shown.map((g) => h("button.pill", { type: "button", title: g.title, onclick: () => ctx.open(g.path) }, h("span.pill-text", null, g.title))),
+      shown.map((g) => h("button.pill", { type: "button", title: g.title, onclick: () => ctx.open(g.path) }, h("span.pill-text", null, g.expired ? `${g.title} (past its date)` : g.title))),
       total > shown.length ? h("button.pill.pill-more", { type: "button", onclick: () => ctx.go("decisions") }, `+${total - shown.length} more`) : null,
     ),
   );

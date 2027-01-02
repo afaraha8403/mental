@@ -144,7 +144,7 @@ Example: Ada's Cursor agent runs `mental park` with `--via cursor` on `acme/shop
 
 ### Decision model
 
-An optional AI model you configure with your own API key. It helps with search, similar-record checks, write checks, `brief`, `retag`, `relink`, `extract`, and `doctor`. Mental never calls a decision model unless you configure a provider key with `mental option decide`.
+An optional AI model you configure with your own API key. It helps with search, similar-record checks, write checks, `brief`, and `doctor`, and it can judge `retag`, `relink`, and `extract` in place of your agent. Mental never calls a decision model unless you configure a provider key with `mental option decide`.
 
 Example: Ada adds an API key in `mental option decide` so `mental search` can recover matches on `acme/shop` when exact keywords miss. See [Decision models](decide.md).
 

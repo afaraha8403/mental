@@ -129,7 +129,7 @@ Compare system I/O error codes case-insensitively because caught write errors em
 
 | `error.code` | Cause | What your caller should do |
 | --- | --- | --- |
-| `jev-off` | Command needs a configured decision model | Tell the user to configure `mental option decide` |
+| `jev-off` | `--apply` of `relink`, `retag` or `extract` needs a configured decision model | Make a plan without `--apply`, judge it, and run `mental apply` |
 | `needs-customer-copy` | A stopped interval lacks a distinct customer title or a customer body | Amend the entries in `error.review.interval_ids` |
 | `sqlite` | Track cannot load `node:sqlite` | Use a Node build with SQLite support |
 | `hooks-parse`, `mcp-parse` | Host JSON config file could not be parsed | Ask the user to repair the host config file |
@@ -212,6 +212,19 @@ To read all pages without `--all`, loop while `data.truncated` is `true` and pas
 
 Both `mental search` and `mental list` accept `--type`, `--status`, `--tag`, `--kind`, `--since`, `--on`, `--project`, and `--all-projects`. `mental search` also accepts `--any` to match any query word instead of all query words.
 
+## Fields that appear only when they apply
+
+These fields are absent in most answers. Test that a field exists before you read it.
+
+| Field | Where | Meaning |
+| --- | --- | --- |
+| `trust` | `search`, `list`, `show`, `confirm` | `confirmed` when a person checked the record, `changed` when its text changed after that |
+| `until`, `expired` | `search`, `list`, `show` | Last day a record holds, and `true` when that day has passed |
+| `expired`, `failures` | `heartbeat` | `{ count, items }` of records past their date, and of commands that failed the same way in several sessions |
+| `partial` | `search` | `true` when no record has every word, so the hits have only some of them |
+| `similar` | `decide`, `note`, `attention` | Records with nearly the same title |
+| `plan` | `relink`, `retag`, `extract`, `distill` | Items for your agent to judge, then for [`mental apply`](cli/write.md#apply) |
+
 ## Pick fields on heartbeat
 
 `mental heartbeat --fields <names>` returns JSON even without `--json`. Omit the value to list the legal names (exit `0`):
@@ -229,7 +242,7 @@ mental heartbeat --json --fields
       "openDecisions", "attentionCount", "needYouCount", "freshEyesCount",
       "agingCount", "directionCount", "openDecisionCount", "needsEyes",
       "needsEyesCount", "later", "laterCount", "guardrails", "guardrailCount",
-      "hopsToday", "delta", "stale", "track", "team", "sync"
+      "hopsToday", "delta", "stale", "expired", "failures", "track", "team", "sync"
     ]
   }
 }

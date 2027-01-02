@@ -48,7 +48,9 @@ mental search payment webhook --any
 
 How matching works:
 
-- Search ignores letter case and matches word starts. `pay` finds `payments`, while `ments` does not.
+- Search reads titles, descriptions, tags and text.
+- Search ignores letter case and accents, and matches word starts. `pay` finds `payments`, while `ments` does not.
+- In scripts without spaces between words, such as Japanese, Chinese and Thai, a word matches anywhere in the text.
 - Quotes group words for your shell only. Mental does not run exact phrase search or regular expressions.
 - Put `--` before a word that starts with a dash, such as `mental search -- -charge`.
 - By default, results sort by type: decisions, notes, attention items, then journal sections. SQLite full-text search gives title matches ten times the weight of body matches.
@@ -56,15 +58,25 @@ How matching works:
 - Journal hits point to one section, such as `journal/2026-12-26.md#15:42` (or `-2` when two sections share a minute).
 - Mental skips generated status files (`status/`), `index.md`, and sync conflict copies (`conflicts/`).
 
-### When search returns no hits
+### When no record has every word
 
-1. Drop one word, or shorten a word to its start.
-2. Add `--any` so any single word matches.
+You can ask in a sentence. When no record holds every word, Mental searches again for records that hold some of them. It skips words like `how` and `the`, ignores endings, and puts the best match first. The output says so:
+
+```text
+no record has every word; 3 with some of them, best first:
+```
+
+In JSON, `data.partial` is `true`. Treat these hits as leads, not as proof that a record exists. The page is 10 records long unless you pass `--limit` or `--all`.
+
+If you still get no hits:
+
+1. Use a different word for the same thing.
+2. Add `--any` to skip the first step and match any single word.
 3. Remove filters such as `--type`, `--status`, or `--tag`.
 4. Add `--all-projects` to check every project on this computer.
 5. Run `mental list` to browse records without a search word.
 
-With a [decision model](decide.md), a zero-hit search can send your query and record excerpts to the provider. `mental option decide personal off` keeps personal records out of it. Use `--rank` to sort matches by relevance.
+With a [decision model](decide.md), a search with no exact match can send your query and record excerpts to the provider. `mental option decide personal off` keeps personal records out of it. Use `--rank` to sort matches by relevance.
 
 ## Filter and browse across projects
 
@@ -110,7 +122,9 @@ why src/checkout.js:1
   Decision  Use idempotency keys for payments  (decisions/2026-12-26-use-idempotency-keys-for-payments.md)  77b304d
 ```
 
-- A file or folder path matches records saved while that path was changed, staged, or untracked.
+- A file or folder path matches records saved while that path was changed or staged, or was a new file touched in the last day. Up to 10 new files count. Older untracked files are left out, because they say nothing about the record.
+- In a subfolder, a path is read from that folder first, and then from the top of the repository.
+- To name the files yourself, pass `--about <path>` when you write the record. Mental then stores only those paths. Repeat the flag for more.
 - A commit hash takes 7 to 40 hex characters. `HEAD` does not work. Mental checks the commit, the nearest recorded ancestor and `Mental-Decision` trailers.
 - `path:line` uses `git blame` to check both the path and the commit for that line.
 
