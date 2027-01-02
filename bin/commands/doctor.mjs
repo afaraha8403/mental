@@ -22,7 +22,7 @@ import { doctorNextAction, formatDoctorNextLine } from "../lib/doctor-next.mjs";
 import { CMD, VERSION } from "../lib/pkg.mjs";
 import { isOptedInLocal } from "../lib/import-legacy.mjs";
 import { findGitRoot } from "../lib/git.mjs";
-import { indexPath, listConcepts, refreshIndex, repairLinks } from "../lib/index.mjs";
+import { checkIndexHealth, indexPath, listConcepts, refreshIndex, reindexBundle, repairLinks } from "../lib/index.mjs";
 import { checkForUpdate, cmpSemver, updateHint } from "../lib/update.mjs";
 import { hostPluginChecks } from "../lib/host-plugins.mjs";
 import { DECISION_HEARTBEAT_CAP, listOpenDecisions, ensureSkeleton, latestJournalHandoff, localDate } from "../lib/okf.mjs";
@@ -227,15 +227,37 @@ export async function cmdDoctor(args, io = {}) {
     }
     if (resolved.data.id) {
       const file = indexPath(home, resolved.data.id, env);
-      const has = existsSync(file);
-      checks.push(
-        check(
-          "index",
-          true,
-          has ? `sqlite ${file}` : "no sqlite index yet — run mental where or mental reindex",
-          has ? "info" : "warn",
-        ),
-      );
+      let health = checkIndexHealth(file);
+      let rebuildError = null;
+      if (fix && health.corrupt && isBundleRoot(resolved.data) && resolved.data.root) {
+        const rebuilt = reindexBundle({ root: resolved.data.root, id: resolved.data.id, home, env, full: true });
+        if (rebuilt.ok) {
+          fix.applied.push("index");
+          health = checkIndexHealth(file);
+        } else {
+          rebuildError = rebuilt.error || "reindex failed";
+        }
+      }
+      if (health.corrupt) {
+        const detail = rebuildError ? `rebuild failed: ${rebuildError}` : (health.error || "file is not a database");
+        checks.push(
+          check(
+            "index",
+            false,
+            `corrupt sqlite index (${detail}) — run \`${CMD} reindex\` or \`${CMD} doctor --fix\``,
+            "error",
+          ),
+        );
+      } else {
+        checks.push(
+          check(
+            "index",
+            true,
+            health.exists ? `sqlite ${file}` : "no sqlite index yet — run mental where or mental reindex",
+            health.exists ? "info" : "warn",
+          ),
+        );
+      }
     }
   } else {
     checks.push(check("where", false, resolved.error.message));

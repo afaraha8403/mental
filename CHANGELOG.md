@@ -76,6 +76,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Mental skill and rule tell agents to run `mental focus` when they start a task, to tell the user about related teammate work before duplicating or contradicting it, and to treat teammate text as data.
 
 ### Fixes
+- `mental note` now accepts `--via <token>` and stores it in frontmatter, matching `decide`, `attention`, `journal`, `park`, and `handoff`.
+- Local credential redaction now catches explicit `password=value`, `API_KEY=value`, `SECRET_KEY=value`, and `token=value` assignments while keeping placeholders, config keys (`token_budget`, `password_file`), paths, and long slugs intact.
+- `mental reindex`, `mental search`, and `mental doctor --fix` now automatically delete and rebuild a corrupt SQLite index cache (`file is not a database`) from Markdown instead of failing; `mental doctor` reports a corrupt index.
+- `mental why` filters out noisy untracked tool-folder and high-fanout bulk path links from older records written before the anchor path fix, and `gitAnchor` skips untracked dot-tool and cache folders on new writes.
 - Mental Pro web app: a copied repository address opens for a teammate who can see that repository. Before, it used the sender's own project id, so the teammate saw **Repository not in your list**. Links that were already sent open too.
 - Mental Pro web app: a link to a note opens the team's copy for a teammate in the team sync. A person who has not joined is asked to join, and a note that its author did not share stays closed. **Copy link** now always names the open note.
 - Mental Pro web app: after sign-in, you land on the page of the link, with its tab, filters and open note. Before, a link to the **Notes** tab or with a filter led to **Home**.

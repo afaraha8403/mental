@@ -1285,7 +1285,7 @@ export function updateDecision(root, rel, opts) {
  */
 export function writeNote(root, opts) {
   const scrub = scrubWriteFields(opts, opts);
-  const { title, status = "active", description = "", body = "", slug, tags, now = new Date() } = { ...opts, ...scrub.fields };
+  const { title, status = "active", description = "", body = "", via, slug, tags, now = new Date() } = { ...opts, ...scrub.fields };
   ensureSkeleton(root);
   const ts = now.toISOString();
   const rel = createRecord(root, {
@@ -1302,6 +1302,7 @@ export function writeNote(root, opts) {
           tags: tagsToStore(tags) ?? [],
           timestamp: ts,
           status,
+          via: via || undefined,
           stale_after: opts.staleAfter ?? undefined,
           visibility: opts.visibility === "private" ? "private" : undefined,
           redact: opts.noRedact ? false : undefined,

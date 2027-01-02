@@ -62,7 +62,7 @@ mental heartbeat --json --fields handoff,attention
 }
 ```
 
-- `heartbeat` does not create a project identity. With Track on, it updates the focused clock's last activity unless you pass `--passive`.
+- `heartbeat` never creates a project identity or edits Markdown records. It may still update small local cache files: `time.sqlite` (`last_seen`, when Track is on unless you pass `--passive`), `jev-hint.json`, and `npm-latest.json` (which runs a bounded `npm view` when stale unless `MENTAL_SKIP_UPDATE_CHECK=1` is set).
 - `Hops` counts `park` entries since local midnight, not `handoff` or `journal` entries.
 - `--fields` does not accept `resume` as a field name. The resume text lives inside `handoff`. Run `mental heartbeat --fields --json` to list legal field names.
 - The display shares 7 slots across Needs eyes, In the air, and Later. It shows up to 7 unsettled and 7 settled decisions. For items older than 14 days, it lists up to 5 stale decisions and 5 stale attention items.

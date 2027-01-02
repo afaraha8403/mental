@@ -79,7 +79,7 @@ See [Decision models](decide.md) for what each command sends and returns.
 
 ## How config.json works
 
-Mental saves options and provider keys in `~/.mental/config.json` (mode `0600` on POSIX). On Windows, Mental tries to restrict access to your account. `mental backup` and Mental Pro sync exclude this file.
+Mental saves options and provider keys in plaintext inside `~/.mental/config.json` (mode `0600` on POSIX). On Windows, `0o600` is a no-op, so Mental relies on your user profile's NTFS permissions and attempts to restrict access to your account. `mental backup` and Mental Pro sync exclude this file.
 
 ```json
 {

@@ -508,10 +508,78 @@ const REBUILD_AT = 100;
 const UNSETTLED = "";
 
 /**
+ * True when an error indicates a corrupt or non-database SQLite cache file.
+ * @param {unknown} err
+ */
+export function isCorruptSqliteError(err) {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  const code = /** @type {{ code?: string, errstr?: string }} */ (err)?.code ?? "";
+  const errstr = /** @type {{ errstr?: string }} */ (err)?.errstr ?? "";
+  return /not a database|malformed|corrupt|SQLITE_NOTADB|SQLITE_CORRUPT|disk image/i.test(`${msg} ${code} ${errstr}`);
+}
+
+/** Delete a disposable SQLite index file and its WAL/SHM/journal sidecars, retrying transient locks. @param {string} file */
+function removeIndexFiles(file) {
+  for (const p of [file, `${file}-wal`, `${file}-shm`, `${file}-journal`]) {
+    try {
+      retryTransient(() => {
+        try {
+          unlinkSync(p);
+        } catch (err) {
+          if (/** @type {{ code?: string }} */ (err)?.code !== "ENOENT") throw err;
+        }
+      });
+    } catch {
+      // still locked or inaccessible; caller will surface any remaining failure on retry
+    }
+  }
+}
+
+/**
+ * Check whether an existing SQLite index file is readable and structurally valid.
+ * Opens read-only so locks or permission errors are never misclassified as corruption.
+ * @param {string} file
+ * @returns {{ exists: boolean, ok: boolean, corrupt?: boolean, error?: string }}
+ */
+export function checkIndexHealth(file) {
+  if (!existsSync(file)) return { exists: false, ok: true };
+  const DatabaseSync = loadDatabaseSync();
+  if (!DatabaseSync) return { exists: true, ok: true };
+  /** @type {import("node:sqlite").DatabaseSync | null} */
+  let db = null;
+  try {
+    db = new DatabaseSync(file, { readOnly: true });
+    db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
+    const qc = db.prepare("PRAGMA quick_check").get();
+    const verdict = qc ? String(Object.values(qc)[0] ?? "") : "";
+    if (verdict.toLowerCase() !== "ok") {
+      return { exists: true, ok: false, corrupt: true, error: verdict || "sqlite quick_check failed" };
+    }
+    db.prepare("SELECT count(*) AS n FROM concepts").get();
+    return { exists: true, ok: true };
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err);
+    const missingSchema = /no such table/i.test(error);
+    if (isCorruptSqliteError(err) || missingSchema) {
+      return { exists: true, ok: false, corrupt: true, error };
+    }
+    // Busy or read-only/permission errors are not corruption.
+    return { exists: true, ok: true, error };
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // already closed
+    }
+  }
+}
+
+/**
  * Brings the index in line with the files on disk. It reads only files that are new or changed
- * since the last pass, and does not write when there are none.
+ * since the last pass, and does not write when there are none. If the derived cache file is corrupt,
+ * deletes it and rebuilds from Markdown automatically.
  * @param {{ root: string, id: string, home: string, env?: NodeJS.ProcessEnv, full?: boolean }} opts full: read every file again
- * @returns {{ ok: boolean, path: string | null, concepts: number, backend: "sqlite" | "none", fts5?: boolean, error?: string }}
+ * @returns {{ ok: boolean, path: string | null, concepts: number, backend: "sqlite" | "none", fts5?: boolean, rebuilt?: boolean, error?: string }}
  */
 export function reindexBundle({ root, id, home, env = process.env, full = false }) {
   const file = indexPath(home, id, env);
@@ -519,42 +587,55 @@ export function reindexBundle({ root, id, home, env = process.env, full = false 
   if (!DatabaseSync) {
     return { ok: false, path: file, concepts: 0, backend: "none", error: "node:sqlite unavailable" };
   }
-  /** @type {import("node:sqlite").DatabaseSync | null} */
-  let db = null;
-  try {
-    const isNew = !existsSync(file);
-    mkdirSync(dirname(file), { recursive: true });
-    db = openDb(DatabaseSync, file);
-    if (full || !isCurrent(db, conceptFiles(root))) {
-      db.exec("PRAGMA journal_mode = WAL");
-      db.exec("BEGIN IMMEDIATE");
-      try {
-        db.exec(SCHEMA_SQL);
-        const fts5 = enableFts5(db);
-        // List the files again under the write lock: another process may have just indexed them.
-        applyChanges(db, conceptFiles(root), { root, fts5, full });
-        db.exec("COMMIT");
-      } catch (err) {
-        try {
-          db.exec("ROLLBACK");
-        } catch {
-          // the connection is already closing
-        }
-        throw err;
-      }
-      if (isNew) removeOldIndexes(home, id, env);
-    }
-    const concepts = Number(db.prepare("SELECT count(*) AS n FROM concepts").get()?.n ?? 0);
-    const fts5 = db.prepare("SELECT value FROM meta WHERE key = 'fts5'").get()?.value === "1";
-    return { ok: true, path: file, concepts, backend: "sqlite", fts5 };
-  } catch (err) {
-    return { ok: false, path: file, concepts: 0, backend: "none", error: err instanceof Error ? err.message : String(err) };
-  } finally {
+  const attempt = (forceFull, rebuilt) => {
+    /** @type {import("node:sqlite").DatabaseSync | null} */
+    let db = null;
     try {
-      db?.close();
-    } catch {
-      // already closed
+      const isNew = !existsSync(file);
+      mkdirSync(dirname(file), { recursive: true });
+      db = openDb(DatabaseSync, file);
+      if (forceFull || !isCurrent(db, conceptFiles(root))) {
+        db.exec("PRAGMA journal_mode = WAL");
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          db.exec(SCHEMA_SQL);
+          const fts5 = enableFts5(db);
+          // List the files again under the write lock: another process may have just indexed them.
+          applyChanges(db, conceptFiles(root), { root, fts5, full: forceFull });
+          db.exec("COMMIT");
+        } catch (err) {
+          try {
+            db.exec("ROLLBACK");
+          } catch {
+            // the connection is already closing
+          }
+          throw err;
+        }
+        if (isNew) removeOldIndexes(home, id, env);
+      }
+      const concepts = Number(db.prepare("SELECT count(*) AS n FROM concepts").get()?.n ?? 0);
+      const fts5 = db.prepare("SELECT value FROM meta WHERE key = 'fts5'").get()?.value === "1";
+      return { ok: true, path: file, concepts, backend: "sqlite", fts5, ...(rebuilt ? { rebuilt: true } : {}) };
+    } finally {
+      try {
+        db?.close();
+      } catch {
+        // already closed
+      }
     }
+  };
+  try {
+    return attempt(full, false);
+  } catch (err) {
+    if (isCorruptSqliteError(err)) {
+      removeIndexFiles(file);
+      try {
+        return attempt(true, true);
+      } catch (retryErr) {
+        return { ok: false, path: file, concepts: 0, backend: "none", error: retryErr instanceof Error ? retryErr.message : String(retryErr) };
+      }
+    }
+    return { ok: false, path: file, concepts: 0, backend: "none", error: err instanceof Error ? err.message : String(err) };
   }
 }
 
@@ -747,8 +828,17 @@ export function searchBundle({
       const fresh = reindexBundle({ root, id, home, env }).ok;
       try {
         if (fresh) return finish("sqlite", searchSqlite(DatabaseSync, file, needle, { ...filters, any, tokens }));
-      } catch {
-        // fall through to scan
+      } catch (err) {
+        if (isCorruptSqliteError(err)) {
+          removeIndexFiles(file);
+          if (reindexBundle({ root, id, home, env, full: true }).ok) {
+            try {
+              return finish("sqlite", searchSqlite(DatabaseSync, file, needle, { ...filters, any, tokens }));
+            } catch {
+              // fall through to scan
+            }
+          }
+        }
       }
     }
   }
@@ -1011,8 +1101,17 @@ export function listBacklinks({ root, path: rel, id = null, home = null, env = p
     if (DatabaseSync && reindexBundle({ root, id, home, env }).ok) {
       try {
         return backlinksSqlite(DatabaseSync, file, target, root);
-      } catch {
-        // fall through to scan
+      } catch (err) {
+        if (isCorruptSqliteError(err)) {
+          removeIndexFiles(file);
+          if (reindexBundle({ root, id, home, env, full: true }).ok) {
+            try {
+              return backlinksSqlite(DatabaseSync, file, target, root);
+            } catch {
+              // fall through to scan
+            }
+          }
+        }
       }
     }
   }

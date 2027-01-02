@@ -62,6 +62,7 @@ mental note --title <text>
 | `--body <value>` | Text of the entry or record |
 | `--slug <value>` | File name to use instead of one made from the title |
 | `--tag <value>` | Required: 1–3 comma-separated topic slugs. |
+| `--via <value>` | Short client token (cursor, claude-code, copilot, codex, opencode, antigravity, mcp, cli). Not a session id. |
 | `--project <value>` | File into another project's bundle instead of the active one (id, id prefix, or name from bindings) |
 | `--ref <value>` | Link to the full session (https URL or repo-relative path). Repeatable. Never fetched. |
 | `--until <value>` | Last day this holds (YYYY-MM-DD), for a freeze or a workaround. After it Mental says so. `none` takes the date away |
