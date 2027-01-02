@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2027-01-02
+
 ### Features
 - Parallel session continuity: `mental journal`, `mental park`, and `mental handoff` record `Branch:` and linked worktree `Worktree:` names (never absolute paths) on journal hops, and `mental heartbeat` surfaces recent resume points per branch, worktree, or same-day host session (`data.sessions` in JSON and `Sessions` in plain text, with the current checkout marked first) so parallel sessions no longer hide each other's resume line.
 - Low-effort backlog triage and idle maintenance: added `mental triage` (with `mental apply` `resolve` and `defer` plan operations) to surface evidence-backed closure proposals for clearly finished attention items without ever auto-closing records or closing merged-PR follow-ups; `mental list --type Attention` surfaces `closureProposal` hints; `mental heartbeat` prioritizes fresh items (< 30d) ahead of aged backlog noise and reports a compact `triage` summary; `mental reindex --idle` and `mental doctor --idle` provide fast, lock-safe, network-free incremental cache and triage refreshes for scheduled or idle timers.
