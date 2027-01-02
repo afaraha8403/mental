@@ -48,6 +48,29 @@ export function looksLikeOpaqueSecret(token) {
   return hasDigit && hasLetter;
 }
 
+const ASSIGN_KEY = String.raw`(?:[A-Za-z0-9_.-]*?[_.-])?(?:pass(?:word|wd|phrase)|pwd|api[_-]?key|apikey|access[_-]?key|secret(?:[_-]?key)?|auth[_-]?token|access[_-]?token|refresh[_-]?token|private[_-]?key|client[_-]?secret|token|secret)`;
+/** Explicit key=value assignments (quoted or unquoted), e.g. `password=value`, `API_KEY=xyz`. */
+const CREDENTIAL_ASSIGN = new RegExp(
+  String.raw`(?<![A-Za-z0-9_.-])(${ASSIGN_KEY})(\s*=\s*)(?:"([^"\r\n]+)"|'([^'\r\n]+)'|\x60([^\x60\r\n]+)\x60|([^\s"'\x60,;)\]}]+))`,
+  "gi",
+);
+const ASSIGN_PLACEHOLDER =
+  /^(?:\[REDACTED|[<{$[(]|\.{2,}|x{3,}$|\*{2,}|(?:none|null|undefined|true|false|redacted|required|optional|empty|unset|changeme|placeholder|example|dummy|mock|todo|string|number|boolean|object|any|unknown|valid|invalid|expired|present|absent|enabled|disabled|yes|no|off|on)$|your[_-]|process\.env|os\.environ|env\.|https?:\/\/[^@\s]+$)/i;
+const ASSIGN_PATH = /^(?:\.{0,2}\/|~\/|[A-Za-z]:\\|[\w.-]+\/[\w./-]+)$/;
+
+/**
+ * True when the right-hand side of a `key=value` credential assignment looks like a real secret
+ * value rather than a placeholder, boolean, numeric budget, or file path.
+ * @param {string} raw
+ */
+function isRedactableAssignValue(raw) {
+  const v = String(raw || "").trim();
+  if (v.length < 4) return false;
+  if (/^\d+$/.test(v)) return false;
+  if (ASSIGN_PLACEHOLDER.test(v) || ASSIGN_PATH.test(v)) return false;
+  return true;
+}
+
 /**
  * @param {string} input
  * @param {{ envValues?: string[] }} [opts]
@@ -66,6 +89,12 @@ export function redactText(input, { envValues = [] } = {}) {
       return `[REDACTED:${p.kind}]`;
     });
   }
+  text = text.replace(CREDENTIAL_ASSIGN, (full, key, eq, dq, sq, bt, bare) => {
+    const val = dq ?? sq ?? bt ?? bare ?? "";
+    if (!isRedactableAssignValue(val)) return full;
+    mark("credential");
+    return `${key}${eq}[REDACTED:credential]`;
+  });
   text = text.replace(/[A-Za-z0-9+/_=-]{24,}/g, (token) => {
     if (!looksLikeOpaqueSecret(token)) return token;
     mark("token");

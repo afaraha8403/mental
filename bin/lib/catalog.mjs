@@ -485,6 +485,7 @@ export const CATALOG = {
       BODY,
       v("slug", { summary: "File name to use instead of one made from the title" }),
       v("tag", { summary: "Required: 1–3 comma-separated topic slugs." }),
+      VIA,
       WRITE_PROJECT,
       REF,
       UNTIL,

@@ -255,6 +255,60 @@ export function getRemoteUrl(cwd, name = "origin", { env = process.env } = {}) {
   return url || null;
 }
 
+/** Tool, agent, cache, and build folders that pollute automatic path anchors. */
+const NOISY_TOP_DIRS = new Set([
+  ".claude",
+  ".cursor",
+  ".codex",
+  ".opencode",
+  ".gemini",
+  ".agents",
+  ".mental",
+  ".balakit",
+  ".t3",
+  ".vscode",
+  ".idea",
+  ".playwright-mcp",
+  ".cache",
+  ".tmp",
+  ".next",
+  ".nuxt",
+  ".turbo",
+  ".svelte-kit",
+  ".venv",
+  ".pytest_cache",
+  ".mypy_cache",
+  ".ruff_cache",
+  "node_modules",
+  "dist",
+  "build",
+  "coverage",
+  "vendor",
+  "target",
+  "__pycache__",
+  "venv",
+  "graphify-out",
+  "tmp",
+]);
+const ALLOWED_DOT_DIRS = new Set([".github", ".gitlab", ".well-known"]);
+
+/**
+ * True when a repo-relative path lives inside a local tool, cache, or build folder
+ * that should not be automatically attached to continuity records.
+ * @param {string} relPath
+ */
+export function isNoisyAnchorPath(relPath) {
+  const norm = String(relPath || "").replace(/\\/g, "/").replace(/^\.\/+/, "");
+  if (!norm) return false;
+  const slash = norm.indexOf("/");
+  const top = slash >= 0 ? norm.slice(0, slash) : norm;
+  const lower = top.toLowerCase();
+  if (NOISY_TOP_DIRS.has(lower)) return true;
+  // Hidden dot-directories (e.g. .tool-cache/) are local tool state except CI folders.
+  if (slash >= 0 && lower.startsWith(".") && !ALLOWED_DOT_DIRS.has(lower)) return true;
+  return false;
+}
+
 /** An untracked entry nobody touched for this long was there before the work a record describes. */
 const UNTRACKED_FRESH_MS = 24 * 60 * 60 * 1000;
 /** An install can add many files at once. They must not push the edited files out. */
@@ -311,8 +365,11 @@ export function gitAnchor(gitRoot, { env = process.env, cap = 50, now = Date.now
       const entry = entries[i];
       if (entry.length < 4) continue;
       const path = entry.slice(3).replace(/\\/g, "/");
-      if (entry.startsWith("??")) untracked.push(path);
-      else tracked.push(path);
+      if (entry.startsWith("??")) {
+        if (!isNoisyAnchorPath(path)) untracked.push(path);
+      } else {
+        tracked.push(path);
+      }
       if (/[RC]/.test(entry.slice(0, 2))) i++; // the old name follows as its own entry
     }
   }

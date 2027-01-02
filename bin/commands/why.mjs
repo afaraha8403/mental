@@ -58,15 +58,16 @@ export function cmdWhy(args, io = {}) {
   return 0;
 }
 
-/** @param {{ target: string, hits: Array<{ path: string, type: string, title: string, head: string }> }} data */
+/** @param {{ target: string, hits: Array<{ path: string, type: string, title: string, head: string }>, filtered?: number }} data */
 function formatWhy(data) {
   const extra = data.team ? teamText(data.team) : [];
-  if (!data.hits.length) return [`why ${data.target}: nothing anchored`, ...extra].join("\n");
+  const note = data.filtered ? [`  (${data.filtered} noisy old path link(s) filtered)`] : [];
+  if (!data.hits.length) return [`why ${data.target}: nothing anchored`, ...note, ...extra].join("\n");
   const lines = [`why ${data.target}`];
   for (const hit of data.hits) {
     lines.push(`  ${hit.type}  ${hit.title}  (${hit.path})${hit.head ? `  ${hit.head.slice(0, 7)}` : ""}`);
   }
-  return [...lines, ...extra].join("\n");
+  return [...lines, ...note, ...extra].join("\n");
 }
 
 /** Human lines for `data.team`: the branch answer, related rows and overlap. Teammate text is a claim. */
