@@ -207,6 +207,7 @@ mental decide --title <text>
 | `--project <value>` | File into another project's bundle instead of the active one (id, id prefix, or name from bindings) |
 | `--via <value>` | Short client token (cursor, claude-code, copilot, codex, opencode, antigravity, mcp, cli). Not a session id. |
 | `--ref <value>` | Link to the full session (https URL or repo-relative path). Repeatable. Never fetched. |
+| `--depends-on <value>` | Evidence this record depends on (`file:&lt;rel>`, `commit:&lt;sha>`, `pr:&lt;num\|owner/repo#num>`, `issue:&lt;num\|owner/repo#num>`, or GitHub URL). Repeatable. |
 | `--until <value>` | Last day this holds (YYYY-MM-DD), for a freeze or a workaround. After it Mental says so. `none` takes the date away |
 | `--about <value>` | Repo path this record explains, for `mental why`. Repeatable. Replaces the guess from changed files. |
 | `--no-redact` | Store text as given. Logged on the result. Default redacts obvious credentials locally. |
@@ -256,6 +257,7 @@ mental attention --title <text> --kind <kind>
 | `--against <value>` | Repo-relative plan path (no ..) |
 | `--via <value>` | Short client token (cursor, claude-code, copilot, codex, opencode, antigravity, mcp, cli). Not a session id. |
 | `--ref <value>` | Link to the full session (https URL or repo-relative path). Repeatable. Never fetched. |
+| `--depends-on <value>` | Evidence this record depends on (`file:&lt;rel>`, `commit:&lt;sha>`, `pr:&lt;num\|owner/repo#num>`, `issue:&lt;num\|owner/repo#num>`, or GitHub URL). Repeatable. |
 | `--about <value>` | Repo path this record explains, for `mental why`. Repeatable. Replaces the guess from changed files. |
 | `--no-redact` | Store text as given. Logged on the result. Default redacts obvious credentials locally. |
 | `--private` | Write visibility: private, so this record never goes to teammates through Mental Pro |

@@ -215,6 +215,7 @@ Free Mental has **no account, no telemetry, and no Mental server**. Your data st
 | Time tracking | Nothing (local SQLite, never git) | `mental option track off` |
 | Update check | The package name, to `npm view` | `MENTAL_SKIP_UPDATE_CHECK=1` |
 | Decision model | Text from your records, only after you set a key ([what exactly](docs/decide.md)) | `mental option decide off` |
+| Remote evidence check | GitHub `owner/repo` and PR/issue number to `api.github.com` (never record text), only with `mental doctor --check-remote` | Omit `--check-remote` (or pass `--offline`) |
 | Mental Pro (preview) | Records of the projects you link, only after `mental login` | `mental logout` |
 
 - Never commit `~/.mental`. A project-level `.mental/` folder is opt-in and git ignores it.

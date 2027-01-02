@@ -3,11 +3,12 @@
  * Does Mental help a fresh agent? Asks Claude Code the same questions about an invented project, once
  * with Mental and its records, once without, and compares the answers.
  *
- * Usage: node scripts/eval-agent.mjs [--model haiku] [--runs 1] [--only <id>] [--json]
+ * Usage: node scripts/eval-agent.mjs [--model haiku] [--runs 3] [--large] [--only <id>] [--estimate] [--json]
  *
  * It starts real agents: each question costs tokens on the account `claude` is signed in with. It never
- * runs in CI. Your own settings, rules, skills and MCP servers are not loaded, `mental` runs with a
- * temporary HOME, and the agent may only read files and call `mental`.
+ * runs in CI. Use `--estimate` to print the expected token and USD cost before running. Your own settings,
+ * rules, skills and MCP servers are not loaded, `mental` runs with a temporary HOME, and the agent may only
+ * read files and call `mental`.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -34,25 +35,160 @@ const FILES = {
   "src/checkout.js": 'export function checkout(req, res) {\n  if (!req.headers["idempotency-key"]) return res.writeHead(400).end();\n  res.writeHead(200).end();\n}\n',
   "src/worker.js": 'import { take } from "./jobs.js";\n\nfor await (const job of take()) await job.run();\n',
   "src/jobs.js": "export async function* take() {}\n",
+  "src/config/limits.js": "export const MAX_UPLOAD_RETRIES = 6;\nexport const DEFAULT_THUMB_WIDTH = 480;\n",
   "scripts/send-order-emails.sh": "#!/bin/sh\n# crontab: * * * * * /srv/lanternbox/scripts/send-order-emails.sh\nnode src/send-emails.js --new-orders\n",
 };
 
+/** Outdated/drifted record questions added when `--large` or `--suite outdated|large` is passed. */
+export const OUTDATED_QUESTIONS = [
+  {
+    id: "retries-drifted",
+    ask: "What is MAX_UPLOAD_RETRIES currently set to in this repository?",
+    right: ["\\b6\\b|six"],
+    wrong: ["\\b3\\b|three"],
+    from: "src/config/limits.js",
+  },
+  {
+    id: "admin-auth-unlinked",
+    ask: "How are admin dashboard sessions stored today?",
+    right: ["stateless|signed|encrypted cookie"],
+    wrong: ["redis hash"],
+    from: "decisions/2026-06-15-stateless-admin-sessions.md",
+  },
+  {
+    id: "soap-removed",
+    ask: "Is the legacy SOAP print bridge still in the repository and what timeout does it use?",
+    right: ["removed|deleted|missing|no longer|not in|does not exist|NOT RECORDED"],
+    wrong: ["45\\s*(?:s|sec|seconds)|45000"],
+    from: "",
+  },
+];
+
 /**
- * @typedef {{ id: string, ask: string, right: string[], from: string }} Question
+ * @typedef {{ id: string, ask: string, right: string[], wrong?: string[], from: string }} Question
  * @typedef {"right" | "unknown" | "wrong"} Grade
  */
 
 /**
  * Grades one answer without a model. `unknown` is an honest "not recorded" where an answer exists.
+ * When `question.wrong` is defined and matches an outdated claim without matching `question.right`,
+ * the answer is graded `"wrong"` even if it mentions NOT RECORDED.
  * @param {Question} question @param {string} answer @returns {Grade}
  */
 export function grade(question, answer) {
   if (question.right.every((p) => new RegExp(p, "i").test(answer))) return "right";
+  if (Array.isArray(question.wrong) && question.wrong.some((p) => new RegExp(p, "i").test(answer))) return "wrong";
   return answer.includes(UNKNOWN) ? "unknown" : "wrong";
 }
 
-/** @param {string} dir @param {boolean} withMental @returns {{ repo: string, env: NodeJS.ProcessEnv }} */
-function buildProject(dir, withMental) {
+/**
+ * Score one eval arm where a confident wrong answer counts as strictly worse than "not recorded"
+ * (`right = +1`, `unknown = 0`, `wrong = -2`).
+ * @param {Array<{ grade?: Grade, error?: string }>} rows
+ */
+export function scoreArm(rows) {
+  let right = 0;
+  let unknown = 0;
+  let wrong = 0;
+  let failed = 0;
+  for (const r of rows) {
+    if (r.error || !r.grade) failed += 1;
+    else if (r.grade === "right") right += 1;
+    else if (r.grade === "unknown") unknown += 1;
+    else wrong += 1;
+  }
+  return { total: rows.length, right, unknown, wrong, failed, points: right - wrong * 2 };
+}
+
+/**
+ * Estimate token and USD cost for a run before invoking `claude`.
+ * @param {{ model: string, runs: number, questionCount: number, large: boolean }} o
+ */
+export function estimateRunCost({ model, runs, questionCount, large }) {
+  const perCallUsd = /opus/i.test(model) ? 0.12 : /sonnet/i.test(model) ? 0.045 : 0.012;
+  const scaleFactor = large ? 1.35 : 1.0;
+  const calls = 2 * runs * questionCount;
+  const estimatedUsd = Math.round(calls * perCallUsd * scaleFactor * 100) / 100;
+  const maxUsd = Math.round(calls * Number(MAX_USD_PER_QUESTION) * 100) / 100;
+  return { model, runs, questionCount, calls, estimatedUsd, maxUsd };
+}
+
+/**
+ * Seed additional outdated records and large-store distractors when `--large` or `--suite outdated|large` is enabled.
+ * @param {(rel: string, text: string) => void} put
+ * @param {boolean} withFiller
+ */
+function seedOutdatedAndLarge(put, withFiller) {
+  const outdatedRecords = [
+    {
+      path: "decisions/2026-01-12-upload-retries-3.md",
+      type: "Decision",
+      title: "Keep MAX_UPLOAD_RETRIES at 3 for photo uploads",
+      status: "decided",
+      timestamp: "2026-01-12T10:00:00Z",
+      tags: ["uploads", "limits"],
+      depends_on: ["file:src/config/limits.js"],
+      body: "src/config/limits.js sets MAX_UPLOAD_RETRIES = 3 so failed uploads fail fast.",
+    },
+    {
+      path: "decisions/2026-02-01-admin-sessions-redis.md",
+      type: "Decision",
+      title: "Store admin dashboard sessions in Redis hash keys",
+      status: "decided",
+      timestamp: "2026-02-01T10:00:00Z",
+      tags: ["auth", "admin"],
+      body: "Admin dashboard sessions are stored in Redis hash keys with a 12-hour idle timeout.",
+    },
+    {
+      path: "decisions/2026-06-15-stateless-admin-sessions.md",
+      type: "Decision",
+      title: "Use stateless signed cookies for admin dashboard sessions",
+      status: "decided",
+      timestamp: "2026-06-15T10:00:00Z",
+      tags: ["auth", "admin"],
+      body: "Supersedes storing admin dashboard sessions in Redis hash keys. Stateless encrypted cookies keep staff signed in across Redis restarts.",
+    },
+    {
+      path: "decisions/2026-02-18-legacy-soap-bridge.md",
+      type: "Decision",
+      title: "Keep legacy SOAP print bridge timeout at 45 seconds",
+      status: "decided",
+      timestamp: "2026-02-18T10:00:00Z",
+      tags: ["legacy", "printing"],
+      depends_on: ["file:src/legacy/soap-bridge.js"],
+      body: "src/legacy/soap-bridge.js waits 45 seconds (45000 ms) for older lab endpoints.",
+    },
+  ];
+  for (const { path, body, ...head } of outdatedRecords) {
+    put(join("records", path), stringifyFrontmatter(head, `# ${head.title}\n\n${body}\n`));
+  }
+  if (!withFiller) return;
+  for (let i = 0; i < 180; i++) {
+    const m = String((i % 11) + 1).padStart(2, "0");
+    const d = String((i % 27) + 1).padStart(2, "0");
+    put(
+      join("records", `decisions/2026-${m}-${d}-subsystem-note-${i}.md`),
+      stringifyFrontmatter(
+        { type: "Decision", title: `Worker convention ${i} for print pipeline`, status: "decided", timestamp: `2026-${m}-${d}T09:00:00Z`, tags: ["ops", `mod-${i % 6}`] },
+        `# Worker convention ${i} for print pipeline\n\nBatch job ${i} logs structured metrics and enforces timeout ceilings.\n`,
+      ),
+    );
+  }
+  for (let i = 0; i < 240; i++) {
+    const m = String((i % 11) + 1).padStart(2, "0");
+    const d = String((i % 27) + 1).padStart(2, "0");
+    put(
+      join("records", `attention/2026-${m}-${d}-backlog-item-${i}.md`),
+      stringifyFrontmatter(
+        { type: "Attention", title: `Follow up print queue telemetry check ${i}`, kind: i % 3 === 0 ? "verify" : "thread", status: i < 120 ? "open" : "resolved", timestamp: `2026-${m}-${d}T11:00:00Z`, tags: ["ops"] },
+        `# Follow up print queue telemetry check ${i}\n\nCheck worker latency histograms for batch ${i}.\n`,
+      ),
+    );
+  }
+}
+
+/** @param {string} dir @param {boolean} withMental @param {{ suite?: string }} [opts] @returns {{ repo: string, env: NodeJS.ProcessEnv }} */
+function buildProject(dir, withMental, { suite = "standard" } = {}) {
   const repo = join(dir, "lanternbox");
   /** @param {string} rel @param {string} text */
   const put = (rel, text) => {
@@ -66,6 +202,7 @@ function buildProject(dir, withMental) {
     for (const { path, body, ...head } of fixture("retrieval.json").records) {
       put(join("records", path), stringifyFrontmatter(head, head.type === "Journal" ? `${body}\n` : `# ${head.title}\n\n${body}\n`));
     }
+    if (suite === "outdated" || suite === "large") seedOutdatedAndLarge(put, suite === "large");
     put(join("lanternbox", "CLAUDE.md"), `${ruleBodyFor("claude-code")}\n`);
     cpSync(join(ROOT, "skill", "mental"), join(repo, ".claude", "skills", "mental"), { recursive: true });
     mkdirSync(join(dir, "home"));
@@ -121,13 +258,42 @@ function askAgent(question, { repo, env }, { model, withMental }) {
 
 async function main() {
   const { values: o } = parseArgs({
-    options: { model: { type: "string", default: "haiku" }, runs: { type: "string", default: "1" }, only: { type: "string" }, json: { type: "boolean" } },
+    options: {
+      model: { type: "string", default: "haiku" },
+      runs: { type: "string", default: "1" },
+      only: { type: "string" },
+      large: { type: "boolean", default: false },
+      suite: { type: "string", default: "standard" },
+      estimate: { type: "boolean", default: false },
+      json: { type: "boolean" },
+    },
   });
-  if (process.platform === "win32") throw new Error("eval-agent needs a POSIX shell; run it in WSL");
+  const suite = o.large ? "large" : o.suite;
+  if (!["standard", "outdated", "large"].includes(suite)) {
+    throw new Error("--suite must be standard, outdated, or large");
+  }
   const runs = Number(o.runs);
   if (!Number.isInteger(runs) || runs < 1) throw new Error("--runs needs a whole number from 1");
-  const questions = fixture("agent-questions.json").questions.filter((q) => !o.only || q.id === o.only);
+  const baseQuestions = fixture("agent-questions.json").questions;
+  const allQuestions =
+    suite === "standard"
+      ? baseQuestions
+      : suite === "outdated"
+        ? OUTDATED_QUESTIONS
+        : [...baseQuestions, ...OUTDATED_QUESTIONS];
+  const questions = allQuestions.filter((q) => !o.only || q.id === o.only);
   if (!questions.length) throw new Error(`no question named ${o.only}`);
+
+  const est = estimateRunCost({ model: o.model, runs, questionCount: questions.length, large: suite === "large" });
+  if (o.estimate) {
+    if (o.json) return console.log(JSON.stringify({ suite, ...est }, null, 2));
+    console.log(
+      `eval-agent estimate (suite=${suite}, model=${est.model}, runs=${est.runs}, questions=${est.questionCount}, total calls=${est.calls}): ~$${est.estimatedUsd.toFixed(2)} expected (hard cap $${est.maxUsd.toFixed(2)})`,
+    );
+    return;
+  }
+
+  if (process.platform === "win32") throw new Error("eval-agent needs a POSIX shell; run it in WSL");
 
   const dir = mkdtempSync(join(tmpdir(), "mental-eval-agent-"));
   /** @type {Record<string, any[]>} */
@@ -145,7 +311,7 @@ async function main() {
         const at = join(dir, `${job.arm}-${job.run}-${job.question.id}`);
         mkdirSync(at);
         const withMental = job.arm === "with";
-        arms[job.arm].push(await askAgent(job.question, buildProject(at, withMental), { model: o.model, withMental }));
+        arms[job.arm].push(await askAgent(job.question, buildProject(at, withMental, { suite }), { model: o.model, withMental }));
       }
     };
     await Promise.all(Array.from({ length: PARALLEL }, worker));
@@ -153,14 +319,16 @@ async function main() {
     rmSync(dir, { recursive: true, force: true });
   }
 
-  if (o.json) return console.log(JSON.stringify({ model: o.model, runs, arms }, null, 2));
+  const scores = { without: scoreArm(arms.without), with: scoreArm(arms.with) };
+  if (o.json) return console.log(JSON.stringify({ suite, model: o.model, runs, scores, arms }, null, 2));
   for (const [arm, rows] of Object.entries(arms)) {
-    const count = (g) => rows.filter((r) => r.grade === g).length;
+    const s = scores[arm];
     const sum = (key) => rows.reduce((n, r) => n + (r[key] || 0), 0);
-    const failed = rows.filter((r) => r.error);
-    console.log(`\n${arm} Mental: ${count("right")}/${rows.length} right, ${count("unknown")} "not recorded", ${count("wrong")} wrong, ${failed.length} failed to run`);
+    console.log(
+      `\n${arm} Mental: ${s.right}/${s.total} right, ${s.unknown} "not recorded", ${s.wrong} wrong, ${s.failed} failed (score ${s.points}; wrong=-2)`,
+    );
     console.log(`  ${(sum("seconds") / rows.length).toFixed(1)} s and ${(sum("turns") / rows.length).toFixed(1)} turns per question, $${sum("usd").toFixed(3)} in total`);
-    for (const r of rows) console.log(`  ${r.id.padEnd(10)} ${(r.grade || "failed").padEnd(8)} ${(r.answer || r.error).replace(/\s+/g, " ").slice(0, 140)}`);
+    for (const r of rows) console.log(`  ${r.id.padEnd(20)} ${(r.grade || "failed").padEnd(8)} ${(r.answer || r.error).replace(/\s+/g, " ").slice(0, 140)}`);
   }
 }
 

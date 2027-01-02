@@ -27,6 +27,8 @@ import { checkForUpdate, cmpSemver, updateHint } from "../lib/update.mjs";
 import { hostPluginChecks } from "../lib/host-plugins.mjs";
 import { DECISION_HEARTBEAT_CAP, listOpenDecisions, ensureSkeleton, latestJournalHandoff, localDate } from "../lib/okf.mjs";
 import { parseDays, scanExpired, scanStale } from "../lib/stale.mjs";
+import { detectUnlinkedSupersessions, scanBundleEvidence } from "../lib/evidence.mjs";
+import { withBundleMeta } from "../lib/meta-cache.mjs";
 import { getJev } from "../lib/jev.mjs";
 import { deepChecks } from "../lib/doctor-deep.mjs";
 import { repairHistory, summarizeRepair, DEFAULT_REPAIR_FILES, MAX_REPAIR_FILES } from "../lib/doctor-repair.mjs";
@@ -173,6 +175,10 @@ export async function cmdDoctor(args, io = {}) {
   const fixIgnore = Boolean(args.flags?.["fix-ignore"]) || doFix;
   /** @type {object | null} */
   let repair = null;
+  /** @type {Array<{ oldPath: string, oldTitle: string, by: string, byTitle: string, confidence: string, reason: string, score: number }>} */
+  let unlinkedSupersessions = [];
+  /** @type {Array<{ path: string, type: string, title: string, warnings: Array<Record<string, unknown>> }>} */
+  let evidenceDrifted = [];
 
   /** @type {ReturnType<typeof applySafeDoctorFixes> | null} */
   let fix = null;
@@ -429,6 +435,39 @@ export async function cmdDoctor(args, io = {}) {
           "decision-budget",
           false,
           `${openN} open/deferred decisions (heartbeat cap ${DECISION_HEARTBEAT_CAP})`,
+          "warn",
+        ),
+      );
+    }
+    unlinkedSupersessions = withBundleMeta({ home, env }, () => detectUnlinkedSupersessions(resolved.data.root).pairs);
+    if (unlinkedSupersessions.length) {
+      const sample = unlinkedSupersessions.slice(0, 3).map((p) => `${p.oldPath} -> ${p.by}`).join("; ");
+      checks.push(
+        check(
+          "unlinked-supersede",
+          false,
+          `${unlinkedSupersessions.length} decision/note(s) look superseded in prose without a link (${sample}). Review and run \`${CMD} supersede <old> --by <new>\`.`,
+          "warn",
+        ),
+      );
+    }
+    const checkRemote = args.flags?.["check-remote"] === true && !args.flags?.offline;
+    evidenceDrifted = await scanBundleEvidence(resolved.data.root, {
+      gitRoot: resolved.data.gitRoot,
+      env,
+      home,
+      checkRemote,
+    });
+    if (evidenceDrifted.length) {
+      const sample = evidenceDrifted
+        .slice(0, 3)
+        .map((e) => `${e.path} (${e.warnings.map((w) => w.kind).join(", ")})`)
+        .join("; ");
+      checks.push(
+        check(
+          "evidence-drift",
+          false,
+          `${evidenceDrifted.length} record(s) have changed or missing evidence (${sample}). Verify each before relying on it.`,
           "warn",
         ),
       );
@@ -721,6 +760,8 @@ export async function cmdDoctor(args, io = {}) {
     hosts,
     next,
     ...(repair ? { repair } : {}),
+    ...(unlinkedSupersessions.length ? { unlinkedSupersessions } : {}),
+    ...(evidenceDrifted.length ? { evidence: evidenceDrifted } : {}),
     ...(fix ? { fix } : {}),
   };
   const ok = problems.length === 0;

@@ -712,7 +712,14 @@ export function listDecidedGuardrails(root) {
       title: String(data.title || basename(file, ".md")),
       status: "decided",
       timestamp: data.timestamp ? String(data.timestamp) : "",
-      ...trustFields({ staleAfter: data.stale_after, trust }),
+      ...trustFields({
+        staleAfter: data.stale_after,
+        trust,
+        timestamp: data.timestamp,
+        verified: data.verified,
+        type: "Decision",
+        path: `decisions/${file}`,
+      }),
     });
   }
   return out;
@@ -987,8 +994,9 @@ const MAX_ANCHOR_PATHS = 50;
  * @param {Record<string, string | string[] | undefined>} data
  * @param {{ head?: string, paths?: string[], explicit?: true } | null | undefined} anchor
  * @param {string[] | undefined} refs
+ * @param {string[] | undefined} [dependsOn]
  */
-function stampAnchor(data, anchor, refs) {
+function stampAnchor(data, anchor, refs, dependsOn) {
   if (anchor?.head) data.head = anchor.head;
   // An update from a clean tree, such as closing an item, must not forget what the record is about.
   if (anchor) {
@@ -997,6 +1005,10 @@ function stampAnchor(data, anchor, refs) {
     data.paths = paths.length ? paths : undefined;
   }
   if (refs?.length) data.refs = refs;
+  if (dependsOn?.length) {
+    const knownDeps = Array.isArray(data.depends_on) ? data.depends_on.map(String) : data.depends_on ? [String(data.depends_on)] : [];
+    data.depends_on = [...new Set([...knownDeps, ...dependsOn])];
+  }
   return data;
 }
 
@@ -1080,6 +1092,7 @@ export function writeAttention(root, opts) {
         },
         opts.anchor,
         opts.refs,
+        opts.dependsOn,
       ),
       markdown,
     ),
@@ -1113,7 +1126,7 @@ export function updateAttention(root, rel, opts) {
   data.type = "Attention";
   if (opts.visibility === "private") data.visibility = "private";
   if (opts.noRedact) data.redact = false;
-  stampAnchor(data, opts.anchor, opts.refs);
+  stampAnchor(data, opts.anchor, opts.refs, opts.dependsOn);
   let nextBody = got.data.body;
   if (body != null && body !== "") {
     const heading = String(data.title || title || "Attention");
@@ -1234,6 +1247,7 @@ export function writeDecision(root, opts) {
         },
         opts.anchor,
         opts.refs,
+        opts.dependsOn,
       ),
       `# ${title}\n\n${text}\n`,
     ),
@@ -1266,7 +1280,7 @@ export function updateDecision(root, rel, opts) {
   if (opts.staleAfter !== undefined) data.stale_after = opts.staleAfter ?? undefined;
   if (opts.visibility === "private") data.visibility = "private";
   if (opts.noRedact) data.redact = false;
-  stampAnchor(data, opts.anchor, opts.refs);
+  stampAnchor(data, opts.anchor, opts.refs, opts.dependsOn);
   let nextBody = got.data.body;
   if (body != null && body !== "") {
     const heading = String(data.title || title || "Decision");
@@ -1309,6 +1323,7 @@ export function writeNote(root, opts) {
         },
         opts.anchor,
         opts.refs,
+        opts.dependsOn,
       ),
       `# ${title}\n\n${String(body || "").trim() || "<durable, non-obvious, repository-specific fact>"}\n`,
     ),

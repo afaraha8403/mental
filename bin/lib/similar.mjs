@@ -5,7 +5,9 @@
  */
 import { getJev } from "./jev.mjs";
 import { findSimilar, titleTwins } from "./jev-assist.mjs";
+import { detectSupersessionCandidates } from "./evidence.mjs";
 import { withBundleMeta } from "./meta-cache.mjs";
+import { CMD } from "./pkg.mjs";
 import { guardTexts, writeGuards } from "./guards.mjs";
 import { resolveBundle } from "./resolve.mjs";
 import { resolveWriteBundle } from "./scope.mjs";
@@ -37,7 +39,7 @@ function targetBundle(args, home, env) {
   return { data: resolved.data, root: args.flags?.project ? resolved.data.root : catalogRoot(resolved.data) };
 }
 
-/** @typedef {{ similar: Array<{ path: string, type: string, title: string, score: number }>, guard: Awaited<ReturnType<typeof writeGuards>> }} Hints */
+/** @typedef {{ similar: Array<{ path: string, type: string, title: string, score: number }>, proposeSupersede: Array<{ path: string, type: string, title: string, confidence: "high" | "medium", reason: string, score: number }>, guard: Awaited<ReturnType<typeof writeGuards>> }} Hints */
 
 /**
  * Runs the write and adds the hints to what it prints.
@@ -46,8 +48,8 @@ function targetBundle(args, home, env) {
  * @param {any} io
  * @param {Hints} hints
  */
-function runWithHints(handler, args, io, { similar, guard }) {
-  if (similar.length === 0 && !guard) return handler(args, io);
+function runWithHints(handler, args, io, { similar, proposeSupersede = [], guard }) {
+  if (similar.length === 0 && proposeSupersede.length === 0 && !guard) return handler(args, io);
   const out = io.stdout ?? process.stdout;
   let buf = "";
   const capture = {
@@ -66,8 +68,16 @@ function runWithHints(handler, args, io, { similar, guard }) {
         parsed = null;
       }
     }
+    const selfPath = parsed?.data?.path || null;
+    const supersedeRows = proposeSupersede
+      .filter((p) => !selfPath || p.path !== selfPath)
+      .map((p) => ({
+        ...p,
+        command: `${CMD} supersede ${p.path} --by ${selfPath || "<new-path>"}`,
+      }));
     if (parsed && parsed.ok && parsed.data && typeof parsed.data === "object") {
       if (rows.length) parsed.data.similar = rows;
+      if (supersedeRows.length) parsed.data.proposeSupersede = supersedeRows;
       if (guard) parsed.data.guard = guard;
       out.write(`${JSON.stringify(parsed)}\n`);
       return code;
@@ -77,6 +87,10 @@ function runWithHints(handler, args, io, { similar, guard }) {
       if (rows.length) {
         const lines = rows.map((s) => `  [${s.type}] ${s.title} (${s.path}) ${s.score}`);
         out.write(`similar to existing (update it instead of adding?):\n${lines.join("\n")}\n`);
+      }
+      if (supersedeRows.length) {
+        const lines = supersedeRows.map((p) => `  [${p.type}] ${p.title} (${p.path}) -> ${p.command}`);
+        out.write(`possible supersession (review and run to link; nothing auto-changed):\n${lines.join("\n")}\n`);
       }
       if (guard) out.write(`${guard.notes.map((n) => `note: ${n}`).join("\n")}\n`);
     }
@@ -97,37 +111,66 @@ export function withSimilar(kind, handler) {
     const on = getJev(home, env, { cwd: args.cwd, root: args.dir }) !== null;
     const key = keyOf(kind, args);
     const texts = on ? guardTexts(kind, args.flags) : null;
-    const local = (/** @type {string | null | undefined} */ root) =>
-      root && key ? withBundleMeta({ home, env }, () => titleTwins({ root, kind, title: key.title })) : [];
+    const isMarkable = kind === "decide" || kind === "note";
+    const rawTags = typeof args.flags?.tag === "string"
+      ? args.flags.tag.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean)
+      : [];
+    const local = (/** @type {string | null | undefined} */ root) => {
+      if (!root || !key) return { similar: [], proposeSupersede: [] };
+      return withBundleMeta({ home, env }, () => ({
+        similar: titleTwins({ root, kind, title: key.title }),
+        proposeSupersede: isMarkable
+          ? detectSupersessionCandidates(root, {
+              title: key.title,
+              body: key.body,
+              type: kind === "note" ? "Note" : "Decision",
+              tags: rawTags,
+              selfPath: typeof args.flags?.path === "string" ? args.flags.path : null,
+            })
+          : [],
+      }));
+    };
     if (!on) {
-      /** @type {Hints["similar"]} */
-      let similar = [];
+      let localHints = { similar: [], proposeSupersede: [] };
       try {
-        similar = key ? local(targetBundle(args, home, env)?.root) : [];
+        localHints = key ? local(targetBundle(args, home, env)?.root) : localHints;
       } catch {
         // a hint must never stop a write
       }
-      return runWithHints(handler, args, io, { similar, guard: null });
+      return runWithHints(handler, args, io, { ...localHints, guard: null });
     }
     if (!key && !texts) return handler(args, io);
 
     return (async () => {
       /** @type {Hints} */
-      let hints = { similar: [], guard: null };
+      let hints = { similar: [], proposeSupersede: [], guard: null };
       try {
         const target = targetBundle(args, home, env);
         const jev = getJev(home, env, { cwd: args.cwd, root: target ? target.data.root : args.dir });
+        const proposeSupersede =
+          isMarkable && target?.root && key
+            ? withBundleMeta({ home, env }, () =>
+                detectSupersessionCandidates(target.root, {
+                  title: key.title,
+                  body: key.body,
+                  type: kind === "note" ? "Note" : "Decision",
+                  tags: rawTags,
+                  selfPath: typeof args.flags?.path === "string" ? args.flags.path : null,
+                }),
+              )
+            : [];
         // Personal-slice content stays local unless the user allowed it.
-        if (!jev || !target || !jev.mayRead(target.data.root)) hints.similar = local(target?.root);
-        else {
+        if (!jev || !target || !jev.mayRead(target.data.root)) {
+          hints = { ...local(target?.root), guard: null };
+        } else {
           const [similar, guard] = await Promise.all([
             target.root && key ? findSimilar({ jev, root: target.root, title: key.title, body: key.body }).catch(() => []) : [],
             texts ? writeGuards({ jev, kind, texts }).catch(() => null) : null,
           ]);
-          hints = { similar, guard };
+          hints = { similar, proposeSupersede, guard };
         }
       } catch {
-        hints = { similar: [], guard: null };
+        hints = { similar: [], proposeSupersede: [], guard: null };
       }
       return runWithHints(handler, args, io, hints);
     })();

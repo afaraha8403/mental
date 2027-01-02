@@ -170,6 +170,7 @@ function runTool(name, args, ctx) {
         project: args.project,
         "move-to": args.move_to,
         ref: args.ref,
+        "depends-on": args.depends_on,
         about: args.about,
         "no-redact": args.no_redact === true,
         private: args.private === true,
@@ -197,6 +198,7 @@ function runTool(name, args, ctx) {
         tag: args.tag,
         project: args.project,
         ref: args.ref,
+        "depends-on": args.depends_on,
         until: args.until,
         about: args.about,
         "no-redact": args.no_redact === true,
@@ -207,7 +209,7 @@ function runTool(name, args, ctx) {
   if (name === "note") {
     return capture(cmdNote, {
       ...base,
-      flags: { title: args.title, status: args.status, description: args.description, body: args.body, slug: args.slug, tag: args.tag, via: args.via, project: args.project, ref: args.ref, until: args.until, about: args.about, "no-redact": args.no_redact === true, private: args.private === true },
+      flags: { title: args.title, status: args.status, description: args.description, body: args.body, slug: args.slug, tag: args.tag, via: args.via, project: args.project, ref: args.ref, "depends-on": args.depends_on, until: args.until, about: args.about, "no-redact": args.no_redact === true, private: args.private === true },
     });
   }
   if (name === "park") {

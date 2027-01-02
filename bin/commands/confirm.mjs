@@ -51,7 +51,14 @@ export function cmdConfirm(args, io = {}) {
     path: record.rel,
     title: record.title,
     undone: undo,
-    ...trustFields({ staleAfter: data.stale_after, trust: trustOf(data, body) }),
+    ...trustFields({
+      staleAfter: data.stale_after,
+      trust: trustOf(data, body),
+      timestamp: data.timestamp,
+      verified: data.verified,
+      type: data.type,
+      path: record.rel,
+    }),
     indexed,
   };
   printResult(stdout, args, true, payload, undefined, (d) =>

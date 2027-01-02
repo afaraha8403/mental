@@ -25,6 +25,12 @@ export const NETWORK_ALLOWLIST = [
     marker: "fetch(",
     sends: "Mental records for linked projects to the Mental Pro server (app.getmental.dev), only after `mental login`",
   },
+  {
+    id: "evidence-check",
+    file: "bin/lib/evidence.mjs",
+    marker: "globalThis.fetch",
+    sends: "GitHub owner/repo and PR/issue number to api.github.com, only with `mental doctor --check-remote`",
+  },
 ];
 
 /**
@@ -86,6 +92,13 @@ export function networkStatus(home, uuid, env = process.env) {
       active: Boolean(home && uuid && isFeatureOn(home, "track", uuid)),
       off: "mental option track off",
       sends: "local sqlite, never git",
+    },
+    {
+      id: "evidence-check",
+      network: true,
+      active: false,
+      off: "opt-in per run (`doctor --check-remote`; skipped with `--offline`)",
+      sends: "GitHub owner/repo and PR/issue number to api.github.com (never record text)",
     },
   ];
 }

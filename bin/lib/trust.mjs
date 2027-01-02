@@ -122,27 +122,171 @@ export function parseUntil(raw, now = new Date()) {
 }
 
 /**
- * The trust fields a result row carries. Empty for most records, so rows stay short.
- * @param {{ staleAfter?: unknown, trust?: string | null }} c
- * @returns {{ until?: string, expired?: true, trust?: Trust }}
+ * Extract the latest verification date (`YYYY-MM-DD`) from OKF `verified` frontmatter.
+ * @param {unknown} verified
+ * @returns {string | null}
  */
-export function trustFields({ staleAfter, trust }) {
-  const end = endOf(staleAfter);
+export function verifiedDateOf(verified) {
+  if (verified == null) return null;
+  const text = Array.isArray(verified) ? verified.map(String).join("\n") : String(verified);
+  const dates = [...text.matchAll(/\b(\d{4}-\d{2}-\d{2})(?:T|\b)/g)].map((m) => m[1]);
+  if (!dates.length) return null;
+  dates.sort();
+  return dates[dates.length - 1];
+}
+
+/**
+ * Extract the latest verification instant (epoch ms) from OKF `verified` frontmatter.
+ * @param {unknown} verified
+ * @returns {number | null}
+ */
+export function verifiedTimeMs(verified) {
+  if (verified == null) return null;
+  const text = Array.isArray(verified) ? verified.map(String).join("\n") : String(verified);
+  let best = null;
+  for (const m of text.matchAll(/\b(\d{4}-\d{2}-\d{2}(?:T[0-9:.+-]+Z?)?)\b/g)) {
+    const t = Date.parse(m[1]);
+    if (!Number.isNaN(t) && (best === null || t > best)) best = t;
+  }
+  return best;
+}
+
+/**
+ * Whole days elapsed since a record's timestamp (or mtime fallback).
+ * @param {{ timestamp?: unknown, mtime?: number }} c
+ * @param {Date} [now]
+ * @returns {number | null}
+ */
+export function ageDaysOf({ timestamp, mtime } = {}, now = new Date()) {
+  let ms = NaN;
+  if (timestamp) ms = Date.parse(String(timestamp));
+  if (Number.isNaN(ms) && typeof mtime === "number" && Number.isFinite(mtime) && mtime > 0) ms = mtime;
+  if (Number.isNaN(ms)) return null;
+  return Math.max(0, Math.floor((now.getTime() - ms) / 86_400_000));
+}
+
+/**
+ * Whether a record type or path supports `mental confirm` verification tracking.
+ * @param {{ type?: unknown, path?: unknown }} c
+ */
+function isConfirmable({ type, path }) {
+  if (type === "Decision" || type === "Note") return true;
+  return typeof path === "string" && /^(decisions|notes)\//.test(path);
+}
+
+/**
+ * The trust, age, and last-checked fields a result row carries.
+ * @param {{ staleAfter?: unknown, trust?: string | null, timestamp?: unknown, mtime?: number, verified?: unknown, type?: unknown, path?: unknown, now?: Date }} c
+ * @returns {{ until?: string, expired?: true, trust?: Trust, ageDays?: number, lastChecked?: string }}
+ */
+export function trustFields({ staleAfter, trust, timestamp, mtime, verified, type, path, now = new Date() }) {
+  const end = endOf(staleAfter, now);
+  const ageDays = ageDaysOf({ timestamp, mtime }, now);
+  const checkedDate = verifiedDateOf(verified);
+  const lastChecked = checkedDate ?? (isConfirmable({ type, path }) ? "never" : undefined);
   return {
     ...(end ? { until: end.until } : {}),
     ...(end?.expired ? { expired: /** @type {const} */ (true) } : {}),
     ...(trust ? { trust: /** @type {Trust} */ (trust) } : {}),
+    ...(ageDays !== null ? { ageDays } : {}),
+    ...(lastChecked !== undefined ? { lastChecked } : {}),
   };
 }
 
 /**
  * Words for people, such as ` - past its date (2027-01-31)`. Empty when there is nothing to say.
- * @param {{ until?: string, expired?: boolean, trust?: string | null }} row
+ * @param {{ until?: string, expired?: boolean, trust?: string | null, possibleSupersession?: { by?: string } | null, evidenceWarnings?: Array<{ kind: string }> | null, ageDays?: number, lastChecked?: string }} row
  */
 export function trustLabel(row) {
   const parts = [];
   if (row.expired) parts.push(`past its date (${row.until})`);
   if (row.trust === "confirmed") parts.push("confirmed by a person");
   if (row.trust === "changed") parts.push("edited since a person confirmed it");
+  if (row.possibleSupersession?.by) parts.push(`possibly superseded by ${row.possibleSupersession.by}`);
+  if (Array.isArray(row.evidenceWarnings) && row.evidenceWarnings.length) {
+    parts.push(`evidence: ${row.evidenceWarnings.map((w) => w.kind).join(", ")}`);
+  }
+  if (typeof row.ageDays === "number" && row.ageDays >= 30 && row.lastChecked === "never") {
+    parts.push(`${row.ageDays}d old, never confirmed`);
+  }
   return parts.length ? ` - ${parts.join(", ")}` : "";
+}
+
+/** Strong phrases indicating that a record replaces or retires an earlier decision or note. */
+export const STRONG_SUPERSEDE_PHRASE =
+  /\b(?:replaces?|replacing|replaced\s+by|supersedes?|superseding|overrules?|overruling|deprecates?|deprecating|no\s+longer\s+(?:use|uses|using|rely|relies|relying|run|runs|send|sends|keep|keeps|store|stores|write|writes)|migrated?\s+(?:away\s+)?from|switched?\s+(?:away\s+)?from|dropped?\b.{0,40}\bin\s+favor\s+of)\b/i;
+
+/** Broad supersession cue including softer phrasing like `instead of`. */
+export const SUPERSEDE_PHRASE =
+  /\b(?:replaces?|replacing|replaced\s+by|supersedes?|superseding|overrules?|overruling|deprecates?|deprecating|instead\s+of|no\s+longer\s+(?:use|uses|using|rely|relies|relying|run|runs|send|sends|keep|keeps|store|stores|write|writes)|migrated?\s+(?:away\s+)?from|switched?\s+(?:away\s+)?from|dropped?\b.{0,40}\bin\s+favor\s+of)\b/i;
+
+const CITED_MARKABLE = /\b((?:decisions|notes)\/[A-Za-z0-9._-]+\.md)\b/g;
+
+/**
+ * Extract short clauses from a record that express supersession, plus any explicitly cited record paths.
+ * Returns null when the record contains no supersession phrasing.
+ * @param {string} title
+ * @param {string} body
+ * @returns {{ clauses: string[], cited: string[] } | null}
+ */
+export function extractSupersedeClauses(title, body) {
+  const cleanTitle = String(title || "").trim();
+  const cleanBody = String(body || "")
+    .replace(RELATED, "")
+    .replace(/^#\s+.+$/m, "")
+    .trim();
+  /** @type {string[]} */
+  const clauses = [];
+  if (SUPERSEDE_PHRASE.test(cleanTitle)) clauses.push(cleanTitle.slice(0, 240));
+  for (const part of cleanBody.split(/(?<=[.!?])\s+|\r?\n+/)) {
+    const s = part.trim();
+    if (!s || !SUPERSEDE_PHRASE.test(s)) continue;
+    clauses.push(s.slice(0, 280));
+    if (clauses.length >= 4) break;
+  }
+  if (!clauses.length) return null;
+  const cited = [...new Set([...`${cleanTitle}\n${cleanBody}`.matchAll(CITED_MARKABLE)].map((m) => m[1]))];
+  return { clauses, cited };
+}
+
+const CLAIM_STOP_VALUES = new Set([
+  "a", "an", "and", "as", "at", "be", "by", "for", "from", "if", "in", "into", "is", "it",
+  "no", "not", "of", "on", "or", "per", "so", "that", "the", "this", "to", "use", "using",
+  "when", "which", "with",
+]);
+
+/**
+ * Extract explicit literal setting or constant claims (such as `MAX_RETRIES = 3` or `DEFAULT_PAGE_SIZE = 25`)
+ * from a record's title and body so evidence checks can detect drift against live files.
+ * @param {string} title
+ * @param {string} body
+ * @returns {Array<{ symbol: string, value: string }> | null}
+ */
+export function extractClaimValues(title, body) {
+  const text = `${String(title || "")}\n${String(body || "").replace(RELATED, "")}`;
+  /** @type {Map<string, { symbol: string, value: string, explicit: boolean }>} */
+  const found = new Map();
+  const add = (symbol, rawValue, explicit) => {
+    const value = String(rawValue || "").replace(/[.,;]+$/, "");
+    if (!symbol || !value) return;
+    if (CLAIM_STOP_VALUES.has(value.toLowerCase())) return;
+    const prev = found.get(symbol);
+    if (!prev || (explicit && !prev.explicit)) {
+      found.set(symbol, { symbol, value, explicit });
+    }
+  };
+  // ALL_CAPS constants with underscore (e.g. MAX_RETRIES = 3, DEFAULT_PAGE_SIZE at 25, SOAP_TIMEOUT: 45000)
+  for (const m of text.matchAll(/\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b\s*(=|:(?!\/\/)|\bat\b|\bto\b|\bis\b|\bof\b)\s*(['"`]?)([A-Za-z0-9._-]+)\3/g)) {
+    const op = m[2];
+    add(m[1], m[4], op === "=" || op === ":");
+  }
+  // Explicit backticked or snake_case key = literal assignments (e.g. `maxRetries` = 3, page_size = 25)
+  for (const m of text.matchAll(/`([a-z][A-Za-z0-9_]{2,})`\s*(?:=|:)\s*`?(['"]?)([A-Za-z0-9._-]+)\2`?/g)) {
+    add(m[1], m[3], true);
+  }
+  for (const m of text.matchAll(/\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\s*=\s*(['"`]?)([A-Za-z0-9._-]+)\2/g)) {
+    add(m[1], m[3], true);
+  }
+  if (!found.size) return null;
+  return [...found.values()].slice(0, 12).map(({ symbol, value }) => ({ symbol, value }));
 }
