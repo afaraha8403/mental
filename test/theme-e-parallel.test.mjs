@@ -162,3 +162,60 @@ test("E3: 36 parallel commands across branches lose zero writes and compact hear
   const hb = JSON.parse(hbRes.stdout).data;
   assert.equal(hb.sessions.length, 3);
 });
+
+test("E4: older single-host hops on the same branch do not reappear as a third current session alongside same-day multi-host hops", async () => {
+  const { stringifyFrontmatter } = await import("../bin/lib/okf.mjs");
+  const home = tempHome("mental-e4-stale-session-");
+  const repo = initRepo(home);
+
+  // Today: two hosts write on main
+  const first = parseOk(
+    mental(home, repo.root, ["park", "--resume", "Cursor session today — open loops: none", "--via", "cursor", "--json"]),
+    "cursor today",
+  );
+  parseOk(
+    mental(home, repo.root, ["park", "--resume", "Claude session today — open loops: none", "--via", "claude-code", "--json"]),
+    "claude today",
+  );
+
+  // Older day: one hop on main with a stale resume
+  const where = parseOk(mental(home, repo.root, ["where", "--json"]), "where");
+  const root = where.data.root;
+  writeFileSync(
+    join(root, "journal/2026-12-01.md"),
+    stringifyFrontmatter(
+      { type: "Journal", title: "2026-12-01", timestamp: "2026-12-01T10:00:00Z" },
+      "## 10:00 — Old session\nVia: cli\nBranch: main\nResume: Stale December resume — open loops: none\n",
+    ),
+  );
+
+  const hb = parseOk(mental(home, repo.root, ["heartbeat", "--json"]), "heartbeat");
+  assert.equal(hb.data.sessions.length, 2, `older hop must not reappear as 3rd session: ${JSON.stringify(hb.data.sessions)}`);
+  assert.equal(
+    hb.data.sessions.some((s) => /Stale December resume/.test(s.resume)),
+    false,
+    "stale older hop must be suppressed by today's sessions on the same branch",
+  );
+});
+
+test("E5: compact heartbeat trims long branch and worktree names in sessions to stay <= 4 KB", () => {
+  const home = tempHome("mental-e5-long-branch-");
+  const repo = initRepo(home, { name: "long-br", origin: "https://github.com/acme/long-br.git" });
+  const longBranchA = "feature/very-long-ticket-identifier-for-payment-reconciliation-retry-backoff-pipeline-alpha";
+  const longBranchB = "feature/very-long-ticket-identifier-for-payment-reconciliation-retry-backoff-pipeline-beta";
+  const wtA = join(home, "worktree-long-reconciliation-alpha-checkout");
+  const wtB = join(home, "worktree-long-reconciliation-beta-checkout");
+  assert.equal(git(repo.root, ["worktree", "add", "-b", longBranchA, wtA], home).status, 0);
+  assert.equal(git(repo.root, ["worktree", "add", "-b", longBranchB, wtB], home).status, 0);
+
+  parseOk(mental(home, repo.root, ["park", "--resume", "Main branch long resume point with extra context details — open loops: none", "--via", "cli", "--json"]), "p0");
+  parseOk(mental(home, wtA, ["park", "--resume", "Alpha branch long resume point with extra context details — open loops: none", "--via", "claude-code", "--json"]), "p1");
+  parseOk(mental(home, wtB, ["park", "--resume", "Beta branch long resume point with extra context details — open loops: none", "--via", "cursor", "--json"]), "p2");
+
+  const hbRes = mental(home, wtA, ["heartbeat", "--json"]);
+  assert.equal(hbRes.status, 0);
+  assert.ok(Buffer.byteLength(hbRes.stdout) <= 4096, `compact heartbeat with long branches was ${Buffer.byteLength(hbRes.stdout)} B`);
+  const hb = JSON.parse(hbRes.stdout).data;
+  assert.equal(hb.sessions.length, 3);
+  assert.ok(hb.sessions.every((s) => s.key.length <= 36 && s.resume.length <= 64));
+});

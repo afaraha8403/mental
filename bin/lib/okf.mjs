@@ -651,9 +651,18 @@ export function recentSessionResumes(root, { currentBranch = null, currentWorktr
 
   /** @type {Map<string, { key: string, branch: string | null, worktree: string | null, via: string | null, resume: string, title: string, when: { date: string, time: string | null }, file: string, current?: true }>} */
   const seen = new Map();
+  /** @type {Set<string>} */
+  const seenBases = new Set();
+  /** @type {Map<string, string>} */
+  const splitBaseDate = new Map();
   for (const h of allHops) {
     const base = baseKeyOf(h);
-    const sameDayMultiVia = h.via && (dayBaseVias.get(`${h.date}\0${base}`)?.size ?? 0) >= 2;
+    const sameDayMultiVia = Boolean(h.via && (dayBaseVias.get(`${h.date}\0${base}`)?.size ?? 0) >= 2);
+    if (base) {
+      if (seenBases.has(base)) continue;
+      const splitDate = splitBaseDate.get(base);
+      if (splitDate && (!sameDayMultiVia || splitDate !== h.date)) continue;
+    }
     const key = base
       ? sameDayMultiVia
         ? `${base} (${h.via})`
@@ -662,6 +671,10 @@ export function recentSessionResumes(root, { currentBranch = null, currentWorktr
         ? `via:${h.via}`
         : "default";
     if (seen.has(key)) continue;
+    if (base) {
+      if (sameDayMultiVia) splitBaseDate.set(base, h.date);
+      else seenBases.add(base);
+    }
     const matchesBranch = Boolean(currentBranch && h.branch && h.branch === currentBranch);
     const matchesWorktree = currentWorktree ? h.worktree === currentWorktree : !h.worktree;
     const isCurrent = Boolean(matchesBranch && matchesWorktree);

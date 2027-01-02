@@ -211,13 +211,21 @@ function compactGuardrailRow(g) {
   return { ...rest, title: trimTitle(title) };
 }
 
+const COMPACT_SESSION_KEY_MAX = 36;
+const COMPACT_SESSION_RESUME_MAX = 64;
+
+function trimText(s, max) {
+  const t = String(s || "");
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+}
+
 function compactSessionRow(s) {
   return {
-    key: s.key,
-    ...(s.branch ? { branch: s.branch } : {}),
-    ...(s.worktree ? { worktree: s.worktree } : {}),
+    key: trimText(s.key, COMPACT_SESSION_KEY_MAX),
+    ...(s.branch ? { branch: trimText(s.branch, COMPACT_SESSION_KEY_MAX) } : {}),
+    ...(s.worktree ? { worktree: trimText(s.worktree, COMPACT_SESSION_KEY_MAX) } : {}),
     ...(s.via ? { via: s.via } : {}),
-    resume: trimTitle(s.resume),
+    resume: trimText(s.resume, COMPACT_SESSION_RESUME_MAX),
     when: s.when?.time ? `${s.when.date} ${s.when.time}` : s.when?.date || null,
     ...(s.current ? { current: true } : {}),
   };
