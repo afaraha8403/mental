@@ -120,7 +120,7 @@ function topDirOf(p) {
  */
 function trackedIndex(gitRoot, env) {
   if (!gitRoot) return null;
-  const r = runGit(gitRoot, ["ls-files", "-z"], { env });
+  const r = runGit(gitRoot, ["ls-files", "-z"], { env, maxBuffer: 16 * 1024 * 1024 });
   if (r.status !== 0) return null;
   const files = new Set();
   const dirs = new Set();
@@ -144,7 +144,9 @@ function recordMentionsPath(row, stored) {
   const hay = `${row.title || ""}\n${(row.tags || []).join(" ")}\n${row.body || ""}`.toLowerCase();
   if (hay.includes(norm)) return true;
   const base = norm.split("/").pop() || "";
-  return base.length >= 4 && hay.includes(base);
+  if (base.length < 4) return false;
+  const esc = base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![a-z0-9])${esc}(?![a-z0-9])`).test(hay);
 }
 
 /**
@@ -190,7 +192,6 @@ function buildNoiseContext(anchors, gitRoot, env) {
  */
 function isNoisyAnchorLink(stored, row, ctx) {
   if (recordMentionsPath(row, stored)) return false;
-  if (isNoisyAnchorPath(stored)) return true;
 
   const norm = normStored(stored);
   const top = topDirOf(stored);
@@ -201,8 +202,11 @@ function isNoisyAnchorLink(stored, row, ctx) {
     ? ctx.tracked.files.has(norm) || ctx.tracked.dirs.has(norm)
     : null;
 
+  // Untracked or unknown tool/cache folders are always noise; tracked folders (e.g. .husky/, build/) stay eligible.
+  if (isNoisyAnchorPath(stored) && isTracked !== true) return true;
+
   // `git status --porcelain` emits trailing slashes only for untracked directories.
-  if (isTrailingDir && (isTracked === false || pCount >= 5)) return true;
+  if (isTrailingDir && isTracked !== true && (isTracked === false || pCount >= 5)) return true;
 
   // Untracked path/folder stamped across many records (the pre-0.18 `git status` bug).
   if (isTracked === false && ctx.totalAnchored >= 10) {
@@ -289,7 +293,7 @@ export function whyQuery({ root, gitRoot = null, target, env = process.env, incl
   if (!path && !sha) path = raw.replace(/\\/g, "/");
 
   const anchors = listAnchors(root);
-  const noiseCtx = includeNoisy ? null : buildNoiseContext(anchors, gitRoot, env);
+  const noiseCtx = !path || includeNoisy ? null : buildNoiseContext(anchors, gitRoot, env);
   const heads = [...new Set(anchors.map((a) => a.head).filter(Boolean))];
   /** @type {Array<{ path: string, type: string, title: string, head: string, paths: string[], refs: string[], timestamp: string }>} */
   const hits = [];

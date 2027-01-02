@@ -139,5 +139,5 @@ If you build your own agent integration, treat the CLI with `--json` as the stab
 
 - Run `mental schema --json` to inspect commands, flags, examples and MCP inputs. It does not describe response fields.
 - Start a task with `mental where --json` and `mental heartbeat --json`, or `mental brief --json` for a compact packet. Background panels should pass `--passive` on `heartbeat` so they never refresh a [Track](track.md) clock.
-- Pass `--via <host>` on `park`, `journal`, `handoff`, `attention`, `decide`, `focus` and `track`. Use a lowercase token (1 to 24 characters: `a-z`, `0-9`, `.`, `_`, `-`, starting with a letter). Never pass an email address, URL, path, or session ID.
+- Pass `--via <host>` on `park`, `journal`, `handoff`, `attention`, `decide`, `note`, `focus` and `track`. Use a lowercase token (1 to 24 characters: `a-z`, `0-9`, `.`, `_`, `-`, starting with a letter). Never pass an email address, URL, path, or session ID.
 - Follow the fail-open rule when `mental` is missing or exits non-zero, and never grep `.mental` or `~/.mental`.

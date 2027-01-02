@@ -182,7 +182,7 @@ function applyRecord({ item, text, root, where, via }) {
   const common = { title, body, tags: tagged.tags, gitRoot: where.gitRoot ?? null };
   const written =
     type === "note"
-      ? writeNote(root, common)
+      ? writeNote(root, { ...common, via })
       : type === "decision"
         ? writeDecision(root, { ...common, status: "open", via })
         : writeAttention(root, { ...common, kind: text("kind"), via });

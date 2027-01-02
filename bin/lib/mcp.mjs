@@ -129,7 +129,7 @@ function runTool(name, args, ctx) {
     });
   }
   if (name === "show") return capture(cmdShow, { ...base, rest: [String(args.path || "")] });
-  if (name === "why") return capture(cmdWhy, { ...base, rest: [String(args.target || "")] });
+  if (name === "why") return capture(cmdWhy, { ...base, rest: [String(args.target || "")], flags: args.include_noisy ? { "include-noisy": true } : {} });
   if (name === "journal") {
     return capture(cmdJournal, {
       ...base,

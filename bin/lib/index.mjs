@@ -518,20 +518,26 @@ export function isCorruptSqliteError(err) {
   return /not a database|malformed|corrupt|SQLITE_NOTADB|SQLITE_CORRUPT|disk image/i.test(`${msg} ${code} ${errstr}`);
 }
 
-/** Delete a disposable SQLite index file and its WAL/SHM/journal sidecars. @param {string} file */
+/** Delete a disposable SQLite index file and its WAL/SHM/journal sidecars, retrying transient locks. @param {string} file */
 function removeIndexFiles(file) {
   for (const p of [file, `${file}-wal`, `${file}-shm`, `${file}-journal`]) {
     try {
-      unlinkSync(p);
+      retryTransient(() => {
+        try {
+          unlinkSync(p);
+        } catch (err) {
+          if (/** @type {{ code?: string }} */ (err)?.code !== "ENOENT") throw err;
+        }
+      });
     } catch {
-      // already absent or locked
+      // still locked or inaccessible; caller will surface any remaining failure on retry
     }
   }
 }
 
 /**
  * Check whether an existing SQLite index file is readable and structurally valid.
- * Does not create or mutate the file.
+ * Opens read-only so locks or permission errors are never misclassified as corruption.
  * @param {string} file
  * @returns {{ exists: boolean, ok: boolean, corrupt?: boolean, error?: string }}
  */
@@ -542,7 +548,8 @@ export function checkIndexHealth(file) {
   /** @type {import("node:sqlite").DatabaseSync | null} */
   let db = null;
   try {
-    db = openDb(DatabaseSync, file);
+    db = new DatabaseSync(file, { readOnly: true });
+    db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
     const qc = db.prepare("PRAGMA quick_check").get();
     const verdict = qc ? String(Object.values(qc)[0] ?? "") : "";
     if (verdict.toLowerCase() !== "ok") {
@@ -552,7 +559,12 @@ export function checkIndexHealth(file) {
     return { exists: true, ok: true };
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
-    return { exists: true, ok: false, corrupt: true, error };
+    const missingSchema = /no such table/i.test(error);
+    if (isCorruptSqliteError(err) || missingSchema) {
+      return { exists: true, ok: false, corrupt: true, error };
+    }
+    // Busy or read-only/permission errors are not corruption.
+    return { exists: true, ok: true, error };
   } finally {
     try {
       db?.close();
@@ -1089,8 +1101,17 @@ export function listBacklinks({ root, path: rel, id = null, home = null, env = p
     if (DatabaseSync && reindexBundle({ root, id, home, env }).ok) {
       try {
         return backlinksSqlite(DatabaseSync, file, target, root);
-      } catch {
-        // fall through to scan
+      } catch (err) {
+        if (isCorruptSqliteError(err)) {
+          removeIndexFiles(file);
+          if (reindexBundle({ root, id, home, env, full: true }).ok) {
+            try {
+              return backlinksSqlite(DatabaseSync, file, target, root);
+            } catch {
+              // fall through to scan
+            }
+          }
+        }
       }
     }
   }

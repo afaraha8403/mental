@@ -44,6 +44,7 @@ export function cmdWhy(args, io = {}) {
     gitRoot: resolved.data.gitRoot,
     target,
     env: args.env ?? process.env,
+    includeNoisy: args.flags?.["include-noisy"] === true,
   });
   const home = args.home ?? process.env.HOME ?? process.env.USERPROFILE ?? null;
   const env = args.env ?? process.env;

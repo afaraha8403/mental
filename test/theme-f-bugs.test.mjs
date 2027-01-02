@@ -61,6 +61,9 @@ test("F2: redactText redacts password=value and API_KEY=value without over-redac
     ["API_KEY=my_secret_12345", /API_KEY=\[REDACTED:/, "my_secret_12345"],
     ["OPENAI_API_KEY=abc123_secret99", /OPENAI_API_KEY=\[REDACTED:/, "abc123_secret99"],
     ["DB_PASSWORD=\"my secret pass\"", /DB_PASSWORD=\[REDACTED:/, "my secret pass"],
+    ["DB_PASS=pg_secret_99", /DB_PASS=\[REDACTED:/, "pg_secret_99"],
+    ["AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", /AWS_SECRET_ACCESS_KEY=\[REDACTED:/, "wJalrXUtnFEMI"],
+    ["password=12345678", /password=\[REDACTED:/, "12345678"],
     ["SECRET_KEY=s3cr3tvalue", /SECRET_KEY=\[REDACTED:/, "s3cr3tvalue"],
     ["token=abc123def456", /token=\[REDACTED:/, "abc123def456"],
     ["ACCESS_TOKEN=tok_987654321", /ACCESS_TOKEN=\[REDACTED:/, "tok_987654321"],
@@ -92,6 +95,13 @@ test("F2: redactText redacts password=value and API_KEY=value without over-redac
     "api_key_header=X-API-Key",
     "password_file=/etc/shadow",
     "token_path=src/auth/token.js",
+    "if (token==null) return;",
+    "if (password===oldPass) return;",
+    "const token = getToken();",
+    "const secret = config.secret;",
+    "api_key = env[\"API_KEY\"]",
+    "token=claude-code",
+    "password=bcrypt",
   ];
   for (const input of keep) {
     const r = redactText(input);

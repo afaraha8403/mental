@@ -14,11 +14,12 @@ let gitOk;
 /**
  * @param {string} cwd
  * @param {string[]} args
- * @param {{ env?: NodeJS.ProcessEnv }} [opts]
+ * @param {{ env?: NodeJS.ProcessEnv, maxBuffer?: number }} [opts]
  */
-export function runGit(cwd, args, { env = process.env } = {}) {
+export function runGit(cwd, args, { env = process.env, maxBuffer } = {}) {
   const r = spawnSync("git", ["-C", cwd, ...args], {
     encoding: "utf8",
+    ...(maxBuffer ? { maxBuffer } : {}),
     // Mental only looks. Without this, `git status` takes `index.lock` to refresh the index and an
     // agent's own git command can fail. A git too old to know the variable ignores it.
     env: { ...env, GIT_OPTIONAL_LOCKS: "0" },

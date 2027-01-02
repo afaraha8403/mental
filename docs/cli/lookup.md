@@ -10,6 +10,10 @@ Explain why a file, line, or commit exists by matching saved records, `Mental-De
 ```text
 mental why <path|sha|path:line>
 ```
+
+| Flag | What it does |
+| --- | --- |
+| `--include-noisy` | Include filtered untracked tool-folder and bulk-dump path links from older records |
 <!-- /cli -->
 
 ```bash

@@ -228,19 +228,23 @@ export async function cmdDoctor(args, io = {}) {
     if (resolved.data.id) {
       const file = indexPath(home, resolved.data.id, env);
       let health = checkIndexHealth(file);
+      let rebuildError = null;
       if (fix && health.corrupt && isBundleRoot(resolved.data) && resolved.data.root) {
         const rebuilt = reindexBundle({ root: resolved.data.root, id: resolved.data.id, home, env, full: true });
         if (rebuilt.ok) {
           fix.applied.push("index");
           health = checkIndexHealth(file);
+        } else {
+          rebuildError = rebuilt.error || "reindex failed";
         }
       }
       if (health.corrupt) {
+        const detail = rebuildError ? `rebuild failed: ${rebuildError}` : (health.error || "file is not a database");
         checks.push(
           check(
             "index",
             false,
-            `corrupt sqlite index (${health.error || "file is not a database"}) — run \`${CMD} reindex\` or \`${CMD} doctor --fix\``,
+            `corrupt sqlite index (${detail}) — run \`${CMD} reindex\` or \`${CMD} doctor --fix\``,
             "error",
           ),
         );

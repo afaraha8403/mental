@@ -48,26 +48,37 @@ export function looksLikeOpaqueSecret(token) {
   return hasDigit && hasLetter;
 }
 
-const ASSIGN_KEY = String.raw`(?:[A-Za-z0-9_.-]*?[_.-])?(?:pass(?:word|wd|phrase)|pwd|api[_-]?key|apikey|access[_-]?key|secret(?:[_-]?key)?|auth[_-]?token|access[_-]?token|refresh[_-]?token|private[_-]?key|client[_-]?secret|token|secret)`;
-/** Explicit key=value assignments (quoted or unquoted), e.g. `password=value`, `API_KEY=xyz`. */
+const ASSIGN_KEY = String.raw`(?:[A-Za-z0-9_-]*?[_-])?(?:pass(?:word|wd|phrase)|pwd|api[._-]?key|apikey|access[_-]?key|secret(?:[_-]?key)?|auth[_-]?token|access[_-]?token|refresh[_-]?token|private[_-]?key|client[_-]?secret|token|secret)|[A-Za-z0-9_]+_pass`;
+/** Explicit key=value assignments (quoted or unquoted), e.g. `password=value`, `API_KEY=xyz`. Excludes `==`/`===`/`!=`/`<=`/`>=`. */
 const CREDENTIAL_ASSIGN = new RegExp(
-  String.raw`(?<![A-Za-z0-9_.-])(${ASSIGN_KEY})(\s*=\s*)(?:"([^"\r\n]+)"|'([^'\r\n]+)'|\x60([^\x60\r\n]+)\x60|([^\s"'\x60,;)\]}]+))`,
+  String.raw`(?<![A-Za-z0-9_.-])(${ASSIGN_KEY})(?<![=!<>])(\s*=\s*)(?!=)(?:"((?:\\.|[^"\\\r\n])+)"|'((?:\\.|[^'\\\r\n])+)'|\x60((?:\\.|[^\`\\\r\n])+)\x60|([^\s"'\x60,;)\]}]+))`,
   "gi",
 );
+const NON_SECRET_KEY_PREFIX = /^(?:parse|next|prev|via|old|lexer|ast|html|css|url|reset)[_-]/i;
 const ASSIGN_PLACEHOLDER =
-  /^(?:\[REDACTED|[<{$[(]|\.{2,}|x{3,}$|\*{2,}|(?:none|null|undefined|true|false|redacted|required|optional|empty|unset|changeme|placeholder|example|dummy|mock|todo|string|number|boolean|object|any|unknown|valid|invalid|expired|present|absent|enabled|disabled|yes|no|off|on)$|your[_-]|process\.env|os\.environ|env\.|https?:\/\/[^@\s]+$)/i;
-const ASSIGN_PATH = /^(?:\.{0,2}\/|~\/|[A-Za-z]:\\|[\w.-]+\/[\w./-]+)$/;
+  /^(?:\[REDACTED|[<{$[(]|\.{2,}|x{3,}$|\*{2,}|(?:none|null|undefined|true|false|redacted|required|optional|empty|unset|changeme|placeholder|example|dummy|mock|todo|string|number|boolean|object|any|unknown|valid|invalid|expired|present|absent|enabled|disabled|yes|no|off|on|bcrypt|argon2|scrypt|pbkdf2|cookie|email|localStorage|sessionStorage|cursor|claude-code|codex|copilot|opencode|antigravity|ident|keyword|project|build|prod|staging|dev)$|your[_-]|process\.env|os\.environ|env\.|https?:\/\/[^@\s]+$)/i;
+const ASSIGN_CODE_EXPR = /[()[\]{}]|=>|^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$/;
+const ASSIGN_FILE_PATH =
+  /^(?:\.{0,2}\/|~\/|[A-Za-z]:\\|(?:[a-z0-9._-]+\/)+[a-z0-9._-]+\.(?:md|js|mjs|cjs|ts|tsx|jsx|json|yml|yaml|toml|ini|cfg|conf|env|pem|key|crt|txt|sh|py|go|rs|html|css|sql|xml|csv|log)$)/i;
 
 /**
  * True when the right-hand side of a `key=value` credential assignment looks like a real secret
- * value rather than a placeholder, boolean, numeric budget, or file path.
+ * value rather than a placeholder, boolean, code expression, or file path.
+ * @param {string} key
  * @param {string} raw
+ * @param {boolean} quoted
  */
-function isRedactableAssignValue(raw) {
+function isRedactableAssignValue(key, raw, quoted) {
   const v = String(raw || "").trim();
   if (v.length < 4) return false;
-  if (/^\d+$/.test(v)) return false;
-  if (ASSIGN_PLACEHOLDER.test(v) || ASSIGN_PATH.test(v)) return false;
+  if (NON_SECRET_KEY_PREFIX.test(key) && !/\d/.test(v) && v.length < 16) return false;
+  if (ASSIGN_PLACEHOLDER.test(v)) return false;
+  if (!quoted && ASSIGN_CODE_EXPR.test(v)) return false;
+  if (ASSIGN_FILE_PATH.test(v)) return false;
+  if (/^\d+$/.test(v)) {
+    // Allow numeric passcodes (>= 6 digits) on explicit password/pass keys, skip numeric budgets like token=4096.
+    return /(?:pass|pwd)/i.test(key) && v.length >= 6;
+  }
   return true;
 }
 
@@ -90,8 +101,9 @@ export function redactText(input, { envValues = [] } = {}) {
     });
   }
   text = text.replace(CREDENTIAL_ASSIGN, (full, key, eq, dq, sq, bt, bare) => {
+    const quoted = dq != null || sq != null || bt != null;
     const val = dq ?? sq ?? bt ?? bare ?? "";
-    if (!isRedactableAssignValue(val)) return full;
+    if (!isRedactableAssignValue(key, val, quoted)) return full;
     mark("credential");
     return `${key}${eq}[REDACTED:credential]`;
   });
