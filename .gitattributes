@@ -1,3 +1,4 @@
 * text=auto eol=lf
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
+graphify-out/graph.json merge=graphify
