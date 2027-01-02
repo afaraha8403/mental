@@ -266,3 +266,84 @@ test("A5: opt-in remote PR/issue check sends only owner/repo and number, never r
   const netRow = doc.data.network.find((r) => r.id === "evidence-check");
   assert.ok(netRow && netRow.network === true && netRow.active === false);
 });
+
+test("A6: evidence checks ignore commented settings, resolve subfolder --depends-on, enforce PR # boundaries, and isolate --project", async () => {
+  const { parseDependsOn, checkRemoteDependencies } = await import("../bin/lib/evidence.mjs");
+  const home = tempHome("mental-a6-review-");
+  const repoA = initRepo(home, { name: "repo-a" });
+  const repoB = initRepo(home, { name: "repo-b" });
+
+  // Subfolder --depends-on file:x.js resolves to file:sub/x.js
+  mkdirSync(join(repoA.root, "sub"), { recursive: true });
+  writeFileSync(join(repoA.root, "sub", "limits.js"), "// TODO: MAX_RETRIES = 6\nexport const MAX_RETRIES = 3;\n");
+  git(repoA.root, ["add", "."], home);
+  git(repoA.root, ["commit", "-m", "Merge pull request #123 from acme/feat"], home);
+
+  const subDec = parseOk(
+    mental(home, join(repoA.root, "sub"), [
+      "decide",
+      "--title",
+      "Keep MAX_RETRIES at 3",
+      "--status",
+      "decided",
+      "--tag",
+      "limits",
+      "--depends-on",
+      "file:limits.js",
+      "--depends-on",
+      "pr:12",
+      "--body",
+      "sub/limits.js defines MAX_RETRIES = 3.",
+      "--json",
+    ]),
+    "sub decide",
+  );
+  const shown = parseOk(mental(home, repoA.root, ["show", subDec.data.path, "--json"]), "show sub");
+  assert.deepEqual(shown.data.frontmatter.depends_on, ["file:sub/limits.js", "pr:12"]);
+  // Commented `// TODO: MAX_RETRIES = 6` must NOT trigger setting-changed, and PR #123 must NOT match pr:12!
+  assert.equal(shown.data.evidenceWarnings, undefined, `unexpected warnings: ${JSON.stringify(shown.data.evidenceWarnings)}`);
+
+  // On POSIX, Windows drive-letter paths are rejected
+  if (process.platform !== "win32") {
+    assert.equal(parseDependsOn("file:C:\\Users\\bob\\secret.txt", repoA.root).ok, false);
+  }
+
+  // Cross-project search (--project repo-b from repo-a) must NOT check repo-b's files against repo-a's disk
+  mkdirSync(join(repoB.root, "src"), { recursive: true });
+  writeFileSync(join(repoB.root, "src", "only-in-b.js"), "export const B = 1;\n");
+  git(repoB.root, ["add", "."], home);
+  git(repoB.root, ["commit", "-m", "add b file"], home);
+  const bDec = parseOk(
+    mental(home, repoB.root, [
+      "decide",
+      "--title",
+      "Repo B config contract",
+      "--status",
+      "decided",
+      "--tag",
+      "repo-b",
+      "--depends-on",
+      "file:src/only-in-b.js",
+      "--body",
+      "src/only-in-b.js holds B.",
+      "--json",
+    ]),
+    "repo B decide",
+  );
+  const crossSearch = parseOk(mental(home, repoA.root, ["search", "Repo B config", "--project", bDec.data.id, "--json"]), "cross search");
+  const crossHit = crossSearch.data.hits.find((h) => h.path === bDec.data.path);
+  assert.ok(crossHit);
+  assert.equal(crossHit.evidenceWarnings, undefined, "cross-project search must not check another project's files against cwd repo");
+
+  // Non-github.com hosts like mygithub.com must not be sent to api.github.com
+  const nonGh = initRepo(home, { name: "non-gh", origin: "https://mygithub.com/acme/private.git" });
+  let called = 0;
+  await checkRemoteDependencies(["pr:5"], {
+    gitRoot: nonGh.root,
+    fetchFn: async () => {
+      called += 1;
+      return { ok: true, json: async () => ({ state: "closed" }) };
+    },
+  });
+  assert.equal(called, 0, "mygithub.com remote must never query api.github.com");
+});

@@ -5,7 +5,7 @@
  * Optional remote PR/issue status checks run only when explicitly requested via `--check-remote`
  * and send only `owner/repo` and the PR/issue number to `api.github.com` (never record text).
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { runGit } from "./git.mjs";
 import { listConceptHeads, looseTokens } from "./index.mjs";
@@ -24,7 +24,7 @@ const REMOTE_TIMEOUT_MS = 4000;
 const COMMIT_SHA_RE = /^[0-9a-f]{7,40}$/i;
 const GH_PR_URL_RE = /^https?:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/(\d+)(?:[/?#].*)?$/i;
 const GH_ISSUE_URL_RE = /^https?:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/issues\/(\d+)(?:[/?#].*)?$/i;
-const GH_REMOTE_RE = /github\.com[:/]([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?$/i;
+const GH_REMOTE_RE = /(?:^|[@/])github\.com[:/]([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?$/i;
 const REPO_NUM_RE = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)$/;
 
 /** Generic verbs/nouns excluded from supersession topic overlap so unrelated decisions do not collide. */
@@ -41,9 +41,10 @@ const SUPERSEDE_NOISE = new Set([
  * or a direct GitHub pull/issue URL. Rejects `..`, `file://`, outside paths, and newlines.
  * @param {string} raw
  * @param {string | null | undefined} gitRoot
+ * @param {string | null | undefined} [cwd]
  * @returns {{ ok: true, dep: string } | { ok: false, message: string }}
  */
-export function parseDependsOn(raw, gitRoot) {
+export function parseDependsOn(raw, gitRoot, cwd = null) {
   const s = String(raw || "").trim();
   if (!s) return { ok: false, message: "--depends-on is empty" };
   if (/[\r\n]/.test(s)) return { ok: false, message: "--depends-on cannot contain a newline" };
@@ -69,13 +70,31 @@ export function parseDependsOn(raw, gitRoot) {
     if (/^\/\//.test(val) || /^file:/i.test(val)) {
       return { ok: false, message: "--depends-on file: rejects URLs" };
     }
-    if (val.startsWith("/") || /^[A-Za-z]:[\\/]/.test(val)) {
+    const isWinDrive = /^[A-Za-z]:[\\/]/.test(val);
+    if (isWinDrive && process.platform !== "win32") {
+      return { ok: false, message: "--depends-on file: rejects Windows absolute paths on POSIX" };
+    }
+    if (val.startsWith("/") || isWinDrive) {
       if (!gitRoot) return { ok: false, message: "--depends-on absolute file paths need a git repo" };
       const rel = relative(resolve(gitRoot), resolve(val));
       if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
         return { ok: false, message: "--depends-on file: must stay inside the git repo" };
       }
       return { ok: true, dep: `file:${rel.split("\\").join("/")}` };
+    }
+    // Mirror `--about` subfolder resolution: if run inside a repo subdirectory and the file exists there, store repo-relative path.
+    if (gitRoot && cwd) {
+      const fromCwd = resolve(cwd, val);
+      if (existsSync(fromCwd)) {
+        try {
+          const relFromRoot = relative(realpathSync(gitRoot), join(realpathSync(cwd), relative(cwd, fromCwd)));
+          if (relFromRoot && !relFromRoot.startsWith("..") && !isAbsolute(relFromRoot)) {
+            return { ok: true, dep: `file:${relFromRoot.split("\\").join("/")}` };
+          }
+        } catch {
+          // fall through to direct repoRelativePath
+        }
+      }
     }
     const rel = repoRelativePath(val);
     if (!rel) return { ok: false, message: "--depends-on file: must be a repo-relative path (no ..)" };
@@ -117,13 +136,14 @@ export function parseDependsOn(raw, gitRoot) {
  * Parse a list of `--depends-on` raw values.
  * @param {string[]} raws
  * @param {string | null | undefined} gitRoot
+ * @param {string | null | undefined} [cwd]
  * @returns {{ ok: true, dependsOn: string[] } | { ok: false, message: string }}
  */
-export function parseDependsOnList(raws, gitRoot) {
+export function parseDependsOnList(raws, gitRoot, cwd = null) {
   /** @type {string[]} */
   const out = [];
   for (const raw of raws || []) {
-    const parsed = parseDependsOn(raw, gitRoot);
+    const parsed = parseDependsOn(raw, gitRoot, cwd);
     if (!parsed.ok) return parsed;
     if (!out.includes(parsed.dep)) out.push(parsed.dep);
   }
@@ -336,12 +356,66 @@ function escapeRegex(s) {
 }
 
 /**
- * Find literal values assigned to `symbol` in a source/config file.
+ * Strip block comments (`/* ... *\/`) and line comments (`// ...`, `# ...`) outside string literals
+ * so commented-out examples or TODOs never count as live configuration values.
+ * @param {string} text
+ */
+function stripSourceComments(text) {
+  let out = "";
+  let i = 0;
+  const n = text.length;
+  let quote = "";
+  while (i < n) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (quote) {
+      out += ch;
+      if (ch === "\\" && i + 1 < n) {
+        out += next;
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = "";
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < n && !(text[i] === "*" && text[i + 1] === "/")) {
+        if (text[i] === "\n") out += "\n";
+        i += 1;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      while (i < n && text[i] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === "#" && (i === 0 || /[\s,([{]/.test(text[i - 1]))) {
+      while (i < n && text[i] !== "\n") i += 1;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+/**
+ * Find literal values assigned to `symbol` in a source/config file (ignoring comments).
  * @param {string} text
  * @param {string} symbol
  * @returns {string[]}
  */
-function findLiveSymbolValues(text, symbol) {
+export function findLiveSymbolValues(text, symbol) {
+  const clean = stripSourceComments(String(text || ""));
   const esc = escapeRegex(symbol);
   /** @type {Set<string>} */
   const values = new Set();
@@ -351,7 +425,7 @@ function findLiveSymbolValues(text, symbol) {
     new RegExp(`^\\s*${esc}\\s*:\\s*(['"]?)([A-Za-z0-9._-]+)\\1`, "gm"),
   ];
   for (const re of patterns) {
-    for (const m of text.matchAll(re)) {
+    for (const m of clean.matchAll(re)) {
       const val = m[2];
       // Skip identifier expressions like `process.env.X` where m[2] would be `process.env.X`
       if (!val || /^(?:process|env|config|opts|options|args|req|res|ctx|this|self|window|globalThis)\./.test(val)) continue;
@@ -543,7 +617,7 @@ export function checkRecordEvidenceLocal(record, { gitRoot = null, env = process
       }
       let revertedBy = gitRevertCache.get(existsKey);
       if (revertedBy === undefined) {
-        const r = runGit(gitRoot, ["log", "-1", "--format=%h", `--grep=${sha.slice(0, 7)}`, "--grep=revert", "--all-match", "-i"], { env });
+        const r = runGit(gitRoot, ["log", "-1", "--format=%h", "-F", `--grep=This reverts commit ${sha.slice(0, 7)}`], { env });
         revertedBy = r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null;
         gitRevertCache.set(existsKey, revertedBy);
       }
@@ -567,7 +641,14 @@ export function checkRecordEvidenceLocal(record, { gitRoot = null, env = process
       if (mergedBy === undefined) {
         const r = runGit(
           gitRoot,
-          ["log", "-1", "--format=%h", `--grep=(#${prOrIssue.number})`, `--grep=Merge pull request #${prOrIssue.number}`],
+          [
+            "log",
+            "-1",
+            "--format=%h",
+            "-E",
+            `--grep=\\(#${prOrIssue.number}\\)`,
+            `--grep=Merge pull request #${prOrIssue.number}([^0-9]|$)`,
+          ],
           { env },
         );
         mergedBy = r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null;

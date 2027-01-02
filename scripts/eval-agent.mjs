@@ -260,7 +260,7 @@ async function main() {
   const { values: o } = parseArgs({
     options: {
       model: { type: "string", default: "haiku" },
-      runs: { type: "string", default: "3" },
+      runs: { type: "string", default: "1" },
       only: { type: "string" },
       large: { type: "boolean", default: false },
       suite: { type: "string", default: "standard" },

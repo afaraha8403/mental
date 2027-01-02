@@ -166,7 +166,7 @@ export function writeExtras(args, where, { t3Ref = false } = {}) {
   if (!about.ok) {
     return { ok: false, error: { code: "usage", message: about.message, hint: "Pass a repo-relative file or folder, for example --about src/pay.js. Repeat the flag for more." } };
   }
-  const deps = parseDependsOnList(flagList(args.flags, "depends-on"), gitRoot);
+  const deps = parseDependsOnList(flagList(args.flags, "depends-on"), gitRoot, args.cwd ?? process.cwd());
   if (!deps.ok) {
     return {
       ok: false,

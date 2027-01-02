@@ -271,7 +271,7 @@ export function cmdSearch(args, io = {}) {
     const enrichedHits = withTrustAndEvidence(scope.targets, f0.hits, {
       home,
       env,
-      gitRoot: resolved.data?.gitRoot ?? null,
+      gitRoot: scope.scope === "current" ? (resolved.data?.gitRoot ?? null) : null,
     });
     const f = { ...f0, hits: demoteStaleHits(scope.targets, enrichedHits, status) };
     const meta = pageMeta({ total: f.total, offset: extra.recovered ? 0 : offset, limit: extra.partial ? looseLimit : limit, returned: f.hits.length });
