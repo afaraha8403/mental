@@ -260,3 +260,263 @@ test("B4: priority heartbeat surfaces fresh items over 60d-old backlog and reind
   assert.ok(shownPaths.includes(freshConcern.data.path), "fresh concern must appear ahead of 60d-old stale verify items");
   assert.ok(hb.triage && hb.triage.aged30 >= 20, `expected heartbeat triage summary with aged30 >= 20: ${JSON.stringify(hb.triage)}`);
 });
+
+test("B5: triageWithJev calls jev.decide in one batch and skips visibility: private items", async () => {
+  const { triageWithJev } = await import("../bin/lib/triage.mjs");
+  const home = tempHome("mental-b5-jev-");
+  const repo = initRepo(home);
+  const seeded = parseOk(mental(home, repo.root, ["journal", "--title", "Seed", "--resume", "Test jev — open loops: none", "--json"]), "seed");
+  const root = seeded.data.root;
+
+  const pubRel = "attention/2026-02-01-public-aged.md";
+  const privRel = "attention/2026-02-02-private-aged.md";
+  writeFileSync(
+    join(root, pubRel),
+    stringifyFrontmatter(
+      { type: "Attention", title: "Old public task", status: "open", timestamp: "2026-02-01T10:00:00Z" },
+      "# Old public task\n\nPublic aged item.\n",
+    ),
+  );
+  writeFileSync(
+    join(root, privRel),
+    stringifyFrontmatter(
+      { type: "Attention", title: "Private client secret note", status: "open", visibility: "private", timestamp: "2026-02-02T10:00:00Z" },
+      "# Private client secret note\n\nNever transmit this text.\n",
+    ),
+  );
+
+  let decideCalls = 0;
+  let capturedState = null;
+  const fakeJev = {
+    clean: (s) => s,
+    decide: async (state, questions) => {
+      decideCalls += 1;
+      capturedState = state;
+      const answers = {};
+      for (const k of Object.keys(questions)) {
+        answers[k] = { type: "choice", choice: "done", confidence: 0.85, probabilities: { done: 0.85, defer: 0.1, keep: 0.05 } };
+      }
+      return { ok: true, answers };
+    },
+  };
+
+  const out = await triageWithJev({
+    jev: fakeJev,
+    staleItems: [
+      { path: pubRel, title: "Old public task", ageDays: 90 },
+      { path: privRel, title: "Private client secret note", ageDays: 89 },
+    ],
+    root,
+    gitRoot: repo.root,
+  });
+
+  assert.equal(decideCalls, 1, "must batch into one jev.decide call");
+  assert.equal(Object.keys(capturedState.items).length, 1, "must exclude visibility: private record");
+  assert.equal(JSON.stringify(capturedState).includes("Never transmit"), false, "private text must never enter state");
+  assert.equal(out.length, 1);
+  assert.equal(out[0].path, pubRel);
+  assert.equal(out[0].reason, "jev-likely-done");
+  assert.equal(out[0].suggestedOp, "resolve");
+});
+
+test("B6: triage resists false positives (uncreated files, partial paths, URLs, Revert commits, follow-up deliverables)", () => {
+  const home = tempHome("mental-b6-fp-");
+  const repo = initRepo(home);
+  mkdirSync(join(repo.root, "src", "lib"), { recursive: true });
+  writeFileSync(join(repo.root, "src", "lib", "pay.js"), "export const pay = 1;\n");
+  git(repo.root, ["add", "."], home);
+  git(repo.root, ["commit", "-m", "initial"], home);
+
+  // 1. Not-yet-created file + cleanup verb
+  const uncreated = parseOk(
+    mental(home, repo.root, [
+      "attention",
+      "--title",
+      "Write src/parser.js, then remove the old regex",
+      "--kind",
+      "verify",
+      "--tag",
+      "parser",
+      "--json",
+    ]),
+    "uncreated",
+  );
+  // 2. Partial path (lib/pay.js vs real src/lib/pay.js)
+  const partialPath = parseOk(
+    mental(home, repo.root, [
+      "attention",
+      "--title",
+      "Remove deprecated helper from lib/pay.js",
+      "--kind",
+      "verify",
+      "--tag",
+      "cleanup",
+      "--json",
+    ]),
+    "partialPath",
+  );
+  // 3. URL with file-like path + cleanup verb
+  const urlItem = parseOk(
+    mental(home, repo.root, [
+      "attention",
+      "--title",
+      "Remove stale link to example.com/docs/retry.html",
+      "--kind",
+      "verify",
+      "--tag",
+      "docs",
+      "--json",
+    ]),
+    "urlItem",
+  );
+  // 4. Follow-up item that mentions a deliverable file created later
+  const followupDeliverable = parseOk(
+    mental(home, repo.root, [
+      "attention",
+      "--title",
+      "Follow-up after PR #12: add src/metrics/chart.js dashboard",
+      "--kind",
+      "thread",
+      "--tag",
+      "followup",
+      "--json",
+    ]),
+    "followupDeliverable",
+  );
+  // 5. Item whose only matching later commit is a Revert
+  const revertedItem = parseOk(
+    mental(home, repo.root, [
+      "attention",
+      "--title",
+      "Fix payment webhook retry backoff",
+      "--kind",
+      "verify",
+      "--tag",
+      "webhook",
+      "--json",
+    ]),
+    "revertedItem",
+  );
+
+  // Commit adds src/metrics/chart.js and a Revert commit mentioning payment webhook retry backoff
+  mkdirSync(join(repo.root, "src", "metrics"), { recursive: true });
+  writeFileSync(join(repo.root, "src", "metrics", "chart.js"), "export const chart = 1;\n");
+  git(repo.root, ["add", "."], home);
+  git(repo.root, ["commit", "-m", "Revert \"fix: payment webhook retry backoff\""], home);
+
+  const triaged = parseOk(mental(home, repo.root, ["triage", "--json"]), "triage");
+  const proposed = new Set(triaged.data.proposals.map((p) => p.path));
+  for (const [label, item] of [
+    ["uncreated", uncreated],
+    ["partialPath", partialPath],
+    ["urlItem", urlItem],
+    ["followupDeliverable", followupDeliverable],
+    ["revertedItem", revertedItem],
+  ]) {
+    assert.equal(proposed.has(item.data.path), false, `${label} must NOT be proposed for closure`);
+  }
+});
+
+test("B7: cross-project list --project does not check current repo files; core.abbrev=10 & resolve invalidate triage cache", () => {
+  const home = tempHome("mental-b7-iso-cache-");
+  const repoA = initRepo(home, { name: "repo-a", origin: "git@github.com:acme/repo-a.git" });
+  const repoB = initRepo(home, { name: "repo-b", origin: "git@github.com:acme/repo-b.git" });
+
+  // Repo B has src/b.js and a cleanup item referencing it (still exists in Repo B!)
+  mkdirSync(join(repoB.root, "src"), { recursive: true });
+  writeFileSync(join(repoB.root, "src", "b.js"), "export const b = 1;\n");
+  git(repoB.root, ["add", "."], home);
+  git(repoB.root, ["commit", "-m", "add b.js"], home);
+  const bAtt = parseOk(
+    mental(home, repoB.root, [
+      "attention",
+      "--title",
+      "Remove src/b.js when migrated",
+      "--kind",
+      "verify",
+      "--tag",
+      "cleanup",
+      "--depends-on",
+      "file:src/b.js",
+      "--json",
+    ]),
+    "bAtt",
+  );
+  const bWhere = parseOk(mental(home, repoB.root, ["where", "--json"]), "bWhere");
+
+  // From Repo A (which has no src/b.js), list --project B must NOT flag Repo B's item
+  parseOk(mental(home, repoA.root, ["where", "--json"]), "aWhere");
+  const crossList = parseOk(
+    mental(home, repoA.root, ["list", "--project", bWhere.data.id, "--type", "Attention", "--json"]),
+    "crossList",
+  );
+  const row = crossList.data.items.find((i) => i.path === bAtt.data.path);
+  assert.ok(row, "Repo B attention item should be listed");
+  assert.equal(row.closureProposal, undefined, "cross-project list must not evaluate Repo B files against Repo A");
+
+  // Test core.abbrev=10 + cache invalidation upon resolving item in Repo B
+  git(repoB.root, ["config", "core.abbrev", "10"], home);
+  rmSync(join(repoB.root, "src", "b.js"));
+  git(repoB.root, ["add", "-A"], home);
+  git(repoB.root, ["commit", "-m", "remove src/b.js"], home);
+
+  parseOk(mental(home, repoB.root, ["triage", "--json"]), "triage B");
+  const hbBefore = parseOk(mental(home, repoB.root, ["heartbeat", "--json"]), "hb before resolve");
+  assert.equal(hbBefore.data.triage?.likelyDone, 1, "heartbeat should read likelyDone under core.abbrev=10");
+
+  // Resolving the item immediately invalidates likelyDone on the very next heartbeat
+  parseOk(mental(home, repoB.root, ["attention", "--path", bAtt.data.path, "--status", "resolved", "--json"]), "resolve bAtt");
+  const hbAfter = parseOk(mental(home, repoB.root, ["heartbeat", "--json"]), "hb after resolve");
+  assert.equal(hbAfter.data.triage?.likelyDone, undefined, "likelyDone must clear immediately after resolving item");
+});
+
+test("B8: journal-hop timestamps honor local timezone outside UTC (Asia/Tokyo and America/Los_Angeles)", () => {
+  const home = tempHome("mental-b8-tz-");
+  const repo = initRepo(home);
+  const seeded = parseOk(mental(home, repo.root, ["journal", "--title", "Seed", "--resume", "TZ test — open loops: none", "--json"]), "seed");
+  const root = seeded.data.root;
+
+  // Journal hop written at 10:00 local time on 2026-12-10
+  writeFileSync(
+    join(root, "journal/2026-12-10.md"),
+    stringifyFrontmatter(
+      { type: "Journal", title: "2026-12-10", timestamp: "2026-12-10T01:00:00Z" },
+      "## 10:00 — Finished migrating billing webhook retries\nCompleted migrating billing webhook retries and verified tests.\nResume: Done — open loops: none\n",
+    ),
+  );
+  // Item created at 10:30 Tokyo time (01:30Z) — AFTER the 10:00 Tokyo hop!
+  // Under the old UTC bug, 10:00Z > 01:30Z falsely matched the earlier hop.
+  const attPath = "attention/2026-12-10-billing-webhook-retries.md";
+  writeFileSync(
+    join(root, attPath),
+    stringifyFrontmatter(
+      { type: "Attention", title: "Migrate billing webhook retries", status: "open", kind: "verify", timestamp: "2026-12-10T01:30:00Z" },
+      "# Migrate billing webhook retries\n\nStill pending.\n",
+    ),
+  );
+
+  // In Asia/Tokyo (UTC+9): 10:00 local = 01:00Z < 01:30Z -> hop is BEFORE item -> MUST NOT propose closure
+  const tokyo = parseOk(mental(home, repo.root, ["triage", "--json"], { TZ: "Asia/Tokyo" }), "triage Tokyo");
+  assert.equal(
+    tokyo.data.proposals.some((p) => p.path === attPath),
+    false,
+    "earlier Tokyo journal hop must not propose closing a later item",
+  );
+
+  // Now create an item at 09:30 Los Angeles time (17:30Z) — BEFORE the 10:00 LA hop (18:00Z)!
+  // Under the old UTC bug, 10:00Z < 17:30Z missed the later hop.
+  const attLaPath = "attention/2026-12-10-la-billing-webhook-retries.md";
+  writeFileSync(
+    join(root, attLaPath),
+    stringifyFrontmatter(
+      { type: "Attention", title: "Migrate billing webhook retries", status: "open", kind: "verify", timestamp: "2026-12-10T17:30:00Z" },
+      "# Migrate billing webhook retries\n\nCreated before 10:00 LA hop.\n",
+    ),
+  );
+  const la = parseOk(mental(home, repo.root, ["triage", "--json"], { TZ: "America/Los_Angeles" }), "triage LA");
+  assert.equal(
+    la.data.proposals.some((p) => p.path === attLaPath),
+    true,
+    "later Los Angeles journal hop must propose closing an earlier item",
+  );
+});

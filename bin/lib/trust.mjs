@@ -298,6 +298,8 @@ const TRIAGE_FOLLOWUP_RE =
 const TRIAGE_MERGED_PR_FOLLOWUP_RE =
   /\b(?:pr|pull\s+request)\s*#?\d+\s+(?:merged|closed|landed)\b[^.\n]{0,120}\b(?:follow|next|later|add|build|track|monitor|remaining|still|need|todo|dashboard|panel|metric|alert|test|doc)/i;
 const TRIAGE_REPO_FILE_RE = /\b([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,8})\b/g;
+const TRIAGE_URL_RE = /\b(?:https?:\/\/|mailto:)[^\s)>'"`]+/gi;
+const DOMAIN_FIRST_SEG_RE = /^[A-Za-z0-9-]+\.[A-Za-z]{2,}$/;
 
 /**
  * Whether an attention item describes a follow-up to a merged PR or a later-sprint task.
@@ -369,8 +371,13 @@ export function extractAttentionTriageMeta(data, body) {
   /** @type {Set<string>} */
   const files = new Set();
   for (const dep of dependsOn) if (dep.startsWith("file:")) files.add(dep.slice(5));
-  for (const m of text.matchAll(TRIAGE_REPO_FILE_RE)) {
-    if (!/^(?:decisions|notes|attention|journal)\//.test(m[1])) files.add(m[1]);
+  const stripped = text.replace(TRIAGE_URL_RE, " ");
+  for (const m of stripped.matchAll(TRIAGE_REPO_FILE_RE)) {
+    const rel = m[1];
+    if (/^(?:decisions|notes|attention|journal)\//.test(rel)) continue;
+    const firstSeg = rel.split("/")[0] || "";
+    if (DOMAIN_FIRST_SEG_RE.test(firstSeg)) continue;
+    files.add(rel);
   }
   const explicitFiles = [...files].slice(0, 8);
   if (!followup && !asksCleanup && !asksCreate && !targetChanges.length && !explicitFiles.length) return null;

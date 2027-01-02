@@ -66,6 +66,7 @@ export function cmdList(args, io = {}) {
   const env = args.env ?? process.env;
   withBundleMeta({ home, env }, () => {
     const canTriage =
+      scope.scope === "current" &&
       scope.targets.length === 1 &&
       Boolean(resolved.data?.gitRoot) &&
       (!type || type === "Attention") &&

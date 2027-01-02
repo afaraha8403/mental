@@ -23,7 +23,7 @@ import { isFeatureOn } from "./config.mjs";
 import { failureItems } from "./failures.mjs";
 import { heartbeatTrack } from "./time.mjs";
 import { scanExpired, scanStale, STALE_DAYS_DEFAULT } from "./stale.mjs";
-import { readTriageCache } from "./triage.mjs";
+import { openAttentionFingerprint, readTriageCache } from "./triage.mjs";
 import { PERSONAL_LOCAL_ID, syncProblem } from "./pro-run.mjs";
 import { formatTeamLine, hookLine, teamSummary } from "./team-related.mjs";
 
@@ -270,7 +270,8 @@ function collectHeartbeatBody(args, where, git, root, { pingTrack, team, full })
       return !Number.isNaN(ms) && ms < cutoff30 ? n + 1 : n;
     }, 0);
     const shortHead = Array.isArray(git.recent) && git.recent[0] ? String(git.recent[0]).split(/\s+/)[0] : null;
-    const cachedTriage = readTriageCache({ root, home, env, gitHead: shortHead });
+    const openFingerprint = openAttentionFingerprint(attentionAll.map((a) => a.path));
+    const cachedTriage = readTriageCache({ root, home, env, gitHead: shortHead, openFingerprint });
     const likelyDone = cachedTriage?.likelyDone || 0;
     if (aged30 > 0 || likelyDone > 0) {
       data.triage = {

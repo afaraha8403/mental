@@ -122,6 +122,7 @@ export async function cmdTriage(args, io = {}) {
     home,
     env,
     gitHead: head,
+    openFingerprint: result.openFingerprint,
     summary: { likelyDone: allProposals.length, aged30: result.aged30Count },
   });
 

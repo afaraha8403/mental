@@ -27,10 +27,12 @@ export function runIdleMaintenance({ root, id, gitRoot = null, home, env }) {
       () => {
         const indexed = reindexBundle({ root, id, home, env, full: false });
         let triageSummary = { likelyDone: 0, aged30: 0, unlinkedSupersessions: 0 };
+        let openFingerprint = null;
         withBundleMeta({ home, env }, () => {
           primeGlance(root);
           const tri = triageAttention({ root, gitRoot, env, days: 30 });
           const sup = detectUnlinkedSupersessions(root);
+          openFingerprint = tri.openFingerprint;
           triageSummary = {
             likelyDone: tri.proposals.length,
             aged30: tri.aged30Count,
@@ -38,14 +40,14 @@ export function runIdleMaintenance({ root, id, gitRoot = null, home, env }) {
           };
         });
         const head = gitHead(gitRoot, { env });
-        writeTriageCache({ root, home, env, gitHead: head, summary: triageSummary });
+        writeTriageCache({ root, home, env, gitHead: head, openFingerprint, summary: triageSummary });
         return { skipped: false, indexed, triage: triageSummary };
       },
       { waitMs: 50, deniedMs: 50 },
     );
   } catch (err) {
     const code = /** @type {{ code?: string }} */ (err)?.code;
-    if (code === "EEXIST" || code === "EBUSY" || code === "EPERM" || /lock/i.test(String(err?.message || ""))) {
+    if (code === "lock" || code === "EEXIST" || code === "EBUSY") {
       return { skipped: true, reason: "busy", indexed: { ok: true, skipped: true } };
     }
     throw err;

@@ -6,6 +6,7 @@
  * commits, newer settled decisions, or confirming journal hops). Never closes items automatically,
  * and explicitly protects follow-ups to merged PRs and unrelated file edits from false closure.
  */
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeAtomic } from "./atomic.mjs";
@@ -13,6 +14,7 @@ import { findLiveSymbolValues } from "./evidence.mjs";
 import { pathKey } from "./file-stamp.mjs";
 import { canonicalPath, runGit } from "./git.mjs";
 import { looseTokens } from "./index.mjs";
+import { THRESHOLDS, choice, pick } from "./jev.mjs";
 import { redact } from "./jev-assist.mjs";
 import { primeBundleMeta, tryReadConcept } from "./meta-cache.mjs";
 import { listMarkdownRecursive, parseFrontmatter } from "./okf.mjs";
@@ -22,11 +24,30 @@ import { cacheMentalDir } from "./watermark.mjs";
 
 export { extractTargetChanges, isFollowupItem };
 
-const TRIAGE_CACHE_VERSION = 1;
+const TRIAGE_CACHE_VERSION = 2;
 const TRIAGE_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const MAX_FILE_BYTES = 262_144;
 const COMMIT_LOOKBACK = 150;
 const JOURNAL_LOOKBACK_DAYS = 10;
+
+const REVERT_SUBJECT_RE = /^Revert\b/i;
+const REVERT_BODY_RE = /^This reverts commit\b/m;
+
+/**
+ * Deterministic fingerprint of open attention paths for triage cache invalidation.
+ * @param {string[]} paths
+ * @returns {string}
+ */
+export function openAttentionFingerprint(paths) {
+  const sorted = paths.slice().sort().join("\n");
+  return createHash("sha1").update(sorted).digest("hex").slice(0, 12);
+}
+
+/** @param {string | null | undefined} head */
+function normShortHead(head) {
+  const s = String(head || "").trim();
+  return s ? s.slice(0, 7) : null;
+}
 
 const DONE_TITLE_RE = /^\s*(?:DONE|CLOSED|COMPLETED?|RESOLVED)\s*[:—-]/i;
 const COMPLETION_COMMIT_RE =
@@ -50,7 +71,7 @@ function topicTokens(text) {
  * Load recent git commits once per triage run (zero per-item git spawns).
  * @param {string | null | undefined} gitRoot
  * @param {NodeJS.ProcessEnv} [env]
- * @returns {Array<{ sha: string, shortSha: string, tsMs: number, subject: string, text: string, tokens: Set<string>, files: Set<string>, addedFiles: Set<string> }>}
+ * @returns {Array<{ sha: string, shortSha: string, tsMs: number, subject: string, text: string, isRevert: boolean, tokens: Set<string>, files: Set<string>, addedFiles: Set<string>, deletedFiles: Set<string> }>}
  */
 function loadRecentCommits(gitRoot, env) {
   if (!gitRoot) return [];
@@ -60,7 +81,7 @@ function loadRecentCommits(gitRoot, env) {
     { env, maxBuffer: 16 * 1024 * 1024 },
   );
   if (r.status !== 0 || !r.stdout) return [];
-  /** @type {Array<{ sha: string, shortSha: string, tsMs: number, subject: string, text: string, tokens: Set<string>, files: Set<string>, addedFiles: Set<string> }>} */
+  /** @type {Array<{ sha: string, shortSha: string, tsMs: number, subject: string, text: string, isRevert: boolean, tokens: Set<string>, files: Set<string>, addedFiles: Set<string>, deletedFiles: Set<string> }>} */
   const commits = [];
   for (const raw of r.stdout.split("\x1e")) {
     const chunk = raw.trim();
@@ -74,24 +95,29 @@ function loadRecentCommits(gitRoot, env) {
     const statusLines = (parts[4] || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     const files = new Set();
     const addedFiles = new Set();
+    const deletedFiles = new Set();
     for (const line of statusLines) {
       const cols = line.split(/\t+/);
       const code = cols[0] || "";
+      const firstPath = (cols[1] || "").replace(/\\/g, "/");
       const file = (cols[2] || cols[1] || "").replace(/\\/g, "/");
-      if (!file) continue;
-      files.add(file);
-      if (code.startsWith("A")) addedFiles.add(file);
+      if (file) files.add(file);
+      if (code.startsWith("A") && file) addedFiles.add(file);
+      if ((code.startsWith("D") || code.startsWith("R")) && firstPath) deletedFiles.add(firstPath);
     }
     const text = body ? `${subject}\n${body}` : subject;
+    const isRevert = REVERT_SUBJECT_RE.test(subject) || REVERT_BODY_RE.test(body);
     commits.push({
       sha,
       shortSha: sha.slice(0, 7),
       tsMs: Number.isFinite(tsSec) ? tsSec * 1000 : 0,
       subject,
       text,
+      isRevert,
       tokens: new Set(topicTokens(text)),
       files,
       addedFiles,
+      deletedFiles,
     });
   }
   return commits;
@@ -146,13 +172,20 @@ function loadRecentJournalHops(root) {
   /** @type {Array<{ path: string, title: string, tsMs: number, text: string, tokens: Set<string> }>} */
   const hops = [];
   for (const f of files) {
+    const dayMatch = f.match(/^(\d{4})-(\d{2})-(\d{2})\.md$/);
+    if (!dayMatch) continue;
     const rel = `journal/${f}`;
     const c = tryReadConcept(root, rel);
     if (!c?.hops?.length) continue;
-    const day = f.slice(0, 10);
+    const y = Number(dayMatch[1]);
+    const m = Number(dayMatch[2]);
+    const d = Number(dayMatch[3]);
     for (const h of c.hops) {
-      const iso = h.time ? `${day}T${h.time.padStart(5, "0")}:00Z` : `${day}T23:59:00Z`;
-      const tsMs = Date.parse(iso);
+      // Journal headings store local wall-clock HH:MM (matching bin/lib/delta.mjs).
+      const tm = h.time ? h.time.match(/^(\d{1,2}):(\d{2})/) : null;
+      const hh = tm ? Number(tm[1]) : 23;
+      const mm = tm ? Number(tm[2]) : 59;
+      const tsMs = new Date(y, m - 1, d, hh, mm, 0, 0).getTime();
       const text = `${h.title}\n${h.excerpt || ""}\n${h.resume || ""}`;
       if (!COMPLETION_COMMIT_RE.test(text)) continue;
       hops.push({
@@ -276,12 +309,21 @@ export function triageAttention({ root, gitRoot = null, env = process.env, days 
     }
 
     // 2. Cleanup/deletion item or explicit file dependency whose target file no longer exists
-    if (!hit && gitRoot && explicitFiles.length) {
+    if (!hit && !isFollowup && gitRoot && explicitFiles.length) {
       const asksCleanup = Boolean(tm?.asksCleanup);
+      const asksCreate = Boolean(tm?.asksCreate);
+      const headIdx = item.head ? (commitIndexBySha.get(item.head) ?? -1) : -1;
       for (const rel of explicitFiles) {
         const isExplicitDep = item.dependsOn.includes(`file:${rel}`);
         if (!existsSync(join(gitRoot, rel))) {
-          if (asksCleanup) {
+          const deletedAfter = commits.some((c, idx) => {
+            if (c.isRevert) return false;
+            const isAfter = headIdx >= 0 ? idx < headIdx : c.tsMs > item.tsMs - 60_000;
+            return isAfter && c.deletedFiles.has(rel);
+          });
+          // Prose-mentioned missing paths require confirmed deletion in git so not-yet-created files
+          // and partial paths never trigger a false cleanup closure.
+          if (asksCleanup && (deletedAfter || (isExplicitDep && !asksCreate))) {
             hit = {
               reason: "cleanup-file-removed",
               confidence: "high",
@@ -289,7 +331,7 @@ export function triageAttention({ root, gitRoot = null, env = process.env, days 
             };
             break;
           }
-          if (isExplicitDep && !isFollowup) {
+          if (isExplicitDep && !asksCreate) {
             hit = {
               reason: "target-removed",
               confidence: "high",
@@ -322,11 +364,12 @@ export function triageAttention({ root, gitRoot = null, env = process.env, days 
     }
 
     // 4. Deliverable file creation confirmed in a later commit
-    if (!hit && gitRoot && explicitFiles.length && Boolean(tm?.asksCreate)) {
+    if (!hit && !isFollowup && gitRoot && explicitFiles.length && Boolean(tm?.asksCreate)) {
       const headIdx = item.head ? (commitIndexBySha.get(item.head) ?? -1) : -1;
       for (const rel of explicitFiles) {
         if (!existsSync(join(gitRoot, rel))) continue;
         const added = commits.find((c, idx) => {
+          if (c.isRevert) return false;
           const isAfter = headIdx >= 0 ? idx < headIdx : c.tsMs > item.tsMs - 60_000;
           return isAfter && c.addedFiles.has(rel);
         });
@@ -341,11 +384,12 @@ export function triageAttention({ root, gitRoot = null, env = process.env, days 
       }
     }
 
-    // 5. Later commit message explicitly confirms completion (never just an unrelated file touch)
+    // 5. Later commit message explicitly confirms completion (never reverts or unrelated file touches)
     if (!hit && commits.length && titleToks.length >= 2) {
       const headIdx = item.head ? (commitIndexBySha.get(item.head) ?? -1) : -1;
       for (let idx = 0; idx < commits.length; idx++) {
         const c = commits[idx];
+        if (c.isRevert) continue;
         const isAfter = headIdx >= 0 ? idx < headIdx : c.tsMs > item.tsMs - 60_000;
         if (!isAfter) continue;
         if (!COMPLETION_COMMIT_RE.test(c.text)) continue;
@@ -455,6 +499,7 @@ export function triageAttention({ root, gitRoot = null, env = process.env, days 
   return {
     days,
     totalOpen: openItems.length,
+    openFingerprint: openAttentionFingerprint(openItems.map((i) => i.path)),
     aged30Count: openItems.filter((i) => i.ageDays >= 30).length,
     proposals,
     followups,
@@ -464,50 +509,87 @@ export function triageAttention({ root, gitRoot = null, env = process.env, days 
   };
 }
 
+const JEV_TRIAGE_CHOICES = {
+  done: "the recent git commits clearly show this item's work is already finished",
+  defer: "this aged item is low-priority backlog noise worth parking as later",
+  keep: "this item is still open work or a post-merge follow-up that should stay open",
+};
+
 /**
  * Optional Jev-assisted batch judgment for aged borderline items that had no deterministic local
- * completion signal. Proposes only; never auto-closes. Fails open on error or missing model.
+ * completion signal. Skips records marked `visibility: private`. Proposes only; never auto-closes.
+ * Fails open on error or missing model.
  * @param {{ jev: any, staleItems: Array<{ path: string, title: string, ageDays: number }>, root: string, gitRoot?: string | null, env?: NodeJS.ProcessEnv, limit?: number }} opts
  */
 export async function triageWithJev({ jev, staleItems, root, gitRoot = null, env = process.env, limit = 15 }) {
-  if (!jev || typeof jev.ask !== "function" || !staleItems.length) return [];
+  if (!jev || typeof jev.decide !== "function" || !staleItems.length) return [];
+  const clean = typeof jev.clean === "function" ? jev.clean : redact;
   const sample = staleItems.slice(0, limit);
   const recentCommits = loadRecentCommits(gitRoot, env)
+    .filter((c) => !c.isRevert)
     .slice(0, 25)
-    .map((c) => `${c.shortSha} ${redact(c.subject)}`)
-    .join("\n");
-  /** @type {Array<{ path: string, title: string, ageDays: number, reason: string, confidence: "medium", detail: string, suggestedOp: "resolve" | "defer", via: "jev" }>} */
-  const out = [];
+    .map((c) => `${c.shortSha} ${clean(c.subject)}`);
+
+  /** @type {Array<{ key: string, item: { path: string, title: string, ageDays: number }, payload: { title: string, ageDays: number, excerpt: string } }>} */
+  const eligible = [];
   for (const item of sample) {
-    let body = "";
+    let parsed;
     try {
-      body = parseFrontmatter(readFileSync(join(root, item.path), "utf8")).body.slice(0, 320);
+      parsed = parseFrontmatter(readFileSync(join(root, item.path), "utf8"));
     } catch {
       continue;
     }
-    const prompt =
-      `An open project backlog item is ${item.ageDays} days old.\n` +
-      `Title: ${redact(item.title)}\n` +
-      `Excerpt: ${redact(body)}\n` +
-      (recentCommits ? `Recent commits:\n${recentCommits}\n` : "") +
-      `Reply with one word: DONE (clearly completed by the commits), DEFER (old low-priority noise to park as later), or KEEP (still active work or a post-merge follow-up).`;
-    try {
-      const ans = await jev.ask({ prompt, choices: ["DONE", "DEFER", "KEEP"] });
-      const choice = String(ans?.choice || ans || "").trim().toUpperCase();
-      if (choice === "DONE" || choice === "DEFER") {
-        out.push({
-          path: item.path,
-          title: item.title,
-          ageDays: item.ageDays,
-          reason: choice === "DONE" ? "jev-likely-done" : "jev-defer",
-          confidence: "medium",
-          detail: choice === "DONE" ? "decision model flagged item as likely completed" : "decision model suggested parking aged item as later",
-          suggestedOp: choice === "DONE" ? "resolve" : "defer",
-          via: "jev",
-        });
-      }
-    } catch {
-      break;
+    // Never send private-visibility records to an external decision model.
+    if (String(parsed.data?.visibility || "").trim().toLowerCase() === "private") continue;
+    eligible.push({
+      key: `i${eligible.length}`,
+      item,
+      payload: {
+        title: clean(item.title),
+        ageDays: item.ageDays,
+        excerpt: clean(parsed.body || "").slice(0, 320),
+      },
+    });
+  }
+  if (!eligible.length) return [];
+
+  const state = {
+    recentCommits,
+    items: Object.fromEntries(eligible.map((e) => [e.key, e.payload])),
+  };
+  const questions = Object.fromEntries(
+    eligible.map((e) => [
+      e.key,
+      choice(
+        `Classify aged backlog item \`items.${e.key}\` against \`recentCommits\`. Never mark a post-merge follow-up as done unless a commit actually implements the follow-up.`,
+        JEV_TRIAGE_CHOICES,
+      ),
+    ]),
+  );
+
+  let r;
+  try {
+    r = await jev.decide(state, questions);
+  } catch {
+    return [];
+  }
+  if (!r || typeof r.answers !== "object" || !r.answers) return [];
+
+  /** @type {Array<{ path: string, title: string, ageDays: number, reason: string, confidence: "medium", detail: string, suggestedOp: "resolve" | "defer", via: "jev" }>} */
+  const out = [];
+  for (const e of eligible) {
+    const verdict = pick(r.answers[e.key], THRESHOLDS.pick);
+    if (verdict === "done" || verdict === "defer") {
+      out.push({
+        path: e.item.path,
+        title: e.item.title,
+        ageDays: e.item.ageDays,
+        reason: verdict === "done" ? "jev-likely-done" : "jev-defer",
+        confidence: "medium",
+        detail: verdict === "done" ? "decision model flagged item as likely completed" : "decision model suggested parking aged item as later",
+        suggestedOp: verdict === "done" ? "resolve" : "defer",
+        via: "jev",
+      });
     }
   }
   return out;
@@ -520,9 +602,9 @@ function triageCachePath(root, home, env) {
 
 /**
  * Persist a derived triage summary for fast heartbeat reads (Markdown remains source of truth).
- * @param {{ root: string, home: string | null, env?: NodeJS.ProcessEnv, gitHead?: string | null, summary: { likelyDone: number, aged30: number, unlinkedSupersessions?: number } }} opts
+ * @param {{ root: string, home: string | null, env?: NodeJS.ProcessEnv, gitHead?: string | null, openFingerprint?: string | null, summary: { likelyDone: number, aged30: number, unlinkedSupersessions?: number } }} opts
  */
-export function writeTriageCache({ root, home, env = process.env, gitHead = null, summary }) {
+export function writeTriageCache({ root, home, env = process.env, gitHead = null, openFingerprint = null, summary }) {
   if (!root || !home) return false;
   const file = triageCachePath(root, home, env);
   try {
@@ -531,7 +613,8 @@ export function writeTriageCache({ root, home, env = process.env, gitHead = null
       file,
       JSON.stringify({
         version: TRIAGE_CACHE_VERSION,
-        gitHead: gitHead || null,
+        gitHead: normShortHead(gitHead),
+        openFingerprint: openFingerprint || null,
         at: Date.now(),
         likelyDone: Number(summary.likelyDone) || 0,
         aged30: Number(summary.aged30) || 0,
@@ -546,17 +629,21 @@ export function writeTriageCache({ root, home, env = process.env, gitHead = null
 }
 
 /**
- * Read the cached triage summary if fresh and matching the current git HEAD. Returns null on miss.
- * @param {{ root: string, home: string | null, env?: NodeJS.ProcessEnv, gitHead?: string | null, nowMs?: number }} opts
+ * Read the cached triage summary if fresh and matching the current git HEAD and open attention set.
+ * Returns null on miss.
+ * @param {{ root: string, home: string | null, env?: NodeJS.ProcessEnv, gitHead?: string | null, openFingerprint?: string | null, nowMs?: number }} opts
  * @returns {{ likelyDone: number, aged30: number, unlinkedSupersessions?: number } | null}
  */
-export function readTriageCache({ root, home, env = process.env, gitHead = null, nowMs = Date.now() }) {
+export function readTriageCache({ root, home, env = process.env, gitHead = null, openFingerprint = null, nowMs = Date.now() }) {
   if (!root || !home) return null;
   const file = triageCachePath(root, home, env);
   try {
     const parsed = JSON.parse(readFileSync(file, "utf8"));
     if (parsed?.version !== TRIAGE_CACHE_VERSION) return null;
-    if (gitHead && parsed.gitHead && parsed.gitHead !== gitHead) return null;
+    const wantHead = normShortHead(gitHead);
+    const gotHead = normShortHead(parsed.gitHead);
+    if (wantHead && gotHead && gotHead !== wantHead) return null;
+    if (openFingerprint && parsed.openFingerprint !== openFingerprint) return null;
     if (!Number.isFinite(parsed.at) || nowMs - parsed.at > TRIAGE_CACHE_MAX_AGE_MS) return null;
     return {
       likelyDone: Number(parsed.likelyDone) || 0,
