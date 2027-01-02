@@ -276,11 +276,11 @@ test("helpers: sigTokens, queryVariants, applyLinks dedupe", () => {
   const abs = join(home, "n.md");
   writeFileSync(abs, "---\ntitle: N\n---\n\nBody.\n");
   const link = { path: "notes/a.md", title: "A" };
-  assert.equal(applyLinks(abs, [link]), 1);
-  assert.equal(applyLinks(abs, [link]), 0);
+  assert.equal(applyLinks(abs, "decisions/n.md", [link]), 1);
+  assert.equal(applyLinks(abs, "decisions/n.md", [link]), 0);
   assert.equal((readFileSync(abs, "utf8").match(/notes\/a\.md/g) || []).length, 1);
-  writeFileSync(abs, "---\ntitle: N\n---\n\nBody.\n\n## Related\n\n- [X](notes/x.md)\n\n## Other\n\ntext\n");
-  assert.equal(applyLinks(abs, [{ path: "notes/b.md", title: "B" }]), 1);
+  writeFileSync(abs, "---\ntitle: N\n---\n\nBody.\n\n## Related\n\n- [X](../notes/x.md)\n\n## Other\n\ntext\n");
+  assert.equal(applyLinks(abs, "decisions/n.md", [{ path: "notes/b.md", title: "B" }]), 1);
   const merged = readFileSync(abs, "utf8");
   assert.equal((merged.match(/## Related/g) || []).length, 1);
   assert.ok(merged.indexOf("notes/b.md") < merged.indexOf("## Other"));
@@ -319,7 +319,7 @@ test("search recovery, similar-to, show and relink with a mock Jev", async () =>
   }
 });
 
-test("retag: dry run writes nothing, --apply adds one tag, idempotent, jev-off and personal refused", async () => {
+test("retag: dry run writes nothing, --apply adds one tag, idempotent, --apply without a key and personal refused", async () => {
   const home = tempHome();
   const { root } = initRepo(home);
   seedBundle(home, root);
@@ -353,7 +353,7 @@ test("retag: dry run writes nothing, --apply adds one tag, idempotent, jev-off a
     mock.close();
   }
   setDecideConfig(home, { set: { provider: "typesafe", field: "key", value: null } });
-  assert.notEqual(mental(home, root, ["retag", "--json"]).status, 0, "no key refuses");
+  assert.equal(JSON.parse(mental(home, root, ["retag", "--apply", "--json"]).stdout).error.code, "jev-off", "--apply needs a key");
   withKey(home, "http://127.0.0.1:9/x");
   setDecideConfig(home, { personal: false });
   const personal = await mentalAsync(home, join(home, ".mental"), ["retag", "--json"]);
@@ -374,17 +374,17 @@ test("typed links: relation label written as a prefix and parsed as a normal lin
     parse(await mentalAsync(home, root, ["relink", "--apply", "--json", "notes/postgres-connection-pool-sizing.md"], env));
     const shown = parse(await mentalAsync(home, root, ["show", "--json", "notes/postgres-connection-pool-sizing.md"], env));
     const file = readFileSync(join(shown.data.root, "notes/postgres-connection-pool-sizing.md"), "utf8");
-    assert.match(file, /^- supersedes: \[.+\]\(notes\/.+\.md\)$/m);
+    assert.match(file, /^- supersedes: \[.+\]\(\.\/.+\.md\)$/m);
   } finally {
     mock.close();
   }
   const abs = join(home, "n.md");
   writeFileSync(abs, "---\ntitle: N\n---\n\nBody.\n");
-  assert.equal(applyLinks(abs, [{ path: "notes/a.md", title: "A", relation: "related" }, { path: "notes/b.md", title: "B", relation: "contradicts" }, { path: "notes/c.md", title: "C", relation: "bogus" }]), 3);
+  assert.equal(applyLinks(abs, "decisions/n.md", [{ path: "notes/a.md", title: "A", relation: "related" }, { path: "notes/b.md", title: "B", relation: "contradicts" }, { path: "notes/c.md", title: "C", relation: "bogus" }]), 3);
   const out = readFileSync(abs, "utf8");
-  assert.match(out, /^- \[A\]\(notes\/a\.md\)$/m);
-  assert.match(out, /^- contradicts: \[B\]\(notes\/b\.md\)$/m);
-  assert.match(out, /^- \[C\]\(notes\/c\.md\)$/m);
+  assert.match(out, /^- \[A\]\(\.\.\/notes\/a\.md\)$/m);
+  assert.match(out, /^- contradicts: \[B\]\(\.\.\/notes\/b\.md\)$/m);
+  assert.match(out, /^- \[C\]\(\.\.\/notes\/c\.md\)$/m);
 });
 
 test("applyTag edits only the tags line and refuses when tags exist", async () => {

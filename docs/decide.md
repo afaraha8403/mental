@@ -1,6 +1,6 @@
 # Add a decision model
 
-Mental works offline without an API key. With the key of an optional decision model, it can find records that a word search misses. It can also warn about near-duplicates and vague drafts, and propose links or tags.
+Mental works offline without an API key. With the key of an optional decision model, it can find records that a word search misses. It can also find near-duplicates that have different titles, warn about vague drafts, and propose links or tags on its own.
 
 ## What gets better with a key
 
@@ -27,7 +27,7 @@ no exact hits; 1 related via jev (broad read of recent files):
 [Decision] Use idempotency keys for payments (decisions/2026-12-26-use-idempotency-keys-for-payments.md)
 ```
 
-If the provider times out or you reach your budget, daily commands still work without model suggestions. Three commands require a key: `mental relink`, `mental retag`, and `mental extract`.
+If the provider times out or you reach your budget, daily commands still work without model suggestions. `mental relink`, `mental retag` and `mental extract` also work without a key: they list candidates and [your agent judges them](agents.md#let-your-agent-judge). Only their `--apply` flag needs a key.
 
 ## Add a key and pick a provider
 
@@ -95,6 +95,8 @@ Built-in limits apply to every provider:
 - `${XDG_CACHE_HOME:-~/.cache}/mental/jev-usage.json` keeps the last 30 days with usage. It stores counts and the model name, not record text.
 
 ## What Mental sends to the provider
+
+Without a key, or with `--plan`, `relink`, `retag`, `extract`, and `distill` send nothing: they print a plan for your agent.
 
 Mental does not scan your source code for the model. Text you put in records, queries, or files passed to `extract` can reach the provider.
 

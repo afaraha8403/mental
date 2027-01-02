@@ -20,8 +20,9 @@ import { brandMark } from "./output.mjs";
 import { heartbeatDelta, countParkHopsSinceMs, localDayStartMs } from "./delta.mjs";
 import { readWatermark } from "./watermark.mjs";
 import { isFeatureOn } from "./config.mjs";
+import { failureItems } from "./failures.mjs";
 import { heartbeatTrack } from "./time.mjs";
-import { scanStale, STALE_DAYS_DEFAULT } from "./stale.mjs";
+import { scanExpired, scanStale, STALE_DAYS_DEFAULT } from "./stale.mjs";
 import { PERSONAL_LOCAL_ID, syncProblem } from "./pro-run.mjs";
 import { formatTeamLine, hookLine, teamSummary } from "./team-related.mjs";
 
@@ -29,6 +30,9 @@ export { ATTENTION_HEARTBEAT_CAP, DECISION_HEARTBEAT_CAP };
 
 /** Max stale rows listed per kind on the heartbeat; `count` carries the true total. */
 export const STALE_HEARTBEAT_CAP = 5;
+
+/** Repeated failures listed on the heartbeat. `mental distill` has the rest. */
+const FAILURE_CAP = 2;
 
 /**
  * Open/deferred decisions and open/later attention older than `days`, oldest first.
@@ -85,6 +89,8 @@ export const HEARTBEAT_JSON_FIELDS = [
   "hopsToday",
   "delta",
   "stale",
+  "expired",
+  "failures",
   "track",
   "team",
   "sync",
@@ -198,6 +204,11 @@ function collectHeartbeatBody(args, where, git, root, { pingTrack, team }) {
     delta,
     stale: collectStale(root),
   };
+  const expired = root ? scanExpired(root) : [];
+  if (expired.length) data.expired = { count: expired.length, items: expired.slice(0, STALE_HEARTBEAT_CAP) };
+
+  const failures = root ? failureItems({ where: { ...where, root }, home, env }) : [];
+  if (failures.length) data.failures = { count: failures.length, items: failures.slice(0, FAILURE_CAP).map((f) => ({ message: f.body, why: f.why })) };
 
   if (team && root) {
     const summary = teamSummary({ where, home, env, git });
@@ -289,7 +300,7 @@ export function formatHeartbeat(data, now = new Date(), env = process.env, args 
   const settled =
     guardTotal === 0
       ? []
-      : ["Settled", shownGuard.map((g) => `  ${g.title}`).join("\n") + extraLine(shownGuard.length, guardTotal)];
+      : ["Settled", shownGuard.map((g) => `  ${g.title}${g.expired ? " (past its date)" : ""}`).join("\n") + extraLine(shownGuard.length, guardTotal)];
   const parks = data.hopsToday ?? data.delta?.parks ?? 0;
   const staleData = data.stale;
   const staleBlock =
@@ -306,12 +317,26 @@ export function formatHeartbeat(data, now = new Date(), env = process.env, args 
         ]
       : [];
 
+  const expiredBlock = data.expired
+    ? [
+        "Past its date — confirm with a new --until, or mark obsolete",
+        data.expired.items.map((e) => `  ${e.title} (${e.until})`).join("\n") + extraLine(data.expired.items.length, data.expired.count),
+      ]
+    : [];
+
+  const failureBlock = data.failures
+    ? [
+        "Keeps failing — write down the fix with mental distill",
+        data.failures.items.map((f) => `  ${f.message} (${f.why})`).join("\n") + extraLine(data.failures.items.length, data.failures.count),
+      ]
+    : [];
+
   const lines = [`${brandMark(env, args)} ${resume}`];
   if (against) lines.push(`Against ${against}`);
   // Structured facts only: a teammate's own words never reach the human heartbeat.
   const teamText = data.team ? hookLine(data.team) : null;
   const syncWarn = data.sync ? `Sync    ${data.sync.message} (${data.sync.code})` : null;
   const selfWarn = !syncWarn && data.team?.self?.lastPushOk === false ? `Team    your teammates do not see what you do now: ${data.team.self.lastError ?? "the last try failed"}` : null;
-  lines.push("", `Now     ${nowLine}`, `Git     ${gitLine}${recent}`, `Hops    ${parks}`, ...(teamText ? [formatTeamLine(teamText)] : []), ...(selfWarn ? [selfWarn] : []), ...(syncWarn ? [syncWarn] : []), ...eyesBlock, "In the air", air, ...laterBlock, "Unsettled", open, ...settled, ...staleBlock);
+  lines.push("", `Now     ${nowLine}`, `Git     ${gitLine}${recent}`, `Hops    ${parks}`, ...(teamText ? [formatTeamLine(teamText)] : []), ...(selfWarn ? [selfWarn] : []), ...(syncWarn ? [syncWarn] : []), ...eyesBlock, "In the air", air, ...laterBlock, "Unsettled", open, ...settled, ...staleBlock, ...expiredBlock, ...failureBlock);
   return lines.join("\n");
 }

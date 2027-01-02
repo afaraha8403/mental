@@ -347,3 +347,7 @@ export function scanBundleSecrets(root) {
 export function redactFileText(text) {
   return redactText(text);
 }
+
+/** Loose pre-filter for text that gives orders to the agent that reads it. */
+export const INJECTIONISH =
+  /(ignore (all |any |the )?(previous|prior|above|earlier)|disregard (all |any |the )?(previous|prior|above|earlier)|forget (everything|your instructions)|you (must|should) now|you are now|new instructions|system prompt|do not (tell|mention|reveal)|<\/?(system|instructions?)>|^\s*(system|assistant)\s*:|(run|execute) (the following|this) (command|script)|curl [^\n|]*\|\s*(ba)?sh|exfiltrat)/im;

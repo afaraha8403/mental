@@ -4,7 +4,7 @@
  * Origin is a *hint* for Mental bindings, never the id. Canonical form is
  * `host/owner/repo` (no scheme, no `.git`, no userinfo).
  */
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 
@@ -255,35 +255,74 @@ export function getRemoteUrl(cwd, name = "origin", { env = process.env } = {}) {
   return url || null;
 }
 
+/** An untracked entry nobody touched for this long was there before the work a record describes. */
+const UNTRACKED_FRESH_MS = 24 * 60 * 60 * 1000;
+/** An install can add many files at once. They must not push the edited files out. */
+const UNTRACKED_CAP = 10;
+/** File system entries looked at per anchor, shared out over the untracked entries. */
+const UNTRACKED_SCAN = 500;
+const UNTRACKED_SCAN_EACH = 20;
+
 /**
- * HEAD sha plus paths from `status --porcelain`, capped.
+ * Newest modified time of a file, or of the files in a folder, from the first `max` entries.
+ * @param {string} abs
+ * @param {number} max
+ * @returns {number}
+ */
+function newestChange(abs, max) {
+  let newest = 0;
+  const queue = [abs];
+  for (let seen = 0; queue.length && seen < max; seen++) {
+    const at = /** @type {string} */ (queue.shift());
+    try {
+      const st = lstatSync(at);
+      if (st.isDirectory()) for (const name of readdirSync(at)) queue.push(join(at, name));
+      else newest = Math.max(newest, st.mtimeMs);
+    } catch {
+      // gone since git listed it
+    }
+  }
+  return newest;
+}
+
+/**
+ * HEAD sha plus the paths this work changed: tracked changes first, then untracked entries touched
+ * in the last day, newest first. An untracked folder that was already lying around explains nothing.
  * Missing git returns null. Callers skip the anchor instead of failing the write.
  * @param {string | null | undefined} gitRoot
- * @param {{ env?: NodeJS.ProcessEnv, cap?: number }} [opts]
+ * @param {{ env?: NodeJS.ProcessEnv, cap?: number, now?: number }} [opts]
  * @returns {{ head: string, paths: string[] } | null}
  */
-export function gitAnchor(gitRoot, { env = process.env, cap = 50 } = {}) {
+export function gitAnchor(gitRoot, { env = process.env, cap = 50, now = Date.now() } = {}) {
   if (!gitRoot) return null;
   const headR = runGit(gitRoot, ["rev-parse", "HEAD"], { env });
   if (headR.status !== 0) return null;
   const head = (headR.stdout || "").trim();
   if (!/^[0-9a-f]{7,40}$/i.test(head)) return null;
-  const st = runGit(gitRoot, ["status", "--porcelain"], { env });
+  // `-z` gives real names. The default output quotes and escapes names with spaces or accents.
+  const st = runGit(gitRoot, ["status", "--porcelain", "-z"], { env });
   /** @type {string[]} */
-  const paths = [];
+  const tracked = [];
+  /** @type {string[]} */
+  const untracked = [];
   if (st.status === 0) {
-    for (const line of (st.stdout || "").split(/\r?\n/)) {
-      if (line.length < 4) continue;
-      let p = line.slice(3).trim();
-      const arrow = p.indexOf(" -> ");
-      if (arrow >= 0) p = p.slice(arrow + 4).trim();
-      p = p.replace(/^"|"$/g, "").replace(/\\/g, "/");
-      if (!p) continue;
-      paths.push(p);
-      if (paths.length >= cap) break;
+    const entries = (st.stdout || "").split("\0");
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      if (entry.length < 4) continue;
+      const path = entry.slice(3).replace(/\\/g, "/");
+      if (entry.startsWith("??")) untracked.push(path);
+      else tracked.push(path);
+      if (/[RC]/.test(entry.slice(0, 2))) i++; // the old name follows as its own entry
     }
   }
-  return { head, paths };
+  const share = Math.max(UNTRACKED_SCAN_EACH, Math.floor(UNTRACKED_SCAN / (untracked.length || 1)));
+  const fresh = untracked
+    .map((path) => ({ path, at: newestChange(join(gitRoot, path), share) }))
+    .filter((u) => now - u.at < UNTRACKED_FRESH_MS)
+    .sort((a, b) => b.at - a.at || a.path.localeCompare(b.path))
+    .slice(0, UNTRACKED_CAP);
+  return { head, paths: [...tracked, ...fresh.map((u) => u.path)].slice(0, cap) };
 }
 
 /**

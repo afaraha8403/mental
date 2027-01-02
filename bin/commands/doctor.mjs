@@ -22,11 +22,11 @@ import { doctorNextAction, formatDoctorNextLine } from "../lib/doctor-next.mjs";
 import { CMD, VERSION } from "../lib/pkg.mjs";
 import { isOptedInLocal } from "../lib/import-legacy.mjs";
 import { findGitRoot } from "../lib/git.mjs";
-import { indexPath, listConcepts, refreshIndex } from "../lib/index.mjs";
+import { indexPath, listConcepts, refreshIndex, repairLinks } from "../lib/index.mjs";
 import { checkForUpdate, cmpSemver, updateHint } from "../lib/update.mjs";
 import { hostPluginChecks } from "../lib/host-plugins.mjs";
 import { DECISION_HEARTBEAT_CAP, listOpenDecisions, ensureSkeleton, latestJournalHandoff, localDate } from "../lib/okf.mjs";
-import { parseDays, scanStale } from "../lib/stale.mjs";
+import { parseDays, scanExpired, scanStale } from "../lib/stale.mjs";
 import { getJev } from "../lib/jev.mjs";
 import { deepChecks } from "../lib/doctor-deep.mjs";
 import { repairHistory, summarizeRepair, DEFAULT_REPAIR_FILES, MAX_REPAIR_FILES } from "../lib/doctor-repair.mjs";
@@ -107,6 +107,28 @@ function applySafeDoctorFixes({ home, cwd, env, extraDirs }) {
     legacyRemoved: legacy.removed,
     project: false,
   };
+}
+
+/**
+ * Links that Mental 0.17 and older wrote as `notes/x.md`, which only Mental itself can open.
+ * Journals are history, so they are never edited.
+ * @param {string} root
+ * @param {{ fix?: boolean }} [opts]
+ * @returns {{ links: number, files: string[] }} what was found, or repaired with `fix`
+ */
+function oldLinks(root, { fix = false } = {}) {
+  /** @type {string[]} */
+  const files = [];
+  let links = 0;
+  for (const c of listConcepts(root)) {
+    if (c.type === "Journal") continue;
+    const r = repairLinks(c.path, readFileSync(c.abs, "utf8"), (path) => existsSync(join(root, path)));
+    if (!r.count) continue;
+    if (fix) writeAtomic(c.abs, r.text);
+    links += r.count;
+    files.push(c.path);
+  }
+  return { links, files };
 }
 
 /**
@@ -349,6 +371,18 @@ export async function cmdDoctor(args, io = {}) {
           "stale-decision",
           false,
           `${stale.decisions.length} open/deferred decision(s) older than ${days}d (${sample})`,
+          "warn",
+        ),
+      );
+    }
+    const expired = scanExpired(resolved.data.root);
+    if (expired.length) {
+      const sample = expired.slice(0, 3).map((e) => `${e.title}, ${e.until}`).join("; ");
+      checks.push(
+        check(
+          "expired",
+          false,
+          `${expired.length} note(s) or decision(s) past their own date (${sample}). Still true: \`${CMD} confirm <path> --until <day|none>\`. Over: \`${CMD} obsolete <path>\`.`,
           "warn",
         ),
       );
@@ -615,6 +649,24 @@ export async function cmdDoctor(args, io = {}) {
           ? `${secrets.length} file(s) match a credential shape (${[...new Set(secrets.flatMap((s) => s.kinds))].join(", ")})`
           : "no credential shapes in the bundle",
         secrets.length ? "warn" : "info",
+      ),
+    );
+    const repaired = fix ? oldLinks(resolved.data.root, { fix: true }) : null;
+    if (fix && repaired?.links) {
+      fix.applied.push("links");
+      refreshIndex(resolved.data, home, env);
+    }
+    const old = repaired ? { links: 0, files: [] } : oldLinks(resolved.data.root);
+    checks.push(
+      check(
+        "links",
+        old.links === 0,
+        old.links
+          ? `${old.links} link(s) in ${old.files.length} file(s) open only inside Mental. \`${CMD} doctor --fix\` rewrites them for any Markdown viewer.`
+          : repaired?.links
+            ? `rewrote ${repaired.links} link(s) in ${repaired.files.length} file(s) for any Markdown viewer`
+            : "links between records open in any Markdown viewer",
+        old.links ? "warn" : "info",
       ),
     );
     const trailerOn = Boolean(home && resolved.data.id && isFeatureOn(home, "trailer", resolved.data.id));

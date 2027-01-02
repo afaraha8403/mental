@@ -703,3 +703,28 @@ test("a server tombstone for a locally changed (held-back) file keeps the file, 
     await fake.close();
   }
 });
+
+test("records with titles in another script, a date and a confirmation keep all of it on both devices", async () => {
+  const fake = await startFakeProServer();
+  try {
+    const a = await conceptDevice(fake);
+    const b = await conceptDevice(fake);
+    const data = async (d, ...args) => {
+      const r = await d.run([...args, "--json"]);
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      return envelope(r).data;
+    };
+    const first = await data(a, "note", "--title", "日本語", "--body", "one", "--tag", "dev", "--until", "2099-01-31");
+    await data(a, "confirm", first.path, "--by", "Seán O'Brien");
+    await data(b, "note", "--title", "Redis の設定", "--body", "two", "--tag", "dev");
+    await data(a, "note", "--title", "Redis のメモ", "--body", "three", "--tag", "dev");
+    for (const d of [a, b, a]) assert.equal((await d.sync()).data.records.conflicts, 0);
+    assert.deepEqual(b.tree(), a.tree());
+    const { items } = await data(b, "list", "--type", "Note");
+    assert.deepEqual(items.map((i) => i.title).sort(), ["Redis のメモ", "Redis の設定", "日本語"]);
+    const got = items.find((i) => i.path === first.path);
+    assert.deepEqual([got.until, got.trust], ["2099-01-31", "confirmed"]);
+  } finally {
+    await fake.close();
+  }
+});

@@ -18,6 +18,7 @@ import { refreshIndex } from "../lib/index.mjs";
 import { printResult, kindLine, EXIT_USAGE } from "../lib/output.mjs";
 import { VIA_USAGE, VIA_HINT, viaFromFlags } from "../lib/via.mjs";
 import { writeExtras } from "../lib/write-meta.mjs";
+import { parseUntil } from "../lib/trust.mjs";
 
 function flagString(flags, key) {
   return typeof flags?.[key] === "string" ? flags[key] : null;
@@ -51,6 +52,11 @@ export function cmdDecide(args, io = {}) {
     return EXIT_USAGE;
   }
 
+  const until = parseUntil(args.flags?.until);
+  if (!until.ok) {
+    printResult(stdout, args, false, undefined, { code: "usage", message: until.message });
+    return EXIT_USAGE;
+  }
   const resolved = resolveWriteBundle(args);
   if (!resolved.ok) {
     printResult(stdout, args, false, undefined, resolved.error);
@@ -104,6 +110,7 @@ export function cmdDecide(args, io = {}) {
     return EXIT_USAGE;
   }
   const meta = {
+    staleAfter: until.staleAfter,
     noRedact: extra.noRedact,
     visibility: extra.visibility,
     gitRoot: resolved.data.gitRoot,

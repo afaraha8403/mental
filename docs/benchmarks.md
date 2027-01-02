@@ -62,6 +62,21 @@ npm run bench
 
 `npm run bench` runs `scripts/bench.mjs`. It creates an isolated git repository under a temporary `HOME`, seeds continuity records plus N notes, and reports p50 and p95. It never writes into your real `~/.mental`.
 
+## Does a fresh agent answer better with Mental?
+
+`npm run eval:agent` asks new Claude Code sessions 8 questions about an invented photo shop: 7 that its records answer, and 1 that nothing answers. One group has Mental and the records. The other group has only the repository. The repository still contains an old email script that a later decision replaced.
+
+Result on 28 December 2026 with Claude Haiku 5.5, 3 sessions for each question:
+
+| Group | Right | Said "not recorded" | Wrong | Time per question | Total cost |
+| --- | --- | --- | --- | --- | --- |
+| Without Mental | 3 of 24 | 20 | 1 | 3.5 s | $0.026 |
+| With Mental | 24 of 24 | 0 | 0 | 5.2 s | $0.070 |
+
+The 3 right answers without Mental are the question that nothing answers. An earlier run with the older rule text got 13 of 16 with Mental. In the 3 misses the agent did not search, so the rule now tells it to search before it answers.
+
+This is a small test on short, clear records. The questions are ones that the records can answer, so it shows that agents find and use records. It does not show how much time Mental saves in a real project. The script needs a signed-in `claude` command and uses tokens on your account.
+
 ## How we measure
 
 - **CLI rows** call `spawnSync(process.execPath, ["bin/cli.mjs", …])`, the same way people and shell-using agents run Mental.

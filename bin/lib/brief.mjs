@@ -172,7 +172,7 @@ export async function buildBrief({ root, hb, jev, hops = DEFAULT_HOPS, find = ""
     inTheAir: airV,
     later: laterV,
     openDecisions: decV,
-    guardrails: guardrails.slice(0, CAPS.guardrails).map((g) => ({ path: g.path, title: g.title })),
+    guardrails: guardrails.slice(0, CAPS.guardrails).map((g) => ({ path: g.path, title: g.title, ...(g.expired ? { expired: true, until: g.until } : {}) })),
     guardrailCount: guardrails.length,
     hops: trail,
     ranked,
@@ -205,7 +205,7 @@ export function formatBrief(d, when) {
   block("In the air", d.inTheAir, res);
   block("Later", d.later, res);
   block("Unsettled decisions", d.openDecisions, (x) => `${x.title} (${x.path})`);
-  if (d.guardrailCount) L.push("", `Guardrails: ${d.guardrails.map((g) => g.title).join("; ")}${d.guardrailCount > d.guardrails.length ? ` (+${d.guardrailCount - d.guardrails.length} more)` : ""}`);
+  if (d.guardrailCount) L.push("", `Guardrails: ${d.guardrails.map((g) => `${g.title}${g.expired ? " (past its date)" : ""}`).join("; ")}${d.guardrailCount > d.guardrails.length ? ` (+${d.guardrailCount - d.guardrails.length} more)` : ""}`);
   if (d.hops.length > 1 || (d.hops.length === 1 && !d.lastHop)) {
     L.push("", "Recent hops");
     for (const h of d.hops) L.push(`  - ${when({ date: h.date, time: h.time }) || h.date}  ${h.title}${h.via ? ` [${h.via}]` : ""}${h.kind === "park" ? " (park)" : ""}: ${h.resume}${h.against ? ` (against ${h.against})` : ""}`);

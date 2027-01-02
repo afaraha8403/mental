@@ -70,15 +70,44 @@ Mental's skill splits routine continuity from changes that affect settings, repo
 
 | Done without asking | Needs your yes first |
 | --- | --- |
-| Read state (`where`, `heartbeat`, `brief`, `search`, `list`, `show`, `why`) | Turn on optional features (`hooks`, `mcp`, `track`, `trailer`) |
+| Read state (`where`, `heartbeat`, `brief`, `search`, `list`, `show`, `why`) | Turn on optional features (`hooks`, `mcp`, `track`, `trailer`, `failures`) |
 | Write routine records (`park`, `journal`, `handoff`, `attention`, `decide`, `note`) | Add repository files (`mental install --project`) |
 | Repair missing home files or git ignores once per session (`mental doctor --fix`) | Start using Mental Pro (`login`, `sync`, `team share`) |
-| Continue your coding task if `mental` fails | Apply model repairs (`doctor --apply`) or delete data |
+| Continue your coding task if `mental` fails | Apply plans or model repairs (`apply`, `doctor --apply`) or delete data |
+| | Mark a record as checked by a person (`confirm`) |
 
 `mental doctor --fix` can also redact saved records. The skill allows `supersede` or `obsolete` when you ask or the evidence is clear.
 
 > [!NOTE]
 > Agents never set [decision-model](glossary.md#decision-model) API keys. Run `mental option decide` yourself in a terminal when you want to add or change a key.
+
+## Let your agent judge
+
+Some upkeep needs judgement: which records belong together, which topic a record has, which sentence of a meeting matters. Your agent can judge that, so these commands work without a decision-model key. Mental lists the candidates, the agent decides, and Mental writes only what the agent approved.
+
+```bash
+mental retag --json > plan.json
+```
+
+The agent opens `plan.json`, reads the excerpts, corrects the items and sets `"approved": true` on the right ones. It then runs:
+
+```bash
+mental apply plan.json --via claude-code
+```
+
+```text
+applied  tag    notes/dev-server-port.md
+1 applied, 0 skipped, 0 rejected, 3 left without a decision
+```
+
+| Command | What the plan lists |
+| --- | --- |
+| [`mental relink`](cli/lookup.md#relink) | Pairs of records that may belong together |
+| [`mental retag`](cli/lookup.md#retag) | Records without a topic tag |
+| [`mental extract`](cli/lookup.md#extract) | Sentences of a meeting transcript or a text file |
+| [`mental distill`](cli/write.md#distill) | Lasting facts in journal entries and closed attention items |
+
+A plan writes nothing. Each item starts as not approved. If a record changes after the plan was made, `mental apply` skips that item and says so. An item marked `"rejected": true` does not come back.
 
 ## Read the receipt, then check the real files
 

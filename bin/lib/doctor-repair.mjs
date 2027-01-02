@@ -172,7 +172,7 @@ export async function repairHistory({ jev, home, env = process.env, root, apply 
           out.stale.applied++;
         }
       }
-      if (apply && links.length) applied = applyLinks(c.abs, links);
+      if (apply && links.length) applied = applyLinks(c.abs, c.path, links);
       if (links.length || applied) {
         out.links.results.push({ path: c.path, title: c.title, proposed: links, applied });
         out.links.applied += applied;

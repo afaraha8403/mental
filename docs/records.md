@@ -141,6 +141,37 @@ notes/the-payment-sandbox-needs-tls-1-2.md is now obsolete (kept on disk; hidden
 
 Journals and attention items cannot be superseded or marked obsolete.
 
+Other records and documents can still repeat what the old record said. Find them with `mental correct` and the path of the new record:
+
+```bash
+mental correct notes/the-payment-sandbox-supports-tls-1-3.md --was "TLS 1.2"
+```
+
+It lists each line that still says the old thing, in current records and in the Markdown and text files that git tracks. It changes nothing, and it leaves journals, retired records and changelogs alone. See [`mental correct`](cli/write.md#correct).
+
+## How far you can trust a record
+
+An agent writes most records, and some facts hold only for a while. Two marks on a decision or note show how far you can rely on it.
+
+**A person checked it.** When you have read a record and it is right, say so to your agent, or run:
+
+```bash
+mental confirm notes/dev-server-port.md --by Sam
+```
+
+`mental show`, `search` and `list` then say `confirmed by a person`. If the title or text changes later, they say `edited since a person confirmed it` instead. Agents must not confirm a record on their own.
+
+**It holds until a day.** Give a freeze, a workaround or a temporary limit its last day:
+
+```bash
+mental decide --title "Freeze the public API" --body "Partners test this month." \
+  --status decided --tag api --until 2027-03-31
+```
+
+After that day, `heartbeat`, `brief`, `search`, `list`, `show` and `doctor` say that the record is past its date. Mental does not hide or change it. If it still holds, run `mental confirm <file> --until <new day>`, or `--until none` to take the date away. If it is over, run `mental obsolete <file>`.
+
+Both marks use fields of the [Open Knowledge Format](files.md), `verified` and `stale_after`, so other tools that read this format understand them too.
+
 ## Move or delete a record
 
 ### Move a record to another project
@@ -214,7 +245,9 @@ Pass `--no-redact` only when a harmless string triggers a false positive. Mental
 
 ### Titles with accents or non-Latin letters
 
-Mental builds a slug of up to 60 characters from ASCII letters, digits and hyphens. A title with no ASCII letters or digits becomes `untitled`. Two notes with that slug collide even on different days. Pass a distinct `--slug` when creating the second record.
+File names use only ASCII letters, digits and hyphens, so they work on every system. Accents are dropped: `Café crème` becomes `cafe-creme`. A title in another script gets a short code at the end, such as `untitled-77710aed.md` or `redis-e5960eac.md`, so two of them never collide. The record keeps the full title, and `mental search` finds it by its own words. Pass `--slug` for a readable name.
+
+The same code is added when two long titles have the same first 60 characters.
 
 ### Keeping a record out of team sync
 

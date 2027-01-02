@@ -96,6 +96,7 @@ mental park --resume <text>
 | `--against <value>` | Repo-relative plan path (no ..) |
 | `--via <value>` | Short client token (cursor, claude-code, copilot, codex, opencode, antigravity, mcp, cli). Not a session id. |
 | `--ref <value>` | Link to the full session (https URL or repo-relative path). Repeatable. Never fetched. |
+| `--about <value>` | Repo path this record explains, for `mental why`. Repeatable. Replaces the guess from changed files. |
 | `--no-redact` | Store text as given. Logged on the result. Default redacts obvious credentials locally. |
 <!-- /cli -->
 
@@ -147,6 +148,7 @@ mental handoff --title <text> --resume <text>
 | `--against <value>` | Repo-relative plan path (no ..) |
 | `--via <value>` | Short client token (cursor, claude-code, copilot, codex, opencode, antigravity, mcp, cli). Not a session id. |
 | `--ref <value>` | Link to the full session (https URL or repo-relative path). Repeatable. Never fetched. |
+| `--about <value>` | Repo path this record explains, for `mental why`. Repeatable. Replaces the guess from changed files. |
 | `--no-redact` | Store text as given. Logged on the result. Default redacts obvious credentials locally. |
 | `--share <value>` | After the handoff, pack this one project (never personal or hours) into a directory outside the worktree |
 | `--since <value>` | With `--share`: include journal days on or after YYYY-MM-DD |
@@ -203,6 +205,8 @@ mental decide --title <text>
 | `--project <value>` | File into another project's bundle instead of the active one (id, id prefix, or name from bindings) |
 | `--via <value>` | Short client token (cursor, claude-code, copilot, codex, opencode, antigravity, mcp, cli). Not a session id. |
 | `--ref <value>` | Link to the full session (https URL or repo-relative path). Repeatable. Never fetched. |
+| `--until <value>` | Last day this holds (YYYY-MM-DD), for a freeze or a workaround. After it Mental says so. `none` takes the date away |
+| `--about <value>` | Repo path this record explains, for `mental why`. Repeatable. Replaces the guess from changed files. |
 | `--no-redact` | Store text as given. Logged on the result. Default redacts obvious credentials locally. |
 | `--private` | Write visibility: private, so this record never goes to teammates through Mental Pro |
 <!-- /cli -->
@@ -250,6 +254,7 @@ mental attention --title <text> --kind <kind>
 | `--against <value>` | Repo-relative plan path (no ..) |
 | `--via <value>` | Short client token (cursor, claude-code, copilot, codex, opencode, antigravity, mcp, cli). Not a session id. |
 | `--ref <value>` | Link to the full session (https URL or repo-relative path). Repeatable. Never fetched. |
+| `--about <value>` | Repo path this record explains, for `mental why`. Repeatable. Replaces the guess from changed files. |
 | `--no-redact` | Store text as given. Logged on the result. Default redacts obvious credentials locally. |
 | `--private` | Write visibility: private, so this record never goes to teammates through Mental Pro |
 <!-- /cli -->

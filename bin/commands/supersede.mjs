@@ -60,11 +60,12 @@ function run(status) {
       return 1;
     }
     const indexed = r.changed ? refreshIndex(resolved.data, home, env) : undefined;
-    printResult(stdout, args, true, { ...resolved.data, ...r, restore, indexed }, undefined, (d) => {
+    const next = r.changed && r.supersededBy ? `${CMD} correct ${r.supersededBy}` : undefined;
+    printResult(stdout, args, true, { ...resolved.data, ...r, restore, indexed, next }, undefined, (d) => {
       if (!d.changed) return `no change: ${d.path} is already ${d.status}`;
       if (d.restore) return `restored ${d.path}: ${d.previous} -> ${d.status}`;
       return d.supersededBy
-        ? `${d.path} is now superseded by ${d.supersededBy} (kept on disk; hidden from heartbeat and ranked last in search)`
+        ? `${d.path} is now superseded by ${d.supersededBy} (kept on disk; hidden from heartbeat and ranked last in search)\nFind what still repeats it: ${d.next}`
         : `${d.path} is now obsolete (kept on disk; hidden from heartbeat and ranked last in search)`;
     });
     return 0;
